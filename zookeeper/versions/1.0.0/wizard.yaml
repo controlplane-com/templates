@@ -1,0 +1,303 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: Apache ZooKeeper
+# perLocation with no listed locations runs in every GVC location; global needs 3, 5 or 7 of them,
+# checked by the rules below (the GVC may have more).
+gvc:
+  minLocations: 1
+
+steps:
+  - id: credentials
+    title: Credentials
+    description: The prerequisite secret with the client login and the password the servers share.
+    fields:
+      - type: note
+        severity: warning
+        text: >-
+          The credentials secret must exist **before** you install. If it is missing, the deployment
+          waits and `cpln logs` shows nothing at all.
+      - path: credentialsSecretName
+        type: ref
+        label: Credentials secret
+        required: true
+        docs: "#credentials"
+        description: >-
+          A dictionary secret with the keys `username` and `password` (the login every client uses) and
+          `quorumPassword` (the servers authenticate to each other with it).
+        help: >-
+          Use hex passwords, for example from `openssl rand -hex 24`: no spaces, quotes or backslashes.
+          The servers read the secret only at start, so after you change it, force a redeployment of the
+          workload.
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [dictionary] }
+          mustExist: error
+          allowCreate: true
+          requiredKeys: [username, password, quorumPassword]
+          create:
+            suggestName: "context.releaseName + '-zookeeper-credentials'"
+    rules:
+      - rule: self.credentialsSecretName != ''
+        mirrors: zookeeper.validateCredentials
+        paths: [credentialsSecretName]
+        message: The credentials secret is required.
+
+  - id: ensemble
+    title: Ensemble
+    description: How the servers are spread over your locations, and their image and compute.
+    sections:
+      - fields:
+          - type: note
+            when: context.mode == 'upgrade'
+            text: >-
+              The topology, the number of servers and the locations are fixed at install and cannot be
+              changed here.
+          - type: note
+            when: context.mode == 'upgrade' && self.topology == 'global'
+            text: >-
+              An upgrade restarts the server in every location at the same time; the ensemble is
+              unavailable until a majority of them is back.
+          - path: topology
+            type: enum
+            label: Topology
+            widget: cards
+            required: true
+            docs: "#ensemble"
+            options:
+              - value: perLocation
+                label: One ensemble per location
+                description: >-
+                  Each location runs its own independent ensemble of 3 or 5 servers. Data is not shared
+                  between locations.
+              - value: global
+                label: One ensemble across locations
+                description: >-
+                  One server in each of 3, 5 or 7 locations, together one ensemble that keeps working
+                  after losing a minority of locations. Every write crosses regions.
+          - path: replicas
+            type: enum
+            label: Servers per location
+            when: self.topology == 'perLocation'
+            required: true
+            widget: cards
+            options:
+              - value: 3
+                label: "3"
+                description: Keeps working with 1 server down.
+              - value: 5
+                label: "5"
+                description: Keeps working with 2 servers down.
+          - type: note
+            when: >-
+              self.topology == 'perLocation' && size(self.locations) == 0 &&
+              context.gvcLocations != null && size(context.gvcLocations) > 1
+            text: With no locations listed, every location of the GVC runs its own ensemble.
+          - type: note
+            when: >-
+              context.gvcLocations != null && self.locations.exists(l, l.name != '') &&
+              context.gvcLocations.exists(g, !(g in self.locations.map(l, l.name)))
+            text: GVC locations that are not listed here run nothing.
+            textExpression: >-
+              'GVC locations not listed here run nothing: ' +
+              context.gvcLocations.filter(g, !(g in self.locations.map(l, l.name))).join(', ') + '.'
+          - path: locations
+            type: list
+            label: Locations
+            maxItems: 7
+            uniqueBy: [name]
+            widget: table
+            newItem: { name: "" }
+            itemLabel: item.name
+            description: >-
+              One ensemble across locations: list 3, 5 or 7 of your GVC's locations, one server each.
+              One ensemble per location: leave empty to use every GVC location, or list the ones to use.
+            help: >-
+              The order is fixed at install: each server's id comes from its position in this list.
+            item:
+              type: object
+              fields:
+                - path: name
+                  type: ref
+                  label: Location
+                  required: true
+                  ref: { kind: location, scope: gvc, format: name, mustExist: error }
+              rules:
+                - rule: context.gvcLocations == null || item.name == '' || item.name in context.gvcLocations
+                  paths: [name]
+                  message: >-
+                    This location is not on the target GVC, so no server would run there. Add it to the
+                    GVC or pick one of its locations.
+      - id: image
+        title: Image and resources
+        docs: "#image-and-resources"
+        fields:
+          - path: image
+            type: string
+            format: image
+            label: ZooKeeper image
+            required: true
+          - path: resources
+            type: resources
+            label: Resources per server
+            required: true
+            description: The JVM heap is half of the memory.
+            cpu: { min: 25m }
+            memory: { min: 512Mi }
+    rules:
+      - rule: self.topology in ['perLocation', 'global']
+        mirrors: zookeeper.validateTopology
+        paths: [topology]
+        message: Choose one ensemble per location or one ensemble across locations.
+      - rule: self.replicas == 3 || self.replicas == 5
+        mirrors: zookeeper.validateReplicas
+        paths: [replicas]
+        message: Run 3 or 5 servers per location.
+      - rule: isUnique(self.locations.filter(l, l.name != null && l.name != '').map(l, l.name))
+        mirrors: zookeeper.validateLocations
+        paths: [locations]
+        message: List each location once.
+      - rule: self.locations.all(l, l.name != null && l.name.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'))
+        mirrors: zookeeper.validateLocations
+        paths: [locations]
+        message: Every location needs a valid location name, such as `aws-us-east-1`.
+      - rule: self.topology != 'global' || size(self.locations) in [3, 5, 7]
+        mirrors: zookeeper.validateGlobal
+        paths: [locations]
+        message: One ensemble across locations needs 3, 5 or 7 locations, one server in each.
+      - rule: >-
+          self.resources.memory.matches('^[0-9]+(Mi|Gi)$') &&
+          memoryBytes(self.resources.memory) >= memoryBytes('512Mi')
+        mirrors: zookeeper.validateMemory
+        paths: [resources]
+        message: Give each server its memory as a whole number of `Mi` or `Gi`, at least `512Mi`.
+      - rule: oldSelf == null || self.topology == oldSelf.topology
+        paths: [topology]
+        message: >-
+          Keep the topology as installed. Each server's id comes from it, and servers refuse to start
+          when it changes. To change it, install a new release.
+      - rule: oldSelf == null || self.replicas == oldSelf.replicas
+        paths: [replicas]
+        message: >-
+          Keep the number of servers as installed. Each server's id comes from it, and servers refuse to
+          start when it changes. To change it, install a new release.
+      - rule: >-
+          oldSelf == null || self.locations.map(l, l.name) == oldSelf.locations.map(l, l.name)
+        paths: [locations]
+        message: >-
+          Keep the locations, in the installed order. Each server's id comes from them, and servers
+          refuse to start when they change. To change them, install a new release.
+
+  - id: storage
+    title: Storage
+    description: The server volumes and their snapshots.
+    sections:
+      - fields:
+          - path: volumeset.capacity
+            type: integer
+            label: Initial capacity per server
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [10, 20, 50, 100]
+            docs: "/reference/volumeset#capacity-and-billing"
+            description: The size of each new server volume, holding ZooKeeper's snapshots and transaction log.
+          - type: note
+            when: context.mode == 'upgrade'
+            text: >-
+              Changing this does not resize existing volumes; it only sizes new ones. Grow a live volume
+              with `cpln volumeset expand RELEASE_NAME-zookeeper-vs --gvc GVC_NAME --location LOCATION
+              --volume-index 0 --new-size SIZE`.
+      - id: snapshots
+        title: Volume snapshots
+        description: >-
+          Snapshots of every server's volume. A final snapshot is taken when the volume set is deleted,
+          with or without a schedule.
+        docs: "/reference/volumeset#snapshots"
+        fields:
+          - path: volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+          - path: volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          - rule: >-
+              self.volumeset.snapshots.schedule != null &&
+              (self.volumeset.snapshots.schedule == '' ||
+              self.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            mirrors: zookeeper.validateSnapshots
+            paths: [volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
+    rules:
+      - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
+        paths: [volumeset.capacity]
+        message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+
+  - id: network
+    title: Network
+    description: Which workloads can connect to the servers.
+    sections:
+      - id: access
+        title: Network access
+        docs: "#network-access"
+        fields:
+          - path: internalAccess.type
+            type: enum
+            label: Who can connect
+            widget: cards
+            required: true
+            description: Applies to the client port 2181. The servers always reach each other.
+            options:
+              - value: same-gvc
+                label: Same GVC
+                description: Any workload in this GVC.
+              - value: same-org
+                label: Same org
+                description: Any workload in this org.
+              - value: workload-list
+                label: Specific workloads
+                description: Only the workloads listed below, plus this release's servers.
+          # workload.yaml writes any non-empty list into inboundAllowWorkload under Same GVC and Same org too.
+          - path: internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            description: >-
+              Your client workloads, for example from another GVC. This release's servers always have
+              access to each other, so list only clients.
+            widget: tags
+            unique: true
+            item:
+              type: ref
+              ref:
+                kind: workload
+                gvc: any
+                format: relativeLink
+                mustExist: warning
+                excludeTargetGvcWhen: self.internalAccess.type == 'same-gvc'
+        rules:
+          - rule: self.internalAccess.type in ['same-gvc', 'same-org', 'workload-list']
+            mirrors: zookeeper.validateAccess
+            paths: [internalAccess.type]
+            message: Choose who can connect.
+
+rules:
+  - rule: "!has(self.gvc)"
+    mirrors: zookeeper.validateNoGvcKey
+    message: >-
+      The `gvc` values key is not supported: this chart deploys into the GVC you install into. List
+      locations under `locations`.

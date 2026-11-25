@@ -1,0 +1,230 @@
+# Feature checks for the zookeeper template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version} {locations.N}, and the baseline
+# vars (zk_version). The runner substitutes every {word} in a script (not in `expect`), so shell
+# variables here are written $VAR, never with braces, and expectations match placeholder-free markers.
+#
+# The image has zkCli.sh, nc and bash but no curl. The container's CLIENT_JVMFLAGS points zkCli.sh at
+# /conf/client-jaas.conf (the secret's username and password), so a plain zkCli.sh call logs in;
+# a check overrides CLIENT_JVMFLAGS to log in with no or a wrong password.
+# READY does not mean quorum (readiness is `ruok`), so every quorum check reads `srvr`/`mntr` and
+# retries while the ensemble forms.
+checks:
+  - id: sasl-roundtrip
+    description: A znode created with the secret's login is read back with it.
+    since: 1.0.0
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        V="e2e-rt-$(date +%s%N)"
+        zkCli.sh -server 127.0.0.1:2181 create "/$V" "$V" >/dev/null 2>&1
+        zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>/dev/null | grep -x "$V" | sed 's/^/READ /'
+    expect:
+      stdout: "^READ e2e-rt-[0-9]+$"
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: unauthenticated-refused
+    description: >-
+      A client with no login has its session closed, and a client with a wrong password gets AuthFailed;
+      neither reads the znode the secret's login can read (the control).
+    since: 1.0.0
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        V="e2e-auth-$(date +%s%N)"
+        zkCli.sh -server 127.0.0.1:2181 create "/$V" "$V" >/dev/null 2>&1
+        echo "GOOD $(zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>/dev/null | grep -cx "$V")"
+        out=$(CLIENT_JVMFLAGS="-Dzookeeper.fips-mode=false" timeout 60 zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>&1)
+        printf '%s\n' "$out" | grep -qx "$V" && echo "LEAK none"
+        printf '%s\n' "$out" | grep -q 'Session closed because client failed to authenticate' && echo "NOAUTH refused"
+        umask 077
+        printf 'Client {\n  org.apache.zookeeper.server.auth.DigestLoginModule required\n  username="x"\n  password="wrong-password";\n};\n' > /tmp/e2e-wrong.jaas
+        out=$(CLIENT_JVMFLAGS="-Djava.security.auth.login.config=/tmp/e2e-wrong.jaas -Dzookeeper.fips-mode=false" timeout 60 zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>&1)
+        printf '%s\n' "$out" | grep -qx "$V" && echo "LEAK wrong"
+        printf '%s\n' "$out" | grep -q 'KeeperErrorCode = AuthFailed' && echo "WRONG refused"
+        rm -f /tmp/e2e-wrong.jaas
+    expect:
+      stdout: "(?s)^GOOD 1$.*^NOAUTH refused$.*^WRONG refused$"
+      notStdout: "LEAK"
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 180
+
+  - id: ensemble-per-location
+    description: >-
+      Each listed location runs its own 3-server ensemble with exactly one leader, every server reports
+      the image's ZooKeeper version, and 4-letter commands outside the whitelist are refused.
+    since: 1.0.0
+    scenarios: "^(?!.*\\[global\\])"
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        n=0
+        for L in {locations.0} {locations.1}; do
+          lead=0; fol=0; ver=0
+          for i in 0 1 2; do
+            out=$(echo srvr | timeout 10 nc -w 5 "replica-$i.{release}-zookeeper.$L.{gvc}.cpln.local" 2181 2>/dev/null)
+            case "$out" in *"Mode: leader"*) lead=$((lead + 1)) ;; *"Mode: follower"*) fol=$((fol + 1)) ;; esac
+            case "$out" in *"Zookeeper version: {zk_version}-"*) ver=$((ver + 1)) ;; esac
+          done
+          echo "LOC$n leader=$lead follower=$fol version=$ver"
+          n=$((n + 1))
+        done
+        echo cons | timeout 10 nc -w 5 127.0.0.1 2181 | grep -o 'not in the whitelist' | sed 's/^/CONS /'
+    expect:
+      stdout: "(?s)^LOC0 leader=1 follower=2 version=3$.*^LOC1 leader=1 follower=2 version=3$.*^CONS not in the whitelist$"
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: locations-independent
+    description: >-
+      A znode written in one location's ensemble is absent from the other location's (separate
+      ensembles), while the writing location reads it back (the control).
+    since: 1.0.0
+    scenarios: "^(?!.*\\[global\\])"
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        V="e2e-iso-$(date +%s%N)"
+        zkCli.sh -server 127.0.0.1:2181 create "/$V" "$V" >/dev/null 2>&1
+        zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>/dev/null | grep -qx "$V" && echo "LOC0 READ"
+        out=$(zkCli.sh -server "replica-0.{release}-zookeeper.{locations.1}.{gvc}.cpln.local:2181" get "/$V" 2>&1)
+        printf '%s\n' "$out" | grep -qx "$V" && echo "LOC1 LEAK"
+        printf '%s\n' "$out" | grep -q 'Node does not exist' && echo "LOC1 NONODE"
+    expect:
+      stdout: "(?s)^LOC0 READ$.*^LOC1 NONODE$"
+      notStdout: "LEAK"
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 150
+
+  - id: unlisted-location-empty
+    description: >-
+      A GVC location the values do not list runs no server, while a listed one answers (the control).
+    since: 1.0.0
+    scenarios: "^(?!.*\\[global\\])"
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        a=$(echo ruok | timeout 10 nc -w 5 "replica-0.{release}-zookeeper.{locations.1}.{gvc}.cpln.local" 2181 2>/dev/null)
+        b=$(echo ruok | timeout 10 nc -w 5 "replica-0.{release}-zookeeper.{locations.2}.{gvc}.cpln.local" 2181 2>/dev/null)
+        echo "LISTED ${a:-none}"
+        echo "UNLISTED ${b:-none}"
+    expect:
+      stdout: "(?s)^LISTED imok$.*^UNLISTED none$"
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 60
+
+  - id: ensemble-global
+    description: >-
+      topology global: one ensemble of one server per location, exactly one leader, and the leader has
+      both other servers in sync (duplicate server ids would never form this).
+    since: 1.0.0
+    scenarios: "\\[global\\]"
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        lead=0; fol=0; synced=""
+        for L in {locations.0} {locations.1} {locations.2}; do
+          h="replica-0.{release}-zookeeper.$L.{gvc}.cpln.local"
+          out=$(echo srvr | timeout 10 nc -w 5 "$h" 2181 2>/dev/null)
+          case "$out" in
+            *"Mode: leader"*) lead=$((lead + 1)); synced=$(echo mntr | timeout 10 nc -w 5 "$h" 2181 2>/dev/null | awk '$1 == "zk_synced_followers" {print $2}') ;;
+            *"Mode: follower"*) fol=$((fol + 1)) ;;
+          esac
+        done
+        echo "GLOBAL leader=$lead follower=$fol synced=$synced"
+    expect:
+      stdout: "^GLOBAL leader=1 follower=2 synced=2$"
+    retries: 10
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: cross-location-read
+    description: topology global - a znode written in the first location is read back from the third location's server.
+    since: 1.0.0
+    scenarios: "\\[global\\]"
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        V="e2e-x-$(date +%s%N)"
+        zkCli.sh -server 127.0.0.1:2181 create "/$V" "$V" >/dev/null 2>&1
+        R="replica-0.{release}-zookeeper.{locations.2}.{gvc}.cpln.local:2181"
+        for n in 1 2 3; do
+          zkCli.sh -server "$R" sync "/$V" >/dev/null 2>&1
+          if zkCli.sh -server "$R" get "/$V" 2>/dev/null | grep -qx "$V"; then echo "REMOTE READ $V"; break; fi
+          sleep 2
+        done
+    expect:
+      stdout: "^REMOTE READ e2e-x-[0-9]+$"
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 180
+
+  - id: connect-string-works
+    description: >-
+      The connect string the server logs at boot (zookeeper.connectString, the helper consumer charts
+      call) names this release's servers, and a client using exactly that string writes and reads.
+    since: 1.0.0
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        CS=$(cat /tmp/zk-connect)
+        case "$CS" in "replica-0.{release}-zookeeper.{locations.0}.{gvc}.cpln.local:2181,"*) echo "CONNECT ok" ;; *) echo "CONNECT unexpected: $CS" ;; esac
+        V="e2e-cs-$(date +%s%N)"
+        zkCli.sh -server "$CS" create "/$V" "$V" >/dev/null 2>&1
+        zkCli.sh -server "$CS" get "/$V" 2>/dev/null | grep -x "$V" | sed 's/^/READ /'
+    expect:
+      stdout: "(?s)^CONNECT ok$.*^READ e2e-cs-[0-9]+$"
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 150
+
+  - id: data-survives
+    description: >-
+      A znode tagged with the running version is written once; the one tagged with the installed version
+      is read back (after an upgrade, written before it).
+    since: 1.0.0
+    exec:
+      workload: "{release}-zookeeper"
+      container: zookeeper
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        if ! zkCli.sh -server 127.0.0.1:2181 get /e2e-persist-{version} 2>/dev/null | grep -qx 'kept-{version}'; then
+          zkCli.sh -server 127.0.0.1:2181 create /e2e-persist-{version} 'kept-{version}' >/dev/null 2>&1
+        fi
+        zkCli.sh -server 127.0.0.1:2181 get /e2e-persist-{installed_version} 2>/dev/null | grep -qx 'kept-{installed_version}' && echo "READ installed"
+    expect:
+      stdout: "^READ installed$"
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 120

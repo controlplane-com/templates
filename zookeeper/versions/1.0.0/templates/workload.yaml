@@ -1,0 +1,174 @@
+{{- /* Validate first: this file uses the values before identity.yaml runs the validation. */}}
+{{- include "zookeeper.validate" . }}
+{{- $perLoc := include "zookeeper.serversPerLocation" . | int }}
+{{- $listed := gt (len (.Values.locations | default list)) 0 }}
+---
+kind: workload
+name: {{ include "zookeeper.name" . }}
+description: Apache ZooKeeper ensemble
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "zookeeper.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: zookeeper
+      image: {{ .Values.image | quote }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "zookeeper.inlineScript" (include "zookeeper.script.start" .) | nindent 10 }}
+      cpu: {{ .Values.resources.cpu | quote }}
+      memory: {{ .Values.resources.memory | quote }}
+      inheritEnv: false
+      {{- /*
+        Sorted by name: the API stores env sorted, so any other order is drift.
+        -Dzookeeper.fips-mode=false on BOTH sides: ZooKeeper 3.9 defaults to FIPS
+        mode, which disables DIGEST-MD5, and the ensemble then never forms while
+        every server reports ready. CLIENT_JVMFLAGS makes `zkCli.sh` in
+        `cpln workload exec` log in with the secret's username and password.
+      */}}
+      env:
+        - name: CLIENT_JVMFLAGS
+          value: "-Djava.security.auth.login.config=/conf/client-jaas.conf -Dzookeeper.fips-mode=false"
+        - name: SERVER_JVMFLAGS
+          value: "-Djava.security.auth.login.config=/conf/jaas.conf -Dzookeeper.fips-mode=false"
+        {{- if $listed }}
+        - name: ZK_LOCATIONS
+          value: {{ include "zookeeper.locationNames" . | quote }}
+        {{- end }}
+        - name: ZK_PASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.password
+        - name: ZK_QUORUM_PASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.quorumPassword
+        - name: ZK_REPLICAS
+          value: {{ $perLoc | toString | quote }}
+        - name: ZK_SERVER_HEAP
+          value: {{ include "zookeeper.heapMb" . | quote }}
+        - name: ZK_TOPOLOGY
+          value: {{ .Values.topology | quote }}
+        - name: ZK_USER
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.username
+      ports:
+        - number: 2181  # clients
+          protocol: tcp
+        - number: 2888  # followers to the leader
+          protocol: tcp
+        - number: 3888  # leader election
+          protocol: tcp
+      {{- /*
+        Readiness = the process answers `ruok` on loopback, NOT "in quorum": a
+        not-ready replica is unreachable at its replica address, so a readiness
+        that waited for quorum would deadlock a full restart. `ruok` answers
+        `imok` whether or not the server has joined an ensemble; read quorum
+        state with `srvr` (Mode: leader/follower).
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - "-c"
+            - "echo ruok | nc -w 2 127.0.0.1 2181 | grep -q imok"
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        timeoutSeconds: 5
+        successThreshold: 1
+        failureThreshold: 3
+      livenessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - "-c"
+            - "echo ruok | nc -w 2 127.0.0.1 2181 | grep -q imok"
+        initialDelaySeconds: 60
+        periodSeconds: 30
+        timeoutSeconds: 5
+        successThreshold: 1
+        failureThreshold: 5
+      volumes:
+        - path: /data
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "zookeeper.volume.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "zookeeper.identity.name" . }}
+  defaultOptions:
+    {{- /*
+      No listed locations (perLocation only): every GVC location runs its own
+      ensemble of `replicas` servers. Listed locations: the GVC's other
+      locations run NOTHING (scale 0) and localOptions runs the servers.
+    */}}
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ if $listed }}0{{ else }}{{ $perLoc }}{{ end }}
+      metric: disabled
+      minScale: {{ if $listed }}0{{ else }}{{ $perLoc }}{{ end }}
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 5
+  {{- if $listed }}
+  localOptions:
+    {{- range .Values.locations }}
+    - location: //location/{{ .name }}
+      autoscaling:
+        maxConcurrency: 0
+        maxScale: {{ $perLoc }}
+        metric: disabled
+        minScale: {{ $perLoc }}
+        scaleToZeroDelay: 300
+        target: 100
+      capacityAI: false
+      debug: false
+      suspend: false
+      timeoutSeconds: 5
+    {{- end }}
+  {{- end }}
+  rolloutOptions:
+    {{- /*
+      OrderedReady: servers start, and are replaced on an upgrade, one at a
+      time, so a location never loses more than one server at once.
+      maxUnavailableReplicas is not sent: the API drops it on stateful workloads.
+      maxSurgeReplicas, minReadySeconds and terminationGracePeriodSeconds are
+      the values the API stores, declared so rendered == stored.
+    */}}
+    maxSurgeReplicas: 25%
+    minReadySeconds: 0
+    scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
+  firewallConfig:
+    {{- /* No internet in or out: the ensemble and its clients are internal only. Empty lists are API backfills. */}}
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR: []
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type | quote }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      {{- /*
+        This list governs ALL inbound internal traffic, INCLUDING the servers'
+        own quorum and election ports. A list naming only clients would leave
+        the servers unable to reach each other, so the chart adds its own
+        workload rather than requiring the user to know.
+      */}}
+      {{- $self := printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "zookeeper.name" .) }}
+      inboundAllowWorkload:
+        - {{ $self }}
+        {{- range .Values.internalAccess.workloads }}
+        {{- if ne . $self }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+      {{- else if .Values.internalAccess.workloads }}
+      inboundAllowWorkload: {{ .Values.internalAccess.workloads | toYaml | nindent 8 }}
+      {{- else }}
+      inboundAllowWorkload: []   # API backfill, declared so rendered == stored
+      {{- end }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true  # per-server addresses replica-N.{workload}.{location}.{gvc}.cpln.local
+  supportDynamicTags: false

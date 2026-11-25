@@ -89,6 +89,16 @@ steps:
               - value: 5
                 label: "5"
                 description: Keeps working with 2 servers down.
+          - path: multiZone
+            type: boolean
+            label: Spread servers across zones
+            description: >-
+              Spreads each location's servers and their volumes across that location's availability
+              zones, so one zone failing takes down at most a minority of the ensemble there.
+            help: >-
+              Turn it on at install or at any later upgrade, never off once it has been on: each server's
+              volume stays in the zone it was created in, and a server whose volume is in another zone
+              cannot start without it.
           - type: note
             when: >-
               self.topology == 'perLocation' && size(self.locations) == 0 &&
@@ -172,6 +182,11 @@ steps:
         mirrors: zookeeper.validateMemory
         paths: [resources]
         message: Give each server its memory as a whole number of `Mi` or `Gi`, at least `512Mi`.
+      - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
+        paths: [multiZone]
+        message: >-
+          Keep this on. The servers' volumes are spread across zones, and with it off a server whose
+          volume is in another zone cannot be scheduled and stays initializing.
       - rule: oldSelf == null || self.topology == oldSelf.topology
         paths: [topology]
         message: >-

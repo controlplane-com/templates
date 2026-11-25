@@ -4,7 +4,7 @@ kind: TemplateCatalogEntry
 
 title: Apache ZooKeeper
 category: database
-topology: distributed
+topology: multi-location
 
 summary: >-
   An Apache ZooKeeper ensemble with SASL authentication for clients and between servers: an

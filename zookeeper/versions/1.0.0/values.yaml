@@ -17,6 +17,7 @@ replicas: 3            # perLocation only: servers per location, 3 (survives 1 d
 locations: []          # perLocation: [] runs in every GVC location, or list the ones to use
                        # global: REQUIRED, 3, 5 or 7 locations of your GVC, one server each, in a fixed order
 #  - name: aws-us-east-1
+multiZone: true        # spread each location's servers across its availability zones; NEVER turn it off once on
 
 # ─── Resources ────────────────────────────────────────────────────────────────
 resources:

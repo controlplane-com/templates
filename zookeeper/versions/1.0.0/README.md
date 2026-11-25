@@ -45,7 +45,10 @@ replicas: 3            # perLocation only: servers per location, 3 (survives 1 d
 locations: []          # perLocation: [] runs in every GVC location, or list the ones to use
                        # global: REQUIRED, 3, 5 or 7 locations of your GVC, one server each, in a fixed order
 #  - name: aws-us-east-1
+multiZone: true        # spread each location's servers across its availability zones; NEVER turn it off once on
 ```
+
+**`multiZone`** (on by default) spreads each location's servers and their volumes across that location's availability zones, so one zone failing takes down at most a minority of a location's ensemble. **Never turn it off once it has been on**: each server's volume stays in the zone it was created in, and with `multiZone: false` a server whose volume is in another zone cannot be scheduled and stays `initializing`. `cpln helm upgrade` does not reuse earlier values, so keep `multiZone: true` in your values file on every upgrade. If it was turned off, upgrade again with `multiZone: true`, then run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`.
 
 For one ensemble across three regions:
 
@@ -116,6 +119,7 @@ The shell inside a server is already logged in. Check a server's role with `echo
 
 - **Create the credentials secret first.** Without it the deployment waits and `cpln logs` is empty; `cpln workload get-deployments RELEASE-zookeeper --gvc GVC -o yaml` shows the missing secret in `status.versions[].message`. After creating the secret, run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`.
 - **`topology`, `replicas` and `locations` are fixed at install; changing them is not supported.** The servers' list of ensemble members comes from them, and running servers do not change membership safely. Only one change is refused at start: in `global`, reordering `locations` changes a server's id, and that server stops with `FATAL: /data/myid is …`. Any other change is not stopped, so do not make it: install a new release and move your data instead.
+- **Never turn `multiZone` off once it has been on** — servers whose volumes are in another zone stop scheduling. Keep `multiZone: true` on every `helm upgrade`; see [Ensemble](#ensemble).
 - **Ready does not mean in quorum.** A server reports ready as soon as it answers on port 2181; check `srvr` as above before relying on a fresh ensemble.
 - **In `global`, an upgrade that changes the workload restarts every location's server at the same time**, so the ensemble is unavailable until a majority is back. In `perLocation`, servers in a location are replaced one at a time.
 - **SASL authenticates; it does not authorize.** Any client with the login can read and change every znode. Set ACLs on your znodes (`setAcl /path sasl:app:cdrwa`) for per-application restrictions.

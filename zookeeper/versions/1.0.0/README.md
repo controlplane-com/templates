@@ -82,8 +82,10 @@ volumeset:
 ```yaml
 internalAccess:
   type: same-gvc  # options: same-gvc, same-org, workload-list
-  workloads: []   # for workload-list: //gvc/GVC_NAME/workload/NAME — the ensemble itself is added automatically
+  workloads: []   # workload-list only: //gvc/GVC_NAME/workload/NAME — the ensemble itself is added automatically
 ```
+
+The access rule covers every port; this release's servers can always reach each other.
 
 ## Connecting
 
@@ -104,7 +106,7 @@ Pass it to a Java client with `-Djava.security.auth.login.config=/path/to/jaas.c
 | `perLocation`, 3 servers | `replica-0.RELEASE-zookeeper.LOCATION.GVC.cpln.local:2181,replica-1.RELEASE-zookeeper.LOCATION.GVC.cpln.local:2181,replica-2.RELEASE-zookeeper.LOCATION.GVC.cpln.local:2181` |
 | `global` | `replica-0.RELEASE-zookeeper.LOCATION_1.GVC.cpln.local:2181,…` — one entry per listed location |
 | One application's subtree | append a chroot: `…:2181/myapp` |
-| Shell inside a server | `cpln workload exec RELEASE-zookeeper --gvc GVC --location LOCATION --container zookeeper -- zkCli.sh -server 127.0.0.1:2181` |
+| Shell inside a server | `cpln workload exec RELEASE-zookeeper --gvc GVC --location LOCATION --container zookeeper --stdin --tty -- zkCli.sh -server 127.0.0.1:2181` |
 
 Each server logs the exact connect string for its location at start (`clients connect with: …`). In `perLocation`, point each client at its own location's servers. Never use the workload address `RELEASE-zookeeper.GVC.cpln.local`: it can route a client to another location's separate ensemble, where its data does not exist.
 
@@ -113,15 +115,13 @@ The shell inside a server is already logged in. Check a server's role with `echo
 ## Important Notes
 
 - **Create the credentials secret first.** Without it the deployment waits and `cpln logs` is empty; `cpln workload get-deployments RELEASE-zookeeper --gvc GVC -o yaml` shows the missing secret in `status.versions[].message`. After creating the secret, run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`.
-- **`topology`, `replicas` and `locations` are fixed at install.** Each server's id comes from them, and a server whose stored id no longer matches stops with `FATAL: /data/myid is …`. To change the shape, install a new release and move your data.
+- **`topology`, `replicas` and `locations` are fixed at install; changing them is not supported.** The servers' list of ensemble members comes from them, and running servers do not change membership safely. Only one change is refused at start: in `global`, reordering `locations` changes a server's id, and that server stops with `FATAL: /data/myid is …`. Any other change is not stopped, so do not make it: install a new release and move your data instead.
 - **Ready does not mean in quorum.** A server reports ready as soon as it answers on port 2181; check `srvr` as above before relying on a fresh ensemble.
 - **In `global`, an upgrade that changes the workload restarts every location's server at the same time**, so the ensemble is unavailable until a majority is back. In `perLocation`, servers in a location are replaced one at a time.
 - **SASL authenticates; it does not authorize.** Any client with the login can read and change every znode. Set ACLs on your znodes (`setAcl /path sasl:app:cdrwa`) for per-application restrictions.
-- **Rotating the secret** needs `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`; servers read it only at start. Rotate `quorumPassword` only with a full restart, since servers with different quorum passwords cannot form an ensemble.
+- **Rotating `username` or `password`:** update the secret, then run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`; servers read it only at start. **Rotating `quorumPassword`** needs every server stopped at once, because servers with different quorum passwords cannot form an ensemble: run `cpln workload stop RELEASE-zookeeper --gvc GVC`, update the secret, then `cpln workload start RELEASE-zookeeper --gvc GVC`.
 - **Restoring from a volume snapshot is manual:** every server of an ensemble must be restored from snapshots taken at the same time.
 - **Changing `volumeset.capacity` does not resize an existing volume**; it only sizes new ones. Grow a live volume with `cpln volumeset expand RELEASE-zookeeper-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
-- Old snapshots and transaction logs are purged every hour, keeping the latest 3.
-- The 4-letter commands `ruok`, `srvr` and `mntr` are enabled; the AdminServer HTTP interface is off.
 
 ## Links
 

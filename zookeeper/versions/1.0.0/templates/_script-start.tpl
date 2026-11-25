@@ -43,7 +43,7 @@ fi
 
 # --- Fresh data? ---------------------------------------------------------------
 FRESH=true
-if ls "${DATA}"/version-2/snapshot.* "${TXLOG}"/version-2/log.* >/dev/null 2>&1; then
+if ls "${DATA}"/version-2/snapshot.* >/dev/null 2>&1 || ls "${TXLOG}"/version-2/log.* >/dev/null 2>&1; then
   FRESH=false
 fi
 

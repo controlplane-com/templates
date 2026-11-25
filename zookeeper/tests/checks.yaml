@@ -30,7 +30,7 @@ checks:
 
   - id: unauthenticated-refused
     description: >-
-      A client with no login has its session closed, and a client with a wrong password gets AuthFailed;
+      A client with no login has its session closed, and the secret's username with a wrong password gets AuthFailed;
       neither reads the znode the secret's login can read (the control).
     since: 1.0.0
     exec:
@@ -46,13 +46,15 @@ checks:
         printf '%s\n' "$out" | grep -qx "$V" && echo "LEAK none"
         printf '%s\n' "$out" | grep -q 'Session closed because client failed to authenticate' && echo "NOAUTH refused"
         umask 077
-        printf 'Client {\n  org.apache.zookeeper.server.auth.DigestLoginModule required\n  username="x"\n  password="wrong-password";\n};\n' > /tmp/e2e-wrong.jaas
+        U=$(sed -n 's/^ *username="\(.*\)"$/\1/p' /conf/client-jaas.conf)
+        [ -n "$U" ] && echo "USER found"
+        printf 'Client {\n  org.apache.zookeeper.server.auth.DigestLoginModule required\n  username="%s"\n  password="wrong-password";\n};\n' "$U" > /tmp/e2e-wrong.jaas
         out=$(CLIENT_JVMFLAGS="-Djava.security.auth.login.config=/tmp/e2e-wrong.jaas -Dzookeeper.fips-mode=false" timeout 60 zkCli.sh -server 127.0.0.1:2181 get "/$V" 2>&1)
         printf '%s\n' "$out" | grep -qx "$V" && echo "LEAK wrong"
         printf '%s\n' "$out" | grep -q 'KeeperErrorCode = AuthFailed' && echo "WRONG refused"
         rm -f /tmp/e2e-wrong.jaas
     expect:
-      stdout: "(?s)^GOOD 1$.*^NOAUTH refused$.*^WRONG refused$"
+      stdout: "(?s)^GOOD 1$.*^NOAUTH refused$.*^USER found$.*^WRONG refused$"
       notStdout: "LEAK"
     retries: 8
     retryDelaySeconds: 15
@@ -189,7 +191,8 @@ checks:
   - id: connect-string-works
     description: >-
       The connect string the server logs at boot (zookeeper.connectString, the helper consumer charts
-      call) names this release's servers, and a client using exactly that string writes and reads.
+      call) is exactly this release's server list for the scenario's topology, and a client using that
+      string writes and reads.
     since: 1.0.0
     exec:
       workload: "{release}-zookeeper"
@@ -198,7 +201,13 @@ checks:
       shell: bash
       script: |
         CS=$(cat /tmp/zk-connect)
-        case "$CS" in "replica-0.{release}-zookeeper.{locations.0}.{gvc}.cpln.local:2181,"*) echo "CONNECT ok" ;; *) echo "CONNECT unexpected: $CS" ;; esac
+        W="{release}-zookeeper"
+        if [ "$ZK_TOPOLOGY" = global ]; then
+          WANT="replica-0.$W.{locations.0}.{gvc}.cpln.local:2181,replica-0.$W.{locations.1}.{gvc}.cpln.local:2181,replica-0.$W.{locations.2}.{gvc}.cpln.local:2181"
+        else
+          WANT="replica-0.$W.{locations.0}.{gvc}.cpln.local:2181,replica-1.$W.{locations.0}.{gvc}.cpln.local:2181,replica-2.$W.{locations.0}.{gvc}.cpln.local:2181"
+        fi
+        if [ "$CS" = "$WANT" ]; then echo "CONNECT ok"; else echo "CONNECT unexpected: $CS"; fi
         V="e2e-cs-$(date +%s%N)"
         zkCli.sh -server "$CS" create "/$V" "$V" >/dev/null 2>&1
         zkCli.sh -server "$CS" get "/$V" 2>/dev/null | grep -x "$V" | sed 's/^/READ /'

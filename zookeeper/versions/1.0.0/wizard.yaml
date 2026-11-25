@@ -175,19 +175,19 @@ steps:
       - rule: oldSelf == null || self.topology == oldSelf.topology
         paths: [topology]
         message: >-
-          Keep the topology as installed. Each server's id comes from it, and servers refuse to start
-          when it changes. To change it, install a new release.
+          Keep the topology as installed. The ensemble's membership comes from it, and changing it on a
+          running release is not supported. To change it, install a new release.
       - rule: oldSelf == null || self.replicas == oldSelf.replicas
         paths: [replicas]
         message: >-
-          Keep the number of servers as installed. Each server's id comes from it, and servers refuse to
-          start when it changes. To change it, install a new release.
+          Keep the number of servers as installed. The ensemble's membership comes from it, and resizing a
+          running ensemble is not supported. To change it, install a new release.
       - rule: >-
           oldSelf == null || self.locations.map(l, l.name) == oldSelf.locations.map(l, l.name)
         paths: [locations]
         message: >-
-          Keep the locations, in the installed order. Each server's id comes from them, and servers
-          refuse to start when they change. To change them, install a new release.
+          Keep the locations, in the installed order. The ensemble's membership comes from them, and
+          changing them on a running release is not supported. To change them, install a new release.
 
   - id: storage
     title: Storage
@@ -244,6 +244,10 @@ steps:
               Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
               empty string ("") to turn them off.
     rules:
+      - rule: self.volumeset.capacity >= 10
+        mirrors: zookeeper.validateCapacity
+        paths: [volumeset.capacity]
+        message: Give each server at least 10 GiB.
       - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
         paths: [volumeset.capacity]
         message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
@@ -261,7 +265,7 @@ steps:
             label: Who can connect
             widget: cards
             required: true
-            description: Applies to the client port 2181. The servers always reach each other.
+            description: Applies to every port. This release's servers can always reach each other.
             options:
               - value: same-gvc
                 label: Same GVC
@@ -272,10 +276,10 @@ steps:
               - value: workload-list
                 label: Specific workloads
                 description: Only the workloads listed below, plus this release's servers.
-          # workload.yaml writes any non-empty list into inboundAllowWorkload under Same GVC and Same org too.
           - path: internalAccess.workloads
             type: list
             label: Allowed workloads
+            when: self.internalAccess.type == 'workload-list'
             description: >-
               Your client workloads, for example from another GVC. This release's servers always have
               access to each other, so list only clients.
@@ -288,7 +292,6 @@ steps:
                 gvc: any
                 format: relativeLink
                 mustExist: warning
-                excludeTargetGvcWhen: self.internalAccess.type == 'same-gvc'
         rules:
           - rule: self.internalAccess.type in ['same-gvc', 'same-org', 'workload-list']
             mirrors: zookeeper.validateAccess

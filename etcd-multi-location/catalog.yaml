@@ -40,12 +40,16 @@ useCases:
   - Cross-region configuration and service discovery with consistent reads
 
 alternativeTo:
-  - Apache ZooKeeper
   - HashiCorp Consul
 
 pickInsteadIf:
   - need: etcd in a single location
     template: etcd
+
+related:
+  - template: zookeeper
+    relation: alternative
+    note: Apache ZooKeeper, for the ZooKeeper API with one ensemble across 3, 5 or 7 locations
 
 prerequisites:
   - kind: other

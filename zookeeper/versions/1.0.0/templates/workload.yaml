@@ -126,13 +126,13 @@ spec:
   rolloutOptions:
     {{- /*
       OrderedReady: servers start, and are replaced on an upgrade, one at a
-      time, so a location never loses more than one server at once.
+      time. Readiness is `ruok` (process up, not yet in quorum), so
+      minReadySeconds 30 gives a replaced server time to rejoin before the
+      next one goes down; maxSurgeReplicas 0% never runs a surplus server.
       maxUnavailableReplicas is not sent: the API drops it on stateful workloads.
-      maxSurgeReplicas, minReadySeconds and terminationGracePeriodSeconds are
-      the values the API stores, declared so rendered == stored.
     */}}
-    maxSurgeReplicas: 25%
-    minReadySeconds: 0
+    maxSurgeReplicas: 0%
+    minReadySeconds: 30
     scalingPolicy: OrderedReady
     terminationGracePeriodSeconds: 90
   firewallConfig:
@@ -161,8 +161,6 @@ spec:
         - {{ . }}
         {{- end }}
         {{- end }}
-      {{- else if .Values.internalAccess.workloads }}
-      inboundAllowWorkload: {{ .Values.internalAccess.workloads | toYaml | nindent 8 }}
       {{- else }}
       inboundAllowWorkload: []   # API backfill, declared so rendered == stored
       {{- end }}

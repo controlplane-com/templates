@@ -248,6 +248,16 @@ most hourly when its minute field is a single fixed minute.
 {{- end -}}
 
 {{/*
+volumeset.capacity: a whole number of GiB, at least 10 (the platform minimum).
+*/}}
+{{- define "zookeeper.validateCapacity" -}}
+{{- $c := toString .Values.volumeset.capacity -}}
+{{- if or (not (regexMatch "^[0-9]+$" $c)) (lt (int $c) 10) -}}
+{{- fail (printf "zookeeper: volumeset.capacity must be a whole number of GiB, at least 10 (got %v)." .Values.volumeset.capacity) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Single aggregate validator, invoked from workload.yaml and identity.yaml.
 */}}
 {{- define "zookeeper.validate" -}}
@@ -260,4 +270,5 @@ Single aggregate validator, invoked from workload.yaml and identity.yaml.
 {{- include "zookeeper.validateMemory" . -}}
 {{- include "zookeeper.validateAccess" . -}}
 {{- include "zookeeper.validateSnapshots" . -}}
+{{- include "zookeeper.validateCapacity" . -}}
 {{- end -}}

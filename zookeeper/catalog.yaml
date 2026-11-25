@@ -44,7 +44,6 @@ useCases:
 
 alternativeTo:
   - HashiCorp Consul
-  - Bitnami ZooKeeper Helm chart
 
 pickInsteadIf:
   - need: the etcd API, or a consensus store for Patroni or Kubernetes-style tooling

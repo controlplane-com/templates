@@ -33,4 +33,4 @@ volumeset:
 # ─── Network ──────────────────────────────────────────────────────────────────
 internalAccess:
   type: same-gvc  # options: same-gvc, same-org, workload-list
-  workloads: []   # for workload-list: //gvc/GVC_NAME/workload/NAME — the ensemble itself is added automatically
+  workloads: []   # workload-list only: //gvc/GVC_NAME/workload/NAME — the ensemble itself is added automatically

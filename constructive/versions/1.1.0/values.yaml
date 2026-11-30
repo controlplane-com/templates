@@ -37,7 +37,7 @@ internalAccess: # which workloads can call the GraphQL API (there is no public a
 # ─── Database: PostgreSQL with PostGIS and pgvector ───────────────────────────
 # Deploys the postgres template with Constructive's postgres-plus image (PostgreSQL 18 +
 # PostGIS + pgvector), which Constructive's modules require. Keep the image on PostgreSQL 18:
-# a data directory only opens with its own major (README, "Upgrading from 1.x").
+# a data directory only opens with its own major (README, "Upgrading from 1.0.0").
 postgres:
   image: constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17 # tag 295c2ec: PostgreSQL 18.7, PostGIS 3.6.4, pgvector 0.8.7 (upstream publishes no PostgreSQL 19 build)
   config:
@@ -57,7 +57,7 @@ postgres:
   upgradeHint:
     imageKey: postgres.image
     consoleField: "Upgrade > Database server > PostgreSQL image"
-    readme: 'README, "Upgrading from 1.x"'
+    readme: 'README, "Upgrading from 1.0.0"'
     pinImage: "constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17" # the PostgreSQL 18 image above
 
   backup: # pass-through to the postgres template's backup feature

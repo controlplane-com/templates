@@ -307,11 +307,11 @@ steps:
             severity: info
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '2.0.0') < 0
+              semverCompare(context.fromVersion, '1.1.0') < 0
             text: >-
-              The database keeps its PostgreSQL major: a release still on the 1.x default image moves to the current
+              The database keeps its PostgreSQL major: a release still on the 1.0.0 default image moves to the current
               PostgreSQL 18 build below, and an image you set yourself is kept. Keep the image on that major;
-              see Upgrading from 1.x in the README.
+              see Upgrading from 1.0.0 in the README.
           - path: postgres.image
             type: string
             format: image
@@ -333,7 +333,7 @@ steps:
             memory: { min: 32Mi }
         rules:
           # A digest has no readable PostgreSQL major, so any change of image on an existing release warns, except
-          # a move between images whose majors are both readable and equal, or between the 1.x and 2.0.0 defaults
+          # a move between images whose majors are both readable and equal, or between the 1.0.0 and 1.1.0 defaults
           # (both PostgreSQL 18). The database's boot guard refuses a mismatch at runtime; this warns first.
           - rule: >-
               oldSelf == null || !has(oldSelf.postgres.image) || self.postgres.image == oldSelf.postgres.image ||
@@ -345,11 +345,11 @@ steps:
             messageExpression: >-
               'This release\'s database runs ' + oldSelf.postgres.image + '. An image of another PostgreSQL major
               refuses to start on its data directory: keep the image on the same major, or move with a dump and
-              restore into a new release (README, Upgrading from 1.x).'
+              restore into a new release (README, Upgrading from 1.0.0).'
             message: >-
               The data directory belongs to the installed PostgreSQL major version; an image of a different major
               refuses to start on it. Keep the image on the same major, or move with a dump and restore into a new
-              release (README, Upgrading from 1.x).
+              release (README, Upgrading from 1.0.0).
 
 # Rules over the imported values: their issues show on the imported fields' steps.
 rules:
@@ -372,14 +372,14 @@ yamlOnly:
     reason: The GraphQL server holds LISTEN sessions that a transaction pooler breaks, so the chart refuses PgBouncer.
 
 migrations:
-  # The data directory belongs to the installed image's major. Every 1.x release runs PostgreSQL 18; one still
-  # on the 1.x default image (sha256:3708b89b…, PostgreSQL 18.6, pgvector 0.8.2) moves to the 2.0.0
+  # The data directory belongs to the installed image's major. A 1.0.0 release runs PostgreSQL 18; one still
+  # on the 1.0.0 default image (sha256:3708b89b…, PostgreSQL 18.6, pgvector 0.8.2) moves to the 1.1.0
   # default (same major: PostgreSQL 18.7, pgvector 0.8.7); an image the user set is kept. Claims the postgres
   # import's own image migration (the import excludes `image`), so the note names this chart's README section.
-  - fromVersions: ">=1.0.0 <2.0.0"
+  - fromVersions: ">=1.0.0 <1.1.0"
     to: postgres.image
     valueExpr: "self.postgres.image == 'constructiveio/postgres-plus@sha256:3708b89b001fbc7ca0f5fb5c7818135a6f1c1d4aae0d63cb7ca38aa0fe85a28e' ? 'constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17' : self.postgres.image"
     note: >-
-      The database keeps the PostgreSQL major it was created with: the 1.x default image moves to the
+      The database keeps the PostgreSQL major it was created with: the 1.0.0 default image moves to the
       current PostgreSQL 18 build, and an image you set is kept (Database server, PostgreSQL image). See
-      Upgrading from 1.x in the README.
+      Upgrading from 1.0.0 in the README.

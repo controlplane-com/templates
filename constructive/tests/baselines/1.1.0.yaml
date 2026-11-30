@@ -1,4 +1,4 @@
-# constructive 2.0.0 — production shape: two GraphQL server replicas (both boot at once, so the deploy
+# constructive 1.1.0 — production shape: two GraphQL server replicas (both boot at once, so the deploy
 # lock is exercised on every run) on the bundled single PostgreSQL with the postgres-plus image, one
 # location, at the chart's default sizes. Modules come from the notes-rls fixture in this repo
 # (constructive/tests/fixtures/notes-rls), pinned to a commit. The database credentials and the
@@ -45,7 +45,7 @@ values:
     path: constructive/tests/fixtures/notes-rls
     packages: [notes-rls]
 
-# 2.0.0 keeps the database on PostgreSQL 18 and moves the default image to upstream's current 18 build, so a
+# 1.1.0 keeps the database on PostgreSQL 18 and moves the default image to upstream's current 18 build, so a
 # plain upgrade of a 1.0.0 release (data on PostgreSQL 18.6) succeeds in place and the rows written on 1.0.0
 # survive. The guard's refusal of a wrong-major image is a live test row: the runner's refused upgrades take
 # no `set`, and this version's plain upgrade is not refused.

@@ -169,7 +169,7 @@ checks:
       The database runs upstream's current PostgreSQL 18 build (18.7 or later, pgvector 0.8.7 available) on a
       PostgreSQL 18 data directory, with no guard held: on a fresh install and on a 1.0.0 release upgraded in
       place. PostGIS and pgvector still answer as installed.
-    since: 2.0.0
+    since: 1.1.0
     exec:
       workload: "{release}-postgres"
       container: postgresql

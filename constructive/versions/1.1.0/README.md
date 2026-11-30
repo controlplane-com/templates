@@ -5,7 +5,7 @@ This app deploys [Constructive](https://constructive.io/): pgpm, a package manag
 ## Architecture
 
 - **GraphQL server** (`RELEASE_NAME-constructive`): standard workload, 1 replica by default (up to 4, interchangeable), serving GraphQL on port 3000 to workloads inside Control Plane only. Each boot creates the database roles and the server's login, deploys Constructive's base modules and your modules when they changed, then starts the server.
-- **PostgreSQL** (`RELEASE_NAME-postgres`): the `postgres` template with Constructive's `postgres-plus` image (PostgreSQL 18 with PostGIS and pgvector), one replica on a 10 GiB volume. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
+- **PostgreSQL** (`RELEASE_NAME-postgres`): the `postgres` template with Constructive's `postgres-plus` image (PostgreSQL 18 with PostGIS and pgvector), one replica on a 10 GiB volume. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.0.0**).
 - **Database backups (optional)**: the `postgres` template's scheduled backups to object storage.
 - **Identity + policy**: `reveal` on exactly your two prerequisite secrets.
 
@@ -98,7 +98,7 @@ internalAccess: # which workloads can call the GraphQL API (there is no public a
 # ─── Database: PostgreSQL with PostGIS and pgvector ───────────────────────────
 # Deploys the postgres template with Constructive's postgres-plus image (PostgreSQL 18 +
 # PostGIS + pgvector), which Constructive's modules require. Keep the image on PostgreSQL 18:
-# a data directory only opens with its own major (README, "Upgrading from 1.x").
+# a data directory only opens with its own major (README, "Upgrading from 1.0.0").
 postgres:
   image: constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17 # tag 295c2ec: PostgreSQL 18.7, PostGIS 3.6.4, pgvector 0.8.7 (upstream publishes no PostgreSQL 19 build)
   config:
@@ -118,7 +118,7 @@ postgres:
   upgradeHint:
     imageKey: postgres.image
     consoleField: "Upgrade > Database server > PostgreSQL image"
-    readme: 'README, "Upgrading from 1.x"'
+    readme: 'README, "Upgrading from 1.0.0"'
     pinImage: "constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17" # the PostgreSQL 18 image above
 
   backup: # pass-through to the postgres template's backup feature
@@ -194,9 +194,9 @@ Lifecycle rules run in the background; objects are removed within about a day of
 - **Failed deploy**: the new replica stops with the pgpm error in its logs and never becomes ready, while the old replicas keep serving. Fix the module or revert the upgrade.
 - **Image source**: build `FROM constructiveio/constructive:08e422d`, `COPY` your workspace to an absolute path, set `image` to your image, `modules.source: image` and `modules.path` to that path.
 
-## Upgrading from 1.x
+## Upgrading from 1.0.0
 
-The database stays on PostgreSQL 18: upstream publishes `postgres-plus` only for PostgreSQL 17 and 18, so this version moves the default image to upstream's current PostgreSQL 18 build (PostgreSQL 18.7, PostGIS 3.6.4, pgvector 0.8.7) and a plain upgrade needs no action. The data directory stays in place, as for any PostgreSQL minor update, and the pgvector and PostGIS extensions keep working as installed. The Console upgrade wizard does the same: a release on the 1.x default image moves to the new build, and an image you set yourself is kept (**Database server → PostgreSQL image**).
+The database stays on PostgreSQL 18: upstream publishes `postgres-plus` only for PostgreSQL 17 and 18, so this version moves the default image to upstream's current PostgreSQL 18 build (PostgreSQL 18.7, PostGIS 3.6.4, pgvector 0.8.7) and a plain upgrade needs no action. The data directory stays in place, as for any PostgreSQL minor update, and the pgvector and PostGIS extensions keep working as installed. The Console upgrade wizard does the same: a release on the 1.0.0 default image moves to the new build, and an image you set yourself is kept (**Database server → PostgreSQL image**).
 
 A data directory only opens with its own PostgreSQL major, and a guard checks that before the server starts. With a `postgres.image` of another major, the server is not started, nothing on the volume changes, `RELEASE_NAME-postgres` stays not ready, the GraphQL server's boot stops with `FATAL` while it waits for the database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
@@ -247,7 +247,7 @@ The Docs pane lists the types and mutations generated from your modules. If the 
 - The server login is re-created on every start. To rotate its password, change `password` with `cpln secret edit LOGIN_SECRET_NAME`, then run `cpln workload force-redeployment RELEASE_NAME-constructive --gvc GVC_NAME`.
 - Do not edit the database credentials secret after install: PostgreSQL keeps the original credentials, and the server's boot authenticates with the secret, so a changed value stops the server from starting.
 - Keep `postgres.image` on an image with PostGIS: Constructive's base modules require it, and a backup restores only into such a server.
-- **The bundled PostgreSQL is PostgreSQL 18.** Keep `postgres.image` on PostgreSQL 18 (or the major your data was created with): an image of another major refuses to start, with the data untouched. See **Upgrading from 1.x**.
+- **The bundled PostgreSQL is PostgreSQL 18.** Keep `postgres.image` on PostgreSQL 18 (or the major your data was created with): an image of another major refuses to start, with the data untouched. See **Upgrading from 1.0.0**.
 - Jobs that modules enqueue are not processed: this template runs no job worker.
 - A PostgreSQL restart interrupts the API at any replica count, and the first `helm upgrade` after an install can restart it.
 - Use a single-location GVC: the bundled database runs in one location. Uninstalling deletes the database volume.

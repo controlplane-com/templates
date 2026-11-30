@@ -2,7 +2,7 @@ apiVersion: v2
 name: constructive
 description: Constructive pgpm Postgres modules with an auto-generated GraphQL API and row-level security
 type: application
-version: 2.0.0
+version: 1.1.0
 appVersion: "08e422d"
 
 dependencies:

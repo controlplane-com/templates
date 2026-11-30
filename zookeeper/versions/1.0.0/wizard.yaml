@@ -55,6 +55,11 @@ steps:
               The topology, the number of servers and the locations are fixed at install and cannot be
               changed here.
           - type: note
+            when: context.mode == 'install'
+            text: >-
+              Choose the topology, the number of servers and the locations carefully: they are fixed at
+              install and cannot be changed by an upgrade.
+          - type: note
             when: context.mode == 'upgrade' && self.topology == 'global'
             text: >-
               An upgrade restarts the server in every location at the same time; the ensemble is
@@ -89,18 +94,6 @@ steps:
               - value: 5
                 label: "5"
                 description: Keeps working with 2 servers down.
-          - path: multiZone
-            type: boolean
-            label: Spread servers across zones
-            description: >-
-              Spreads each location's servers and their volumes across that location's availability
-              zones, so one zone failing takes down at most a minority of the ensemble there.
-              Not every location supports it yet: check that every location of this release does
-              before turning it on.
-            help: >-
-              Turn it on at install or at any later upgrade, never off once it has been on: each server's
-              volume stays in the zone it was created in, and a server whose volume is in another zone
-              cannot start without it.
           - type: note
             when: >-
               self.topology == 'perLocation' && size(self.locations) == 0 &&
@@ -114,6 +107,12 @@ steps:
             textExpression: >-
               'GVC locations not listed here run nothing: ' +
               context.gvcLocations.filter(g, !(g in self.locations.map(l, l.name))).join(', ') + '.'
+          - type: note
+            when: >-
+              self.topology == 'global' && context.gvcLocations != null && size(context.gvcLocations) < 3
+            text: >-
+              One ensemble across locations needs at least 3 locations on the GVC. Add locations to the
+              GVC first, or choose one ensemble per location.
           - path: locations
             type: list
             label: Locations
@@ -141,6 +140,20 @@ steps:
                   message: >-
                     This location is not on the target GVC, so no server would run there. Add it to the
                     GVC or pick one of its locations.
+          - path: multiZone
+            type: boolean
+            label: Spread servers across zones
+            description: >-
+              Spreads each location's servers and their volumes across that location's availability
+              zones, so one zone failing takes down at most a minority of the ensemble there.
+              Not every location supports it yet: check that every location of this release does
+              before turning it on.
+            docs: "/reference/workload/general#multi-zone"
+            help: >-
+              In a location without support, the deployment there does not start and reports
+              "multizone enabled in an incompatible cluster". Turn it on at install or at any later
+              upgrade, never off once it has been on: each server's volume stays in the zone it was
+              created in, and a server whose volume is in another zone cannot start without it.
       - id: image
         title: Image and resources
         docs: "#image-and-resources"

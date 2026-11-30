@@ -10,18 +10,23 @@ gvc:
 
 imports:
   - template: postgres
-    version: 3.4.1
+    version: 4.0.2
     title: Bundled PostgreSQL
-    after: access
+    after: dbserver
     steps:
-      - { id: credentials, title: Database credentials }
-      - { id: server, title: Database server }
       - { id: storage, title: Database storage }
       - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
       - { id: backup, title: Database backups }
     exclude:
+      # A prerequisite: chosen in the Gitea step next to the auth secret, so both secrets are asked for in one place.
+      - config.credentialsSecretName
       # Gitea connects to <release>-postgres directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # The server step (image and compute) is bound in the parent's Database server step, so its upgrade note,
+      # cross-major warning and image migration name this chart's README section; the child's checks are
+      # restated there.
+      - image
+      - resources
     override:
       internalAccess.type:
         description: >-
@@ -37,8 +42,7 @@ imports:
 steps:
   - id: gitea
     title: Gitea
-    description: The Gitea image, its compute, and the prerequisite auth secret.
-    docs: "#configuration"
+    description: The Gitea image, its compute, and the two prerequisite secrets.
     sections:
       - title: Server
         docs: "#image-and-resources"
@@ -91,6 +95,33 @@ steps:
             type: boolean
             label: Invite-only registration
             description: On, only an admin creates accounts; off, anyone who reaches the web UI can sign up.
+      - title: Database credentials
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              The credentials secret must exist **before** you install. If it is missing, the deployment waits
+              and `cpln logs` shows nothing at all.
+          - path: postgres.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            description: A dictionary secret with the keys `username`, `password` and `database`.
+            help: >-
+              The bundled PostgreSQL reads these values only when its data directory is first initialized, and
+              Gitea connects with them. To change the password later, run `ALTER ROLE ... PASSWORD` first, then
+              update the secret and right away force a redeployment of Gitea (not the database). The username and
+              database must not contain spaces, or the database's readiness probe never passes.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-gitea-db-credentials'"
     rules:
       # Secrets this release creates, or that the upgrade deletes because the installed version created them.
       - when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '1.1.0') < 0
@@ -130,9 +161,10 @@ steps:
   - id: storage
     title: Storage
     description: The volume set with repositories, LFS objects, attachments and SSH host keys.
-    docs: "#storage"
     sections:
-      - fields:
+      - title: Volume
+        docs: "#storage"
+        fields:
           - path: volumeset.capacity
             type: integer
             label: Initial capacity
@@ -264,7 +296,61 @@ steps:
                   The chart still writes these workloads into the firewall, where the platform checks every
                   entry, but "None" lets none of them connect. Remove them.
 
-# Rules over the imported values: their issues show on the imported fields' steps (postgres:credentials, postgres:network).
+  # The bundled PostgreSQL's image and compute, bound here instead of in the imported Server step (the
+  # postgres import excludes these paths); the checks of the postgres descriptor are restated below.
+  - id: dbserver
+    title: Database server
+    description: The Postgres image and the compute of the bundled database's stateful replica.
+    sections:
+      - fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: >-
+              Every upgrade restarts the database server. Nothing limits the rollout of a stateful workload, so
+              plan a short write outage.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              New installs of this version run PostgreSQL 19. This release keeps the major its database was
+              created with, so the image below stays on it. Moving the data to 19 is a dump and restore into a new
+              release; see Upgrading from 1.x in the README.
+          - path: postgres.image
+            type: string
+            format: image
+            label: Postgres image
+            required: true
+            help: >-
+              New installs run `postgres:19`; `postgres:18` and `postgres:17` also work. The data directory is
+              specific to a major version: on an existing volume, an image of another major does not start, and
+              the database logs the image to set instead.
+          - path: postgres.resources
+            type: resources
+            label: Postgres resources
+            required: true
+            maxRatio: 4
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+        rules:
+          - rule: >-
+              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
+            severity: warning
+            paths: [postgres.image]
+            messageExpression: >-
+              'This release\'s data directory is PostgreSQL ' + string(imageMajor(oldSelf.postgres.image)) +
+              '; a PostgreSQL ' + string(imageMajor(self.postgres.image)) + ' image refuses to start on it. Keep the image at ' +
+              oldSelf.postgres.image + ', or move to PostgreSQL ' + string(imageMajor(self.postgres.image)) +
+              ' with a dump and restore into a new release (README, Upgrading from 1.x).'
+            message: >-
+              The data directory belongs to the installed Postgres major version; an image of a different major
+              refuses to start on it. Keep the installed image, or move with a dump and restore into a new release
+              (README, Upgrading from 1.x).
+
+# Rules over the imported values: their issues show on the fields' steps (Gitea, postgres:network).
 rules:
   - rule: "!has(self.gitea.admin) && !has(self.gitea.security)"
     mirrors: gitea.validateRemovedKeys
@@ -272,6 +358,20 @@ rules:
     message: >-
       gitea.admin.* and gitea.security.* were removed in 1.1.0: put them in the auth secret and remove them
       from the values.
+  # Restated from the postgres import's Credentials step (the subchart's pg.validateCredentials), which this
+  # chart binds in the Gitea step instead.
+  - rule: "!has(self.postgres.config.username) && !has(self.postgres.config.password) && !has(self.postgres.config.database)"
+    paths: [postgres.config.credentialsSecretName]
+    message: >-
+      postgres.config.username, .password and .database were removed in 1.2.0. Put them in the database
+      credentials secret and remove them from the values.
+  - rule: oldSelf == null || self.postgres.config.credentialsSecretName == oldSelf.postgres.config.credentialsSecretName
+    when: oldSelf == null || context.fromVersion == null || semverCompare(context.fromVersion, '1.3.0') >= 0
+    severity: info
+    paths: [postgres.config.credentialsSecretName]
+    message: >-
+      PostgreSQL reads the credentials only when the data directory is first initialized; pointing at another
+      secret does not change the existing user or password.
   - rule: "!has(self.postgres.credentials)"
     mirrors: gitea.validateRemovedKeys
     paths: [postgres.config.credentialsSecretName]
@@ -327,7 +427,19 @@ yamlOnly:
   - path: postgres.pgbouncer
     reason: Gitea connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
 
+# A 1.x release that never set postgres.image runs postgres:18 (every 1.x version's default), and its data
+# directory is PostgreSQL 18. Carry-over would hand it the new default postgres:19, which refuses to start on
+# that data: keep the installed image instead. Claims the postgres import's own image migration (the import
+# excludes `image` and binds it in Database server), so the note names this chart's README section.
 migrations:
+  - fromVersions: ">=1.0.0 <2.0.0"
+    to: postgres.image
+    # has(): a values file from 1.x may leave the image out; every 1.x version defaulted it to postgres:18.
+    valueExpr: "has(self.postgres.image) ? self.postgres.image : 'postgres:18'"
+    note: >-
+      The database keeps the PostgreSQL major it was created with, so the installed image is kept (Database
+      server, Postgres image). To move to PostgreSQL 19, dump and restore into a new release (README, Upgrading
+      from 1.x).
   - fromVersions: "<1.3.0"
     from: postgres.credentials
     note: >-

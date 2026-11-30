@@ -1,0 +1,49 @@
+# tooljet 2.0.0 default install: one ToolJet replica (in-image Redis and PostgREST), the bundled PostgreSQL 19
+# (postgres 4.0.2), public endpoint on, no SMTP, no bundled Redis. Both prerequisite secrets are created by CI.
+locations: [aws-us-east-1]
+# First boot creates the app database, tooljet_db and sample_db and runs every migration before serving.
+timeoutSeconds: 1200
+
+generated:
+  # run.py generates 32 hex characters per value; the root keys are built from several (ToolJet reads
+  # LOCKBOX_MASTER_KEY as 32 bytes of hex, so 64 characters).
+  k1: hex
+  k2: hex
+  k3: hex
+  k4: hex
+  k5: hex
+  k6: hex
+  k7: hex
+  k8: hex
+  adminpw: hex
+
+secrets:
+  keys:
+    type: dictionary
+    entries:
+      SECRET_KEY_BASE: "{gen.k1}{gen.k2}{gen.k3}{gen.k4}"
+      LOCKBOX_MASTER_KEY: "{gen.k5}{gen.k6}"
+      PGRST_JWT_SECRET: "{gen.k7}{gen.k8}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: tooljet, database: tooljet}
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "Aa1-{gen.adminpw}"
+
+values:
+  secrets:
+    name: "{secrets.keys.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.0.0 runs the bundled PostgreSQL on 19, so a plain upgrade of a 1.3.0 release (data on PostgreSQL 16) must
+# be REFUSED by the postgres boot guard with the data untouched; the upgrade pinned to postgres:16, as the
+# guard says, then succeeds and the ToolJet Database row written on 1.3.0 survives.
+upgradeFrom:
+  - version: 1.3.0
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:16"}}}

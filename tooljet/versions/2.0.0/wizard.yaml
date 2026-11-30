@@ -12,30 +12,25 @@ gvc:
 
 imports:
   - template: postgres
-    version: 3.4.1
+    version: 4.0.2
     title: Bundled PostgreSQL
-    after: tooljet
+    after: dbserver
     steps:
-      - { id: credentials, title: Database credentials }
-      - { id: server, title: Database server }
       - { id: storage, title: Database storage }
       - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
       - { id: backup, title: Database backups }
     exclude:
       # ToolJet connects to <release>-postgres directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # The always-required credentials secret is a prerequisite, declared on the ToolJet step beside the keys
+      # secret (Database credentials).
+      - config.credentialsSecretName
+      # The server step (image and compute) is bound in the parent's Database server step, so its upgrade note,
+      # cross-major warning and image migration name this chart's README section; the child's checks are
+      # restated there.
+      - image
+      - resources
     override:
-      image:
-        description: >-
-          Keep PostgreSQL 16: the PostgREST bundled in the ToolJet image (the ToolJet Database API) is proven
-          against it.
-      config.credentialsSecretName:
-        help: >-
-          PostgreSQL reads these values only when its data directory is first initialized, and ToolJet
-          connects with them (it creates its `tooljet_db` database alongside). To change the password later,
-          run `ALTER ROLE ... PASSWORD` first, then update the secret and right away force a
-          redeployment of ToolJet (not the database). Keep the password URL-safe (letters, digits, `-`, `_`): it is placed in
-          a connection URL as-is.
       volumeset.capacity:
         max: 65536
       volumeset.autoscaling.maxCapacity:
@@ -46,15 +41,13 @@ imports:
           workload under Allowed workloads.
       backup.enabled:
         help: >-
-          Adds one cron workload that runs `pg_dumpall` and uploads a gzipped dump to the bucket. Backups need a
-          PostgreSQL 17 or later image, and ToolJet's bundled PostgREST is proven only against 16, so switching
-          the image to enable them is untested.
+          Adds one cron workload that runs `pg_dumpall` and uploads a gzipped dump to the bucket: the app
+          database, the ToolJet Database (`tooljet_db`) and the workspace roles that read it.
 
 steps:
   - id: tooljet
     title: ToolJet
-    description: The ToolJet server, its root keys and outbound email.
-    docs: "#configuration"
+    description: The ToolJet server, its root keys, the database credentials and outbound email.
     sections:
       - title: Server
         docs: "#tooljet-server"
@@ -122,6 +115,31 @@ steps:
             message: >-
               The new secret must hold the same SECRET_KEY_BASE and LOCKBOX_MASTER_KEY as the installed one, or
               stored datasource credentials become unreadable.
+      - title: Database credentials
+        fields:
+          - path: postgres.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `username`, `password` and `database`. It must exist before you
+              install.
+            help: >-
+              PostgreSQL reads these values only when its data directory is first initialized, and ToolJet
+              connects with them (it creates its `tooljet_db` database alongside). To change the password later,
+              run `ALTER ROLE ... PASSWORD` first, then update the secret and right away force a
+              redeployment of ToolJet (not the database). Keep the password URL-safe (letters, digits, `-`, `_`):
+              it is placed in a connection URL as-is.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-tooljet-db-credentials'"
       - id: smtp
         title: Outbound email
         toggle: smtp.enabled
@@ -185,10 +203,62 @@ steps:
           Name the keys secret, keep at least one replica, turn on the bundled Redis for 2 or more replicas, and
           with email on set the SMTP host and from address; the chart does not render otherwise.
 
+  # The bundled PostgreSQL's image and compute, bound here instead of in the imported Server step (the postgres
+  # import excludes these paths); the checks of the postgres descriptor are restated below.
+  - id: dbserver
+    title: Database server
+    description: The Postgres image and the compute of the bundled database's stateful replica.
+    sections:
+      - fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: >-
+              Every upgrade restarts the database server. Nothing limits the rollout of a stateful workload, so
+              plan a short write outage.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              New installs of this version run PostgreSQL 19. This release keeps the major its database was
+              created with (PostgreSQL 16), so the image below stays on it. Moving the data to 19 is a dump and
+              restore into a new release; see Upgrading from 1.x in the README.
+          - path: postgres.image
+            type: string
+            format: image
+            label: Postgres image
+            required: true
+            help: >-
+              New installs run `postgres:19`. The data directory is specific to a major version: on an existing
+              volume, an image of another major does not start, and the database logs the image to set instead.
+          - path: postgres.resources
+            type: resources
+            label: Postgres resources
+            required: true
+            maxRatio: 4
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+        rules:
+          - rule: >-
+              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
+            severity: warning
+            paths: [postgres.image]
+            messageExpression: >-
+              'This release\'s data directory is PostgreSQL ' + string(imageMajor(oldSelf.postgres.image)) +
+              '; a PostgreSQL ' + string(imageMajor(self.postgres.image)) + ' image refuses to start on it. Keep the image at ' +
+              oldSelf.postgres.image + ', or move to PostgreSQL ' + string(imageMajor(self.postgres.image)) +
+              ' with a dump and restore into a new release (README, Upgrading from 1.x).'
+            message: >-
+              The data directory belongs to the installed Postgres major version; an image of a different major
+              refuses to start on it. Keep the installed image, or move with a dump and restore into a new release
+              (README, Upgrading from 1.x).
+
   - id: access
     title: Access
     description: Who reaches the UI and API, from the internet and from inside the GVC.
-    docs: "#access"
     sections:
       - fields:
           - path: publicAccess.enabled
@@ -230,7 +300,6 @@ steps:
   - id: redis
     title: Redis
     description: A shared job queue and multiplayer coordination for 2 or more ToolJet replicas.
-    docs: "#bundled-redis"
     sections:
       - id: redis-bundle
         title: Bundled Redis
@@ -385,6 +454,17 @@ yamlOnly:
       a Sentinel needs little.
 
 migrations:
+  # Every 1.x release ran postgres:16 (1.x's values set it), and its data directory is PostgreSQL 16. Carry-over
+  # would hand it the new default postgres:19, which refuses to start on that data: keep the installed image
+  # instead. Claims the postgres import's own image migration (the import excludes `image` and binds it in
+  # Database server), so the note names this chart's README section.
+  - fromVersions: ">=1.0.0 <2.0.0"
+    to: postgres.image
+    valueExpr: "has(self.postgres.image) && self.postgres.image != '' ? self.postgres.image : 'postgres:16'"
+    note: >-
+      The database keeps the PostgreSQL major it was created with, so the installed image is kept (Database
+      server, Postgres image). To move to PostgreSQL 19, dump and restore into a new release (README, Upgrading
+      from 1.x).
   - fromVersions: "<1.3.0"
     from: redis.redis.auth.password.enabled
     to: redis.redis.auth.fromSecret.enabled
@@ -397,7 +477,7 @@ migrations:
     from: postgres.credentials
     note: >-
       The database credentials are now a prerequisite dictionary secret (username, password, database). Create it
-      under a NEW name with the values the database was initialized with, and choose it under Bundled PostgreSQL.
+      under a NEW name with the values the database was initialized with, and choose it under Database credentials.
   - fromVersions: "<1.1.0"
     from: postgres.config.username
     note: Put it in the database credentials secret (key username).

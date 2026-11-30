@@ -1,5 +1,9 @@
 # Apache Guacamole
 
+> **Upgrading from 1.x:** add `postgres.image: postgres:18` to your values, or the bundled database refuses to
+> start (your data stays untouched) — see [Upgrading from 1.x](#upgrading-from-1x). From 1.0.0, also create the
+> database secret first — see [Upgrading from 1.0.0](#upgrading-from-100).
+
 Apache Guacamole is a clientless remote desktop gateway: users open RDP, VNC, SSH and telnet sessions to internal machines in a plain browser tab, with no client, plugin or VPN. This template deploys the Guacamole web app, the `guacd` protocol daemon and a bundled PostgreSQL that holds users, connections, permissions and session history.
 
 ## Architecture
@@ -7,8 +11,8 @@ Apache Guacamole is a clientless remote desktop gateway: users open RDP, VNC, SS
 - **Gateway workload** — a `standard` workload (`{release}-guacamole`) running three containers and mounting no volumeset; pinned to one replica by design (see Important Notes).
   - `guacamole` — Tomcat serving the UI, REST API and the browser tunnel on HTTP `:8080`.
   - `guacd` — the protocol daemon, reached over loopback `:4822`. Its port is deliberately **not published**: guacd is unauthenticated, so nothing outside the replica can drive it.
-  - `schema-init` — bootstraps the database on first boot (schema + admin account), then idles. Tomcat does not start until it finishes.
-- **PostgreSQL** (`postgres` subchart) — every byte Guacamole persists: users, connections, connection parameters, permissions and session history.
+  - `schema-init` — runs the `postgres.image` image; bootstraps the database on first boot (schema + admin account), then idles. Tomcat does not start until it finishes.
+- **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — every byte Guacamole persists: users, connections, connection parameters, permissions and session history. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
 - **Database credentials secret** — a dictionary secret (`username` / `password` / `database`) *not created by this template*; you create it before install. Postgres initializes from it, and Guacamole and its `schema-init` sidecar connect with it.
 - **Start / init secrets** — two opaque secrets holding the shell scripts the containers run. They contain no credentials.
 - **Identity + policy** — grants the workload `reveal` on exactly four secrets — your admin and database secrets, and the two script secrets — and nothing else. No cloud bindings.
@@ -88,7 +92,7 @@ internalAccess:
 
 ```yaml
 postgres:
-  image: postgres:18            # also used by the schema-init sidecar, so psql matches the server
+  image: postgres:19            # new installs; keep postgres:18 when upgrading a 1.x release. Also the schema-init sidecar's image
   config:
     credentialsSecretName: my-guacamole-db-credentials  # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   resources:
@@ -122,6 +126,33 @@ cpln port-forward {release}-guacamole 8080:8080 --gvc {gvc}
 ```
 
 **To put the UI on the internet**, install privately, port-forward, confirm you can log in, then upgrade the release with `publicAccess.enabled=true`. The canonical `*.cpln.app` hostname then appears under `status.canonicalEndpoint` (`cpln workload get {release}-guacamole --gvc {gvc} -o yaml`). Allow up to a few minutes for the firewall change to take effect before deciding it did not work.
+
+## Upgrading from 1.x
+
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `{release}-postgres` then stays not ready, Guacamole stays not ready without its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The `schema-init` sidecar runs the same image. The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side.** Everything Guacamole keeps (users, connections, permissions and history) is in its one database, so the move is a single dump and restore. The gateway gets a new workload name, and remote sessions pause during the copy:
+
+1. Install this version as a NEW release in the same GVC with the **same** `admin.secretName` and `postgres.config.credentialsSecretName`.
+2. Stop the old release's gateway (`cpln workload stop OLD_RELEASE-guacamole --gvc GVC_NAME`; its database keeps running). This ends open sessions and stops writes.
+3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new release's `schema-init` created:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+4. Run `cpln workload force-redeployment NEW_RELEASE-guacamole --gvc GVC_NAME`. Sign in with the accounts and passwords of the **old** release (the copied database replaces the new release's admin account, and passwords changed in the old UI carry over), check your connections, then point users at the new endpoint (`cpln port-forward NEW_RELEASE-guacamole ...`, or `publicAccess.enabled` on the new release) and uninstall the old release.
 
 ## Upgrading from 1.0.0
 
@@ -160,9 +191,10 @@ For the bucket, [cloud account](https://docs.controlplane.com/guides/create-clou
 
 ## Important Notes
 
-- **An upgrade does not drop the endpoint, but it does drop sessions.** A rolling upgrade served 112/112 requests with no failures, and a replica-down test served 204/204 — so the gateway itself stays reachable. Existing logins do not survive it: auth tokens are rejected afterwards and users must sign in again, and any open remote session ends. Reconnecting re-establishes it.
-- **Create both secrets before installing.** A missing one wedges the deployment *silently*: `cpln logs` returns zero lines because no container ever starts. The only diagnostic is `status.versions[].message` from `cpln workload get-deployments {release}-guacamole --gvc {gvc} -o yaml`. It recovers on its own within about ten minutes of creating the secret (measured: 9 min 46 s), or immediately with a forced redeployment.
-- **The admin password is applied on FIRST BOOT ONLY.** It seeds the database once, so rotating the secret afterwards does not change your login — verified by rotating it, forcing a redeployment, and confirming the original password still worked. Change the password in the Guacamole UI instead.
+- **An upgrade does not drop the endpoint, but it does drop sessions.** The gateway itself stays reachable during a rolling upgrade. Existing logins do not survive it: auth tokens are rejected afterwards and users must sign in again, and any open remote session ends. Reconnecting re-establishes it.
+- **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See **Upgrading from 1.x**.
+- **Create both secrets before installing.** A missing one wedges the deployment *silently*: `cpln logs` returns zero lines because no container ever starts. The only diagnostic is `status.versions[].message` from `cpln workload get-deployments {release}-guacamole --gvc {gvc} -o yaml`. It recovers on its own within about ten minutes of creating the secret, or immediately with a forced redeployment.
+- **The admin password is applied on FIRST BOOT ONLY.** It seeds the database once, so rotating the secret afterwards does not change your login. Change the password in the Guacamole UI instead.
 - **`guacadmin`/`guacadmin` is never valid here** — the stock account is renamed and re-hashed before Tomcat binds a port.
 - **Single replica by design.** Guacamole keeps auth tokens in each Tomcat's memory with no cross-instance sharing, and the platform offers no session affinity, so a second replica would randomly log users out. Any restart — an upgrade, a replica reschedule, or rotating any referenced secret — **drops active desktop sessions and logs everyone out**. Nothing persisted is lost.
 - **Public access is off by default.** This gateway fronts your internal machines, so expose it deliberately (see Connecting) rather than by default. Firewall changes take ~30 s to a few minutes to propagate.

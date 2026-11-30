@@ -1,0 +1,166 @@
+# Feature checks for the guacamole template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, plus the baseline's vars.
+#
+# The app checks run curl in the guacamole container against Tomcat on 127.0.0.1:8080 (the REST API takes
+# the auth token as the `token` query parameter). The database checks run psql in the bundled postgres
+# container (local socket, as the POSTGRES_USER the credentials secret sets). The runner reads any {word} as
+# a placeholder, so the scripts avoid that shape: no curl -w format, no shell ${...}, no brace groups.
+checks:
+  - id: ui-serving
+    description: Tomcat serves the Guacamole web app at / (the start wrapper only boots it after the schema is applied).
+    exec:
+      workload: "{release}-guacamole"
+      container: guacamole
+      script: |
+        echo "STATUS $(curl -s -o /dev/null -D - http://127.0.0.1:8080/ | awk 'NR==1' | tr -d '\r' | cut -d' ' -f2)"
+    expect:
+      stdout: "^STATUS 200$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: login
+    description: >-
+      The admin account from the prerequisite secret gets an auth token and a wrong password is refused. Only one
+      failed attempt per run: Guacamole bans an address after 5 failures in 5 minutes, and these all come from
+      127.0.0.1. The stock guacadmin account is proven gone in the database (stock-admin-gone) rather than by
+      another failed login.
+    exec:
+      workload: "{release}-guacamole"
+      container: guacamole
+      script: |
+        B=http://127.0.0.1:8080/api/tokens
+        OK=$(curl -s -o /dev/null -D - --data-urlencode "username={admin_username}" --data-urlencode "password={admin_password}" "$B" | awk 'NR==1' | tr -d '\r' | cut -d' ' -f2)
+        WRONG=$(curl -s -o /dev/null -D - --data-urlencode "username={admin_username}" --data-urlencode "password=wrong-e2e-pass" "$B" | awk 'NR==1' | tr -d '\r' | cut -d' ' -f2)
+        echo "LOGIN ok=$OK wrong=$WRONG"
+    expect:
+      stdout: "^LOGIN ok=200 wrong=403$"
+    retries: 3
+    retryDelaySeconds: 20
+
+  - id: connection-written
+    description: >-
+      Through the REST API, the admin creates a connection named after the running version (once) and reads it
+      back from the connection list, which Guacamole serves from PostgreSQL.
+    exec:
+      workload: "{release}-guacamole"
+      container: guacamole
+      script: |
+        B=http://127.0.0.1:8080/api
+        T=$(curl -s --data-urlencode "username={admin_username}" --data-urlencode "password={admin_password}" "$B/tokens" | sed -n 's/.*"authToken":"\([0-9A-Fa-f]*\)".*/\1/p')
+        [ -n "$T" ] || echo NO_TOKEN
+        if ! curl -s "$B/session/data/postgresql/connections?token=$T" | grep -q '"name":"e2e-{version}"'; then
+          curl -s -X POST -H 'Content-Type: application/json' "$B/session/data/postgresql/connections?token=$T" \
+            -d '{"parentIdentifier":"ROOT","name":"e2e-{version}","protocol":"ssh","parameters":{"hostname":"127.0.0.1","port":"22"},"attributes":{}}' >/dev/null
+        fi
+        curl -s "$B/session/data/postgresql/connections?token=$T" | grep -o '"name":"e2e-{version}"' | sed 's/^/CONN /'
+    expect:
+      stdout: '^CONN "name":"e2e-[0-9.]+"$'
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: connection-survives
+    description: The connection created on the first installed version is still listed after every upgrade.
+    exec:
+      workload: "{release}-guacamole"
+      container: guacamole
+      script: |
+        B=http://127.0.0.1:8080/api
+        T=$(curl -s --data-urlencode "username={admin_username}" --data-urlencode "password={admin_password}" "$B/tokens" | sed -n 's/.*"authToken":"\([0-9A-Fa-f]*\)".*/\1/p')
+        curl -s "$B/session/data/postgresql/connections?token=$T" | grep -o '"name":"e2e-{installed_version}"' | sed 's/^/SURVIVED /'
+    expect:
+      stdout: '^SURVIVED "name":"e2e-[0-9.]+"$'
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: stock-admin-gone
+    description: The database holds the configured admin user and no guacadmin entity.
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'ADMIN ' || count(*) FILTER (WHERE name = '{admin_username}') || ' STOCK ' || count(*) FILTER (WHERE name = 'guacadmin') FROM guacamole_entity WHERE type = 'USER'"
+    expect:
+      stdout: "^ADMIN 1 STOCK 0$"
+    retries: 3
+
+  - id: fresh-is-19
+    description: >-
+      A fresh install runs the bundled PostgreSQL on 19, and the schema-init sidecar runs the same major's psql
+      and finished its bootstrap.
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]+$"
+    retries: 3
+
+  - id: sidecar-matches-server
+    description: >-
+      The schema-init sidecar runs the postgres.image major (19 fresh, 18 on a pinned 1.x upgrade) and its
+      bootstrap marker exists, so Tomcat was released by it.
+    since: 2.0.0
+    exec:
+      workload: "{release}-guacamole"
+      container: schema-init
+      script: |
+        echo "PSQL=$(psql --version | sed -nE 's/^psql \(PostgreSQL\) ([0-9]+).*/\1/p')"
+        [ -f /guac-init/schema.applied ] && echo APPLIED || echo NOT_APPLIED
+    expect:
+      stdout: "(?s)^PSQL=(19|18)$.*^APPLIED$"
+    retries: 3
+
+  - id: guard-passes
+    description: >-
+      On a matching data directory the postgres major-version guard hands over to PostgreSQL: no guard file, and
+      postgres is PID 1. The control for guard-holds.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        [ -e /tmp/pg-major-guard ] && echo GUARD_FILE_PRESENT || echo NO_GUARD_FILE
+        echo "PID1=$(cat /proc/1/comm)"
+    expect:
+      stdout: "(?s)^NO_GUARD_FILE$.*^PID1=postgres$"
+
+  - id: pinned-stays-18
+    description: >-
+      A 1.1.0 release upgraded with postgres.image pinned to postgres:18 (the guard's fix) runs PostgreSQL 18 on
+      its original data directory. The counterpart of fresh-is-19.
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.1\\.0 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "(?s)^DATA=18$.*^SERVER_VERSION_NUM=18[0-9]+$"
+    retries: 3
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.1.0 release (data on PostgreSQL 18) is held by the postgres boot guard: the data
+      directory is still 18, no postgres process runs, and the guard file names this chart's pin.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
+    retries: 8
+    retryDelaySeconds: 15

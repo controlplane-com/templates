@@ -163,3 +163,27 @@ checks:
           -c "select extname || ' ' || extversion from pg_extension where extname in ('postgis', 'vector') order by extname"
     expect:
       stdout: "(?s)^postgis 3\\.6\\.\\d+\\nvector 0\\.8\\.\\d+$"
+
+  - id: pg18-current-build
+    description: >-
+      The database runs upstream's current PostgreSQL 18 build (18.7 or later, pgvector 0.8.7 available) on a
+      PostgreSQL 18 data directory, with no guard held: on a fresh install and on a 1.0.0 release upgraded in
+      place. PostGIS and pgvector still answer as installed.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        [ -f /tmp/pg-major-guard ] && echo GUARD_HELD || echo NO_GUARD
+        q() { psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -XAtq "$@"; }
+        # the schemas the modules installed the extensions into, so their functions resolve
+        sp=$(q -c "select string_agg(distinct extnamespace::regnamespace::text, ',') from pg_extension where extname in ('postgis', 'vector')")
+        PGOPTIONS="-c search_path=$sp,public" q \
+          -c "select 'SERVER_18_7_PLUS ' || (current_setting('server_version_num')::int between 180007 and 189999)::text" \
+          -c "select 'VECTOR_AVAILABLE ' || default_version from pg_available_extensions where name = 'vector'" \
+          -c "select 'OPS ' || ('[3,4]'::vector <-> '[0,0]'::vector)::text || ' ' || ST_AsText(ST_SetSRID(ST_MakePoint(1, 2), 4326))"
+    expect:
+      stdout: "(?s)^DATA=18\\nNO_GUARD\\nSERVER_18_7_PLUS true\\nVECTOR_AVAILABLE 0\\.8\\.7\\nOPS 5 POINT\\(1 2\\)$"
+    retries: 3

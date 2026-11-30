@@ -1,0 +1,12 @@
+Constructive {{ .Chart.Version }} is deploying as {{ include "constructive.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+
+  Status:   cpln workload get-deployments {{ include "constructive.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  GraphQL:  http://{{ include "constructive.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:3000/graphql
+  Database: {{ include "constructive.db.host" . }}:5432
+
+UPGRADING A 1.x RELEASE? The database stays on PostgreSQL 18 (upstream publishes no PostgreSQL 19
+postgres-plus build), so a release on the default image needs no action. A data directory only opens
+with its own PostgreSQL major: if `cpln workload get-deployments {{ .Release.Name }}-postgres --gvc {{ .Values.global.cpln.gvc }}` stays not ready
+and the logs say "REFUSING TO START", run this upgrade again with
+--set postgres.image={{ .Values.postgres.upgradeHint.pinImage }}
+(the image the log names) and keep it in your values for every later upgrade (README, "Upgrading from 1.x").

@@ -11,11 +11,10 @@ gvc:
 
 imports:
   - template: postgres
-    version: 3.4.1
+    version: 4.0.2
     title: PostgreSQL (PostGIS + pgvector)
-    after: network
+    after: dbserver
     steps:
-      - { id: server, title: Database server }
       - { id: storage, title: Database storage }
       - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
       - id: backup
@@ -26,12 +25,13 @@ imports:
       - pgbouncer
       # Asked on the first step, next to the server login secret (both are prerequisites).
       - config.credentialsSecretName
+      # The server step (image and compute) is bound in the parent's Database server step: the image is pinned
+      # by digest, whose PostgreSQL major the postgres descriptor's imageMajor() checks cannot read, and its
+      # upgrade note, cross-major warning and image migration name this chart's README section. The child's
+      # checks are restated there.
+      - image
+      - resources
     override:
-      image:
-        label: PostgreSQL image
-        help: >-
-          Keep `constructiveio/postgres-plus` or another image that carries PostGIS; Constructive's base
-          modules require it.
       internalAccess.type:
         description: >-
           The GraphQL server connects to its database like any other workload: keep Same GVC, or add the
@@ -143,10 +143,10 @@ steps:
   - id: modules
     title: pgpm modules
     description: Where your pgpm workspace comes from and which packages every boot deploys.
-    docs: "#deploying-modules"
     sections:
       - fields:
           - path: modules.source
+            docs: "#deploying-modules"
             type: enum
             label: Module source
             widget: cards
@@ -246,7 +246,6 @@ steps:
   - id: network
     title: Access
     description: Which workloads inside Control Plane can call the GraphQL API.
-    docs: "#connecting"
     sections:
       - fields:
           - type: note
@@ -255,6 +254,7 @@ steps:
               There is no public access. Callers name the acting user in the `X-Actor-Id` header and the schemas in
               `X-Schemata`, and both are trusted as sent, so allow only workloads you trust.
           - path: internalAccess.type
+            docs: "#connecting"
             type: enum
             label: Who can connect internally
             widget: cards
@@ -291,6 +291,66 @@ steps:
             paths: [internalAccess.workloads]
             message: With "Specific workloads" and an empty list, no other workload inside Control Plane can connect.
 
+  # The single-instance PostgreSQL's image and compute, bound here instead of in the imported Server step (the
+  # postgres import excludes both paths); the postgres descriptor's checks are restated below.
+  - id: dbserver
+    title: Database server
+    description: "PostgreSQL 18 with PostGIS and pgvector: your modules' schemas and data."
+    sections:
+      - fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: >-
+              Every upgrade restarts the database server, which interrupts the API at any replica count.
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              The database keeps its PostgreSQL major: a release still on the 1.x default image moves to the current
+              PostgreSQL 18 build below, and an image you set yourself is kept. Keep the image on that major;
+              see Upgrading from 1.x in the README.
+          - path: postgres.image
+            type: string
+            format: image
+            label: PostgreSQL image
+            required: true
+            description: >-
+              Keep `constructiveio/postgres-plus` or another image that carries PostGIS and pgvector; Constructive's
+              base modules require them.
+            help: >-
+              The default is upstream's PostgreSQL 18 build, pinned by digest (upstream publishes no PostgreSQL 19
+              build). The data directory is specific to a PostgreSQL major version: on an existing volume, an image
+              of another major does not start, and the database logs the image to set instead.
+          - path: postgres.resources
+            type: resources
+            label: PostgreSQL resources
+            required: true
+            maxRatio: 4
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+        rules:
+          # A digest has no readable PostgreSQL major, so any change of image on an existing release warns, except
+          # a move between images whose majors are both readable and equal, or between the 1.x and 2.0.0 defaults
+          # (both PostgreSQL 18). The database's boot guard refuses a mismatch at runtime; this warns first.
+          - rule: >-
+              oldSelf == null || !has(oldSelf.postgres.image) || self.postgres.image == oldSelf.postgres.image ||
+              (imageMajor(self.postgres.image) >= 0 && imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)) ||
+              (self.postgres.image in ['constructiveio/postgres-plus@sha256:3708b89b001fbc7ca0f5fb5c7818135a6f1c1d4aae0d63cb7ca38aa0fe85a28e', 'constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17'] &&
+               oldSelf.postgres.image in ['constructiveio/postgres-plus@sha256:3708b89b001fbc7ca0f5fb5c7818135a6f1c1d4aae0d63cb7ca38aa0fe85a28e', 'constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17'])
+            severity: warning
+            paths: [postgres.image]
+            messageExpression: >-
+              'This release\'s database runs ' + oldSelf.postgres.image + '. An image of another PostgreSQL major
+              refuses to start on its data directory: keep the image on the same major, or move with a dump and
+              restore into a new release (README, Upgrading from 1.x).'
+            message: >-
+              The data directory belongs to the installed PostgreSQL major version; an image of a different major
+              refuses to start on it. Keep the image on the same major, or move with a dump and restore into a new
+              release (README, Upgrading from 1.x).
+
 # Rules over the imported values: their issues show on the imported fields' steps.
 rules:
   - rule: "!has(self.postgres.pgbouncer) || !has(self.postgres.pgbouncer.enabled) || dyn(self.postgres)['pgbouncer']['enabled'] != true"
@@ -310,3 +370,16 @@ rules:
 yamlOnly:
   - path: postgres.pgbouncer
     reason: The GraphQL server holds LISTEN sessions that a transaction pooler breaks, so the chart refuses PgBouncer.
+
+migrations:
+  # The data directory belongs to the installed image's major. Every 1.x release runs PostgreSQL 18; one still
+  # on the 1.x default image (sha256:3708b89b…, PostgreSQL 18.6, pgvector 0.8.2) moves to the 2.0.0
+  # default (same major: PostgreSQL 18.7, pgvector 0.8.7); an image the user set is kept. Claims the postgres
+  # import's own image migration (the import excludes `image`), so the note names this chart's README section.
+  - fromVersions: ">=1.0.0 <2.0.0"
+    to: postgres.image
+    valueExpr: "self.postgres.image == 'constructiveio/postgres-plus@sha256:3708b89b001fbc7ca0f5fb5c7818135a6f1c1d4aae0d63cb7ca38aa0fe85a28e' ? 'constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17' : self.postgres.image"
+    note: >-
+      The database keeps the PostgreSQL major it was created with: the 1.x default image moves to the
+      current PostgreSQL 18 build, and an image you set is kept (Database server, PostgreSQL image). See
+      Upgrading from 1.x in the README.

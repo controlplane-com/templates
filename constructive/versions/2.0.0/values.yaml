@@ -35,10 +35,11 @@ internalAccess: # which workloads can call the GraphQL API (there is no public a
   #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 # ─── Database: PostgreSQL with PostGIS and pgvector ───────────────────────────
-# Deploys the postgres template with Constructive's postgres-plus image (Postgres 18 +
-# PostGIS + pgvector), which Constructive's modules require.
+# Deploys the postgres template with Constructive's postgres-plus image (PostgreSQL 18 +
+# PostGIS + pgvector), which Constructive's modules require. Keep the image on PostgreSQL 18:
+# a data directory only opens with its own major (README, "Upgrading from 1.x").
 postgres:
-  image: constructiveio/postgres-plus@sha256:3708b89b001fbc7ca0f5fb5c7818135a6f1c1d4aae0d63cb7ca38aa0fe85a28e # tag 57d7be6: Postgres 18, PostGIS 3.6.4, pgvector 0.8.2
+  image: constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17 # tag 295c2ec: PostgreSQL 18.7, PostGIS 3.6.4, pgvector 0.8.7 (upstream publishes no PostgreSQL 19 build)
   config:
     # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL. A `dictionary` secret with
     # `username`, `password` and `database`. PostgreSQL initializes its superuser and database from
@@ -51,10 +52,17 @@ postgres:
     maxMemory: 1Gi
   volumeset:
     capacity: 10 # initial capacity in GiB (minimum is 10)
+  # How the database's major-version guard names its fix in the logs: this chart's values path, wizard field,
+  # README section and the image to pin. Leave as is.
+  upgradeHint:
+    imageKey: postgres.image
+    consoleField: "Upgrade > Database server > PostgreSQL image"
+    readme: 'README, "Upgrading from 1.x"'
+    pinImage: "constructiveio/postgres-plus@sha256:65d49a6f76ede50d7716d16a0323662705c9194529fae8d5c0126715b3fd3a17" # the PostgreSQL 18 image above
 
   backup: # pass-through to the postgres template's backup feature
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.1.0
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; backs up this PostgreSQL 18 server
     schedule: "0 2 * * *" # daily at 2am UTC
     resources:
       cpu: 100m

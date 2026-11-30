@@ -1,14 +1,15 @@
 # Docmost
 
-> **Upgrading from 1.1.0:** the database credentials and the Redis password are now secrets you create
-> before upgrading, under **new** names — see [Upgrading from 1.1.0](#upgrading-from-110).
+> **Upgrading from 1.x:** the bundled database needs `postgres.image: postgres:18` in your values — see
+> [Upgrading from 1.x](#upgrading-from-1x). From 1.1.0, also create the database and Redis secrets first,
+> under **new** names — see [Upgrading from 1.1.0](#upgrading-from-110).
 
 Docmost is an open-source (AGPL) knowledge base and wiki — a Confluence/Notion alternative with real-time collaborative editing, spaces, and permissions. This template deploys the Docmost server backed by Postgres (documents) and Redis (queues + realtime coordination), with local or S3 attachment storage.
 
 ## Architecture
 
 - **Docmost server** — a `stateful` HTTP workload (`{release}-docmost`, port 3000) serving the UI, API, and websocket collab; scale with `docmost.replicas` (requires S3 storage). Runs DB migrations automatically on boot.
-- **PostgreSQL** (`postgres` subchart) — durable store for all pages, users, and spaces.
+- **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — durable store for all pages, users, and spaces, in one database. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis** — bundled single-node workload with AOF persistence; BullMQ queues, socket.io adapter, and cross-replica collab sync. Required — Docmost will not report healthy without it.
 - **Attachment volumeset** — local attachment storage at `/app/data/storage`; mounted only when `storage.type: local`.
 - **Redis password secret** (dictionary) — *not created by this template*; you create it before install. Redis requires the password and Docmost puts it in `REDIS_URL`.
@@ -127,7 +128,7 @@ internalAccess:
 
 ```yaml
 postgres:
-  image: postgres:18
+  image: postgres:19          # new installs; a release upgraded from 1.x keeps postgres:18 (see Upgrading from 1.x)
   config:
     credentialsSecretName: my-docmost-db-credentials   # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   volumeset:
@@ -214,6 +215,66 @@ Redis keeps no password on disk: it takes the password from the secret each time
 
 Docmost cannot reach Redis between the two redeploys, so expect a short interruption and rotate in a quiet window.
 
+## Upgrading from 1.x
+
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Docmost cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side** (Docmost gets a new endpoint; editing pauses during the copy):
+
+1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` (its `APP_SECRET` signs sessions and share and invite links, so they keep working), the same `postgres.config.credentialsSecretName` (the copied database role keeps its password) and the same `storage` settings. With `storage.type: s3`, both releases read the same bucket and the copied database points at it. The new Docmost migrates an empty database; do not set up a workspace there.
+2. With `storage.type: local` only, copy the attachments through your machine while the old Docmost still runs (do this in a quiet window: a file uploaded after this step is not copied):
+
+   The files travel in 8 MB pieces, each checked against its checksum, because `cpln workload exec` can cut off long output without reporting an error. The old container needs free space in `/tmp` for one compressed copy of the files. `lost+found` belongs to root and holds no attachments, so it stays behind, and `--strip-components=1` leaves the new volume's root directory, which belongs to root, as it is.
+
+   ```bash
+   OLD=OLD_RELEASE-docmost NEW=NEW_RELEASE-docmost GVC=GVC_NAME C=docmost
+   # pack the files in the old container, split them, and list each piece's checksum
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c \
+     'cd /app/data/storage && tar czf /tmp/copy.tgz --exclude=./lost+found . && cd /tmp && split -b 8m copy.tgz copypart. && rm copy.tgz && md5sum copypart.*; sleep 3' > copyparts.md5
+   # fetch each piece until its checksum matches (the trailing sleep lets all output arrive)
+   mkdir -p ./copyparts
+   while read -r sum name; do
+     until [ -f "./copyparts/$name" ] && [ "$(openssl md5 < "./copyparts/$name" | awk '{print $NF}')" = "$sum" ]; do
+       cpln workload exec $OLD --gvc $GVC --container $C -- sh -c "base64 /tmp/$name; sleep 5" </dev/null | base64 -d > "./copyparts/$name"
+     done
+   done < copyparts.md5
+   # upload the pieces, then unpack them only if every piece arrived intact
+   for f in ./copyparts/copypart.* ./copyparts.md5; do cpln cp "$f" "$NEW:/tmp/$(basename "$f")" --gvc $GVC --container $C; done
+   cpln workload exec $NEW --gvc $GVC --container $C -- sh -c \
+     'cd /tmp && md5sum -c copyparts.md5 && cat copypart.* | tar xzf - --strip-components=1 -C /app/data/storage && rm -f /tmp/copypart.* /tmp/copyparts.md5; sleep 3'
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c 'rm -f /tmp/copypart.* /tmp/copyparts.md5'
+   ```
+
+   If `md5sum -c` reports a piece as `FAILED`, nothing was unpacked: delete that piece from `./copyparts`, then run the fetch loop and the last three commands again.
+
+3. Stop both Docmost workloads, so nothing writes to either database (the databases and Redis keep running): `cpln workload stop OLD_RELEASE-docmost --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-docmost --gvc GVC_NAME`.
+4. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops what the new Docmost created, and the dump recreates the `pg_trgm` and `unaccent` extensions Docmost's search uses:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+5. Empty the new release's Redis, which still holds queue and collaboration state from the empty install, then start Docmost:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-docmost-redis --gvc GVC_NAME --container redis -- \
+     sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL'
+   cpln workload start NEW_RELEASE-docmost --gvc GVC_NAME
+   ```
+
+6. Sign in with your existing account and check your spaces, pages and an attachment. Point `docmost.appUrl` or your custom domain at the new release (email, invite and share links use it), then uninstall the old release (this deletes its volumes; an S3 bucket is not touched).
+
 ## Upgrading from 1.1.0
 
 `postgres.credentials` was removed: the database credentials are now a prerequisite secret, the same one the `postgres` template requires on its own. Carrying the old key forward fails the render.
@@ -264,11 +325,11 @@ postgres:
       prefix: postgres/backups
 ```
 
-Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. The
+Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. Its default image (`postgres-backup:19.1.0`) also backs up a server pinned to PostgreSQL 18. The
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/3.4.1/README.md).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.0.2/README.md).
 
 **A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
 database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
@@ -276,6 +337,7 @@ Check the object size before restoring from one.
 
 ## Important Notes
 
+- **2.0.0 moves new databases to PostgreSQL 19.** A release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. Moving the data to 19 is a dump and restore into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
 - **All three prerequisite secrets must exist before install** — a missing `secrets.name`, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of Docmost** (not the database) — see [Rotating the database password](#rotating-the-database-password). Rotating the Redis password needs a forced redeployment of Redis and Docmost — see [Rotating the Redis password](#rotating-the-redis-password).
 - **`APP_SECRET` is write-once** — rotating it logs out every user and invalidates outstanding invite/share links; stored documents are unaffected.

@@ -1,5 +1,8 @@
 # CDC Pipeline
 
+> **Upgrading from 1.x:** the database upgrades in place and keeps PostgreSQL 17 (new clusters run 18); no
+> pin is needed — see [Upgrading from 1.x](#upgrading-from-1x).
+
 A complete change data capture pipeline in one install: a highly available PostgreSQL cluster as the
 source, Apache Kafka as the transport, and Debezium Server streaming every insert, update and delete
 from the database into Kafka topics.
@@ -9,8 +12,9 @@ from the database into Kafka topics.
 An umbrella chart. It deploys and wires together three existing templates rather than reimplementing them;
 each component's own README is the reference for its knobs, storage and backups:
 
-- **`postgres-highly-available`** — the CDC source: three Patroni-managed PostgreSQL members with
-  `wal_level = logical`, etcd, and an HAProxy endpoint that always reaches the leader.
+- **`postgres-highly-available`** (3.0.0) — the CDC source: three Patroni-managed PostgreSQL 18 members with
+  `wal_level = logical`, etcd, and an HAProxy endpoint that always reaches the leader. A cluster created by
+  1.x keeps PostgreSQL 17.
 - **`kafka`** — the transport: a three-broker KRaft cluster with SASL users, the `debezium` user among its
   super users, and a client workload. Its SASL passwords come from the credentials secret. Kafbat UI is
   available but off (optional).
@@ -88,7 +92,7 @@ kafka:
 postgres-highly-available:
   replicas: 3
   resources: { minCpu: 500m, minMemory: 1Gi, maxCpu: 1, maxMemory: 2Gi }
-  image: controlplanecorporation/patroni-postgres:0.8 # pgvector 0.8.7 (CVE-2026-103484); tags 0.1-0.7 are refused
+  image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters; a 1.x cluster keeps 17; tags 0.1-0.7 are refused
   volumeset:
     capacity: 10 # GiB per member; a quarter of it caps the WAL a replication slot may hold back
   proxy:
@@ -180,13 +184,68 @@ kafka:
 | Change events | Kafka topics `<serverName>.<schema>.<table>` at `RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092` (SASL_PLAINTEXT, PLAIN) | `admin` with the secret's `kafkaAdminPassword`, or another user of `kafka.kafka.listeners.client.sasl` |
 | Source database | `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` | `username`/`password`/`database` of the credentials secret |
 
+## Upgrading from 1.x
+
+2.0.0 moves the database to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18;
+an existing cluster keeps PostgreSQL 17 in place, because the new image
+(`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version
+of its data directory. The upgrade needs no pin. What changes:
+
+- The database members restart one after another onto the new image (and the latest 17 minor release), so
+  writes pause briefly while the leader changes. Debezium reconnects and resumes from its failover replication
+  slot, which every replica holds a synchronized copy of; changes around the leader change can be delivered
+  twice. Kafka and Debezium are not redeployed.
+- If your values set `postgres-highly-available.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster
+  running); tags `0.1` to `0.7` are refused at render.
+- With backups on, the default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and
+  18 clusters. With AWS backups, the backup identity no longer attaches `cpln-connector`, which a backup does
+  not need; your bucket IAM policy needs no change.
+
+### Moving to PostgreSQL 18
+
+PostgreSQL cannot change major version inside a running Patroni cluster, so the move is a copy into a new
+release of this template: a whole new pipeline, with its own database, Kafka cluster and Debezium. The new
+Debezium delivers every copied row to the new Kafka as an insert event, then streams changes as usual. The
+change history already in the old Kafka topics stays there, so let your consumers finish reading it first.
+What changes for your clients:
+
+- **Endpoints:** the database is `NEW_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local:5432` and Kafka is
+  `NEW_RELEASE-cluster.GVC_NAME.cpln.local:9092`. With Kafbat UI on, its configuration secret names the
+  Kafka address, so create one for the new release.
+- **Debezium's offsets and the replication slot are not copied:** the new Debezium creates its own slot.
+
+1. **Install this version as a NEW release** in the same GVC with the same values as the old one, the same
+   credentials secret (all six references) and its own `kafka.kafka.secrets.kraft_cluster_id`. Leave
+   `postgres-highly-available.image` at the `0.9` default. With WAL-G backups, give the new release a different
+   `backup.*.prefix`. Wait until `NEW_RELEASE-debezium` is ready.
+2. **Stop the applications that write to the old database**, so nothing changes during the copy. Leave both
+   Debezium workloads running: the old one delivers the last changes to the old Kafka, and the new one streams
+   the copy as it arrives, so its slot holds back little WAL.
+3. **Copy the database** from inside a new Patroni member, through both releases' HAProxy endpoints:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres-ha --gvc GVC_NAME --container patroni-postgres -- bash -c \
+     'pg_dump -h OLD_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -d "$APP_DATABASE" |
+        psql -h NEW_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -d "$APP_DATABASE" -q >/dev/null'
+   ```
+
+   `psql` reports that `debezium_heartbeat` and `dbz_publication` already exist, and a duplicate key in
+   `debezium_heartbeat`: the new Debezium created them, and those lines are expected. Any other error means
+   the copy is incomplete.
+4. **Check the copy:** compare the row counts of your main tables on both releases, and check that the new
+   Kafka has the events, for example in Kafbat UI or with `kafka-console-consumer.sh` from
+   `NEW_RELEASE-client`.
+5. **Point your applications and Kafka consumers at the new endpoints** and start the applications.
+6. **Uninstall the old release** once you are satisfied. Uninstalling deletes its volumes (database, Kafka
+   topics, Debezium offsets), so take a backup of the database first if you want one to fall back on.
+
 ## Upgrading from 1.1.1 or earlier
 
 1.1.2 moves the database to `controlplanecorporation/patroni-postgres:0.8`, which carries pgvector 0.8.7
 (CVE-2026-103484). The database members restart and nothing limits that rollout, so expect a brief
 interruption of writes while the leader changes. The upgrade does not redeploy Debezium; it restarts once when the database leader changes
 and resumes from its failover replication slot, so changes around the leader change may be delivered twice. Upgrade in a quiet window. Existing data needs nothing. If you pinned
-`postgres-highly-available.image`, set it to the `0.8` tag: tags `0.1` to `0.7` are refused at render. The
+`postgres-highly-available.image`, set it to the `0.9` tag (2.0.0's default): tags `0.1` to `0.7` are refused at render. The
 pipeline does not use the `vector` extension; if you created it in your database, run
 `ALTER EXTENSION vector UPDATE;` there, which only updates the version `\dx` reports.
 
@@ -320,7 +379,8 @@ needs the new password too.
 - **Rotating a Kafka password needs both redeployments** — edit the secret, then redeploy `RELEASE_NAME-cluster` and `RELEASE_NAME-debezium` as in [Rotating the Kafka passwords](#rotating-the-kafka-passwords), straight after the edit.
 - **This template runs no Kafka exporter, health sidecar or REST Proxy** (`kafka.kafka_exporter`, `kafka.kafka_orchestrator` stay `false`, `kafka.kafka_rest_proxy.enabled` stays `false`); broker metrics come from the JMX exporter. Kafka Connect (`kafka.kafka_connectors`) is refused at render: its worker login and plugin configs take credentials inline, and Debezium Server is this pipeline's connector — install the `kafka` template on its own to run Kafka Connect.
 - **A replication slot is left behind when the connector is removed.** PostgreSQL retains WAL for it until `max_slot_wal_keep_size` (a quarter of the volume) invalidates it; drop it explicitly (`SELECT pg_drop_replication_slot('debezium');`).
-- **Debezium's replication slot follows a database switchover.** It is a PostgreSQL 17 failover slot (`debezium-server.source.postgres.slotFailover`), so every replica holds a synchronized copy and Debezium resumes on the new leader; changes around a leader change can be delivered twice, so consumers must tolerate duplicates.
+- **A 1.x database stays on PostgreSQL 17 after the upgrade; new clusters run 18.** Moving to 18 is a copy into a new release — see [Moving to PostgreSQL 18](#moving-to-postgresql-18).
+- **Debezium's replication slot follows a database switchover.** It is a PostgreSQL 17+ failover slot (`debezium-server.source.postgres.slotFailover`), so every replica holds a synchronized copy and Debezium resumes on the new leader; changes around a leader change can be delivered twice, so consumers must tolerate duplicates.
 - **Dependency versions are pinned in `Chart.yaml`** and move only with a new version of this template.
 - **Uninstalling deletes every volume set** (database, Kafka topics, Debezium offsets); final snapshots are kept for seven days.
 

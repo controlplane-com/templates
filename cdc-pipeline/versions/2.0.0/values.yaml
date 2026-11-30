@@ -2,7 +2,9 @@
 # CDC Pipeline Meta-Template
 # =============================================================================
 # Deploys a complete Change Data Capture pipeline:
-#   - PostgreSQL HA (Patroni + etcd + HAProxy), wal_level logical
+#   - PostgreSQL HA (Patroni + etcd + HAProxy), wal_level logical. New clusters
+#     run PostgreSQL 18; a cluster created by 1.x keeps PostgreSQL 17
+#     (README, "Upgrading from 1.x")
 #   - Kafka (KRaft cluster)
 #   - Debezium Server (CDC connector: postgres -> kafka)
 #
@@ -33,7 +35,7 @@ postgres-highly-available:
     maxCpu: 1
     maxMemory: 2Gi
 
-  image: controlplanecorporation/patroni-postgres:0.8 # pgvector 0.8.7 (CVE-2026-103484); tags 0.1-0.7 are refused
+  image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters (bundles 14-18); tags 0.1-0.7 are refused (CVE-2026-103484)
 
   # Debezium's pgoutput decoding needs wal_level = logical; the chart refuses anything else.
   walLevel: logical

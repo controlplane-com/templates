@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres-highly-available
-    version: 2.8.0
+    version: 3.0.0
     title: Bundled PostgreSQL
     after: capture
     steps:
@@ -28,8 +28,8 @@ imports:
     override:
       image:
         help: >-
-          1.1.2 moves to patroni-postgres 0.8, with pgvector 0.8.7 (CVE-2026-103484). Tags 0.1 to 0.7 are
-          refused.
+          2.0.0 moves to patroni-postgres 0.9: new clusters run PostgreSQL 18, and a cluster created by 1.x
+          keeps PostgreSQL 17. Tags 0.1 to 0.7 are refused (CVE-2026-103484).
       internal_access.type:
         description: >-
           Debezium connects to the database through the HAProxy endpoint like any other workload: keep
@@ -99,6 +99,15 @@ steps:
           switch the running cluster to `wal_level = logical` and restart its members, or the upgrade stalls.
           The upgrade then restarts the database, Kafka and Debezium, and a new workload version can wait up
           to about 10 minutes for access to the new secret.
+      - type: note
+        severity: info
+        when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          Upgrading from 1.x: the database cluster keeps PostgreSQL 17 (new clusters run 18), so no pin is
+          needed. Its members restart one after another and the leader changes: Debezium reconnects and
+          resumes from its failover replication slot, and changes around the leader change can be delivered
+          twice. Moving the cluster to PostgreSQL 18 is a copy into a new release; see "Upgrading from 1.x"
+          in the README.
       - path: postgres-highly-available.config.credentialsSecretName
         type: ref
         label: Pipeline credentials secret
@@ -498,7 +507,7 @@ rules:
     paths: [postgres-highly-available.image]
     message: >-
       This image carries a pgvector older than 0.8.7, which is open to CVE-2026-103484: a database user who can
-      create an IVFFlat index can run arbitrary code. Use controlplanecorporation/patroni-postgres:0.8.
+      create an IVFFlat index can run arbitrary code. Use controlplanecorporation/patroni-postgres:0.9.
   - rule: self['postgres-highly-available'].proxy.enabled || self['postgres-highly-available'].pgbouncer.enabled
     paths: [postgres-highly-available.proxy.enabled]
     message: Debezium connects through the HAProxy leader endpoint; keep it on.

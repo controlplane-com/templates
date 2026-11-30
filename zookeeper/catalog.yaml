@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: Apache ZooKeeper
+category: database
+topology: multi-location
+
+summary: >-
+  An Apache ZooKeeper ensemble with SASL authentication for clients and between servers: an
+  independent ensemble of 3 or 5 servers in each location, or one ensemble with one server in each
+  of 3, 5 or 7 locations that keeps working after losing a minority of them. Each server has its own
+  persistent volume. Clients connect on port 2181 inside Control Plane. Pick it for applications
+  built on ZooKeeper (Solr, HBase, Curator recipes, older Kafka and Hadoop tooling) or for leader
+  election, distributed locks and configuration through the ZooKeeper API.
+
+keywords:
+  - zookeeper
+  - apache zookeeper
+  - zk
+  - coordination service
+  - consensus
+  - quorum
+  - zab
+  - ensemble
+  - leader election
+  - distributed locks
+  - service discovery
+  - configuration store
+  - group membership
+  - znodes
+  - curator
+  - solrcloud
+  - hbase
+  - multi-region
+  - sasl
+
+useCases:
+  - Coordination ensemble for SolrCloud, HBase or another application that needs ZooKeeper
+  - Leader election and distributed locks with Apache Curator
+  - Configuration store that clients watch for changes
+  - Group membership and service discovery for services in one location
+  - One ZooKeeper ensemble across three regions that survives losing a region
+
+alternativeTo:
+  - HashiCorp Consul
+
+pickInsteadIf:
+  - need: the etcd API, or a consensus store for Patroni or Kubernetes-style tooling
+    template: etcd
+  - need: the etcd API in one cluster spread across locations
+    template: etcd-multi-location
+  - need: a retained, replayable event log or message streaming
+    template: kafka
+
+prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password, quorumPassword]
+    valuesPath: credentialsSecretName
+    required: true
+    description: The client login (username and password) and the password the servers authenticate to each other with. Create it before installing; when missing the workload waits with no logs.
+  - kind: other
+    valuesPath: locations
+    required: false
+    when: topology is global
+    description: An existing GVC containing 3, 5 or 7 locations, listed in locations; a server whose GVC lacks a listed location refuses to start.

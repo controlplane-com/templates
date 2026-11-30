@@ -1,0 +1,37 @@
+# ─── Image ────────────────────────────────────────────────────────────────────
+image: zookeeper:3.9.7  # official image; the start script drops to the image's zookeeper user (uid 1000)
+
+# ─── Credentials ──────────────────────────────────────────────────────────────
+# REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
+# A `dictionary` secret with three keys: `username` and `password` (the login every
+# client uses) and `quorumPassword` (the servers authenticate to each other with it).
+# Use hex passwords: no spaces, quotes or backslashes.
+# If the secret does not exist the deployment WEDGES silently — `cpln logs` is
+# empty. See Prerequisites in the README for the `cpln secret create-dictionary` command.
+credentialsSecretName: my-zookeeper-credentials
+
+# ─── Ensemble ─────────────────────────────────────────────────────────────────
+# Choose at install: topology, replicas and locations cannot be changed on a running release.
+topology: perLocation  # perLocation: an independent ensemble in each location; global: one ensemble across locations
+replicas: 3            # perLocation only: servers per location, 3 (survives 1 down) or 5 (survives 2)
+locations: []          # perLocation: [] runs in every GVC location, or list the ones to use
+                       # global: REQUIRED, 3, 5 or 7 locations of your GVC, one server each, in a fixed order
+#  - name: aws-us-east-1
+multiZone: false       # spread each location's servers across its availability zones; check every location supports it first; NEVER turn it off once on
+
+# ─── Resources ────────────────────────────────────────────────────────────────
+resources:
+  cpu: 500m
+  memory: 1Gi  # per server, Mi or Gi, at least 512Mi; the JVM heap is half of this
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+volumeset:
+  capacity: 10              # GiB per server (minimum 10)
+  snapshots:
+    schedule: "0 3 * * *"   # daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d   # how long each snapshot is kept
+
+# ─── Network ──────────────────────────────────────────────────────────────────
+internalAccess:
+  type: same-gvc  # options: same-gvc, same-org, workload-list
+  workloads: []   # workload-list only: //gvc/GVC_NAME/workload/NAME — the ensemble itself is added automatically

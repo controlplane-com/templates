@@ -35,7 +35,6 @@ useCases:
   - Service discovery registry for services in one location
 
 alternativeTo:
-  - Apache ZooKeeper
   - HashiCorp Consul
 
 pickInsteadIf:
@@ -43,5 +42,10 @@ pickInsteadIf:
     template: etcd-multi-location
   - need: a cache or general-purpose key-value store for application data
     template: redis
+
+related:
+  - template: zookeeper
+    relation: alternative
+    note: Apache ZooKeeper, for SolrCloud, HBase and Curator-based applications that need the ZooKeeper API
 
 prerequisites: []

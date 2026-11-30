@@ -154,3 +154,64 @@ checks:
     # The old leader restarts last, a few minutes after the runner's readiness wait returns.
     retries: 24
     retryDelaySeconds: 30
+
+  - id: ha-postgres-major
+    description: >-
+      The database (postgres-highly-available 3.0.0 from 2.0.0) runs PostgreSQL 18 on a cluster this version
+      created, and a cluster created by 1.x keeps PostgreSQL 17 after the upgrade, on every member.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        if [ "$(printf '%s\n' '{installed_version}' 2.0.0 | sort -V | head -1)" = 2.0.0 ]; then want=18; else want=17; fi
+        curl -s -m 10 localhost:8008/cluster | python3 -c '
+        import json, sys, urllib.request
+        want = int(sys.argv[1])
+        majors = []
+        for m in json.load(sys.stdin)["members"]:
+            v = json.load(urllib.request.urlopen(m["api_url"].rsplit("/", 1)[0] + "/patroni", timeout=5)).get("server_version", 0)
+            majors.append(v // 10000)
+        ok = len(majors) == 3 and all(x == want for x in majors)
+        print(("MAJOR " if ok else "WRONG ") + "want=%d members=%s" % (want, majors))
+        ' "$want"
+    expect:
+      stdout: "^MAJOR want="
+    # The members restart one after another after an upgrade; the old leader restarts last.
+    retries: 20
+    retryDelaySeconds: 30
+
+  - id: slot-on-leader-synced-to-replicas
+    description: >-
+      Debezium's replication slot is a failover slot on the leader, in use there, and every replica holds a
+      synchronized copy, so the next leader change keeps its position. On a fresh 2.0.0 install this proves the
+      slot was created on the PostgreSQL 18 leader (through HAProxy) and synchronizes; after an upgrade from 1.x it
+      proves the slot survived the members' rolling restart and the leader change. Runs after
+      change-event-delivered, so Debezium is streaming.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}' PGCONNECT_TIMEOUT=5
+        LOC=$(basename "$CPLN_LOCATION")
+        leaders=""; synced=0; members=0
+        for i in 0 1 2; do
+          r=$(psql -h replica-$i.{release}-postgres-ha.$LOC.{gvc}.cpln.local -U {pg_user} -d {pg_db} -qtA -F ' ' \
+            -c "select case when pg_is_in_recovery() then 'R' else 'L' end, coalesce((select failover::text || ' ' || synced::text || ' ' || active::text from pg_replication_slots where slot_name = 'debezium'), 'none')" 2>/dev/null)
+          [ -n "$r" ] && members=$((members + 1))
+          case "$r" in
+            "L true false true") leaders="$leaders $i" ;;
+            "R true true false") synced=$((synced + 1)) ;;
+          esac
+          echo "member $i: ${r:-unreachable}" >&2
+        done
+        echo "MEMBERS $members LEADER_SLOT_ACTIVE$leaders REPLICAS_SYNCED $synced"
+    expect:
+      stdout: "^MEMBERS 3 LEADER_SLOT_ACTIVE [0-2] REPLICAS_SYNCED 2$"
+    # After an upgrade the members restart one after another (the old leader last), and a restarted replica
+    # synchronizes the slot within about 30 s of running.
+    retries: 20
+    retryDelaySeconds: 30

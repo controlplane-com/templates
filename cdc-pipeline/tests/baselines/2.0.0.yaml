@@ -1,0 +1,52 @@
+# cdc-pipeline 2.0.0 — the default install: highly available PostgreSQL 18 (postgres-highly-available
+# 3.0.0: three Patroni members, three etcd members, two HAProxy replicas), a three-broker Kafka cluster
+# and Debezium Server, one location.
+# CI creates the single credentials secret; its name also goes into the four kafka.kafka.env references.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  pgpw: hex
+  kraftid: kraft-cluster-id
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [kafkaSaslPassword, kafkaAdminPassword, kafkaInterBrokerPassword, kafkaControllerPassword]
+    entries:
+      username: cdc_user
+      password: "{gen.pgpw}"
+      database: cdcdb
+      sourcePassword: "{gen.pgpw}"
+
+vars:
+  pg_user: cdc_user
+  pg_password: "{gen.pgpw}"
+  pg_db: cdcdb
+  kafka_admin_password: "{secrets.creds.kafkaAdminPassword}"
+
+values:
+  postgres-highly-available:
+    config:
+      credentialsSecretName: "{secrets.creds.name}"
+  debezium-server:
+    credentialsSecretName: "{secrets.creds.name}"
+  kafka:
+    kafka:
+      secrets:
+        kraft_cluster_id: "{gen.kraftid}"
+      env:
+        - name: CDC_KAFKA_ADMIN_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaAdminPassword"
+        - name: CDC_KAFKA_DEBEZIUM_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaSaslPassword"
+        - name: CDC_KAFKA_INTER_BROKER_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaInterBrokerPassword"
+        - name: CDC_KAFKA_CONTROLLER_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaControllerPassword"
+
+# 1.1.2 is the previous version (same values). Its database (postgres-highly-available 2.8.0) is
+# PostgreSQL 17, and the upgrade to postgres-highly-available 3.0.0 keeps it on 17 in place: the members
+# restart onto patroni-postgres 0.9, the leader changes, and Debezium resumes from its failover slot.
+upgradeFrom:
+  - version: 1.1.2

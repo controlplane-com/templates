@@ -4,18 +4,26 @@ kind: TemplateWizard
 title: Plane
 
 # Every Plane workload pins itself to the single `location` value, and Redis, RabbitMQ, the object store and
-# the bundled PostgreSQL are single-location stateful workloads: one location.
+# both bundled databases are single-location stateful workloads: one location.
 gvc:
   minLocations: 1
   maxLocations: 1
 
 imports:
-  # Every postgres field Plane exposes is a parent field on the Datastores step, so the database sits in one
-  # step with the cache and the broker instead of three imported steps. The import still supplies the child's
-  # defaults, location limits and migrations.
+  # Every single-instance postgres field Plane exposes, except backups, is a parent field on the Datastores
+  # step, so the database sits in one step with the cache and the broker. The import supplies the child's
+  # backup step, defaults, location limits and migrations.
   - template: postgres
     version: 4.0.2
-    title: PostgreSQL
+    when: self.postgres.enabled
+    title: Single-instance PostgreSQL
+    after: datastores
+    steps:
+      - id: backup
+        title: Database backups
+        description: >-
+          Optional scheduled backups of Plane's database to object storage. Uninstalling the release deletes the
+          database volume, so turn this on if your projects matter. Attachments are not included.
     exclude:
       # Chosen on the first step, together with the other prerequisite secrets.
       - config.credentialsSecretName
@@ -28,8 +36,37 @@ imports:
       - internalAccess
       # Plane connects to <release>-postgres directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
-      # This chart does not offer the postgres template's scheduled backups (yamlOnly below).
-      - backup
+
+  - template: postgres-highly-available
+    version: 3.0.0
+    alias: postgresHA
+    when: self.postgresHA.enabled
+    title: Highly available PostgreSQL
+    after: datastores
+    steps:
+      - { id: cluster, title: Database cluster, description: The Patroni-managed PostgreSQL members Plane stores its data in. }
+      - { id: storage, title: Database storage }
+      - { id: etcd, title: Database consensus }
+      - { id: network, title: Database network }
+      - id: backup
+        title: Database backups
+        description: >-
+          Optional backups to object storage. Uninstalling the release deletes the database volumes, so turn
+          this on if your projects matter. Attachments are not included.
+    exclude:
+      # Chosen on the first step, next to the single-instance mode's secret, so both modes ask for it in one place.
+      - config.credentialsSecretName
+      # Plane connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
+      - pgbouncer
+    override:
+      multiZone:
+        description: >-
+          Applies to the PostgreSQL members and their HAProxy workloads. Confirm that your location supports
+          multiple zones.
+      internal_access.type:
+        description: >-
+          The Plane API, worker and scheduler connect through the HAProxy endpoint like any other workload: keep
+          Same GVC, or list all three under Allowed workloads.
 
 steps:
   - id: plane
@@ -91,6 +128,49 @@ steps:
             mirrors: plane.validateStorage
             paths: [storage.type]
             message: Choose where attachments are stored.
+      - title: Database
+        docs: "#highly-available-database"
+        fields:
+          - id: dbMode
+            virtual: true
+            type: enum
+            label: Database
+            widget: cards
+            required: true
+            init: "self.postgresHA.enabled && !self.postgres.enabled ? 'ha' : 'single'"
+            options:
+              - value: single
+                label: Single-instance PostgreSQL
+                description: One PostgreSQL 19 replica on a persistent volume; the default.
+                set: { postgresHA.enabled: false, postgres.enabled: true }
+              - value: ha
+                label: Highly available PostgreSQL
+                description: >-
+                  PostgreSQL 18 on three Patroni replicas with automatic failover, etcd and an HAProxy leader
+                  endpoint. Three times the database's compute and storage.
+                set: { postgresHA.enabled: true, postgres.enabled: false }
+          # Declared so the imports' conditions are fields; the chooser above writes them, so they are never shown.
+          - path: postgres.enabled
+            type: boolean
+            label: Single-instance PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgres.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - path: postgresHA.enabled
+            type: boolean
+            label: Highly available PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgresHA.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: >-
+              Keep the installed database. Switching an existing release to the other one starts an empty
+              database and deletes the current one with its data; to move, install a new release (README,
+              Switching database mode).
       - title: Prerequisite secrets
         docs: "#prerequisites"
         fields:
@@ -125,11 +205,30 @@ steps:
           - path: postgres.config.credentialsSecretName
             type: ref
             label: Database credentials secret
+            when: self.postgres.enabled
             required: true
             description: A dictionary secret with the keys `username`, `password` and `database`.
             help: >-
               PostgreSQL reads these values only when its data directory is first initialized, and Plane connects
               with them. To change the password later, run `ALTER ROLE ... PASSWORD` first, then update the secret.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-plane-db-credentials'"
+          - path: postgresHA.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            when: self.postgresHA.enabled
+            required: true
+            description: A dictionary secret with the keys `username`, `password` and `database`.
+            help: >-
+              The highly available PostgreSQL reads these values only when its cluster is first created, and Plane
+              connects with them through the HAProxy endpoint.
             ref:
               kind: secret
               format: name
@@ -207,9 +306,11 @@ steps:
             mirrors: plane.validateSecrets
             paths: [secrets.name, redis.credentialsSecretName, rabbitmq.credentialsSecretName]
             message: The application keys, Redis and RabbitMQ secrets are required.
-          - rule: self.postgres.config.credentialsSecretName != '' && !has(self.postgres.credentials)
+          - rule: >-
+              (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) != '' &&
+              !has(self.postgres.credentials)
             mirrors: plane.validateDatabase
-            paths: [postgres.config.credentialsSecretName]
+            paths: [postgres.config.credentialsSecretName, postgresHA.config.credentialsSecretName]
             message: >-
               The database credentials secret is required; postgres.credentials is not a setting of this chart,
               remove it from the values.
@@ -225,9 +326,20 @@ steps:
             mirrors: plane.validateStorage
             paths: [storage.minio.credentialsSecretName]
             message: The object store keys secret is required with the bundled object store.
-          - rule: oldSelf == null || self.postgres.config.credentialsSecretName == oldSelf.postgres.config.credentialsSecretName
+          - rule: >-
+              oldSelf == null || self.postgresHA.enabled ||
+              self.postgres.config.credentialsSecretName == oldSelf.postgres.config.credentialsSecretName
             severity: info
             paths: [postgres.config.credentialsSecretName]
+            message: >-
+              PostgreSQL reads the credentials only when its data is first initialized; pointing at another secret
+              does not change the existing user or password.
+          - rule: >-
+              oldSelf == null || !self.postgresHA.enabled || !has(oldSelf.postgresHA) ||
+              !has(oldSelf.postgresHA.config) || !has(oldSelf.postgresHA.config.credentialsSecretName) ||
+              self.postgresHA.config.credentialsSecretName == oldSelf.postgresHA.config.credentialsSecretName
+            severity: info
+            paths: [postgresHA.config.credentialsSecretName]
             message: >-
               PostgreSQL reads the credentials only when its data is first initialized; pointing at another secret
               does not change the existing user or password.
@@ -481,15 +593,13 @@ steps:
 
   - id: datastores
     title: Datastores
-    description: The bundled PostgreSQL database, the Redis (Valkey) cache and the RabbitMQ broker.
+    description: >-
+      The Redis (Valkey) cache, the RabbitMQ broker and, with the single-instance database, PostgreSQL. The
+      highly available database has its own steps after this one.
     sections:
       - title: PostgreSQL
+        when: self.postgres.enabled
         fields:
-          - type: note
-            severity: warning
-            text: >-
-              No scheduled backups and no high availability database. Back up with `pg_dump` in the `postgresql`
-              container, and back up the object store too.
           - type: note
             severity: warning
             when: context.mode == 'upgrade'
@@ -553,6 +663,7 @@ steps:
             message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
       - id: postgres-autoscaling
         title: Grow database storage automatically
+        when: self.postgres.enabled
         toggle: postgres.volumeset.autoscaling.enabled
         docs: "/reference/volumeset#autoscaling"
         fields:
@@ -588,6 +699,7 @@ steps:
             paths: [postgres.volumeset.autoscaling.maxCapacity]
             message: The maximum capacity must be at least the database capacity.
       - title: Database network
+        when: self.postgres.enabled
         docs: /reference/workload/firewall
         fields:
           - path: postgres.internalAccess.type
@@ -762,21 +874,58 @@ steps:
               Choose who can connect internally; allowed workloads apply only to Specific workloads, so clear the
               list for the other choices.
 
+# Rules over the imported values and the hidden database switches: rules without paths only trip on YAML edits
+# or on a mode change in an upgrade; they block Install and show on Review.
+rules:
+  - rule: self.postgresHA.enabled != self.postgres.enabled
+    mirrors: plane.validateDatabaseMode
+    message: Enable exactly one database, either the single-instance or the highly available PostgreSQL.
+  - rule: >-
+      !self.postgresHA.enabled || !has(self.postgresHA.proxy) || !has(self.postgresHA.proxy.enabled) ||
+      dyn(self.postgresHA)['proxy']['enabled'] == true
+    mirrors: plane.validateDatabaseMode
+    message: postgresHA.proxy.enabled must stay true; the HAProxy leader endpoint is Plane's database endpoint.
+  # plane.validatePostgresHAImage also refuses tags 0.1-0.7; the import's own image rule says that, so this one
+  # keeps only the check the child does not make. The field is required, so it shows only in YAML mode.
+  - rule: "!self.postgresHA.enabled || (has(self.postgresHA.image) && self.postgresHA.image != '')"
+    mirrors: plane.validatePostgresHAImage
+    paths: [postgresHA.image]
+    message: Set postgresHA.image to controlplanecorporation/patroni-postgres:0.9, or remove it from the values to use the chart default.
+  # Neither chart can refuse this (an upgrade renders as a fresh install): switching modes deletes the installed
+  # database with its volumes and starts an empty one. Every release before 2.0.0 ran the single-instance one.
+  - rule: >-
+      oldSelf == null ||
+      self.postgresHA.enabled == (has(oldSelf.postgresHA) && has(oldSelf.postgresHA.enabled) && oldSelf.postgresHA.enabled == true)
+    message: >-
+      Keep the installed database mode. Switching an existing release starts an empty database and deletes the
+      current one with its data; to move, install a new release in the other mode and copy the data (README,
+      Switching database mode).
+  - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
+    rule: >-
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane') in self.postgresHA.internal_access.workloads &&
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-worker') in self.postgresHA.internal_access.workloads &&
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-beat') in self.postgresHA.internal_access.workloads
+    severity: warning
+    paths: [postgresHA.internal_access.workloads]
+    messageExpression: >-
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane, -plane-worker and -plane-beat, or Plane cannot reach its database.'
+    message: Add the Plane, worker and scheduler workloads to the list, or Plane cannot reach its database.
+
 yamlOnly:
   - path: postgres.pgbouncer
     reason: Plane connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
-  - path: postgres.backup
-    reason: This chart does not offer the postgres template's scheduled backups; back up with pg_dump.
+  - path: postgresHA.pgbouncer
+    reason: Plane connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
 
-# Claims the postgres child's backup.minio key migrations: this chart excludes the child's backup step, and no
-# Plane release ever carried those keys.
+# Claims the postgres child's backup.minio key migrations: no Plane release ever carried those keys (1.x had no
+# backups), so there is nothing to move.
 migrations:
   - fromVersions: "<1.0.0"
     from: postgres.backup.minio.accessKey
-    note: Plane's bundled PostgreSQL has no scheduled backups; the key is dropped.
+    note: No Plane release carried this key; it is dropped.
   - fromVersions: "<1.0.0"
     from: postgres.backup.minio.secretKey
-    note: Plane's bundled PostgreSQL has no scheduled backups; the key is dropped.
+    note: No Plane release carried this key; it is dropped.
   # A 1.x release that never set postgres.image runs postgres:16.15 (1.x's default), and its data directory is
   # PostgreSQL 16. Carry-over would hand it the new default postgres:19, which refuses to start on that data:
   # keep the installed image instead. Claims the postgres import's own image migration (the import excludes

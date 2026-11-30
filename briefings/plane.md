@@ -13,11 +13,13 @@
 | `{r}-plane-worker` (standard) | Celery workers: notifications, activity, imports, exports, invites |
 | `{r}-plane-beat` (standard, always 1) | Celery scheduler AND the migration runner (`python manage.py migrate` on every start) |
 | `{r}-plane-redis` / `-mq` / `-minio` (stateful + volumeset) | Valkey 8.1.11, RabbitMQ 4.3.7, Silo (`pgsty/silo`, the MinIO fork; absent with `storage.type: s3`) |
-| `{r}-postgres` (postgres 4.0.2 subchart) | All Plane data, `postgres:19` (boot guard refuses another major's data) |
+| `{r}-postgres` (postgres 4.0.2 subchart, default) | All Plane data, `postgres:19` (boot guard refuses another major's data); optional `postgres.backup` (pg_dumpall cron) |
+| `{r}-postgres-ha*` (postgres-highly-available 3.0.0, alias `postgresHA`, opt-in) | Instead of `{r}-postgres`: 3 Patroni (PG 18, `patroni-postgres:0.9`) + 3 etcd + HAProxy `{r}-postgres-ha-proxy` (Plane's DB host in HA mode); optional logical or WAL-G backups |
 | identity + 2 policies | `reveal` on exactly the secrets read (3 chart config files + the prerequisites); `view` on the install GVC; AWS keyless S3 = `cloudAccountLink` + `policyRefs [storage.s3.policyName]` only (`cpln-connector` dropped in 2.0.0) |
 
 - The six HTTP services share one workload because Plane's frontends are built with relative URLs: `/api`, `/live`, `/spaces`, `/god-mode` must answer on one origin.
-- **HA:** `plane.replicas` and `worker.replicas` scale freely; beat stays 1. **No `postgresHA` and no `postgres.backup` (yamlOnly)** in 2.0.0; `pg_dump` is the path. In 1.0.0 both were ruled out by PostgreSQL 16; on 19 the postgres backups and pg-HA 3.0.0 (PostgreSQL 18) are now possible follow-ups, not built.
+- **HA:** `plane.replicas` and `worker.replicas` scale freely; beat stays 1. **Database: single-instance by default** (not a cascade-availability app, ruling 2026-08-06); `postgresHA.enabled: true` + `postgres.enabled: false` is the opt-in HA path (umami/nocodb 2.0.0 shape, added to PR #772 at the maintainer's request 11-30). Exactly one is on (`plane.validateDatabaseMode`); `postgresHA.proxy.enabled` must stay true; `plane.validatePostgresHAImage` refuses `patroni-postgres` 0.1-0.7. Same prerequisite credentials secret in both modes (`plane.db.secretName`). Switching modes on a release is NOT in place (new DB empty, old deleted): README "Switching database mode" (side-by-side dump/restore); the wizard blocks a mode change on upgrade.
+- **Backups:** `postgres.backup` and `postgresHA.backup` pass-throughs, off by default, prefix `plane/backups`, minio keys secret `my-plane-backup-minio-credentials` (distinct from the object store's). No `cpln-connector` on any identity; README Backups has the bucket-scoped IAM JSON. Attachments are not covered (object store).
 
 ## Key knobs
 
@@ -29,7 +31,9 @@
 | `worker.concurrency` | `4` | Celery children per replica (OOM trap below) |
 | `plane.appUrl` | `""` | Empty = canonical endpoint; custom domain must carry its scheme |
 | `secrets.name` | `my-plane-secrets` | Prerequisite: `SECRET_KEY`, `LIVE_SERVER_SECRET_KEY` |
-| `postgres.config.credentialsSecretName` | `my-plane-db-credentials` | Prerequisite: `username`, `password`, `database` |
+| `postgres.config.credentialsSecretName` | `my-plane-db-credentials` | Prerequisite: `username`, `password`, `database` (HA mode: `postgresHA.config.credentialsSecretName`) |
+| `postgres.enabled` / `postgresHA.enabled` | `true` / `false` | Database mode; exactly one; choose at install |
+| `postgres.backup.enabled` / `postgresHA.backup.enabled` | `false` | Scheduled DB backups (aws, gcp, minio; HA adds `mode: wal-g`) |
 | `redis.credentialsSecretName` | `my-plane-redis-credentials` | Prerequisite: `password` |
 | `rabbitmq.credentialsSecretName` | `my-plane-mq-credentials` | Prerequisite: `username`, `password` (first boot only) |
 | `storage.type` / `storage.minio.credentialsSecretName` | `minio` / `my-plane-minio-credentials` | Prerequisite with minio: `accessKey`, `secretKey`; `s3` = AWS keyless or S3-compatible keys |
@@ -43,7 +47,7 @@
 - NOTES print the pin unconditionally (`cpln helm` reports IsUpgrade=false).
 - Move to 19 = side-by-side: new release with the same `secrets.name` (SECRET_KEY decrypts God Mode settings), DB credentials and storage settings; stop `-plane`/`-plane-worker`/`-plane-beat` of BOTH releases; `pg_dump --clean --if-exists | psql` from the new postgres container; `mc mirror` the bucket from the new Silo container (Silo ships `mc`); start the new release. Plane creates no extensions or extra roles; Redis (cache) and RabbitMQ (transient Celery queues) carry nothing worth moving.
 - **Upstream support:** Plane's own deployment files pin PostgreSQL 15.7 (compose, plane-ce chart); 19 is not listed. Local probe (Docker, 2026-11-25): `plane-backend:v1.4.3` ran all migrations on `postgres:19` (19.0) with no PostgreSQL warning, the API served `/api/instances/`, and ORM writes (user, workspace, project, work item) succeeded. Shipped per the batch-5 ruling (temporal 3.0.0 precedent); README and docs make no upstream-support claim.
-- e2e: baseline `2.0.0.yaml` = default (single, PG 19); `upgradeFrom 1.0.0` refused then pinned `postgres:16`; `since: 2.0.0` checks `fresh-is-19`, `pinned-stays-16`, `guard-holds` (`phase: refused`). `data-survives` proves the 1.0.0 work item and attachment after the pinned upgrade.
+- e2e: baseline `2.0.0.yaml` = default (single, PG 19) plus variant `[ha]` (every app check runs there; `ha-worker-consumed` reads the work item + worker activity through the HAProxy endpoint; `ha-postgres-major` = 3 members on 18, all running/streaming; single-only DB checks skip `[ha]`); `upgradeFrom 1.0.0` refused then pinned `postgres:16`; `since: 2.0.0` checks `fresh-is-19`, `pinned-stays-16`, `guard-holds` (`phase: refused`). `data-survives` proves the 1.0.0 work item and attachment after the pinned upgrade.
 
 ## Troubleshooting / considerations
 
@@ -58,7 +62,7 @@
 - **Credentials are interpolated into URLs** (`$(DB_USER)`, `$(REDIS_PASSWORD)`, `$(RABBITMQ_PASSWORD)`), so they must be URL-safe. Rotation needs `force-redeployment`; RabbitMQ and PostgreSQL read their users only on first init.
 - **MinIO port is `protocol: tcp` on purpose.** Presigned URLs are signed against the public Host; an `http` port makes the mesh route by Host and 503 every `/{bucket}` request.
 - **`CORS_ALLOWED_ORIGINS` doubles as `CSRF_TRUSTED_ORIGINS`**; Plane sets no `SECURE_PROXY_SSL_HEADER`. A scheme-less `appUrl` breaks every POST, so it is refused.
-- **The postgres subchart is not location-pinned** (an unused copy per extra GVC location; beat logs a warning) and has its own `internalAccess`: `none` or a `workload-list` missing `-plane`, `-plane-worker`, `-plane-beat` is refused at render and in the wizard.
+- **Neither database subchart is location-pinned** (an unused copy per extra GVC location; beat logs a warning) and has its own `internalAccess`: `none` or a `workload-list` missing `-plane`, `-plane-worker`, `-plane-beat` is refused at render and in the wizard.
 - **Rate limits:** app sign-in 10/min and anonymous API 30/min per IP. The e2e checks sign in once each.
 - **e2e checks clear the cookies' `Secure` flag** in the Python client: they talk to the proxy over `http://127.0.0.1`, where `requests` would not send Plane's Secure `csrftoken`. Test-only; the chart sets no insecure-cookie option.
 - **S3-compatible `storage.s3.endpoint` must be browser-reachable** (public HTTPS): presigned URLs are built from it verbatim.

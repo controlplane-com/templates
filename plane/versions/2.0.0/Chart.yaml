@@ -7,7 +7,7 @@ appVersion: "1.4.3"
 
 annotations:
   created: "2026-08-31"
-  lastModified: "2026-11-25"
+  lastModified: "2026-11-30"
   createsGvc: false
 
 dependencies:
@@ -17,3 +17,9 @@ dependencies:
   - name: postgres
     version: 4.0.2
     repository: "oci://ghcr.io/controlplane-com/templates"
+    condition: postgres.enabled
+  - name: postgres-highly-available
+    alias: postgresHA
+    version: 3.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+    condition: postgresHA.enabled

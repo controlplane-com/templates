@@ -82,11 +82,31 @@ The bare `{workload}` short name is workload-type dependent: it resolves for a
 six workloads are standard, so every host is fully qualified. */}}
 
 {{/*
-Postgres hostname of the bundled database (postgres subchart's postgres.name
-helper -> {release}-postgres), on port 5432.
+Postgres hostname of the ACTIVE database, on port 5432: the HAProxy leader
+endpoint of the HA cluster (postgres-highly-available's pg-ha.proxy.name ->
+{release}-postgres-ha-proxy) or the single-instance workload (postgres
+subchart's postgres.name -> {release}-postgres). Copied from umami.db.host.
 */}}
 {{- define "plane.postgres.host" -}}
+{{- if .Values.postgresHA.enabled -}}
+{{- printf "%s-postgres-ha-proxy.%s.cpln.local" .Release.Name .Values.global.cpln.gvc }}
+{{- else -}}
 {{- printf "%s-postgres.%s.cpln.local" .Release.Name .Values.global.cpln.gvc }}
+{{- end }}
+{{- end }}
+
+{{/*
+Credentials secret of the ACTIVE database -- a PREREQUISITE the user creates
+(keys: username, password, database). Both database subcharts require it by
+name and Plane connects with the same keys. A subchart value cannot be templated
+by its parent, so each mode's name is a plain value both sides read.
+*/}}
+{{- define "plane.db.secretName" -}}
+{{- if .Values.postgresHA.enabled -}}
+{{- .Values.postgresHA.config.credentialsSecretName }}
+{{- else -}}
+{{- .Values.postgres.config.credentialsSecretName }}
+{{- end }}
 {{- end }}
 
 {{- define "plane.redis.host" -}}
@@ -303,6 +323,8 @@ defaultOptions'.
 {{/* Validation */}}
 
 {{- define "plane.validate" -}}
+{{- include "plane.validateDatabaseMode" . -}}
+{{- include "plane.validatePostgresHAImage" . -}}
 {{- include "plane.validateLocation" . -}}
 {{- include "plane.validateSecrets" . -}}
 {{- include "plane.validateReplicas" . -}}
@@ -446,11 +468,12 @@ exact links to add.
 */}}
 {{- define "plane.validateDatabase" -}}
 {{- if hasKey .Values.postgres "credentials" -}}
-{{- fail "plane: postgres.credentials is not a key of this chart. Database credentials are never values: create a `dictionary` secret holding the URL-safe keys `username`, `password` and `database`, and set postgres.config.credentialsSecretName to its name. See Prerequisites in the README." -}}
+{{- fail "plane: postgres.credentials is not a key of this chart. Database credentials are never values: create a `dictionary` secret holding the URL-safe keys `username`, `password` and `database`, and set postgres.config.credentialsSecretName (single-instance) or postgresHA.config.credentialsSecretName (HA) to its name. See Prerequisites in the README." -}}
 {{- end -}}
-{{- if not (dig "config" "credentialsSecretName" "" .Values.postgres) -}}
-{{- fail "plane: postgres.config.credentialsSecretName is required — it names the prerequisite `dictionary` secret holding `username`, `password` and `database` that the bundled PostgreSQL initializes with and Plane connects with. Create that secret BEFORE installing; see Prerequisites in the README." -}}
+{{- if not (include "plane.db.secretName" .) -}}
+{{- fail "plane: the database credentials secret name is required — set postgres.config.credentialsSecretName (single-instance mode) or postgresHA.config.credentialsSecretName (HA mode) to the prerequisite `dictionary` secret holding `username`, `password` and `database` that the bundled PostgreSQL initializes with and Plane connects with. Create that secret BEFORE installing; see Prerequisites in the README." -}}
 {{- end -}}
+{{- if .Values.postgres.enabled -}}
 {{- $pg := .Values.postgres.internalAccess | default dict -}}
 {{- if eq ($pg.type | default "") "none" -}}
 {{- fail "plane: postgres.internalAccess.type must not be 'none' — the Plane API, worker and scheduler reach the bundled database over the GVC internal network. Use 'same-gvc' (default) or 'workload-list' including this release's Plane workloads." -}}
@@ -462,6 +485,49 @@ exact links to add.
 {{- $link := printf "//gvc/%s/workload/%s" $gvc $w -}}
 {{- if not (has $link $list) -}}
 {{- fail (printf "plane: postgres.internalAccess.type is 'workload-list' but the list does not include '%s' — the Plane API, worker and scheduler all connect to the bundled database. Add //gvc/%s/workload/%s, //gvc/%s/workload/%s and //gvc/%s/workload/%s." $link $gvc (include "plane.name" $) $gvc (include "plane.worker.name" $) $gvc (include "plane.beat.name" $)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Exactly one database: the single-instance postgres subchart (default) or the
+highly available postgres-highly-available subchart. Both on would run two
+databases with Plane writing to only one; both off renders a Plane with no
+database. The HA cluster is reached through its HAProxy leader endpoint, so the
+proxy must stay on. Copied from umami.validate.
+*/}}
+{{- define "plane.validateDatabaseMode" -}}
+{{- if and .Values.postgresHA.enabled .Values.postgres.enabled -}}
+{{- fail "plane: enable exactly one database — set either postgres.enabled (single-instance, the default) or postgresHA.enabled (highly available) to true, not both" -}}
+{{- end -}}
+{{- if and (not .Values.postgresHA.enabled) (not .Values.postgres.enabled) -}}
+{{- fail "plane: enable exactly one database — postgres.enabled (single-instance, the default) or postgresHA.enabled (highly available)" -}}
+{{- end -}}
+{{- if and .Values.postgresHA.enabled (not (dig "proxy" "enabled" true .Values.postgresHA)) -}}
+{{- fail "plane: postgresHA.proxy.enabled must remain true — Plane connects through the HAProxy leader endpoint for writes and migrations" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Refuse controlplanecorporation/patroni-postgres 0.1-0.7 for the HA database: they carry a pgvector
+older than 0.8.7 (CVE-2026-103484). postgres-highly-available 3.0.0 refuses them too; this check
+names Plane's own key. An empty value is refused as well, since it would hand the subchart an empty
+image. Same matching as pg-ha.validateImage: other registries, digests and non-version tags pass.
+Copied from umami.validatePostgresHAImage.
+*/}}
+{{- define "plane.validatePostgresHAImage" -}}
+{{- if .Values.postgresHA.enabled -}}
+{{- $raw := .Values.postgresHA.image | default "" | toString -}}
+{{- if not $raw -}}
+{{- fail "plane: postgresHA.image is required — the HA database has no image without it. Set postgresHA.image to controlplanecorporation/patroni-postgres:0.9, or remove it from your values to use the chart default." -}}
+{{- end -}}
+{{- $image := trimPrefix "docker.io/" $raw -}}
+{{- $prefix := "controlplanecorporation/patroni-postgres:" -}}
+{{- if hasPrefix $prefix $image -}}
+{{- if regexMatch "^0\\.[0-7](\\.[0-9]+)?$" (trimPrefix $prefix $image) -}}
+{{- fail (printf "plane: postgresHA.image %s carries a pgvector older than 0.8.7, which is open to CVE-2026-103484 (a database user who can create an IVFFlat index can run arbitrary code). Set postgresHA.image to controlplanecorporation/patroni-postgres:0.9, or remove it from your values to use the chart default." $raw) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -527,13 +593,13 @@ URL-safe values. The values comments and README say so.
   value: cpln://secret/{{ .Values.secrets.name }}.SECRET_KEY
 - name: DEBUG
   value: "0"
-# ── Database (postgres subchart) ──
+# ── Database (postgres or postgresHA subchart, whichever is enabled) ──
 - name: DB_USER
-  value: cpln://secret/{{ .Values.postgres.config.credentialsSecretName }}.username
+  value: cpln://secret/{{ include "plane.db.secretName" . }}.username
 - name: DB_PASSWORD
-  value: cpln://secret/{{ .Values.postgres.config.credentialsSecretName }}.password
+  value: cpln://secret/{{ include "plane.db.secretName" . }}.password
 - name: DB_NAME
-  value: cpln://secret/{{ .Values.postgres.config.credentialsSecretName }}.database
+  value: cpln://secret/{{ include "plane.db.secretName" . }}.database
 - name: DATABASE_URL
   value: postgresql://$(DB_USER):$(DB_PASSWORD)@{{ include "plane.postgres.host" . }}:5432/$(DB_NAME)
 # ── Redis (bundled) — Django cache; also the live editor's channel ──

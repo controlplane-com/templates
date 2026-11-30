@@ -6,7 +6,11 @@
 # container against the proxy on 127.0.0.1:80, the same Caddy routing table browsers use, so /api, /auth
 # and the /uploads object-store route are all exercised. They sign in as the instance admin the
 # god-mode-claim check creates. Plane rate-limits per IP (app sign-in 10 a minute, anonymous API calls 30
-# a minute), so each check signs in once and makes few anonymous calls; one pass uses about a third. The database checks run psql in the bundled postgres container. The runner reads any {word} as a
+# a minute), so each check signs in once and makes few anonymous calls; one pass uses about a third. The app
+# checks run in every scenario, so the [ha] variant proves Plane end to end on the highly available database.
+# Single-instance database checks run psql in the bundled postgres container and skip [ha] scenarios; HA
+# database checks run in the patroni-postgres container through the HAProxy endpoint, the address Plane itself
+# uses, and select [ha]. The runner reads any {word} as a
 # placeholder, so the scripts use dict() and % formatting, never braces around a bare name.
 # Plane sets its cookies Secure, and requests will not send a Secure cookie over http://127.0.0.1, so each
 # script wraps RequestsCookieJar.set_cookie to clear the flag (test client only; the chart is unchanged).
@@ -121,11 +125,31 @@ checks:
     description: >-
       A Celery worker consumed the issue-activity task the API queued on RabbitMQ: the work item's
       "created" activity row exists (only the worker writes it).
+    scenarios: "^(?!.*\\[ha\\])"
     exec:
       workload: "{release}-postgres"
       container: postgresql
       script: |
         psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'ACTIVITY ' || count(*) FROM issue_activities a JOIN issues i ON i.id = a.issue_id WHERE i.name = 'e2e-{version}' AND a.verb = 'created'"
+    expect:
+      stdout: "^ACTIVITY [1-9][0-9]*$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: ha-worker-consumed
+    description: >-
+      In HA mode, Plane's data is in the highly available cluster: the work item the API wrote and the
+      "created" activity row the Celery worker wrote are read back through the HAProxy leader endpoint.
+    since: 2.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        psql -h {release}-postgres-ha-proxy.{gvc}.cpln.local -U {pg_user} -d {pg_db} -qtA \
+          -c "SELECT 'ACTIVITY ' || count(*) FROM issue_activities a JOIN issues i ON i.id = a.issue_id WHERE i.name = 'e2e-{version}' AND a.verb = 'created'" 2>&1
     expect:
       stdout: "^ACTIVITY [1-9][0-9]*$"
     retries: 6
@@ -207,7 +231,7 @@ checks:
   - id: fresh-is-19
     description: A fresh install runs the bundled PostgreSQL on 19 (an upgrade pinned to an older major keeps that major).
     since: 2.0.0
-    scenarios: "^install "
+    scenarios: "^install (?!.*\\[ha\\])"
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -252,3 +276,30 @@ checks:
       stdout: "(?s)^DATA=16$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:16.*Upgrade > Datastores > PostgreSQL image"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── HA database (postgres-highly-available 3.0.0, new in 2.0.0) ──
+  - id: ha-postgres-major
+    description: >-
+      The HA database runs PostgreSQL 18 on every member of the cluster this version created, and all three
+      members are running or streaming.
+    since: 2.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s -m 10 localhost:8008/cluster | python3 -c '
+        import json, sys, urllib.request
+        majors, healthy = [], 0
+        for m in json.load(sys.stdin)["members"]:
+            v = json.load(urllib.request.urlopen(m["api_url"].rsplit("/", 1)[0] + "/patroni", timeout=5)).get("server_version", 0)
+            majors.append(v // 10000)
+            healthy += m["state"] in ("running", "streaming")
+        ok = len(majors) == 3 and all(x == 18 for x in majors) and healthy == 3
+        print(("MAJOR " if ok else "WRONG ") + "members=%s healthy=%d" % (majors, healthy))
+        '
+    expect:
+      stdout: "^MAJOR members=\\[18, 18, 18\\] healthy=3$"
+    retries: 20
+    retryDelaySeconds: 30

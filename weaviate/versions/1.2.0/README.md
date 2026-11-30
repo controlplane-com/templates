@@ -249,6 +249,7 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 - **Restore is not a merge.** It refuses to overwrite a collection that already exists on the cluster.
 - **Upgrading from 1.1.1 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumes.data.snapshots.schedule: ""` to keep scheduled ones off.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
+- **Every replica now rejoins the cluster after a restart.** In 1.1.1 and earlier, replica 0 started a cluster of its own whenever it restarted after the others (a rolling upgrade, a reschedule), leaving it split from replicas 1 and 2 and the data on them unreadable through it. Each replica now joins through all of its peers. Upgrade to this version before restarting a 1.1.1 cluster.
 
 ## Links
 

@@ -136,7 +136,7 @@ internalAccess:
   workloads: []           # workload-list only; this release's own workloads are always allowed
 ```
 
-The bundled PostgreSQL has its own `postgres.internalAccess`. With `workload-list` there, list `//gvc/{gvc}/workload/{release}-plane`, `{release}-plane-worker` and `{release}-plane-beat`; the chart refuses a list without them. The HA database's setting is `postgresHA.internal_access`, and with `workload-list` it needs the same three workloads.
+The bundled PostgreSQL has its own `postgres.internalAccess`. With `workload-list` there, list `//gvc/{gvc}/workload/{release}-plane`, `{release}-plane-worker` and `{release}-plane-beat`; the chart refuses a list without them. The HA database's setting is `postgresHA.internal_access`; with `workload-list` it applies to the database's own workloads too, so list the same three plus `{release}-postgres-ha` (the members replicate to each other), `{release}-postgres-ha-proxy` and, with logical backups, `{release}-postgres-ha-backup`. A member missing from the list stops replicating.
 
 ## Connecting
 

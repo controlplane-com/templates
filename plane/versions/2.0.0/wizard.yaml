@@ -65,8 +65,9 @@ imports:
           multiple zones.
       internal_access.type:
         description: >-
-          The Plane API, worker and scheduler connect through the HAProxy endpoint like any other workload: keep
-          Same GVC, or list all three under Allowed workloads.
+          The Plane API, worker and scheduler connect through the HAProxy endpoint like any other workload, and
+          the database's own members, HAProxy and backup job connect to each other: keep Same GVC, or list all of
+          them under Allowed workloads.
 
 steps:
   - id: plane
@@ -900,16 +901,22 @@ rules:
       Keep the installed database mode. Switching an existing release starts an empty database and deletes the
       current one with its data; to move, install a new release in the other mode and copy the data (README,
       Switching database mode).
+  # The imported postgres-highly-available rule covers its HAProxy, PgBouncer and backup workloads but not
+  # the members, which replicate to each other through the same firewall.
   - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
     rule: >-
       ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane') in self.postgresHA.internal_access.workloads &&
       ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-worker') in self.postgresHA.internal_access.workloads &&
-      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-beat') in self.postgresHA.internal_access.workloads
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-beat') in self.postgresHA.internal_access.workloads &&
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha') in self.postgresHA.internal_access.workloads
     severity: warning
     paths: [postgresHA.internal_access.workloads]
     messageExpression: >-
-      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane, -plane-worker and -plane-beat, or Plane cannot reach its database.'
-    message: Add the Plane, worker and scheduler workloads to the list, or Plane cannot reach its database.
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane, -plane-worker, -plane-beat and -postgres-ha,' +
+      ' or Plane cannot reach its database and the database members stop replicating.'
+    message: >-
+      Add the Plane, worker and scheduler workloads and the database members' own workload to the list, or Plane
+      cannot reach its database and the members stop replicating.
 
 yamlOnly:
   - path: postgres.pgbouncer

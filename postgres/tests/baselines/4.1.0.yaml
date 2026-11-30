@@ -36,3 +36,9 @@ upgradeFrom:
     values: new
     refused: {timeoutSeconds: 420}
     then: {set: {image: "postgres:18"}}
+    knownIssue:
+      note: >-
+        Moving onto the credential secrets can leave the workload paused on "not allowed to reveal"
+        when the reveal policy is granted in the same apply, before the boot guard runs; force-redeployment
+        resumes it. The same platform race as mariadb/mongodb (ruled 2026-11-25); the 3.4.3 row still
+        proves the refusal. Ruled 2026-11-30: warn here.

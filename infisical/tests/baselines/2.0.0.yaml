@@ -1,0 +1,38 @@
+# infisical 2.0.0 default install: PostgreSQL 19, Redis + Sentinel (3 + 3, no Redis password), no SMTP.
+# Private (no public endpoint): the checks bootstrap the admin account from inside the app container.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  adminpw: hex
+
+secrets:
+  keys:
+    type: dictionary
+    # Each generated key is 32 hex characters (run.py: token_hex(16)): exactly the 16-byte hex
+    # ENCRYPTION_KEY Infisical requires; AUTH_SECRET takes any random string.
+    keys: [ENCRYPTION_KEY, AUTH_SECRET]
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: infisical, database: infisical}
+
+vars:
+  admin_password: "{gen.adminpw}"
+
+values:
+  secrets:
+    name: "{secrets.keys.name}"
+  publicAccess:
+    enabled: false
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.0.0 runs PostgreSQL 19, so a plain upgrade of a 1.2.1 release (data on PostgreSQL 18) must be REFUSED by
+# the postgres boot guard with the data untouched; the upgrade pinned to postgres:18, as the guard says, then
+# succeeds and the secret written on 1.2.1 is still readable through Infisical (same keys secret).
+upgradeFrom:
+  - version: 1.2.1
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}

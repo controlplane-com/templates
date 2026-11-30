@@ -1,0 +1,152 @@
+# Feature checks for the infisical template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version} and the baseline's vars.
+#
+# The app checks run one Node script in the Infisical container against 127.0.0.1:8080 (the image is
+# Node-based; fetch is built in). The script bootstraps the admin account on first run (later runs get a
+# refusal and go on), signs in with email and password, writes the secret E2E_<version> into the project
+# "e2e" and reads it back, reads E2E_<installed version> (written before any upgrade), and tries a wrong
+# password and an anonymous read. Each check runs the same script and asserts on its own line. Stored
+# secrets are encrypted with ENCRYPTION_KEY from the keys secret, so a read-back proves the key works.
+# The runner reads any {word} as a placeholder, so the script keeps a space inside every brace and uses
+# no template literals.
+checks:
+  - id: app-serving
+    description: Infisical serves /api/status (it listens only after its boot migrations finish).
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: |
+        node -e "fetch('http://127.0.0.1:8080/api/status').then(r => r.text().then(t => console.log('STATUS ' + r.status + ' ' + t)))"
+    expect:
+      stdout: '^STATUS 200 .*"message":"Ok"'
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: secret-roundtrip
+    description: >-
+      The admin signs in through the API and a secret written to a project is read back with the same value
+      (written and decrypted with the keys secret's ENCRYPTION_KEY).
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: &app |
+        E2E_PW='{admin_password}' E2E_V='{version}' E2E_IV='{installed_version}' node - <<'JS'
+        const B = 'http://127.0.0.1:8080';
+        const E = 'e2e-admin@example.com';
+        const P = 'E2e-' + process.env.E2E_PW;
+        const key = (v) => 'E2E_' + v.replace(/[^0-9]/g, '_');
+        async function call(m, p, body, t) {
+          const h = new Headers();
+          h.set('content-type', 'application/json');
+          h.set('user-agent', 'templates-e2e');
+          if (t) h.set('authorization', 'Bearer ' + t);
+          const r = await fetch(B + p, { method: m, headers: h, body: body ? JSON.stringify(body) : undefined });
+          let d = null;
+          try { d = await r.json(); } catch (e) { d = null; }
+          return { s: r.status, d: d };
+        }
+        async function main() {
+          await call('POST', '/api/v1/admin/bootstrap', { email: E, password: P, organization: 'e2e' });
+          const l = await call('POST', '/api/v3/auth/login', { email: E, password: P });
+          if (!l.d || !l.d.accessToken) throw new Error('LOGIN ' + l.s + ' ' + JSON.stringify(l.d));
+          const o = await call('GET', '/api/v1/organization', null, l.d.accessToken);
+          const so = await call('POST', '/api/v3/auth/select-organization', { organizationId: o.d.organizations[0].id }, l.d.accessToken);
+          const t = so.d.token;
+          console.log('LOGIN ok');
+          const w = await call('GET', '/api/v1/workspace', null, t);
+          let pr = (w.d.workspaces || []).find((x) => x.name === 'e2e');
+          const pid = pr ? pr.id : (await call('POST', '/api/v2/workspace', { projectName: 'e2e' }, t)).d.project.id;
+          const read = async (k) => {
+            const r = await call('GET', '/api/v3/secrets/raw/' + k + '?workspaceId=' + pid + '&environment=dev', null, t);
+            return r.d && r.d.secret ? r.d.secret.secretValue : 'MISSING-' + r.s;
+          };
+          const V = process.env.E2E_V, IV = process.env.E2E_IV;
+          await call('POST', '/api/v3/secrets/raw/' + key(V), { workspaceId: pid, environment: 'dev', secretValue: 'v-' + V, type: 'shared' }, t);
+          const got = await read(key(V));
+          console.log('ROUNDTRIP ' + (got === 'v-' + V ? 'ok ' : 'mismatch got=' + got + ' ') + key(V));
+          const old = await read(key(IV));
+          console.log('SURVIVED ' + (old === 'v-' + IV ? 'ok ' : 'mismatch got=' + old + ' ') + key(IV));
+          const bad = await call('POST', '/api/v3/auth/login', { email: E, password: P + '-wrong' });
+          const anon = await call('GET', '/api/v3/secrets/raw/' + key(V) + '?workspaceId=' + pid + '&environment=dev');
+          console.log('REFUSED wrong=' + bad.s + (bad.d && bad.d.accessToken ? ' TOKEN' : '') + ' anon=' + anon.s);
+        }
+        main().catch((e) => console.log('FAILED ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^LOGIN ok$.*^ROUNDTRIP ok E2E_[0-9_]+$"
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: secret-survives
+    description: The secret written by the first installed version is read back, decrypted, after every upgrade.
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: *app
+    expect:
+      stdout: "^SURVIVED ok E2E_[0-9_]+$"
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: wrong-credentials-refused
+    description: >-
+      A sign-in with a wrong password gets a 4xx and no token, and a secret read without a token gets 401,
+      while the same script's correct sign-in succeeds.
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: *app
+    expect:
+      stdout: "(?s)^LOGIN ok$.*^REFUSED wrong=4[0-9][0-9] anon=401$"
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: fresh-is-19
+    description: A fresh install runs the bundled PostgreSQL on 19 (an upgrade pinned to an older major keeps that major).
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]{4}$"
+    retries: 3
+
+  - id: pinned-stays-18
+    description: >-
+      A 1.2.1 release upgraded with postgres.image pinned to postgres:18 (the guard's fix) runs PostgreSQL 18
+      on its original data directory. The counterpart of fresh-is-19.
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.2\\.1 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "(?s)^DATA=18$.*^SERVER_VERSION_NUM=18[0-9]{4}$"
+    retries: 3
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.2.1 release (data on PostgreSQL 18) is held by the postgres boot guard: the data
+      directory is still 18, no postgres process runs, and the guard file names this chart's pin and wizard field.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
+    retries: 8
+    retryDelaySeconds: 15

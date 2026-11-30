@@ -1,14 +1,15 @@
 # Infisical
 
-> **Upgrading from 1.1.0:** the database credentials (and the Redis password, if you turned Redis auth on)
-> are now secrets you create before upgrading, under **new** names — see [Upgrading from 1.1.0](#upgrading-from-110).
+> **Upgrading from 1.x:** the bundled database needs `postgres.image: postgres:18` in your values — see
+> [Upgrading from 1.x](#upgrading-from-1x). From 1.1.0, also create the database (and Redis) secrets first —
+> see [Upgrading from 1.1.0](#upgrading-from-110).
 
 Infisical is an open-source (MIT core) secrets-management platform: store, version, scope, and serve application secrets through a web UI and REST API. This template deploys a stateless Infisical server tier backed by Postgres (durable secret store) and Redis (cache + background-job queues).
 
 ## Architecture
 
 - **Infisical server** — a `standard` HTTP workload (`RELEASE_NAME-infisical`, port 8080) serving the UI + API; scale with `infisical.replicas`. Runs DB migrations automatically on boot.
-- **PostgreSQL** (`postgres` subchart) — durable store for all secrets, versions, projects, and users.
+- **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — durable store for all secrets, versions, projects, and users, encrypted with `ENCRYPTION_KEY`. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, HA) — cache and BullMQ job queues; connected Sentinel-aware (master `mymaster`). Required — Infisical will not boot without Redis.
 - **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds Infisical's root-of-trust keys.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and Infisical connects with it.
@@ -105,7 +106,7 @@ internalAccess:
 
 ```yaml
 postgres:
-  image: postgres:18
+  image: postgres:19           # new installs; keep postgres:18 when upgrading a 1.x release (Upgrading from 1.x)
   config:
     credentialsSecretName: my-infisical-db-credentials  # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   resources:
@@ -141,6 +142,44 @@ redis:
 | PostgreSQL (internal) | `RELEASE_NAME-postgres.GVC_NAME.cpln.local:5432` | from your `postgres.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 
 The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`cpln workload get RELEASE_NAME-infisical --gvc GVC_NAME -o yaml`).
+
+## Upgrading from 1.x
+
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Infisical cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side** (Infisical gets a new endpoint; secret reads and writes pause during the copy):
+
+1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and the same `postgres.config.credentialsSecretName` (plus your `smtp` and Redis password settings). The keys secret is what matters: every stored secret is encrypted with its `ENCRYPTION_KEY`, so a new release with new keys reads none of the copied data. Infisical initializes an empty database in the new release; do not sign up there.
+2. Stop both Infisical workloads, so nothing writes to either database (the databases keep running): `cpln workload stop OLD_RELEASE-infisical --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-infisical --gvc GVC_NAME`.
+3. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new Infisical created. Everything Infisical keeps is in this one database:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+4. Clear the new release's Redis, which still caches the empty install's settings and permissions, on the node that is currently the master (`LOCATION` is your GVC's location; nodes are numbered from 0 up to `redis.redis.replicas` minus one). Redis holds only caches and job queues, so nothing in the old Redis needs copying; jobs still queued there when you stopped Infisical are not carried over.
+
+   ```bash
+   for i in 0 1 2; do
+     cpln workload exec NEW_RELEASE-redis --gvc GVC_NAME --location LOCATION --container redis \
+       --replica "NEW_RELEASE-redis-$i" -- sh -c \
+       'a=${CUSTOM_REDIS_PASSWORD:+-a $CUSTOM_REDIS_PASSWORD}; if redis-cli --no-auth-warning $a ROLE | head -1 | grep -qx master; then redis-cli --no-auth-warning $a FLUSHALL; fi'
+   done
+   ```
+
+5. Start the new Infisical (`cpln workload start NEW_RELEASE-infisical --gvc GVC_NAME`), sign in with your existing account and check your projects and secrets. Then point everything that calls Infisical at the new endpoint, or move your custom domain and `infisical.siteUrl` to the new release: the CLI (`INFISICAL_API_URL` / `--domain`), SDKs, agents and operators, and the redirect URLs registered with any SSO or OAuth provider. Users, machine identities and their credentials are in the copied database; users sign in again on the new endpoint.
+6. Uninstall the old release (this deletes its volumes).
 
 ## Upgrading from 1.1.0
 
@@ -227,7 +266,8 @@ Check the object size before restoring from one.
 ## Important Notes
 
 - **Both prerequisite secrets must exist before install** — the keys secret (`secrets.name`) and the database credentials secret (`postgres.config.credentialsSecretName`) — and so must the Redis password secret when Redis auth is on. A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
-- **`ENCRYPTION_KEY` and `AUTH_SECRET` are write-once — never rotate them.** `ENCRYPTION_KEY` encrypts every stored secret; `AUTH_SECRET` signs all sessions.
+- **`ENCRYPTION_KEY` and `AUTH_SECRET` are write-once — never rotate them.** `ENCRYPTION_KEY` encrypts every stored secret; `AUTH_SECRET` signs all sessions. A database copied into another release is readable only with the same keys secret.
+- **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release with the same keys secret. See [Upgrading from 1.x](#upgrading-from-1x).
 - **Changing the database password is a database change first.** Editing the secret alone does nothing to the database, and a running workload keeps the values it started with. Run `ALTER ROLE <username> PASSWORD '...'` in PostgreSQL, then `cpln secret edit SECRET_NAME`, then right away `cpln workload force-redeployment RELEASE_NAME-infisical --gvc GVC_NAME`, and wait until `get-deployments` shows a higher version number, alone and ready (right after the command the status may not show the restart yet, and `ready: true` alone can still describe the old replica). Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
 - **The first account to sign up becomes super-admin.** There are no admin env vars — create your admin account immediately after install, then disable open sign-ups in the admin panel.
 - **Redis is required, not optional** — Infisical will not boot without it; the template hard-wires the Sentinel dependency (authless behind the same-GVC firewall by default).

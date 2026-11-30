@@ -1,0 +1,30 @@
+# infisical 1.2.1 default install: PostgreSQL 18, Redis + Sentinel (3 + 3, no Redis password), no SMTP.
+# Private (no public endpoint): the checks bootstrap the admin account from inside the app container.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  adminpw: hex
+
+secrets:
+  keys:
+    type: dictionary
+    # Each generated key is 32 hex characters (run.py: token_hex(16)): exactly the 16-byte hex
+    # ENCRYPTION_KEY Infisical requires; AUTH_SECRET takes any random string.
+    keys: [ENCRYPTION_KEY, AUTH_SECRET]
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: infisical, database: infisical}
+
+vars:
+  admin_password: "{gen.adminpw}"
+
+values:
+  secrets:
+    name: "{secrets.keys.name}"
+  publicAccess:
+    enabled: false
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"

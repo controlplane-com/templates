@@ -142,7 +142,7 @@ steps:
                     GVC or pick one of its locations.
           - path: multiZone
             type: boolean
-            label: Spread servers across zones
+            label: Multi-zone
             description: >-
               Spreads each location's servers and their volumes across that location's availability
               zones, so one zone failing takes down at most a minority of the ensemble there.

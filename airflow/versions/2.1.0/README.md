@@ -246,23 +246,48 @@ The upgrade restarts PostgreSQL, the webserver and the workers (they now read th
 **Never `helm upgrade` a 1.x release onto 2.x.** 1.x created its own GVC; 2.x does not declare one, and Helm deletes what a chart no longer declares — so the upgrade would destroy that GVC and every workload, volumeset and identity in it, including your metadata database and DAGs, while reporting success. The chart refuses to render if your values still carry the `gvc` key, but an upgrade that passes no values at all sees only the new chart's defaults and cannot be stopped. Migrate to a **new release** instead:
 
 1. Install this version as a **new release** into an existing GVC, pointing `airflow.auth.secretName` at the **same auth secret** the 1.x release used, and `postgres.config.credentialsSecretName` at a new database credentials secret (see Prerequisites). The `fernetKey` must be identical or every stored Connection and Variable becomes unreadable.
-2. Move the metadata database. The commands read each container's own `POSTGRES_USER` / `POSTGRES_DB`, so nothing is hardcoded. `cpln workload exec` mangles raw binary output and drops stdin unless `--stdin` is passed, so the dump travels base64-encoded in both directions:
+2. Move the metadata database through your machine: the 1.x database accepts connections only from its own GVC, so the new one cannot read it directly. The commands read each container's own `POSTGRES_USER` / `POSTGRES_DB`, so nothing is hardcoded. The dump travels in 8 MB pieces, each checked against its checksum, because `cpln workload exec` can cut off long output without reporting an error. The old container needs free space in `/tmp` for one copy of the dump.
 
    ```bash
-   cpln workload exec OLD-airflow-postgres --gvc OLD_GVC --container postgresql --quiet \
-     -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc | base64' | base64 -d > airflow.dump
-   base64 < airflow.dump | cpln workload exec NEW-airflow-postgres --gvc NEW_GVC --container postgresql --stdin --quiet \
-     -- sh -c 'base64 -d | pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl'
+   OLD=OLD-airflow-postgres NEW=NEW-airflow-postgres C=postgresql
+   # dump the database in the old container, split it, and list each piece's checksum
+   cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c \
+     'cd /tmp && pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f db.dump && split -b 8m db.dump dbpart. && rm db.dump && md5sum dbpart.*; sleep 3' > dbparts.md5
+   # fetch each piece until its checksum matches (the trailing sleep lets all output arrive)
+   mkdir -p ./dbparts
+   while read -r sum name; do
+     until [ -f "./dbparts/$name" ] && [ "$(openssl md5 < "./dbparts/$name" | awk '{print $NF}')" = "$sum" ]; do
+       cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c "base64 /tmp/$name; sleep 5" </dev/null | base64 -d > "./dbparts/$name"
+     done
+   done < dbparts.md5
+   # upload the pieces, then restore them only if every piece arrived intact
+   for f in ./dbparts/dbpart.* ./dbparts.md5; do cpln cp "$f" "$NEW:/tmp/$(basename "$f")" --gvc NEW_GVC --container $C; done
+   cpln workload exec $NEW --gvc NEW_GVC --container $C -- sh -c \
+     'cd /tmp && md5sum -c dbparts.md5 && cat dbpart.* | pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl && rm -f /tmp/dbpart.* /tmp/dbparts.md5; sleep 3'
+   cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c 'rm -f /tmp/dbpart.* /tmp/dbparts.md5'
    ```
 
-3. Move the DAGs. With `gitSync.enabled: true` there is nothing to do — the sidecar re-clones. Otherwise copy them off the old shared volume onto the new one:
+   If `md5sum -c` reports a piece as `FAILED`, nothing was restored: delete that piece from `./dbparts`, then run the fetch loop and the last three commands again.
+
+3. Move the DAGs. With `gitSync.enabled: true` there is nothing to do — the sidecar re-clones. Otherwise copy them off the old shared volume onto the new one, in pieces the same way:
 
    ```bash
-   cpln workload exec OLD-airflow-webserver --gvc OLD_GVC --container airflow --quiet \
-     -- sh -c 'tar -cf - -C /opt/airflow/dags . | base64' | base64 -d > dags.tar
-   base64 < dags.tar | cpln workload exec NEW-airflow-webserver --gvc NEW_GVC --container airflow --stdin --quiet \
-     -- sh -c 'base64 -d | tar -xf - -C /opt/airflow/dags'
+   OLD=OLD-airflow-webserver NEW=NEW-airflow-webserver C=airflow
+   cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c \
+     'cd /opt/airflow/dags && tar czf /tmp/dags.tgz . && cd /tmp && split -b 8m dags.tgz dagpart. && rm dags.tgz && md5sum dagpart.*; sleep 3' > dagparts.md5
+   mkdir -p ./dagparts
+   while read -r sum name; do
+     until [ -f "./dagparts/$name" ] && [ "$(openssl md5 < "./dagparts/$name" | awk '{print $NF}')" = "$sum" ]; do
+       cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c "base64 /tmp/$name; sleep 5" </dev/null | base64 -d > "./dagparts/$name"
+     done
+   done < dagparts.md5
+   for f in ./dagparts/dagpart.* ./dagparts.md5; do cpln cp "$f" "$NEW:/tmp/$(basename "$f")" --gvc NEW_GVC --container $C; done
+   cpln workload exec $NEW --gvc NEW_GVC --container $C -- sh -c \
+     'cd /tmp && md5sum -c dagparts.md5 && cat dagpart.* | tar xzf - -C /opt/airflow/dags && rm -f /tmp/dagpart.* /tmp/dagparts.md5; sleep 3'
+   cpln workload exec $OLD --gvc OLD_GVC --container $C -- sh -c 'rm -f /tmp/dagpart.* /tmp/dagparts.md5'
    ```
+
+   A piece reported `FAILED` is handled as in step 2, from `./dagparts`.
 
 4. Force a redeployment of the new webserver so the scheduler re-reads the restored database, and confirm your DAGs and Connections are present in the UI.
 5. Only then uninstall the old release. That deletes the GVC 1.x created, and everything in it.

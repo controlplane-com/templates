@@ -1,12 +1,15 @@
 # Langfuse
 
+> **Upgrading from 2.x:** the bundled PostgreSQL now installs PostgreSQL 19 and refuses a 2.x database
+> unless you pin `postgres.image: postgres:18` — see [Upgrading from 2.x](#upgrading-from-2x).
+
 Langfuse is an open-source LLM observability and evaluation platform — traces, prompt management, evaluations and a playground. This template deploys the full self-hosted stack: the web app, a background worker, and its three datastores, with trace data landing in an object store you own.
 
 ## Architecture
 
 - **Langfuse Web** (`stateful`) — Next.js app serving the UI and public API on port 3000; autoscales 2–5 replicas on CPU.
 - **Langfuse Worker** (`stateful`) — background processor for trace ingestion, evaluations and integrations.
-- **PostgreSQL** (bundled subchart) — users, projects, API keys, prompts, datasets and eval configs.
+- **PostgreSQL** (bundled `postgres` template, PostgreSQL 19) — users, projects, API keys, prompts, datasets and eval configs. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 2.x](#upgrading-from-2x)).
 - **Redis** (`stateful`) — BullMQ ingestion queue and API key/prompt cache, on a persistent volumeset.
 - **ClickHouse** (`stateful`) — all traces, observations and scores; powers the dashboards. Its data parts live in the object store; the volumeset holds local metadata only.
 - **Object storage** — AWS S3 or GCS, one bucket shared by ClickHouse (`clickhouse/`) and Langfuse (`events/`, `media/`).
@@ -204,7 +207,7 @@ internalAccess:
 
 ```yaml
 postgres:
-  image: postgres:18
+  image: postgres:19 # new installs; keep postgres:18 when upgrading a 2.x release (Upgrading from 2.x)
   resources:
     minCpu: 250m
     maxCpu: 1
@@ -267,9 +270,109 @@ curl -X POST https://YOUR_LANGFUSE_ENDPOINT/api/public/otel/v1/traces \
 
 Or use a [Langfuse SDK](https://langfuse.com/docs/observability/sdk/overview): Python SDK v4 or newer, or JS/TS SDK v5 or newer.
 
+## Upgrading from 2.x
+
+New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, the Langfuse web and worker workloads cannot reach their database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+Nothing else changes for an existing release: Redis, ClickHouse and the bucket keep their data. The Langfuse identity no longer carries the `cpln-connector` policy; your bucket's IAM policy needs no change.
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side.** Langfuse gets a new endpoint, and ingestion pauses during the copy. What the new release takes over:
+
+| Data | How it moves |
+|---|---|
+| PostgreSQL: users, projects, API keys, prompts, datasets, LLM connections, media records | Copied with `pg_dump` (step 5) |
+| ClickHouse: traces, observations, scores | Copied table by table into the new ClickHouse (step 6). Its data parts land in the same bucket, as new objects next to the old server's |
+| Bucket: `events/` and `media/` | Reused: the new release points at the same bucket, so uploaded media and event files stay where they are |
+| Redis: queue and cache | Not copied: the new release starts with an empty queue and cache |
+| Auth secret | Reused: the same `encryptionKey` decrypts the stored LLM provider keys, the same `salt` keeps every Langfuse API key valid, and the same `nextAuthSecret` signs sessions |
+
+1. Install this version as a NEW release in the same GVC with the **same** prerequisite secrets (`langfuse.auth.secretName`, `postgres.config.credentialsSecretName`, `redis.credentialsSecretName`, `clickhouse.credentialsSecretName` and, on GCS, `objectStore.gcp.credentialsSecretName`), the **same** `objectStore` values and the same Langfuse images as the old release. Wait until its workloads are ready; do not sign in or send data to it.
+2. Stop the new release's Langfuse workloads, so nothing writes to its databases during the copy (its datastores keep running):
+
+   ```bash
+   cpln workload stop NEW_RELEASE-langfuse-web --gvc GVC_NAME
+   cpln workload stop NEW_RELEASE-langfuse-worker --gvc GVC_NAME
+   ```
+
+3. Stop the old release's web workload, so no new traces arrive. Leave its worker running until its logs show no more ingestion jobs: events still queued in the old Redis when the worker stops are not processed. Then stop the worker:
+
+   ```bash
+   cpln workload stop OLD_RELEASE-langfuse-web --gvc GVC_NAME
+   cpln logs '{gvc="GVC_NAME", workload="OLD_RELEASE-langfuse-worker"}' --since 5m
+   cpln workload stop OLD_RELEASE-langfuse-worker --gvc GVC_NAME
+   ```
+
+4. Point your producers (SDK `LANGFUSE_HOST` or `LANGFUSE_BASE_URL`, OpenTelemetry exporters) at the new release's endpoint. The old endpoint refuses traces from step 3 on, and the new one accepts them from step 7.
+5. Replace the new release's PostgreSQL database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new Langfuse created:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+6. Copy the traces from the old ClickHouse into the new one. The script runs inside the new ClickHouse container: for every Langfuse table except the migration bookkeeping, it empties the table, reads the old server's rows over the GVC network, and prints both row counts, which must match (`events_core` is filled from `events_full` by ClickHouse itself):
+
+   ```bash
+   cat > ch-copy.sh <<'EOF'
+   set -euo pipefail
+   OLD="$1"
+   q() { clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "$1"; }
+   old() { echo "remote('$OLD', 'default', '$1', '$CLICKHOUSE_USER', '$CLICKHOUSE_PASSWORD')"; }
+   q "TRUNCATE TABLE IF EXISTS default.events_core"
+   for t in $(q "SELECT name FROM system.tables WHERE database = 'default' AND engine LIKE '%MergeTree' AND name NOT IN ('schema_migrations', 'events_core') ORDER BY name"); do
+     cols=$(q "SELECT arrayStringConcat(groupArray(concat('\`', name, '\`')), ', ') FROM (SELECT name FROM system.columns WHERE database = 'default' AND table = '$t' AND default_kind IN ('', 'DEFAULT') ORDER BY position)")
+     q "TRUNCATE TABLE default.$t"
+     q "INSERT INTO default.$t ($cols) SELECT $cols FROM $(old "$t")"
+     echo "$t: $(q "SELECT count() FROM default.$t") rows copied, $(q "SELECT count() FROM $(old "$t")") in the old server"
+   done
+   EOF
+   cpln cp ch-copy.sh NEW_RELEASE-langfuse-clickhouse:/tmp/ch-copy.sh --gvc GVC_NAME --container clickhouse
+   cpln workload exec NEW_RELEASE-langfuse-clickhouse --gvc GVC_NAME --container clickhouse -- \
+     bash /tmp/ch-copy.sh OLD_RELEASE-langfuse-clickhouse.GVC_NAME.cpln.local:9000
+   ```
+
+   If it stops with an error, fix the cause and run the last command again: each table is emptied before it is copied.
+
+7. Clear the new release's Redis, which still caches the empty install, then start Langfuse:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-langfuse-redis --gvc GVC_NAME --container redis -- \
+     sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL'
+   cpln workload start NEW_RELEASE-langfuse-web --gvc GVC_NAME
+   cpln workload start NEW_RELEASE-langfuse-worker --gvc GVC_NAME
+   ```
+
+8. Sign in with your existing account and check your projects, prompts, traces and an uploaded media item. With a custom domain, set `langfuse.publicUrl` on the new release and move the domain to it (sign-in redirects and links in notifications use it).
+9. Before you uninstall the old release, drop the old ClickHouse's tables, **on the old release only**. Its data parts sit in the shared bucket next to the new server's, and only the old server knows which objects are its own: dropping its tables deletes exactly those objects. Uninstalling without this step leaves them in the bucket for good.
+
+   ```bash
+   cat > ch-drop.sh <<'EOF'
+   set -euo pipefail
+   q() { clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "$1"; }
+   # views first: a table cannot be dropped while a view reads from it
+   for t in $(q "SELECT name FROM system.tables WHERE database = 'default' ORDER BY engine NOT IN ('View', 'MaterializedView'), name"); do
+     q "DROP TABLE default.$t SYNC" && echo "dropped $t"
+   done
+   EOF
+   cpln cp ch-drop.sh OLD_RELEASE-langfuse-clickhouse:/tmp/ch-drop.sh --gvc GVC_NAME --container clickhouse
+   cpln workload exec OLD_RELEASE-langfuse-clickhouse --gvc GVC_NAME --container clickhouse -- bash /tmp/ch-drop.sh
+   ```
+
+   Then uninstall the old release with `cpln helm uninstall`. That deletes its volumes; the bucket and the prerequisite secrets stay, because the new release uses them.
+
 ## Upgrading from 1.3.0
 
-2.0.0 moves Langfuse 3 to Langfuse 4, and ClickHouse 25.10 to 26.8 (Langfuse 4 needs 25.12 or newer). It is an in-place `helm upgrade` of the existing release: the data stays where it is, the web and worker workloads wait until ClickHouse reports the new version, and the web workload then applies the Langfuse 4 database migrations at start.
+2.0.0 moved Langfuse 3 to Langfuse 4, and ClickHouse 25.10 to 26.8 (Langfuse 4 needs 25.12 or newer). Upgrading a 1.3.0 release straight to this version does the same, and its database also needs the PostgreSQL 18 pin from [Upgrading from 2.x](#upgrading-from-2x). It is an in-place `helm upgrade` of the existing release: the data stays where it is, the web and worker workloads wait until ClickHouse reports the new version, and the web workload then applies the Langfuse 4 database migrations at start.
 
 **The upgrade is one-way.** After the migrations, a 1.3.0 web container exits at start, and moving ClickHouse back to 25.10 on the same data is not supported. Going back means restoring PostgreSQL from a backup; this template has no ClickHouse backup. Langfuse documents a [manual schema rewind](https://langfuse.com/self-hosting/upgrade/upgrade-guides/upgrade-v3-to-v4#rollback) for the time before the cutover.
 
@@ -350,6 +453,7 @@ Check the object size before restoring from one.
 
 ## Important Notes
 
+- **Upgrading a 2.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched). Moving the data to PostgreSQL 19 is a copy into a new release that reuses the bucket and the secrets. See [Upgrading from 2.x](#upgrading-from-2x).
 - Create the auth, database, Redis and ClickHouse credentials secrets **before** installing — a missing one leaves the workloads waiting on a secret that does not exist, with zero log lines (see Prerequisites for how to diagnose it).
 - Rotating any of these secrets needs a forced redeployment — a running workload keeps the values it started with. The database password also needs `ALTER ROLE` first (see Prerequisites); Redis and ClickHouse need none (see [Rotating the Redis and ClickHouse passwords](#rotating-the-redis-and-clickhouse-passwords)).
 - `encryptionKey` can never be changed: it encrypts every LLM provider key your users add under **Settings → LLM Connections**, and rotating it makes all of them unreadable.

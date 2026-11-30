@@ -15,7 +15,7 @@ Self-hosted **Langfuse** — LLM observability and evaluation. Traces, prompt ma
 |---|---|---|
 | `{rel}-langfuse-web` | workload (`stateful`) | Next.js UI + public API on :3000, autoscales 2–5 on CPU. The only tier with public inbound. Since 2.0.0 an inline start script (args, not a secret) waits for ClickHouse ≥ 25.12, then runs the image entrypoint, which applies the PG + ClickHouse migrations. |
 | `{rel}-langfuse-worker` | workload (`stateful`) | Ingestion/eval processor, background migrations (incl. the v4 historic backfill). No inbound. Since 2.0.0 its start script derives `NEXTAUTH_URL` from the web endpoint and waits for ClickHouse ≥ 25.12 AND `default.events_full`. |
-| `{rel}-postgres` | postgres **3.4.1** subchart since 1.2.0 (creates no secret of its own) | Users, projects, API keys, prompts, datasets, eval configs. **The one thing that must be backed up.** |
+| `{rel}-postgres` | postgres **4.0.2** subchart since 3.0.0 (3.4.1 in 1.2.0-2.0.0; creates no secret of its own) | PostgreSQL 19 on new installs, with the subchart's major-version boot guard. Users, projects, API keys, prompts, datasets, eval configs. **The one thing that must be backed up.** |
 | `{rel}-langfuse-redis` | workload (`stateful`) + volumeset | BullMQ queue + API-key/prompt cache. Transient. |
 | `{rel}-langfuse-clickhouse` | workload (`stateful`) + volumeset | Traces/observations/scores. Data parts go to the object store; the volumeset holds metadata only. |
 | Redis / ClickHouse credentials secrets | secrets (dictionary), **user-created** since 1.3.0 | `password` (Redis) and `username`/`password` (ClickHouse), named by `redis.credentialsSecretName` / `clickhouse.credentialsSecretName`. 1.2.x rendered both passwords into `{rel}-langfuse-config` (`redisPassword`, `clickhousePassword`); that secret is gone. |
@@ -25,7 +25,7 @@ Self-hosted **Langfuse** — LLM observability and evaluation. Traces, prompt ma
 
 Three datastores is not optional — Langfuse requires all of Postgres, Redis and ClickHouse.
 
-## Key knobs (defaults as shipped in 2.0.0)
+## Key knobs (defaults as shipped in 3.0.0)
 
 | Knob | Default | Notes |
 |---|---|---|
@@ -39,6 +39,7 @@ Three datastores is not optional — Langfuse requires all of Postgres, Redis an
 | `clickhouse.image` | `clickhouse/clickhouse-server:26.8` | 26.8 LTS (upstream minimum 25.12, recommends 26.4, CI runs 26.4 and latest). Tags below 25.12 are refused at render. |
 | `langfuse.migration.writeMode` | `events_only` | v4 data-model write mode: `events_only` / `dual` / `legacy` → `LANGFUSE_MIGRATION_V4_WRITE_MODE` on web AND worker. `dual`/`legacy` also set `LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=dual_write`; `legacy` also `LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=false`. |
 | `langfuse.migration.historicBackfill` | `true` | → `LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL`. `legacy` + `true` fails at render (the backfill runs once). |
+| `postgres.image` | `postgres:19` | 3.0.0. Every earlier version ran `postgres:18`; a 2.x (or 1.3.0) release upgraded without `--set postgres.image=postgres:18` is refused by the guard (`[pg-guard] REFUSING TO START`, data untouched, names the fix via `postgres.upgradeHint`: `imageKey postgres.image`, console field `Upgrade > Database server > Postgres image`, `moveHow` "copy into a new release", README "Upgrading from 2.x"). The wizard carries the installed image (`>=1.0.0 <3.0.0`) and binds image/resources in its own Database server step. |
 | `postgres.config.credentialsSecretName` | `my-langfuse-db-credentials` | **1.3.0: REQUIRED prerequisite** dictionary secret (`username`, `password`, `database`), must exist before install. `postgres.credentials` fails the render. |
 | `redis.credentialsSecretName` / `clickhouse.credentialsSecretName` | `my-langfuse-redis` / `my-langfuse-clickhouse` | **1.3.0: REQUIRED prerequisites** (maintainer decision 2026-10-16: one secret per datastore). `redis.auth` / `clickhouse.config.password` fail the render. |
 | ~~`clickhouse.config.database`~~ | removed in 1.3.0 | It never worked: Langfuse reads `CLICKHOUSE_DB` (unset, so `default`) and upstream appends `&database=default` to the migration URL, so the knob only created an empty database (measured 2026-10-19 with `lfdb`: 0 tables there, all 12 in `default`). 1.3.0 drops it and pins the URL to `/default`; old installs keep a harmless empty `langfuse` database. Do not "wire" `CLICKHOUSE_DB` to a new name: existing data lives in `default`. |
@@ -74,6 +75,8 @@ Three datastores is not optional — Langfuse requires all of Postgres, Redis an
 - **startup.sh now fails loudly.** The logger writes to the console (`<console>1</console>`, no log files), the wait loop checks `kill -0` and exits 1 with `FATAL: clickhouse-server exited with code N before accepting connections`, and a server that dies later exits the container with its code. Before, a fatal config error showed only `Processing configuration file …` in `cpln logs` and the container idled until the startup probe killed it.
 
 ## Version history
+
+- **3.0.0 (2026-11-30, work item 5605):** postgres subchart 3.4.1 → 4.0.2 (PostgreSQL 19 for new installs, boot guard, backup image `postgres-backup:19.1.0`), `postgres.upgradeHint`, NOTES.txt upgrade note, `cpln-connector` dropped from the Langfuse identity's AWS policyRefs (only the user's bucket policy remains; no IAM change for users). README "Upgrading from 2.x": pin 18, or move side by side — new release with the SAME secrets and the SAME bucket; PG via `pg_dump --clean --if-exists | psql` inside the new postgres; ClickHouse copied table by table with `remote()` from inside the new ClickHouse (`events_core` skipped, its MV refills it from `events_full`; `schema_migrations` skipped); `events/`/`media/` reused in place (media rows store the bucket name, so a new bucket would need a PG update — the reason the bucket is shared); Redis not copied, new Redis FLUSHALLed; old ClickHouse tables dropped `SYNC` on the OLD release before uninstall so its parts in the shared `clickhouse/` prefix are deleted. Upstream lists PostgreSQL ≥ 12 (v4: min 15, recommends 16), 19 not named; no upstream-support claim. No `tests/` yet: every baseline needs an object store and the CI org has no cloud account.
 
 - **2.0.0 (2026-10-27, work item 5376):** Langfuse `3.225.2` → `4.70.1` (web and worker), ClickHouse `25.10` → `26.8`. Fixes the Criticals in Next.js (CVE-2026-75604 + GHSAs) and @sentry/nextjs that every 3.x tag still carries (Trivy C/H: web 6/49 → 0/3, worker 6/36 → 0/3). Adds `langfuse.migration.{writeMode,historicBackfill}`, the ClickHouse start gate, a 26.8-compatible ClickHouse config with `system.query_log`, a startup.sh that surfaces a dead server, worker `NEXTAUTH_URL`, image floors (`langfuse.validateImage`), and a wizard block on upgrades from <1.3.0.
 - **1.3.0:** DB, Redis and ClickHouse credentials became prerequisite secrets (work item 5284).

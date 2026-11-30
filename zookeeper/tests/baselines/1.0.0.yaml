@@ -21,12 +21,14 @@ values:
   locations:
     - name: "{locations.0}"
     - name: "{locations.1}"
+  multiZone: true              # both perLocation locations support zone spread
   resources: {cpu: 250m, memory: 768Mi}
 
 variants:
   - name: global
     values:
       topology: global
+      multiZone: false           # the third location does not support zone spread
       locations:                 # replaces the list above: one server in each of the three locations
         - name: "{locations.0}"
         - name: "{locations.1}"

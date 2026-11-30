@@ -45,10 +45,10 @@ replicas: 3            # perLocation only: servers per location, 3 (survives 1 d
 locations: []          # perLocation: [] runs in every GVC location, or list the ones to use
                        # global: REQUIRED, 3, 5 or 7 locations of your GVC, one server each, in a fixed order
 #  - name: aws-us-east-1
-multiZone: true        # spread each location's servers across its availability zones; NEVER turn it off once on
+multiZone: false       # spread each location's servers across its availability zones; check every location supports it first; NEVER turn it off once on
 ```
 
-**`multiZone`** (on by default) spreads each location's servers and their volumes across that location's availability zones, so one zone failing takes down at most a minority of a location's ensemble. **Never turn it off once it has been on**: each server's volume stays in the zone it was created in, and with `multiZone: false` a server whose volume is in another zone cannot be scheduled and stays `initializing`. `cpln helm upgrade` does not reuse earlier values, so keep `multiZone: true` in your values file on every upgrade. If it was turned off, upgrade again with `multiZone: true`, then run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`.
+**`multiZone`** (off by default) spreads each location's servers and their volumes across that location's availability zones, so one zone failing takes down at most a minority of a location's ensemble. Not every Control Plane location supports it yet: before turning it on, check that every location the release runs in does. In a location without support, the deployment does not start and reports `Workload is misconfigured (multizone enabled in an incompatible cluster)`. Turn it on at install, or at any later upgrade. **Never turn it off once it has been on**: each server's volume stays in the zone it was created in, and with `multiZone: false` a server whose volume is in another zone cannot be scheduled and stays `initializing`. `cpln helm upgrade` does not reuse earlier values, so keep `multiZone: true` in your values file on every upgrade. If it was turned off, upgrade again with `multiZone: true`, then run `cpln workload force-redeployment RELEASE-zookeeper --gvc GVC`.
 
 For one ensemble across three regions:
 

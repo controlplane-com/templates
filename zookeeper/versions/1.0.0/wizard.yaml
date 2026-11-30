@@ -95,6 +95,8 @@ steps:
             description: >-
               Spreads each location's servers and their volumes across that location's availability
               zones, so one zone failing takes down at most a minority of the ensemble there.
+              Not every location supports it yet: check that every location of this release does
+              before turning it on.
             help: >-
               Turn it on at install or at any later upgrade, never off once it has been on: each server's
               volume stays in the zone it was created in, and a server whose volume is in another zone

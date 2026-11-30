@@ -17,7 +17,7 @@
 | `{release}-litellm-config` (opaque secret) | mounted `config.yaml` (model list + Redis cache block) |
 | secret named by `postgres.config.credentialsSecretName` (dictionary, **USER-CREATED** since 1.2.0) | `username`/`password`/`database`: the postgres subchart initializes from it, the proxy assembles `DATABASE_URL` from the same keys. The chart creates no DB secret at all |
 | identity + policy | `reveal` on the config secret and **both** user prerequisite secrets |
-| `postgres` subchart (`{release}-postgres`) | durable store: virtual keys, spend, budgets |
+| `postgres` subchart 4.0.2 (`{release}-postgres`, PostgreSQL 19 on new installs) | durable store: virtual keys, spend, budgets, Admin-UI models and provider credentials (encrypted with the salt key) |
 | `redis` subchart (`{release}-redis` + `{release}-sentinel`) | shared rate-limit counters + response cache |
 
 - Stateless proxy tier → **horizontal scale is native and platform-feasible** (no peer discovery; replicas coordinate only via Postgres + Redis).
@@ -25,7 +25,7 @@
 
 ## Availability posture
 - Multi-instance is **OSS-supported and NOT enterprise-gated**. Default `replicas: 1` (proven shape); set **≥2** for the near-zero-downtime tier — requires Redis on so rate limits/budgets are global, not per-replica.
-- Redis subchart is Sentinel master-replica (HA); Postgres is single-instance only — 1.2.0 has no `postgresHA` option (no `postgres-highly-available` dependency in Chart.yaml) and the README documents no HA swap, so the database is the remaining single point of downtime (minutes, not data loss — it sits on a snapshotted volumeset).
+- Redis subchart is Sentinel master-replica (HA); Postgres is single-instance only — 1.2.0 and 2.0.0 have no `postgresHA` option (no `postgres-highly-available` dependency in Chart.yaml) and the README documents no HA swap, so the database is the remaining single point of downtime (minutes, not data loss — it sits on a snapshotted volumeset).
 
 ## Key knobs
 | Knob | Default | Effect |
@@ -35,11 +35,13 @@
 | `litellm.providerEnv` | `[OPENAI_API_KEY]` | env-var NAMES pulled from the prerequisite secret |
 | `litellm.storeModelInDb` | `true` | manage models via Admin UI too |
 | `secrets.name` | `my-litellm-secrets` | user dict secret: master key, salt key, provider keys |
+| `postgres.image` | `postgres:19` | a release upgraded from 1.x must pin `postgres:18` (its data's major) |
 | `postgres.config.credentialsSecretName` | `my-litellm-db-credentials` | REQUIRED prerequisite dictionary secret (`username`, `password`, `database`), must exist before install |
 | `redis.enabled` | `true` | false = in-memory per-replica limiting |
 | `publicAccess.enabled` | `true` | key-gated public endpoint; false = internal-only |
 
 ## Troubleshooting / considerations
+- **2.0.0 (work item 5605): PostgreSQL 19.** postgres subchart 3.4.1 → 4.0.2: new installs run `postgres:19`, the backup image defaults to `postgres-backup:19.1.0`. A 1.x release upgraded without a pin is REFUSED by the subchart's boot guard (`[pg-guard] REFUSING TO START`, data untouched, `postgres.upgradeHint` names `postgres.image`, the wizard's Database server step and README "Upgrading from 1.x"); the fix is `--set postgres.image=postgres:18` kept in values forever. The Console wizard carries the installed image (`>=1.0.0 <2.0.0` migration, falls back to 1.x's default `postgres:18`); NOTES.txt prints the pin on every install/upgrade. Moving to 19 = side-by-side new release with the SAME `secrets.name` (the salt key must match or Admin-UI provider credentials cannot be decrypted) and the same DB credentials secret, both proxies stopped, `pg_dump --clean --if-exists | psql` inside the new postgres container, new Redis flushed, new proxy started. The proxy has no volumes, so nothing else moves. Upstream lists no PostgreSQL majors (its compose ships `postgres:16`); 19 ships with no upstream-support claim (temporal precedent). 2.0.0 also fixed the wizard's step-level `docs` links (lint `DOCS_ON_STEP`) and onboarded `litellm/tests/` (E2E CI).
 - **Prerequisite secret MUST exist before install.** `secrets.name` must be a **dictionary** secret containing `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, and every key named in `providerEnv`. Missing → the workload wedges waiting on a nonexistent secret and looks broken (not a bug).
 - **`LITELLM_SALT_KEY` is write-once — NEVER rotate it.** It encrypts provider keys stored in Postgres; changing it corrupts every stored key (same trap as gitea's SECRET_KEY). Master key can be rotated; salt key cannot once models/keys are stored.
 - **Provider keys and master/salt keys are prerequisite secrets, never values** — they must not appear in `--set` or the Helm release. Only the secret NAME is a value.

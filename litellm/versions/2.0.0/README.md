@@ -1,11 +1,14 @@
 # LiteLLM
 
+> **Upgrading from 1.x:** the bundled database now installs PostgreSQL 19 and refuses a 1.x database
+> unless you pin `postgres.image: postgres:18` — see [Upgrading from 1.x](#upgrading-from-1x).
+
 LiteLLM is an OpenAI-compatible LLM gateway/proxy: one endpoint in front of 100+ providers, with virtual API keys, per-key/-team spend tracking and budgets, rate limiting, and routing/fallbacks. This template deploys a stateless LiteLLM proxy tier backed by Postgres (keys/spend) and Redis (shared rate-limit counters + cache).
 
 ## Architecture
 
 - **LiteLLM proxy** — a `standard` HTTP workload (`{release}-litellm`, port 4000) fronting your providers; scale with `litellm.replicas`.
-- **PostgreSQL** (`postgres` subchart) — durable store for virtual keys, spend, teams, and budgets.
+- **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — durable store for virtual keys, spend, teams, budgets, and the models and provider credentials added in the Admin UI. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, optional via `redis.enabled`) — shared rate-limit/budget counters and response cache across proxy replicas.
 - **Config secret** — the model/provider list mounted as `config.yaml`.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and the proxy builds its `DATABASE_URL` from it.
@@ -95,7 +98,7 @@ internalAccess:
 
 ```yaml
 postgres:
-  image: postgres:18
+  image: postgres:19          # new installs; keep postgres:18 when upgrading a 1.x release (Upgrading from 1.x)
   config:
     credentialsSecretName: my-litellm-db-credentials  # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   volumeset:
@@ -151,6 +154,40 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 ```
 
 The proxy is briefly unavailable while it restarts (with `litellm.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
+
+## Upgrading from 1.x
+
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, the proxy stays not ready without its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side** (the proxy gets a new endpoint and stops serving during the copy). LiteLLM keeps its virtual keys, teams, users, budgets, spend, and the models and provider credentials added in the Admin UI in its one database; Redis holds only caches and rate-limit counters, so nothing else needs copying:
+
+1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and `postgres.config.credentialsSecretName`, and the same `litellm.modelList` and `litellm.providerEnv`. The keys secret must be the same one: `LITELLM_SALT_KEY` encrypts the provider credentials stored in the database, and a different salt key cannot decrypt them; the same `LITELLM_MASTER_KEY` keeps your admin logins and scripts working. With Redis auth on, the new release can reuse the Redis password secret too.
+2. Stop sending traffic to the old proxy, then stop it so nothing writes to its database (`cpln workload stop OLD_RELEASE-litellm --gvc GVC_NAME`; the database keeps running). Once `NEW_RELEASE-litellm` is ready, stop it too (`cpln workload stop NEW_RELEASE-litellm --gvc GVC_NAME`).
+3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new proxy created on its first start:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+4. With Redis on, empty the new release's Redis so nothing the new proxy cached before the copy survives. `FLUSHALL` succeeds on the master and answers `READONLY` on the replicas, which follow the master (`LOCATION` is your GVC's location; `0 1 2` covers the default `redis.redis.replicas: 3`; add `--no-auth-warning -a REDIS_PASSWORD` after `redis-cli` with Redis auth on):
+
+   ```bash
+   for i in 0 1 2; do cpln workload exec NEW_RELEASE-redis --gvc GVC_NAME --location LOCATION \
+     --container redis --replica "NEW_RELEASE-redis-$i" -- redis-cli FLUSHALL; done
+   ```
+
+5. Start the new proxy (`cpln workload start NEW_RELEASE-litellm --gvc GVC_NAME`), sign in to the Admin UI with the master key and check your keys, models and spend, then point clients at the new endpoint (the in-GVC address is now `http://NEW_RELEASE-litellm.GVC_NAME.cpln.local:4000`; virtual keys keep working). Then uninstall the old release, which deletes its database volume.
 
 ## Upgrading from 1.1.0
 
@@ -223,6 +260,7 @@ Check the object size before restoring from one.
 - **Keep Redis on for `replicas >= 2`.** Without it, each replica rate-limits in-memory, so the effective limit is N× the configured value.
 - **Redis ships authless by default** (same-GVC firewall is the boundary). To require AUTH, create the Redis password secret and set `redis.redis.auth.fromSecret.enabled: true` with its name; changing it later follows [Rotating the Redis password](#rotating-the-redis-password).
 - **Postgres data survives reinstall of the proxy** — to reset virtual keys/spend you must also reinstall the database (its volumeset).
+- **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release that keeps the same keys secret. See [Upgrading from 1.x](#upgrading-from-1x).
 - **First install self-heals a brief DB-timing gap.** On a cold install the proxy can start before Postgres accepts connections and log a `P1001` error with one restart; it recovers automatically once the database is ready (about 1.5–2 minutes to healthy). No action needed.
 
 ## Links

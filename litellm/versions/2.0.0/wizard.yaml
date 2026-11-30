@@ -11,11 +11,11 @@ gvc:
 
 imports:
   - template: postgres
-    version: 3.4.1
+    version: 4.0.2
     title: Bundled PostgreSQL
-    after: redis
+    # Right after the parent's Database server step, which binds the image and compute of the same database.
+    after: database-server
     steps:
-      - { id: server, title: Database server }
       - { id: storage, title: Database storage }
       - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
       - { id: backup, title: Database backups }
@@ -24,6 +24,11 @@ imports:
       - config.credentialsSecretName
       # The proxy connects to <release>-postgres directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Bound in the parent's Database server step, so its upgrade note and cross-major warning name this
+      # chart's README section. Excluding both drops the imported server step with its notes; the postgres
+      # descriptor's checks on them are restated there.
+      - image
+      - resources
     override:
       internalAccess.type:
         description: >-
@@ -40,7 +45,6 @@ steps:
   - id: secrets
     title: Secrets
     description: The two prerequisite secrets the proxy and its database read.
-    docs: "#prerequisites"
     fields:
       - type: note
         severity: warning
@@ -158,7 +162,6 @@ steps:
   - id: litellm
     title: LiteLLM proxy
     description: The proxy image, its replicas and compute, and the models it serves.
-    docs: "#litellm-proxy"
     sections:
       - title: Server
         fields:
@@ -214,7 +217,6 @@ steps:
   - id: access
     title: Access
     description: The public endpoint, and which workloads can reach the proxy inside Control Plane.
-    docs: "#access"
     fields:
       - path: publicAccess.enabled
         type: boolean
@@ -249,7 +251,6 @@ steps:
   - id: redis
     title: Redis
     description: Shares rate-limit counters, budgets and the response cache between proxy replicas.
-    docs: "#bundled-redis"
     # Step-level, so it runs while the toggle below is off; the copy on the proxy step only shows there.
     rules:
       - when: self.litellm.replicas >= 2
@@ -489,6 +490,59 @@ steps:
             paths: [redis.sentinel.resources.minMemory]
             message: Write the Sentinel memory with a unit, such as 256Mi or 1Gi.
 
+  # The bundled PostgreSQL's image and compute, bound here instead of in the imported server step (the
+  # postgres import excludes these paths); the postgres descriptor's notes and checks are restated.
+  - id: database-server
+    title: Database server
+    description: The Postgres image and the compute of the bundled PostgreSQL.
+    fields:
+      - type: note
+        severity: warning
+        when: context.mode == 'upgrade'
+        text: >-
+          Every upgrade restarts the server. Nothing limits the rollout of a stateful workload, so plan a short
+          write outage.
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          New installs of this version run PostgreSQL 19. This release keeps the major its data was created
+          with, so the image below stays on it. Moving the data to 19 is a dump and restore into a new
+          release; see Upgrading from 1.x in the README.
+      - path: postgres.image
+        type: string
+        format: image
+        label: Postgres image
+        required: true
+        help: >-
+          New installs run `postgres:19`; `postgres:18` and `postgres:17` also work. The data directory is
+          specific to a major version: on an existing volume, an image of another major does not start, and
+          the database logs the image to set instead.
+      - path: postgres.resources
+        type: resources
+        label: Postgres resources
+        required: true
+        maxRatio: 4
+        cpu: { min: 25m }
+        memory: { min: 32Mi }
+    rules:
+      - rule: >-
+          oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+          imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
+        severity: warning
+        paths: [postgres.image]
+        messageExpression: >-
+          'This release\'s data directory is PostgreSQL ' + string(imageMajor(oldSelf.postgres.image)) +
+          '; a PostgreSQL ' + string(imageMajor(self.postgres.image)) + ' image refuses to start on it. Keep the image at ' +
+          oldSelf.postgres.image + ', or move to PostgreSQL ' + string(imageMajor(self.postgres.image)) +
+          ' with a dump and restore into a new release (README, Upgrading from 1.x).'
+        message: >-
+          The data directory belongs to the installed Postgres major version; an image of a different major
+          refuses to start on it. Keep the installed image, or move with a dump and restore into a new release
+          (README, Upgrading from 1.x).
+
 # Rules over the imported values: their issues show on the imported fields' steps.
 rules:
   # Top level, not in the Redis section: the chart refuses the removed key even with Redis off.
@@ -549,6 +603,18 @@ yamlOnly:
     reason: The proxy connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
 
 migrations:
+  # A 1.x release that never set postgres.image runs postgres:18 (1.x's default), and its data directory is
+  # PostgreSQL 18. Carry-over would hand it the new default postgres:19, which refuses to start on that data:
+  # keep the installed image instead. Claims the postgres import's own image migration (the import excludes
+  # `image` and binds it in Database server), so the note names this chart's README section.
+  - fromVersions: ">=1.0.0 <2.0.0"
+    to: postgres.image
+    # has(): a values file that left the image to the chart default; 1.x's default was postgres:18.
+    valueExpr: "has(self.postgres.image) ? self.postgres.image : 'postgres:18'"
+    note: >-
+      The database's data directory keeps the PostgreSQL major it was created with, so the installed image is
+      kept (Database server, Postgres image). To move to PostgreSQL 19, dump and restore into a new release
+      (README, Upgrading from 1.x).
   - fromVersions: "<1.2.0"
     from: redis.redis.auth.password.enabled
     to: redis.redis.auth.fromSecret.enabled

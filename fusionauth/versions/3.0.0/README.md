@@ -1,11 +1,14 @@
 # FusionAuth
 
+> **Upgrading from 2.x:** the bundled database now installs PostgreSQL 19 and refuses a 2.x database
+> unless you pin `postgres.image: postgres:18` — see [Upgrading from 2.x](#upgrading-from-2x).
+
 FusionAuth is a modern, self-hosted identity and access management platform that provides user authentication, authorization, and secure single sign-on. It supports protocols such as OAuth2, OpenID Connect, and SAML. This template deploys FusionAuth with a bundled PostgreSQL database.
 
 ## Architecture
 
 - **FusionAuth workload** — the identity provider, publicly reachable by default so applications can redirect users to it.
-- **Bundled PostgreSQL** — deployed from the `postgres` template as a dependency, holding all FusionAuth state.
+- **Bundled PostgreSQL** — deployed from the `postgres` template as a dependency, PostgreSQL 19, holding all FusionAuth state. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 2.x](#upgrading-from-2x)).
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and FusionAuth connects with it.
 - **Startup script secret** (opaque) — waits for PostgreSQL, then starts FusionAuth.
 - **Identity and policy** — `reveal` on exactly those two secrets.
@@ -51,7 +54,7 @@ The `postgres` block configures the bundled database — the credentials secret 
 
 ```yaml
 postgres:
-  image: postgres:18
+  image: postgres:19 # new installs; keep postgres:18 when upgrading a 2.x release (Upgrading from 2.x)
   config:
     credentialsSecretName: my-fusionauth-db-credentials # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   volumeset:
@@ -196,6 +199,40 @@ gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 unset PGPASSWORD
 ```
 
+## Upgrading from 2.x
+
+New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
+```
+
+**Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
+```
+
+**Move to PostgreSQL 19, side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
+
+1. Install this version as a NEW release in the same GVC with the **same** `postgres.config.credentialsSecretName` (the copied database role keeps the old password) and, if you set it, the same `image` as the old release. FusionAuth creates an empty schema in it; do not complete the setup wizard there.
+2. Once `NEW_RELEASE-fusionauth` is ready, stop both FusionAuth workloads, so nothing writes to either database (the databases keep running):
+
+   ```bash
+   cpln workload stop OLD_RELEASE-fusionauth --gvc GVC_NAME
+   cpln workload stop NEW_RELEASE-fusionauth --gvc GVC_NAME
+   ```
+
+3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new FusionAuth created:
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+   ```
+
+4. Start the new FusionAuth (`cpln workload start NEW_RELEASE-fusionauth --gvc GVC_NAME`) and sign in to the admin UI with your existing administrator; your users, applications and API keys are there.
+5. Point your applications at the new endpoint (or move your custom domain to it): OAuth2/OIDC clients, SAML service providers that use FusionAuth's metadata URL, and anything calling the API. The issuer is a tenant setting in the copied database, so tokens keep the same issuer. Users sign in again, because browser sessions are tied to the old host. Then uninstall the old release (this deletes its database volume).
+
 ## Upgrading from 2.4.1 or 2.4.0
 
 `postgres.credentials` was removed: the database credentials are now a prerequisite secret, the same one the `postgres` template requires on its own. Carrying the old key forward fails the render.
@@ -228,6 +265,7 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 
 ## Important Notes
 
+- **Upgrading a 2.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Complete the setup wizard immediately after installing.** Inbound is open to `0.0.0.0/0` by default and FusionAuth has no administrator until the wizard is finished, so whoever reaches it first creates that account.
 - **Create the database credentials secret before installing.** A missing prerequisite secret leaves the workloads waiting with zero log lines — see Prerequisites for how to diagnose it.
 - **Rotating the database secret needs `ALTER ROLE` plus a forced redeployment** — Postgres keeps the password it was initialized with, and a running workload keeps the values it started with.
@@ -238,4 +276,4 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - [FusionAuth Documentation](https://fusionauth.io/docs/)
 - [FusionAuth setup wizard](https://fusionauth.io/docs/get-started/download-and-install/setup-wizard)
 - [FusionAuth configuration reference](https://fusionauth.io/docs/reference/configuration)
-- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/3.4.1/README.md)
+- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.0.2/README.md)

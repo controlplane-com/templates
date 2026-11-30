@@ -3,12 +3,12 @@ name: fusionauth
 description: FusionAuth identity and access management with OAuth2, OIDC and SAML, plus bundled PostgreSQL
 
 type: application
-version: 2.5.0
+version: 3.0.0
 appVersion: "1.60.2"
 
 dependencies:
   - name: postgres
-    version: 3.4.1
+    version: 4.0.2
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: cpln-common
     version: 1.0.0
@@ -16,5 +16,5 @@ dependencies:
 
 annotations:
   created: "2025-08-15"
-  lastModified: "2026-11-18"
+  lastModified: "2026-11-30"
   createsGvc: false

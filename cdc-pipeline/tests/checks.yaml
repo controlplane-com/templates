@@ -203,7 +203,8 @@ checks:
             -c "select case when pg_is_in_recovery() then 'R' else 'L' end, coalesce((select failover::text || ' ' || synced::text || ' ' || active::text from pg_replication_slots where slot_name = 'debezium'), 'none')" 2>/dev/null)
           [ -n "$r" ] && members=$((members + 1))
           case "$r" in
-            "L true false true") leaders="$leaders $i" ;;
+            # synced stays true on a leader promoted from a replica (PostgreSQL keeps the flag on promotion)
+            "L true false true"|"L true true true") leaders="$leaders $i" ;;
             "R true true false") synced=$((synced + 1)) ;;
           esac
           echo "member $i: ${r:-unreachable}" >&2

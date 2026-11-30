@@ -1,0 +1,183 @@
+# Feature checks for the fusionauth template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
+# admin_password, api_key).
+#
+# The FusionAuth image has bash, curl and psql (no python or jq). The app checks run in the FusionAuth
+# container against 127.0.0.1:9011, so every request of one check reaches the same replica. A fresh FusionAuth
+# has no administrator and no API key: the first check finishes the setup wizard (the form a user fills in on
+# first visit), signs in to the admin UI through the hosted login page and creates an API key there, exactly
+# as a user would; later checks and later runs reuse them. The database checks run psql in the bundled
+# postgres container (local socket, as the POSTGRES_USER the credentials secret sets).
+# The runner reads any {word} as a placeholder, so the scripts avoid that shape; status codes come from
+# header dumps because curl's write-out variables have it.
+checks:
+  - id: app-status
+    description: FusionAuth reports OK on /api/status, which it does only with a healthy database connection pool.
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        echo "STATUS $(curl -s -m 10 http://127.0.0.1:9011/api/status)"
+    expect:
+      stdout: '^STATUS \{"status":"Ok"\}$'
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: admin-login-and-api
+    description: >-
+      The setup wizard creates the administrator (first run only), the administrator signs in to the admin UI
+      through the hosted login page while a wrong password is refused, an API key created in the admin UI
+      authenticates while a wrong key is refused, and a user tagged with the running version is created through
+      the API and read back.
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        U=http://127.0.0.1:9011
+        J=$(mktemp)
+        code() { awk 'NR==1 {print $2}'; }
+        # First run only: /admin/ redirects to the setup wizard until an administrator exists.
+        if curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | grep -q 'action="/admin/setup-wizard"'; then
+          echo "SETUP $(curl -s -m 30 -c "$J" -b "$J" -D - -o /dev/null \
+            --data-urlencode 'user.email={admin_email}' --data-urlencode 'user.firstName=E2E' \
+            --data-urlencode 'user.lastName=Admin' --data-urlencode 'user.password={admin_password}' \
+            --data-urlencode 'passwordConfirm={admin_password}' --data-urlencode 'acceptLicense=true' \
+            --data-urlencode 'adminUserInputEntered=true' --data-urlencode 'timezone=UTC' \
+            --data-urlencode 'acquisition.channel=Other' --data-urlencode 'acquisition.other=e2e' \
+            "$U/admin/setup-wizard" | code)"
+        fi
+        # The hosted login page: post its form (hidden OAuth fields plus the login), then open the admin UI.
+        login() {
+          rm -f "$J"
+          P=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/")
+          args=()
+          while IFS= read -r inp; do
+            n=$(printf '%s' "$inp" | sed -n 's/.*name="\([^"]*\)".*/\1/p')
+            v=$(printf '%s' "$inp" | sed -n 's/.*value="\([^"]*\)".*/\1/p')
+            case "$n" in ''|loginId|password) ;; *) args+=(--data-urlencode "$n=$v") ;; esac
+          done < <(printf '%s' "$P" | sed -n '/<form action="\/oauth2\/authorize"/,/<\/form>/p' | grep -o '<input[^>]*>')
+          curl -s -m 30 -L -c "$J" -b "$J" -o /dev/null "${args[@]}" \
+            --data-urlencode 'loginId={admin_email}' --data-urlencode "password=$1" "$U/oauth2/authorize"
+          curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | sed -n 's/.*<title>\([^|<]*\).*/\1/p' | head -1 | tr -d ' '
+        }
+        echo "BAD_LOGIN $(login wrong-password-e2e)"
+        echo "LOGIN $(login '{admin_password}')"
+        # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards.
+        if [ "$(curl -s -m 15 -D - -o /dev/null -H 'Authorization: {api_key}' "$U/api/key" | code)" != 200 ]; then
+          T=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
+          echo "KEY_CREATE $(curl -s -m 20 -c "$J" -b "$J" -D - -o /dev/null -H "Origin: $U" -H "Referer: $U/admin/api-key/add" \
+            --data-urlencode "csrfToken=$T" --data-urlencode 'apiKey.name=e2e' --data-urlencode 'apiKey.key={api_key}' \
+            --data-urlencode 'apiKey.retrievable=true' "$U/admin/api-key/add" | code)"
+        fi
+        echo "BAD_KEY $(curl -s -m 15 -D - -o /dev/null -H 'Authorization: wrong-key-e2e' "$U/api/key" | code)"
+        E="e2e-user-$(echo '{version}' | tr . -)@example.com"
+        # 200 on the first run of this version, 400 (duplicate email) on a re-run or after a no-op upgrade.
+        echo "CREATE $(curl -s -m 20 -D - -o /dev/null -H 'Authorization: {api_key}' -H 'Content-Type: application/json' \
+          -d "{\"user\":{\"email\":\"$E\",\"password\":\"Aa1-e2e-user-pass\",\"firstName\":\"E2E\"}}" "$U/api/user" | code)"
+        curl -s -m 20 -H 'Authorization: {api_key}' "$U/api/user?email=$E" | grep -o "\"email\":\"$E\"" | sed 's/^/READ /'
+        rm -f "$J"
+    expect:
+      stdout: '(?s)^BAD_LOGIN Login$.*^LOGIN Dashboard$.*^BAD_KEY 401$.*^READ "email":"e2e-user-[0-9-]+@example\.com"$'
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: data-survives-upgrade
+    description: >-
+      The user created through the API on the version this scenario installed first is still there, read with
+      the API key created then. On a fresh install that is the same version; after an upgrade it proves the
+      users, the administrator and the API keys carried over.
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        E="e2e-user-$(echo '{installed_version}' | tr . -)@example.com"
+        curl -s -m 20 -H 'Authorization: {api_key}' "http://127.0.0.1:9011/api/user?email=$E" | grep -o "\"email\":\"$E\"" | sed 's/^/SURVIVED /'
+    expect:
+      stdout: '^SURVIVED "email":"e2e-user-[0-9-]+@example\.com"$'
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: user-in-postgres
+    description: >-
+      The user the API created on the running version is a row in the bundled PostgreSQL, read as FusionAuth's
+      database user.
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        E="e2e-user-$(echo '{version}' | tr . -)@example.com"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'ROW ' || email FROM identities WHERE email = '$E'"
+    expect:
+      stdout: "^ROW e2e-user-[0-9-]+@example\\.com$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: fresh-is-19
+    description: A fresh install runs the bundled PostgreSQL on 19 (postgres 4.0.2), with FusionAuth's schema in it.
+    since: 3.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')" -c "SELECT 'TABLES=' || count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'identities'"
+    expect:
+      stdout: "(?s)^SERVER_VERSION_NUM=19[0-9]{4}$.*^TABLES=1$"
+    retries: 3
+
+  - id: guard-passes
+    description: >-
+      On data of its own major the major-version guard hands over to the server: no guard file, and postgres
+      is PID 1.
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        [ -e /tmp/pg-major-guard ] && echo GUARD_FILE_PRESENT || echo NO_GUARD_FILE
+        echo "PID1=$(cat /proc/1/comm)"
+    expect:
+      stdout: "(?s)^NO_GUARD_FILE$.*^PID1=postgres$"
+    retries: 3
+
+  - id: pinned-stays-18
+    description: >-
+      A 2.5.0 release upgraded with postgres.image pinned to postgres:18 (the guard's fix) runs PostgreSQL 18
+      on its original data directory. The counterpart of fresh-is-19.
+    since: 3.0.0
+    scenarios: "^upgrade 2\\.5\\.0 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "(?s)^DATA=18$.*^SERVER_VERSION_NUM=18[0-9]{4}$"
+    retries: 3
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 2.5.0 release (data on PostgreSQL 18) is held by the postgres boot guard: the data
+      directory is still 18, no postgres process runs, and the guard file names this chart's pin.
+    since: 3.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
+    retries: 8
+    retryDelaySeconds: 15

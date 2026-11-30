@@ -1,0 +1,30 @@
+# fusionauth 2.5.0 — the default install (bundled single-instance PostgreSQL 18), with the prerequisite
+# database secret created by CI. The upgrade source for 3.0.0.
+# Inbound is closed: FusionAuth has no administrator until its setup wizard is finished, and the checks
+# finish it from inside the container, so the CI endpoint is never open while it is unclaimed.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: hex
+  apikey: hex
+
+secrets:
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: fusionauth, database: fusionauth}
+
+vars:
+  admin_email: e2e-admin@example.com
+  # Mixed character classes, in case a password policy applies to the setup wizard's administrator.
+  admin_password: "Aa1-{gen.adminpw}"
+  api_key: "e2e-key-{gen.apikey}"
+
+values:
+  firewall:
+    external:
+      inboundAllowCIDR: []
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"

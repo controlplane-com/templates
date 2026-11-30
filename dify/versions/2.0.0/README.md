@@ -183,19 +183,51 @@ If an upgrade ran without the pin, run the same upgrade again with `--set postgr
 **Move to PostgreSQL 19** (a dump and restore into a new release in the same GVC; Dify gets a new endpoint and cannot write while the copy runs):
 
 1. Install 2.0.0 as a **new release** with the **same** `dify.secretName`, `postgres.config.credentialsSecretName` and `codeExecution.apiKeySecretName`. Wait until `NEW_RELEASE-dify-api` and `NEW_RELEASE-dify-plugin-daemon` are ready (they create empty schemas); do not open its `/install` page.
-2. Copy the file storage (uploads and the keys that decrypt saved model credentials) and the installed plugins through your machine while the old release still runs (`./cwd`, the plugins' Python environments, is left out: the plugin daemon rebuilds it):
+2. Copy the file storage (uploads and the keys that decrypt saved model credentials) and the installed plugins through your machine while the old release still runs (`./cwd`, the plugins' Python environments, is left out: the plugin daemon rebuilds it).
+
+   The files travel in 8 MB pieces, each checked against its checksum, because `cpln workload exec` can cut off long output without reporting an error. The old container needs free space in `/tmp` for one compressed copy of each volume's files. `--no-overwrite-dir` leaves each volume's root directory, which belongs to root, as it is. First the file storage:
 
    ```bash
-   mkdir -p ./dify-storage ./dify-plugins
-   cpln workload exec OLD_RELEASE-dify-api --gvc GVC_NAME --container api -- \
-     sh -c 'cd /app/api/storage && tar czf - --exclude="./.*" . | base64' | base64 -d | tar xzf - -C ./dify-storage
-   cpln workload exec OLD_RELEASE-dify-plugin-daemon --gvc GVC_NAME --container plugin-daemon -- \
-     sh -c 'cd /app/storage && tar czf - --exclude="./.*" --exclude="./cwd" . | base64' | base64 -d | tar xzf - -C ./dify-plugins
-   cpln cp ./dify-storage/. NEW_RELEASE-dify-api:/app/api/storage --gvc GVC_NAME --container api
-   cpln cp ./dify-plugins/. NEW_RELEASE-dify-plugin-daemon:/app/storage --gvc GVC_NAME --container plugin-daemon
+   OLD=OLD_RELEASE-dify-api NEW=NEW_RELEASE-dify-api GVC=GVC_NAME C=api
+   # pack the files in the old container, split them, and list each piece's checksum
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c \
+     'cd /app/api/storage && tar czf /tmp/storage.tgz --exclude="./.*" . && cd /tmp && split -b 8m storage.tgz storagepart. && rm storage.tgz && md5sum storagepart.*; sleep 3' > storageparts.md5
+   # fetch each piece until its checksum matches (the trailing sleep lets all output arrive)
+   mkdir -p ./storageparts
+   while read -r sum name; do
+     until [ -f "./storageparts/$name" ] && [ "$(openssl md5 < "./storageparts/$name" | awk '{print $NF}')" = "$sum" ]; do
+       cpln workload exec $OLD --gvc $GVC --container $C -- sh -c "base64 /tmp/$name; sleep 5" </dev/null | base64 -d > "./storageparts/$name"
+     done
+   done < storageparts.md5
+   # upload the pieces, then unpack them only if every piece arrived intact
+   for f in ./storageparts/storagepart.* ./storageparts.md5; do cpln cp "$f" "$NEW:/tmp/$(basename "$f")" --gvc $GVC --container $C; done
+   cpln workload exec $NEW --gvc $GVC --container $C -- sh -c \
+     'cd /tmp && md5sum -c storageparts.md5 && cat storagepart.* | tar xzf - --no-overwrite-dir -C /app/api/storage && rm -f /tmp/storagepart.* /tmp/storageparts.md5; sleep 3'
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c 'rm -f /tmp/storagepart.* /tmp/storageparts.md5'
    ```
 
-   `cpln cp` may end with `Cannot change mode ... Operation not permitted` and exit 2: the volume's root directory belongs to root, so its mode cannot be copied. The files themselves arrive; check with `cpln workload exec NEW_RELEASE-dify-api --gvc GVC_NAME --container api -- ls -la /app/api/storage`.
+   Then the plugins, the same way:
+
+   ```bash
+   OLD=OLD_RELEASE-dify-plugin-daemon NEW=NEW_RELEASE-dify-plugin-daemon GVC=GVC_NAME C=plugin-daemon
+   # pack the files in the old container, split them, and list each piece's checksum
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c \
+     'cd /app/storage && tar czf /tmp/plugin.tgz --exclude="./.*" --exclude="./cwd" . && cd /tmp && split -b 8m plugin.tgz pluginpart. && rm plugin.tgz && md5sum pluginpart.*; sleep 3' > pluginparts.md5
+   # fetch each piece until its checksum matches (the trailing sleep lets all output arrive)
+   mkdir -p ./pluginparts
+   while read -r sum name; do
+     until [ -f "./pluginparts/$name" ] && [ "$(openssl md5 < "./pluginparts/$name" | awk '{print $NF}')" = "$sum" ]; do
+       cpln workload exec $OLD --gvc $GVC --container $C -- sh -c "base64 /tmp/$name; sleep 5" </dev/null | base64 -d > "./pluginparts/$name"
+     done
+   done < pluginparts.md5
+   # upload the pieces, then unpack them only if every piece arrived intact
+   for f in ./pluginparts/pluginpart.* ./pluginparts.md5; do cpln cp "$f" "$NEW:/tmp/$(basename "$f")" --gvc $GVC --container $C; done
+   cpln workload exec $NEW --gvc $GVC --container $C -- sh -c \
+     'cd /tmp && md5sum -c pluginparts.md5 && cat pluginpart.* | tar xzf - --no-overwrite-dir -C /app/storage && rm -f /tmp/pluginpart.* /tmp/pluginparts.md5; sleep 3'
+   cpln workload exec $OLD --gvc $GVC --container $C -- sh -c 'rm -f /tmp/pluginpart.* /tmp/pluginparts.md5'
+   ```
+
+   If `md5sum -c` reports a piece as `FAILED`, nothing was unpacked: delete that piece from `./storageparts` or `./pluginparts`, then run that block's fetch loop and last three commands again.
 
 3. Stop writes on both releases:
 

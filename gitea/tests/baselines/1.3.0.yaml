@@ -1,0 +1,41 @@
+# gitea 1.3.0 default install (the upgrade source for 2.0.0): one Gitea replica on its repository volume,
+# public HTTPS endpoint, Git over SSH off, and the bundled PostgreSQL 18 (the postgres 3.4.1 subchart). The
+# auth secret and the database credentials are prerequisite secrets CI creates. The repository volume runs at
+# its 10 GiB minimum (the chart defaults 20 GiB).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  # jwtSecret: 32 random bytes as base64url (the fernet generator adds an `=` pad, which Gitea does not
+  # accept; it then signs OAuth2 tokens with a key of its own, which no check here uses).
+  jwt: fernet
+
+secrets:
+  auth:
+    type: dictionary
+    keys: [adminPassword, secretKey, internalToken]
+    entries:
+      adminUsername: gitea_admin
+      adminEmail: admin@example.com
+      jwtSecret: "{gen.jwt}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: gitea, database: gitea}
+
+vars:
+  admin_user: gitea_admin
+  admin_password: "{secrets.auth.adminPassword}"
+  pg_user: gitea
+  pg_password: "{secrets.db.password}"
+  pg_db: gitea
+
+values:
+  gitea:
+    auth:
+      secretName: "{secrets.auth.name}"
+  volumeset:
+    capacity: 10
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"

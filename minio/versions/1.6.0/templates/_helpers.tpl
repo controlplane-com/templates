@@ -43,7 +43,22 @@ Top-level validation - included by every rendered resource
 */}}
 {{- define "minio.validate" -}}
 {{- include "minio.validateCredentials" . -}}
+{{- include "minio.validateSnapshots" . -}}
 {{- end }}
+
+{{/*
+The platform rejects volume snapshot schedules more frequent than hourly, at
+apply time only -- the release would be left half-installed. A schedule runs at
+most hourly when its minute field is a single fixed minute.
+*/}}
+{{- define "minio.validateSnapshots" -}}
+{{- $s := trim (toString (.Values.volumeset.snapshots.schedule | default "")) -}}
+{{- if $s -}}
+{{- if not (regexMatch "^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$" $s) -}}
+{{- fail (printf "minio: volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 
 {{/*
 Validate the MinIO root credentials. As of 1.3.0 they are a user-created

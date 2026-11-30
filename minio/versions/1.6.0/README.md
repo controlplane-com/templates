@@ -10,7 +10,7 @@ keeps serving reads and writes while nodes are down.
 - **MinIO workload** (`{release}-minio`, stateful) — `replicas` nodes forming one erasure-coded
   pool. S3 API on port 9000, web console on port 9001.
 - **Volume set** (`{release}-minio-vs`) — one `ext4` general-purpose SSD volume per replica mounted
-  at `/data`, with a final snapshot and 7-day retention.
+  at `/data`, snapshotted daily, with a final snapshot on deletion and 7-day retention.
 - **Startup secret** (`{release}-minio-startup`) — the boot script each node runs; it derives the
   peer list from the replica index and `CPLN_LOCATION`.
 - **Identity and policy** — `reveal` on exactly two secrets: the startup script and your
@@ -90,10 +90,18 @@ volumeset:
     maxCapacity: 100 # Maximum capacity in GiB when autoscaling is enabled
     minFreePercentage: 10 # Minimum free percentage to trigger scaling when autoscaling is enabled
     scalingFactor: 1.2 # Scaling factor to determine how much to scale up when autoscaling is triggered
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
 ```
 
 `capacity` is per replica, so usable space is roughly `replicas × capacity ÷ 2` after erasure-coding
 parity.
+
+The snapshot schedule is a 5-field cron in UTC with a single fixed minute: the platform takes
+snapshots at most hourly, and the chart refuses a more frequent schedule at render. Each run
+snapshots every replica's volume. Deleting the volume set (uninstall) takes a final snapshot whatever
+the schedule.
 
 ### Network access
 
@@ -130,6 +138,12 @@ mc alias set minio http://{release}-minio:9000 USERNAME PASSWORD
 
 Other templates in this catalog that back up to MinIO take the same two values as their access key
 and secret key.
+
+## Upgrading from 1.5.x
+
+1.6.0 turns on daily volume snapshots. Earlier versions kept snapshots for 7 days but never scheduled
+any, so none were taken. Upgrade with the values you already use; set
+`volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Upgrading from 1.4.x
 

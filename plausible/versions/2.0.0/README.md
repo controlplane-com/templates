@@ -147,7 +147,7 @@ Backups are off by default and need no cloud account. They cover PostgreSQL (acc
 }
 ```
 
-**Google Cloud Storage**: grant the cloud account's service account **Storage Object Admin** on the bucket, then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
+**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
 
 **MinIO or S3-compatible**: create a dictionary secret with `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
 

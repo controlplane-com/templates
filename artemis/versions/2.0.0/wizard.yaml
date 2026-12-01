@@ -25,9 +25,15 @@ imports:
       - internalAccess
     override:
       locations:
-        description: The same location as the brokers.
-        minItems: 1
+        description: >-
+          Add the brokers' location (the one chosen under Brokers and locations), and no other: each
+          location's servers decide which broker of each pair there serves.
         maxItems: 1
+      multiZone:
+        description: >-
+          Spreads the ZooKeeper servers and their volumes across the location's availability zones. Set it
+          like the brokers' "Spread across zones", and check that the location supports zones first; once
+          on, never turn it off.
 
 migrations:
   - fromVersions: "<2.0.0"
@@ -36,7 +42,9 @@ migrations:
 steps:
   - id: credentials
     title: Credentials
-    description: The prerequisite secret with the broker's admin username and password.
+    description: >-
+      The prerequisite secret with the broker's admin username and password. The mirror's and ZooKeeper's
+      secrets are asked on the next step, beside the choices that need them.
     fields:
       - type: note
         severity: warning
@@ -65,54 +73,6 @@ steps:
           requiredKeys: [username, password]
           create:
             suggestName: "context.releaseName + '-artemis-credentials'"
-      - path: mirror.credentialsSecretName
-        type: ref
-        label: Mirror credentials secret
-        when: size(self.locations) == 2
-        required: true
-        docs: "#mirror"
-        description: >-
-          A dictionary secret with the keys `username` and `password`: the login the two brokers' mirror
-          uses with each other. It is never handed to clients and cannot open the web console.
-        help: >-
-          Use its own username, not the admin's, and a hex password (no spaces, quotes or backslashes).
-          The brokers read it on every start, so after you change it, force a redeployment of the workload.
-        ref:
-          kind: secret
-          format: name
-          filter: { secretType: [dictionary] }
-          mustExist: error
-          allowCreate: true
-          requiredKeys: [username, password]
-          create:
-            suggestName: "context.releaseName + '-artemis-mirror'"
-      - type: note
-        severity: warning
-        when: >-
-          context.mode == 'upgrade' && context.fromVersion != null &&
-          semverCompare(context.fromVersion, '2.0.0') < 0 && size(self.locations) == 2
-        text: >-
-          2.0.0 gives the mirror its own login. Create the mirror credentials secret before you upgrade a
-          two-location release; both brokers restart together and the mirror reconnects with it.
-      - path: zookeeper.credentialsSecretName
-        type: ref
-        label: ZooKeeper credentials secret
-        when: self.replication.enabled
-        required: true
-        docs: "#replication"
-        description: >-
-          A dictionary secret with the keys `username` and `password` (the brokers log in to ZooKeeper
-          with them) and `quorumPassword` (the ZooKeeper servers authenticate to each other with it).
-        help: Use hex values, for example from `openssl rand -hex 24`.
-        ref:
-          kind: secret
-          format: name
-          filter: { secretType: [dictionary] }
-          mustExist: error
-          allowCreate: true
-          requiredKeys: [username, password, quorumPassword]
-          create:
-            suggestName: "context.releaseName + '-artemis-zookeeper'"
       - path: applicationUsers
         type: list
         label: Application users
@@ -191,22 +151,6 @@ steps:
         mirrors: artemis.validateMirror
         paths: [applicationUsers]
         message: Give each application its own secret, not the mirror's.
-      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != ''
-        mirrors: artemis.validateMirror
-        paths: [mirror.credentialsSecretName]
-        message: With two locations the mirror credentials secret is required.
-      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != self.credentialsSecretName
-        mirrors: artemis.validateMirror
-        paths: [mirror.credentialsSecretName]
-        message: Give the mirror its own secret, not the admin's credentials secret.
-      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != ''"
-        mirrors: artemis.validateReplication
-        paths: [zookeeper.credentialsSecretName]
-        message: With replication the ZooKeeper credentials secret is required.
-      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != self.credentialsSecretName"
-        mirrors: artemis.validateReplication
-        paths: [zookeeper.credentialsSecretName]
-        message: Give ZooKeeper its own secret, not the admin's credentials secret.
 
   - id: brokers
     title: Brokers and locations
@@ -304,11 +248,55 @@ steps:
               Clients must use a failover URL that lists every broker
               (`replica-N.RELEASE_NAME-artemis.LOCATION.GVC_NAME.cpln.local:61616`); do not connect to the
               workload's service name, which also reaches the backups. The web console stays private.
+          - path: zookeeper.credentialsSecretName
+            type: ref
+            label: ZooKeeper credentials secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `username` and `password` (the brokers log in to ZooKeeper
+              with them) and `quorumPassword` (the ZooKeeper servers authenticate to each other with it).
+            help: Use hex values, for example from `openssl rand -hex 24`.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, quorumPassword]
+              create:
+                suggestName: "context.releaseName + '-artemis-zookeeper'"
       - id: mirror
         title: Mirror
         docs: "#mirror"
         when: size(self.locations) == 2 && !self.replication.enabled
         fields:
+          - path: mirror.credentialsSecretName
+            type: ref
+            label: Mirror credentials secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `username` and `password`: the login the two brokers' mirror
+              uses with each other. It is never handed to clients and cannot open the web console.
+            help: >-
+              Use its own username, not the admin's, and a hex password (no spaces, quotes or backslashes).
+              The brokers read it on every start, so after you change it, force a redeployment of the workload.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password]
+              create:
+                suggestName: "context.releaseName + '-artemis-mirror'"
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0 && size(self.locations) == 2
+            text: >-
+              2.0.0 gives the mirror its own login. Create the mirror credentials secret before you upgrade a
+              two-location release; both brokers restart together and the mirror reconnects with it.
           - path: mirror.mode
             type: enum
             label: Mode
@@ -431,6 +419,22 @@ steps:
         mirrors: artemis.validateReplication
         paths: [replication.pairs]
         message: Run from 1 to 4 pairs.
+      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != ''
+        mirrors: artemis.validateMirror
+        paths: [mirror.credentialsSecretName]
+        message: With two locations the mirror credentials secret is required.
+      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != self.credentialsSecretName
+        mirrors: artemis.validateMirror
+        paths: [mirror.credentialsSecretName]
+        message: Give the mirror its own secret, not the admin's credentials secret.
+      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != ''"
+        mirrors: artemis.validateReplication
+        paths: [zookeeper.credentialsSecretName]
+        message: With replication the ZooKeeper credentials secret is required.
+      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != self.credentialsSecretName"
+        mirrors: artemis.validateReplication
+        paths: [zookeeper.credentialsSecretName]
+        message: Give ZooKeeper its own secret, not the admin's credentials secret.
       - rule: self.queues.all(q, q.matches('^[A-Za-z0-9_.-]+$'))
         mirrors: artemis.validateQueues
         paths: [queues]
@@ -627,6 +631,7 @@ steps:
           - path: internalAccess.workloads
             type: list
             label: Allowed workloads
+            when: self.internalAccess.type == 'workload-list' || size(self.internalAccess.workloads) > 0
             description: >-
               Your client workloads, for example from another GVC. This release's brokers always have
               access to each other, so list only clients.
@@ -727,8 +732,9 @@ rules:
     mirrors: artemis.validateLegacyHa
     paths: [replication.enabled]
     message: >-
-      `ha.enabled` was removed in 2.0.0. Remove the `ha` block, and use replication pairs in a new release
-      instead.
+      The shared-volume primary and backup (`ha.enabled`) was removed in 2.0.0, and a release running it
+      cannot be upgraded: its volume cannot be reused. Keep that release on 1.x, or install 2.0.0 as a new
+      release with replication, move producers to it, let consumers drain the old one, then uninstall it.
   - rule: >-
       oldSelf == null || !has(oldSelf.ha) || !has(oldSelf.ha.enabled) || string(oldSelf.ha.enabled) != 'true'
     message: >-
@@ -742,6 +748,16 @@ rules:
     mirrors: artemis.validateReplication
     paths: [zookeeper.locations]
     message: List the brokers' location for the ZooKeeper servers too, and no other.
+    messageExpression: >-
+      'Add the brokers\' location, ' + self.locations.filter(l, l.name != null && l.name != '').map(l, l.name).join(', ') +
+      ', as the only ZooKeeper location.'
+  - when: self.replication.enabled
+    rule: self.zookeeper.multiZone == self.multiZone
+    severity: info
+    paths: [zookeeper.multiZone]
+    message: >-
+      The brokers and the ZooKeeper servers are spread across zones differently. Set both the same way, so
+      one zone failing cannot take the serving brokers and the ZooKeeper majority together.
   - when: self.replication.enabled
     rule: "!has(self.zookeeper.topology) || self.zookeeper.topology == 'perLocation'"
     mirrors: artemis.validateReplication

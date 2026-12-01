@@ -50,7 +50,7 @@ steps:
         docs: "#credentials"
         description: >-
           A dictionary secret with the keys `username` and `password`: the broker admin, the web console
-          login, the login your clients use and, with two locations, the mirror's login.
+          login and the login your clients use. With two locations the mirror gets its own secret.
         help: >-
           Use a hex password, for example from `openssl rand -hex 24`: no spaces, quotes or backslashes.
           The brokers apply the secret on every start, so after you change it, force a redeployment of

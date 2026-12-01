@@ -443,11 +443,45 @@ checks:
     retryDelaySeconds: 20
     timeoutSeconds: 180
 
+  - id: pairs-failover-kill
+    description: >-
+      Replication pairs (2.0.0), step 1 of 2: on pair 0's serving broker (replica-0, which takes the
+      lock first on a fresh install), twenty persistent messages are sent to queue e2e.fo, then the
+      broker's JVM is killed with SIGKILL (bash, PID 1, stays). pairs-failover-no-loss reads them back.
+    since: 2.0.0
+    scenarios: "\\[pairs\\]"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      replica: "{release}-artemis-0"
+      shell: bash
+      script: |
+        a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
+        b='{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"{locations.0}-0\"","attribute":"Active"}'
+        exec 3<>/dev/tcp/127.0.0.1/8161 || exit 1
+        printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$a" "${#b}" "$b" >&3
+        timeout 5 cat <&3 | grep -q '"value":true' || { echo "NOT_ACTIVE replica-0"; exit 1; }
+        exec 3<&-
+        /tmp/artemis/instance/bin/artemis producer --url tcp://127.0.0.1:61616 --user '{user}' --password '{password}' \
+          --destination queue://e2e.fo --message-count 20 2>&1 | grep -o 'Produced: [0-9]* messages'
+        pid=$(pgrep -f 'org.apache.activemq.artemis.boot.Artemis run' | head -1)
+        [ -n "$pid" ] && [ "$pid" != 1 ] || { echo "NO_JVM"; exit 1; }
+        # Kill after this exec has returned its output: the container restarts once the broker is gone.
+        k='sleep 3; pkill -9 -f "org.apache.activemq.artemis.boot.Artemis run"'
+        if command -v setsid >/dev/null; then setsid nohup bash -c "$k" >/dev/null 2>&1 < /dev/null &
+        else nohup bash -c "$k" >/dev/null 2>&1 < /dev/null & fi
+        echo "KILL_SCHEDULED jvm=$pid"
+    expect:
+      stdout: "^Produced: 20 messages\\s+KILL_SCHEDULED jvm=[0-9]+$"
+    retries: 3
+    retryDelaySeconds: 30
+    timeoutSeconds: 120
+
   - id: pairs-failover-no-loss
     description: >-
-      Replication pairs (2.0.0): twenty persistent messages (the producer default) sent to pair 0's serving broker are all
-      consumed from pair 0's OTHER broker after the serving one is stopped (Jolokia forceFailover)
-      and the backup takes over. Run from pair 1, which the failover does not touch.
+      Replication pairs (2.0.0), step 2 of 2: after pair 0's serving broker was killed, its backup
+      (replica-1) takes over and all twenty messages are consumed from it. Run from pair 1, which the
+      kill does not touch.
     since: 2.0.0
     scenarios: "\\[pairs\\]"
     exec:
@@ -457,27 +491,21 @@ checks:
       shell: bash
       script: |
         a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
-        jr() {  # $1 replica index, $2 JSON body
-          local h="replica-$1.{release}-artemis.{locations.0}.{gvc}.cpln.local"
-          exec 3<>"/dev/tcp/$h/8161" || return 1
-          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$h" "$a" "${#2}" "$2" >&3
-          timeout 5 cat <&3
-          exec 3<&-
+        H='replica-1.{release}-artemis.{locations.0}.{gvc}.cpln.local'
+        active() {
+          local b='{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"{locations.0}-1\"","attribute":"Active"}'
+          exec 3<>"/dev/tcp/$H/8161" || return 1
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$H" "$a" "${#b}" "$b" >&3
+          timeout 5 cat <&3 | grep -q '"value":true'; local rc=$?
+          exec 3<&-; return $rc
         }
-        mb() { printf '%s' 'org.apache.activemq.artemis:broker=\"{locations.0}-'"$1"'\"'; }
-        active() { jr "$1" '{"type":"read","mbean":"'"$(mb "$1")"'","attribute":"Active"}' 2>/dev/null | grep -q '"value":true'; }
-        L=""; for i in 0 1; do active $i && L=$i; done
-        [ -n "$L" ] || { echo "NO_ACTIVE in pair 0"; exit 1; }
-        O=$((L ^ 1)); Q="e2e.fo.$(date +%s%N)"; A=/tmp/artemis/instance/bin/artemis
-        $A producer --url "tcp://replica-$L.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
-          --destination "queue://$Q" --message-count 20 2>&1 | grep -o 'Produced: [0-9]* messages'
-        jr "$L" '{"type":"exec","mbean":"'"$(mb "$L")"'","operation":"forceFailover"}' >/dev/null 2>&1
-        t=0; until active "$O"; do sleep 3; t=$((t + 3)); [ $t -ge 120 ] && { echo "NO_TAKEOVER by replica-$O"; exit 1; }; done
-        n=$($A consumer --url "tcp://replica-$O.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
-          --destination "queue://$Q" --message-count 20 --receive-timeout 20000 --break-on-null 2>&1 | grep -o 'Consumed: [0-9]* messages' | tail -1 | grep -o '[0-9]*')
-        echo "FAILOVER_ACTIVE replica-$O CONSUMED $n"
+        t=0; until active 2>/dev/null; do sleep 3; t=$((t + 3)); [ $t -ge 120 ] && { echo "NO_TAKEOVER by replica-1"; exit 1; }; done
+        n=$(/tmp/artemis/instance/bin/artemis consumer --url "tcp://$H:61616" --user '{user}' --password '{password}' \
+          --destination queue://e2e.fo --message-count 20 --receive-timeout 20000 --break-on-null 2>&1 \
+          | grep -o 'Consumed: [0-9]* messages' | tail -1 | grep -o '[0-9]*')
+        echo "TAKEOVER replica-1 CONSUMED $n"
     expect:
-      stdout: "^Produced: 20 messages\\s+FAILOVER_ACTIVE replica-[01] CONSUMED 20$"
-    retries: 3
-    retryDelaySeconds: 60
+      stdout: "^TAKEOVER replica-1 CONSUMED 20$"
+    retries: 2
+    retryDelaySeconds: 30
     timeoutSeconds: 240

@@ -55,6 +55,10 @@ case "${ZKU}${ZKP}" in *[[:space:]\\\"\']*)
   log "FATAL: the ZooKeeper secret's username or password contains whitespace, a quote or a backslash -- use letters and digits (hex)"; exit 1 ;;
 esac
 
+# A stop while waiting below (or while the instance is created) exits at once;
+# the graceful stop further down replaces this once the broker runs.
+trap 'log "stopped before the broker started"; exit 0' TERM INT
+
 # --- Wait for the ZooKeeper quorum -------------------------------------------
 # A broker without the lock never serves, so start only once a server of this
 # location's ensemble answers `srvr` as leader or follower (real bytes: through
@@ -104,8 +108,6 @@ grep -q 'CuratorDistributedLockManager' "${X}" || { log "FATAL: could not set th
 
 # --- ZooKeeper login (SASL) --------------------------------------------------
 # The broker's JAAS file (etc/login.config) gets the ZooKeeper client login.
-# fips-mode=false: ZooKeeper's client otherwise refuses DIGEST-MD5.
-# artemis.profile ends without a newline, hence the leading \n.
 cat >> "${INST}/etc/login.config" <<JAAS_EOF
 
 Client {
@@ -114,6 +116,8 @@ Client {
    password="${ZKP}";
 };
 JAAS_EOF
+# fips-mode=false: ZooKeeper's client otherwise refuses DIGEST-MD5.
+# artemis.profile ends without a newline, hence the leading \n.
 printf '\nJAVA_ARGS="$JAVA_ARGS -Dzookeeper.fips-mode=false"\n' >> "${INST}/etc/artemis.profile"
 cd "${INST}" || exit 1
 

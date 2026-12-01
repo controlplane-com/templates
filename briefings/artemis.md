@@ -36,11 +36,11 @@ Latest: 2.0.0 (replication pairs with a bundled ZooKeeper, mirror credential, qu
 - Clients must list every broker in a failover URL; the service name can land on a backup.
 - Never turn `replication.enabled` on/off on an existing release (layout FATAL); never lower `pairs` without draining (README "Removing a pair"); never turn `multiZone` off.
 - `ha.enabled: true` 1.x releases: `helm upgrade` is refused (render `fail`) and the wizard blocks it; migrate side by side (README "Moving from ha.enabled").
-- Two-location 1.x upgrade: create the mirror secret first; the render fails without it.
+- Two-location 1.x upgrade: create the mirror secret first and set `mirror.credentialsSecretName` (default `""`); the render fails without it.
 - External access needs the GVC's dedicated load balancer (billed), a verified domain, a CNAME per broker plus `_acme-challenge`; without the LB the broker logs a `WARNING` at boot. It also opens the console login at the canonical endpoint to `inboundAllowCIDR`.
 - Disk: each replication broker keeps up to 2 old journals (`oldreplica.N`) after re-syncs; size for ~3× the backlog.
 - Removing a name from `queues` leaves the queue in place.
-- Missing secret: no logs; `get-deployments` names it; force-redeployment after creating it.
+- Missing secret: no logs; `get-deployments -o yaml` names it under `status.versions[].message`. Once created, the deployment recovers on its own within about 10 minutes; force-redeployment skips the wait.
 - Plain internal name does not fall back to the other location (two locations); failover URL or repoint clients until internal routing (5354) ships.
 - Never test with `suspend` on brokers; use `force-redeployment`, not `cpln workload stop/start`.
 - Runtime > Threads monitoring returns 403 (Hawtio ACL), accepted.

@@ -14,7 +14,7 @@ Apache Artemis, the successor to ActiveMQ Classic, is a message broker for JMS, 
 
 ## Prerequisites
 
-Create every secret **before you install**, with hex passwords (no spaces, quotes or backslashes). Read one back with `cpln secret reveal NAME -o yaml`.
+Create every secret **before you install**, with hex passwords (no spaces, quotes or backslashes). Read one back with `cpln secret reveal NAME -o yaml`. If a secret is missing, the deployment waits with no log lines; `cpln workload get-deployments RELEASE-artemis --gvc GVC -o yaml` names it under `status.versions[].message`. If you create it after installing, the deployment recovers on its own within about 10 minutes; `cpln workload force-redeployment RELEASE-artemis --gvc GVC` skips the wait.
 
 ```bash
 # Always: the broker admin (web console, management, clients)
@@ -58,9 +58,10 @@ zookeeper:            # used with replication only
   locations:
     - name: aws-us-east-1   # the same location as `locations`
   replicas: 3         # 3 (survives 1 server down) or 5 (survives 2)
+  multiZone: false    # spread the ZooKeeper servers across zones; never turn it off once on
 
 mirror:               # two locations only
-  credentialsSecretName: my-artemis-mirror-credentials
+  credentialsSecretName: ""   # REQUIRED with two locations, e.g. my-artemis-mirror-credentials
   mode: active-passive        # or active-active (consume each queue in one location only)
   primary: ""                 # active-passive: the serving location; "" = the first entry
   takeoverSeconds: 60
@@ -76,7 +77,7 @@ externalAccess:
 image: apache/artemis:2.57.0
 resources: {cpu: 1000m, memory: 2Gi}   # Mi or Gi, at least 1Gi; the JVM heap is half of it
 volumeset:
-  capacity: 10        # GiB per broker; with replication size for about 3x your largest backlog
+  capacity: 10        # GiB per broker, new volumes only; with replication size for about 3x your largest backlog
   snapshots: {schedule: "0 3 * * *", retentionDuration: 7d}
 internalAccess: {type: same-gvc, workloads: []}   # same-gvc, same-org or workload-list
 publicAccess: {enabled: false}  # publishes the web console only; not with replication
@@ -106,9 +107,11 @@ With replication, **do not connect to `RELEASE-artemis.GVC.cpln.local`**: it als
 2. Install with `externalAccess.enabled: true` and `publicAddress`. The chart creates a domain resource with one hostname per broker.
 3. At your DNS provider, create a CNAME per broker, `RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS`, to the target the domain's status lists, plus the `_acme-challenge` CNAME it shows. Clients connect with TLS.
 
+External access opens the workload's firewall to `inboundAllowCIDR`, so the web console at the canonical endpoint is reachable from those ranges too (login required). Uninstall deletes the domain resource; your DNS records stay.
+
 ### Removing a pair
 
-The wizard refuses fewer pairs, because the last pair's messages would be stranded on its volumes. To remove pair `p` (always the highest), stop sending to it, let its consumers drain its queues (web console of its serving broker), then `cpln helm upgrade` with `replication.pairs` one lower. Its volumes are kept; adding the pair back resumes its journal.
+The wizard refuses fewer pairs, because the last pair's messages would be stranded on its volumes. To remove pair `p` (always the highest), stop sending to it, let its consumers drain its queues (web console of its serving broker), then `cpln helm upgrade` with `replication.pairs` one lower. Its volumes are kept; delete them before adding the pair back if they still hold messages you no longer want.
 
 ### Moving from ha.enabled
 
@@ -116,19 +119,12 @@ The wizard refuses fewer pairs, because the last pair's messages would be strand
 
 ## Important Notes
 
-- **Create the secrets first.** Without one the deployment waits and `cpln logs` is empty; `cpln workload get-deployments RELEASE-artemis --gvc GVC -o yaml` names the missing secret. After creating it, run `cpln workload force-redeployment RELEASE-artemis --gvc GVC`.
-- **Upgrading a two-location 1.x release** needs the mirror secret: create it and set `mirror.credentialsSecretName` in the same upgrade.
-- **`replication.enabled` is fixed at install.** A broker started on the other layout stops with a `FATAL` naming the volume; set the value back.
-- **An upgrade restarts the single and mirrored brokers at the same time**, so clients are refused until they are back. With replication the brokers restart one at a time and each serving broker hands its clients to its backup; a serving broker whose backup is still copying its journal waits up to 45 s for it before stopping.
-- **ZooKeeper:** a broker waits for the ensemble at start and stops after 300 s without it. A serving broker that loses the ZooKeeper majority stops serving rather than risk two brokers of a pair serving, and its pair resumes when the majority is back.
-- **Replication keeps up to two copies of an older journal** on each broker's volume after it re-syncs from its peer; size `volumeset.capacity` for it.
-- **`multiZone`: never turn it off once on** (the wizard refuses it): the brokers would move away from the zones that hold their volumes. Check the location supports zones before turning it on.
-- **External access** opens the workload's firewall to `inboundAllowCIDR`, so the web console at the canonical endpoint is reachable from those ranges too (login required). Uninstall deletes the domain resource; your DNS records stay.
+- **Fixed at install, or one-way:** `replication.enabled` cannot be turned on or off (a broker started on the other layout stops with a `FATAL` naming the volume; set the value back); `replication.pairs` only grows (see "Removing a pair"); never turn `multiZone` or `zookeeper.multiZone` off once on (the wizard refuses it: the servers would move away from the zones that hold their volumes). Check the location supports zones before turning them on.
+- **Upgrades:** single and mirrored brokers restart at the same time, so clients are refused until they are back. With replication the brokers restart one at a time and each serving broker hands its clients to its backup, waiting up to 45 s first for a backup still copying its journal. A two-location 1.x release needs the mirror secret created and `mirror.credentialsSecretName` set in the same upgrade.
+- **ZooKeeper:** a broker waits for the ensemble at start and stops after 300 s without it. A serving broker that loses the ZooKeeper majority stops serving rather than risk two brokers of a pair serving, and its pair resumes when the majority is back. Each broker also keeps up to two copies of an older journal after it re-syncs; size `volumeset.capacity` for them.
 - **A message sent to an address with no queue is dropped.** List queues under `queues`, or let clients create them. Removing a name from `queues` leaves the queue and its messages in place.
-- **Rotating a secret:** the brokers apply secrets on every start; run `cpln workload force-redeployment RELEASE-artemis --gvc GVC`. Rotate the admin password and keep the username: a new username adds a second admin.
-- **Two locations:** a restarted broker refuses clients until it has caught up from its peer, or until `mirror.catchUpTimeoutSeconds`. The mirror is asynchronous, and delivery is at least once: consumers must tolerate a redelivered message. While one location is down the other broker's volume grows with the messages it keeps for it. Adding a second location later does not copy existing messages; make the installed location the primary.
-- **Losing a location for good:** upgrade with only the surviving location, then before adding one back delete its old volume, `cpln volumeset volume delete RELEASE-artemis-vs --location LOCATION --volume-index 0 --gvc GVC`, and set `mirror.primary` to the surviving location.
-- **Changing `volumeset.capacity` does not resize an existing volume.** Grow one with `cpln volumeset expand RELEASE-artemis-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
+- **Secrets and volumes:** the brokers apply secrets on every start, so after rotating one run `cpln workload force-redeployment RELEASE-artemis --gvc GVC`; rotate the admin password and keep the username (a new username adds a second admin). Changing `volumeset.capacity` does not resize an existing volume: grow one with `cpln volumeset expand RELEASE-artemis-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
+- **Two locations:** a restarted broker refuses clients until it has caught up from its peer, or until `mirror.catchUpTimeoutSeconds`. The mirror is asynchronous and delivery is at least once, so consumers must tolerate a redelivered message; while one location is down, the other broker's volume grows with the messages it keeps for it. Adding a second location later does not copy existing messages: make the installed location the primary. If a location is lost for good, upgrade with only the survivor; before adding one back, delete its old volume (`cpln volumeset volume delete RELEASE-artemis-vs --location LOCATION --volume-index 0 --gvc GVC`) and set `mirror.primary` to the survivor.
 
 ## Links
 

@@ -42,8 +42,9 @@ locations:
 
 # Two locations only (ignored with one):
 mirror:
-  credentialsSecretName: my-artemis-mirror-credentials  # REQUIRED with two locations: a `dictionary` secret
-                                                         # (username, password) the mirror logs in with; not the admin's
+  # REQUIRED with two locations — CREATE IT BEFORE YOU INSTALL OR UPGRADE: a `dictionary` secret
+  # (username, password) the mirror logs in with; not the admin's. Unused with one location.
+  credentialsSecretName: ""  # e.g. my-artemis-mirror-credentials
   mode: active-passive        # active-passive: the primary serves clients, the other location takes over when it is down
                               # active-active: both locations serve clients (consume each queue in one location only)
   primary: ""                 # active-passive: the location that serves clients; "" = the first entry in `locations`
@@ -56,8 +57,6 @@ replication:
   enabled: false  # true: brokers run in pairs that copy every write; a bundled ZooKeeper decides which serves. Choose at install
   pairs: 1        # 1 to 4 pairs of 2 brokers; more pairs share the load. Scale up only (see README to remove a pair)
 
-multiZone: false  # spread the brokers across the location's zones; check the location supports it; NEVER turn it off once on
-
 # ─── ZooKeeper (replication only) ─────────────────────────────────────────────
 zookeeper:
   # REQUIRED with replication — CREATE IT BEFORE YOU INSTALL: a `dictionary` secret with
@@ -67,6 +66,9 @@ zookeeper:
     - name: aws-us-east-1
   replicas: 3             # 3 (survives 1 server down) or 5 (survives 2)
   multiZone: false        # NEVER turn it off once on
+
+# ─── Zones ────────────────────────────────────────────────────────────────────
+multiZone: false  # spread the brokers across the location's zones; check the location supports it; NEVER turn it off once on
 
 # ─── Resources ────────────────────────────────────────────────────────────────
 resources:

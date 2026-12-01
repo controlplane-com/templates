@@ -38,6 +38,7 @@ the app wants spatial types and indexes alongside ordinary relational tables.
   carrying `config.username`/`config.password` is refused at render. They are applied only on first startup
   when the data directory is empty, so changing the secret later does not change the database; rotate with
   `ALTER ROLE` first, then update the secret.
+- **Upgrade from 1.3.x can stall (platform race, also in 1.4.x):** moving onto the credential secret with the reveal policy granted in the same apply can leave the workload paused on "not allowed to reveal the secret"; `cpln workload force-redeployment` resumes it. README upgrade note; the E2E 1.3.2 row is a knownIssue (ruling 2026-12-01, as mariadb/mongodb).
 - **A missing prerequisite secret wedges the deployment silently** — `cpln logs` returns **zero** lines; read
   `status.versions[].message` from `cpln workload get-deployments RELEASE_NAME-postgis`.
 - **Match `backup.image` to the server major.** The tag encodes it (`18.1.0` = Postgres 18, `17.1.0` = 17);

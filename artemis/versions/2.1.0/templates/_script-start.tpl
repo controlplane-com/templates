@@ -99,7 +99,7 @@ AMQPConnections.${C}.connectionElements.mirror.type=MIRROR
 AMQPConnections.${C}.connectionElements.mirror.messageAcknowledgements=true
 AMQPConnections.${C}.connectionElements.mirror.queueCreation=true
 AMQPConnections.${C}.connectionElements.mirror.queueRemoval=true
-{{- if .Values.mirror.sync }}
+{{- if and .Values.mirror.sync (eq (len .Values.locations) 2) }}
 AMQPConnections.${C}.connectionElements.mirror.sync=true
 {{- end }}
 PROPS_EOF
@@ -150,13 +150,16 @@ acceptors() {
 # (an HTTP answer, not a TCP connect: through the platform mesh a connect
 # always succeeds). serving = its client acceptor is started; up = the broker
 # answers but its client acceptor is closed (starting or catching up);
-# down = no answer.
+# auth = the broker answers but refuses this broker's admin login (the two
+# locations hold different admin passwords): alive, state unknown; down = no
+# answer.
 peer_state() {
   local r
   r=$(jx "{\"type\":\"read\",\"mbean\":\"org.apache.activemq.artemis:broker=\\\"${PEERLOC}\\\",component=acceptors,name=\\\"artemis\\\"\",\"attribute\":\"Started\"}" "${PEER}" 2>/dev/null)
   case "${r}" in
     *'"value":true'*) echo serving ;;
     *'"status":200'*) echo up ;;
+    "HTTP/1.1 401"*|"HTTP/1.1 403"*) echo auth ;;
     *) echo down ;;
   esac
 }
@@ -221,11 +224,19 @@ gate() {
 }
 standby() {
   started
-  local open=0 down="" closed="" up=0 st T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
+  local open=0 down="" closed="" up=0 warned=-1 st T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
   log "broker started; standing by -- client acceptors stay closed while the primary ${PEERLOC} serves clients"
   while true; do
     st=$(peer_state)
-    if [ "${st}" = serving ]; then
+    if [ "${st}" = auth ]; then
+      # alive but unreadable: hold the current role and count no time towards
+      # a takeover or a failback (a real outage answers with nothing or a 503)
+      down=""; closed=""; up=0
+      if [ "${warned}" -lt 0 ] || [ $((SECONDS - warned)) -ge 60 ]; then
+        warned=${SECONDS}
+        log "WARN: ${PEERLOC} answers but refuses this broker's admin login -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
+      fi
+    elif [ "${st}" = serving ]; then
       down=""; closed=""; up=$((up + 1))
       if [ "${open}" = 1 ] && [ "${up}" -ge 2 ]; then
         acceptors stop; open=0

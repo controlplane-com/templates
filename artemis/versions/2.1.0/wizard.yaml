@@ -372,6 +372,7 @@ steps:
               stops writes on the survivor too.
           - path: mirror.proxyImage
             type: string
+            format: image
             label: Mirror proxy image
             advanced: true
             when: self.replication.enabled
@@ -535,13 +536,14 @@ steps:
         paths: [locations]
         message: >-
           Adding a location restarts the ZooKeeper servers in the installed location, so its pair stops
-          serving once and, starting cold, refuses clients until it has caught up (up to about 2 minutes;
-          with active-passive the new location may open meanwhile). No messages are lost. Existing messages
+          serving once and refuses clients until it has caught up from the other location, at most
+          mirror.catchUpTimeoutSeconds after its brokers are back; with active-passive the new location may
+          open meanwhile and hand back afterwards. No messages are lost. Existing messages
           are not copied to the new location.
       - rule: oldSelf == null || self.mirror.sync == oldSelf.mirror.sync || !self.mirror.sync
         severity: info
         paths: [mirror.sync]
-        message: The brokers restart one at a time to pick this up.
+        message: Brokers restart to pick this up.
       - rule: >-
           oldSelf == null || !oldSelf.replication.enabled ||
           !(size(oldSelf.locations) == 2 && size(self.locations) == 1)

@@ -48,20 +48,22 @@ acceptors() {
 # far_state: the other location's pair, read from each of its brokers over
 # Jolokia (an HTTP answer, not a TCP connect: through the platform mesh a connect
 # always succeeds). serving = a broker there has its client acceptor started;
-# up = a broker there answers at all (a backup, a broker still catching up, or a
-# 401 while the two locations briefly hold different admin passwords); down =
-# no answer from either (the mesh's own 503 for a broker that is not ready).
+# auth = a broker there answers but refuses this broker's admin login (the two
+# locations hold different admin passwords): alive, state unknown; up = a broker
+# there answers (a backup, a broker still catching up); down = no answer from
+# either (the mesh's own 503 for a broker that is not ready).
 far_state() {
-  local j h r up=0
+  local j h r up=0 auth=0
   for j in 0 1; do
     h="replica-${j}.${WL}.${PEERLOC}.${GVC}.cpln.local"
     r=$(jx '{"type":"read","mbean":"org.apache.activemq.artemis:broker=*,component=acceptors,name=\"artemis\"","attribute":"Started"}' "${h}" 2>/dev/null)
     case "${r}" in
       *'"Started":true'*) echo serving; return ;;
-      "HTTP/1.1 200"*|"HTTP/1.1 401"*|"HTTP/1.1 403"*) up=1 ;;
+      "HTTP/1.1 401"*|"HTTP/1.1 403"*) auth=1 ;;
+      "HTTP/1.1 200"*) up=1 ;;
     esac
   done
-  if [ "${up}" = 1 ]; then echo up; else echo down; fi
+  if [ "${auth}" = 1 ]; then echo auth; elif [ "${up}" = 1 ]; then echo up; else echo down; fi
 }
 # qtotal URL: the messages held in a broker's queues (internal $ queues excluded).
 qtotal() {
@@ -115,7 +117,7 @@ catch_up() {
   fi
 }
 pairs_supervisor() {
-  local r act open=0 synced=-100000 WARM=60 fl=-100 st down="" closed="" up=0
+  local r act open=0 synced=-100000 WARM=60 fl=-100 st down="" closed="" up=0 warned=-1
   local T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
   while true; do
     r=$(jx "{\"type\":\"read\",\"mbean\":\"${MBEAN}\",\"attribute\":[\"Active\",\"Backup\",\"ReplicaSync\"]}" 2>/dev/null)
@@ -125,7 +127,15 @@ pairs_supervisor() {
     case "${r}" in *'"Backup":true'*) case "${r}" in *'"ReplicaSync":true'*) synced=${SECONDS} ;; esac ;; esac
     if [ "${ROLE}" = passive ] && [ $((SECONDS - fl)) -ge 5 ]; then
       fl=${SECONDS}; st=$(far_state)
-      if [ "${st}" = serving ]; then
+      if [ "${st}" = auth ]; then
+        # alive but unreadable: hold the current role and count no time towards
+        # a takeover or a failback (a real outage answers with nothing or a 503)
+        down=""; closed=""; up=0
+        if [ "${warned}" -lt 0 ] || [ $((SECONDS - warned)) -ge 60 ]; then
+          warned=${SECONDS}
+          log "WARN: ${PEERLOC} answers but refuses this broker's admin login -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
+        fi
+      elif [ "${st}" = serving ]; then
         down=""; closed=""; up=$((up + 1))
       else
         up=0

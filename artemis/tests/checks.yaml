@@ -550,7 +550,7 @@ checks:
           done
           if [ ${#live} = 1 ] && [ ${#back} = 1 ]; then
             c=$(j "$(h $L $live)" '{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"'$L-$live'\",component=acceptors,name=\"artemis\"","attribute":"Started"}' 2>/dev/null)
-            case "$c" in *'"value":true'*) out="$out $L OPEN" ;; *) out="$out $L CLOSED" ;; esac
+            case "$c" in *'"value":true'*) out="$out $L OPEN" ;; *'"value":false'*) out="$out $L CLOSED" ;; *) out="$out $L UNKNOWN" ;; esac
           else
             out="$out $L PAIR_BAD live=[$live] synced-backup=[$back]"
           fi

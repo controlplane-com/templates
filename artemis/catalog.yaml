@@ -47,7 +47,7 @@ useCases:
   - Combine in-region failover with a standby region
   - Keep a message broker writable when a whole region goes down
   - Replace an ActiveMQ Classic broker
-  - Bridge MQTT devices and AMQP services through one broker
+  - Accept messages in two regions with per-region queues
   - Expose brokers to clients outside Control Plane over TLS
 
 alternativeTo:

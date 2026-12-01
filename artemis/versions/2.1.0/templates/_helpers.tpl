@@ -297,11 +297,13 @@ block left in an old values file is accepted while `enabled` is false.
 {{- end -}}
 
 {{/*
-replication: pairs of brokers in ONE location, coordinated by the bundled
+replication: pairs of brokers in each location, coordinated by the bundled
 ZooKeeper ensemble (the zookeeper subchart, rendered only with replication).
-Helm gives the subchart only `.Values.zookeeper`, so its location list repeats
-the brokers' and must match it; its topology must stay perLocation (the parent
-does not see the subchart's defaults, hence `default`).
+With two locations, exactly one pair per location (the mirror between the
+locations follows one serving broker in each). Helm gives the subchart only
+`.Values.zookeeper`, so its location list repeats the brokers' and must match
+it; its topology must stay perLocation (the parent does not see the subchart's
+defaults, hence `default`).
 */}}
 {{- define "artemis.validateReplication" -}}
 {{- $r := .Values.replication | default dict -}}

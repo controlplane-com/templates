@@ -142,8 +142,9 @@ spec:
     maxUnavailableReplicas is deliberately NOT set: the API drops it on a
     stateful workload, so sending it produces permanent drift AND implies a
     rolling-restart limit that is not in force.
-    terminationGracePeriodSeconds is declared because the API backfills 90.
+    terminationGracePeriodSeconds (90) and minReadySeconds (0) are declared because the API backfills them.
     */}}
+    minReadySeconds: 0
     scalingPolicy: OrderedReady
     terminationGracePeriodSeconds: 90
   firewallConfig:

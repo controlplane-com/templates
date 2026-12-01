@@ -196,6 +196,14 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
    cpln workload stop OLD_RELEASE-tooljet NEW_RELEASE-tooljet --gvc GVC_NAME
    ```
 
+   The command returns before ToolJet's replicas close their database connections, and step 3 fails with `database "tooljet" is being accessed by other users` while any remain. Wait until both servers report none (usually under a minute):
+
+   ```bash
+   cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+     'q="select count(*) from pg_stat_activity where datname in ($(printf "\x27tooljet\x27,\x27tooljet_db\x27"))"; export PGPASSWORD="$POSTGRES_PASSWORD"
+      until [ "$(psql -U "$POSTGRES_USER" -d postgres -tAc "$q")$(psql -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d postgres -tAc "$q")" = 00 ]; do sleep 5; done; echo no connections left'
+   ```
+
 3. Replace the new release's databases and roles with the old ones, from inside the new database container. The PostgreSQL 19 `pg_dumpall` reads the old server, and `--clean --if-exists` first drops the databases the new ToolJet created. Two errors about your own database user are expected and harmless: `current user cannot be dropped` and `role "USERNAME" already exists`.
 
    ```bash

@@ -261,7 +261,9 @@ checks:
       refused the other's action, the producer is refused an address outside its pattern, and the
       producer is refused by the web console's Jolokia (the admin is not).
     since: 1.1.0
-    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
+    # Not the pairs variant (it has its own checks), and not an upgrade from 1.0.0, which keeps
+    # 1.0.0's values: they list no application users.
+    scenarios: "^(?!.*\\[pairs\\])(?!upgrade 1\\.0\\.0 )"
     exec:
       workload: "{release}-artemis"
       container: artemis

@@ -70,3 +70,4 @@
 - All `internalAccess` options (same-gvc, workload-list, same-org) and worker scale-up/down verified; teardown clean (no volumesets).
   - **Write-path note:** daemons get the S3A jars from `SPARK_DIST_CLASSPATH` (prelude); user submits from a fresh exec shell get them from `spark.{driver,executor}.extraClassPath` in the mounted spark-defaults.conf — a shell-scoped `SPARK_DIST_CLASSPATH` alone would NOT reach an exec-shell driver.
 - Drift gate: no-op `helm upgrade` on the default config → every resource `Unchanged`.
+- **Drift: clean from 1.0.1** — every HTTP probe declares `scheme: HTTP` and every probe `successThreshold: 1`, as the API stores them. E2E: `spark/tests/` from 1.0.1 (master + one worker, SparkPi on the cluster, upgrade from 1.0.0); `driftBlocks: true`.

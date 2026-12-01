@@ -94,7 +94,6 @@ steps:
             message: The bucket region is required for AWS S3.
       - title: S3-compatible
         when: self.objectStore.type == 's3-compatible'
-        docs: "#object-storage"
         description: >-
           The bucket and the access key secret must exist before you install. The bucket itself is named in
           your script's s3:// paths, not here.

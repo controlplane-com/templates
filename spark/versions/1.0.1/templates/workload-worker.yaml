@@ -53,17 +53,21 @@ spec:
         httpGet:
           path: /
           port: 8081
+          scheme: HTTP
         initialDelaySeconds: 15
         periodSeconds: {{ if .Values.historyServer.enabled }}15{{ else }}10{{ end }}
         timeoutSeconds: 3
+        successThreshold: 1
         failureThreshold: {{ if .Values.historyServer.enabled }}20{{ else }}6{{ end }}
       livenessProbe:
         httpGet:
           path: /
           port: 8081
+          scheme: HTTP
         initialDelaySeconds: 30
         periodSeconds: 15
         timeoutSeconds: 5
+        successThreshold: 1
         failureThreshold: 6
   defaultOptions:
     capacityAI: false

@@ -131,7 +131,6 @@ steps:
             required: true
             suggestions: [20, 50, 100, 250]
             description: Scratch space for compaction; size it at about twice two weeks of raw blocks. You can raise it later, never lower it.
-            docs: "/reference/volumeset#capacity-and-billing"
           - path: compactor.resources
             type: resources
             label: Compactor resources

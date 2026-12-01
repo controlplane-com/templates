@@ -4,6 +4,9 @@
 # The checks run in the master container: the worker must register with the master, and a SparkPi job
 # submitted to the cluster must run on it and print its result.
 
+# No drift left on a default install: drift fails the run, not warns.
+driftBlocks: true
+
 checks:
   - id: worker-registered
     description: The worker registered with the master and is ALIVE.

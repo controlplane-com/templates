@@ -4,6 +4,9 @@
 # The baseline runs Query with no stores (CI has no Prometheus to fan out to), so the checks prove the
 # query engine and its HTTP API: a PromQL expression is evaluated, and a malformed one is refused.
 
+# No drift left on a default install: drift fails the run, not warns.
+driftBlocks: true
+
 checks:
   - id: promql-evaluates
     description: Query evaluates a PromQL expression over its HTTP API and returns the value.

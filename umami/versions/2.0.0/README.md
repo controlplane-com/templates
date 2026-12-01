@@ -184,7 +184,7 @@ Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
 
 ### Google Cloud Storage
 
-Create the bucket and a cloud account, grant its service account **Storage Object Admin** (`roles/storage.objectAdmin`) on the bucket, then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+Create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
 ### MinIO / S3-compatible
 

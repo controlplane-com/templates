@@ -319,7 +319,7 @@ Backups are off by default and need no cloud account. To turn them on, set `<sto
 
 Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
 
-**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account **Storage Object Admin** (`roles/storage.objectAdmin`) on the bucket, then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
 **MinIO / S3-compatible** — set `provider: minio` and `minio.{endpoint,bucket}` (no cloud account needed; the keys authenticate directly). Replace the default endpoint with the full address, e.g. `http://MINIO_WORKLOAD_NAME.GVC_NAME.cpln.local:9000` for an in-GVC MinIO. On both paths the keys are a prerequisite dictionary secret, named by `postgresHA.backup.minio.credentialsSecretName` or `postgres.backup.minio.credentialsSecretName`. The same secret serves either:
 

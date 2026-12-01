@@ -29,7 +29,7 @@ Artemis policy name (reveal on the credentials secret)
 {{- end }}
 
 {{/*
-Artemis GVC-read policy name (two locations only)
+Artemis GVC-read policy name (two locations, or externalAccess)
 */}}
 {{- define "artemis.policy.gvc.name" -}}
 {{- printf "%s-artemis-gvc-policy" .Release.Name }}
@@ -49,18 +49,6 @@ Common tags
 {{/* Topology and sizing */}}
 
 {{/*
-The listed locations, rendered once as a space-separated env var. The start
-script derives this broker's peer from it, and refuses to run in a location the
-list does not name. `ARTEMIS_` and not `CPLN_`: env names starting with CPLN_
-are rejected by the API at apply time, invisibly to `helm template`.
-*/}}
-{{- define "artemis.locationEnv" -}}
-- name: ARTEMIS_LOCATIONS
-  {{- $names := list }}{{ range .Values.locations }}{{ $names = append $names .name }}{{ end }}
-  value: {{ join " " $names | quote }}
-{{- end -}}
-
-{{/*
 The active-passive primary location: mirror.primary, or the first listed
 location when it is empty.
 */}}
@@ -78,6 +66,28 @@ OOM-kills a smaller container, so the heap must follow the memory knob.
 {{- $n := int (regexFind "^[0-9]+" $m) -}}
 {{- if hasSuffix "Gi" $m -}}{{- $n = mul $n 1024 -}}{{- end -}}
 {{- div $n 2 -}}
+{{- end -}}
+
+{{/*
+Replication: the coordination id of this broker's pair, computed at boot in
+bash from the workload, the location and the pair index. Both brokers of a
+pair share it, and it becomes their NodeID (Artemis keeps the first 16
+characters, hence the cut).
+CROSS-VERSION INVARIANT: never change this derivation. ZooKeeper keeps each
+pair's activation sequence under this id; a changed id orphans it, and the
+pair would no longer know which broker holds the newest journal.
+*/}}
+{{- define "artemis.replication.cid" -}}
+CID=$(printf '%s' "${WL}/${ME}/${PAIR}" | sha256sum | cut -c1-16)
+{{- end -}}
+
+{{/*
+Replication: the ZooKeeper connect string of this location's ensemble, from
+the zookeeper subchart's exported helper (only defined while the subchart is
+enabled, i.e. with replication). `${ME}` is resolved by the start script.
+*/}}
+{{- define "artemis.replication.zkConnect" -}}
+{{- include "zookeeper.connectString" (dict "release" .Release.Name "gvc" .Values.global.cpln.gvc "topology" "perLocation" "replicas" (.Values.zookeeper.replicas | default 3) "locations" .Values.zookeeper.locations "location" "${ME}") -}}
 {{- end -}}
 
 {{/*
@@ -189,17 +199,28 @@ and the address patterns its user may send to and/or consume from.
 {{- end -}}
 
 {{/*
+The mirror role's permissions (two locations): everything the mirror needs to
+replay sends, acknowledgements and queue creation/removal on the peer, and no
+management (no console: hawtio.role=amq).
+*/}}
+{{- define "artemis.mirrorPerms" -}}
+{{- list "send" "consume" "browse" "createAddress" "deleteAddress" "createDurableQueue" "deleteDurableQueue" "createNonDurableQueue" "deleteNonDurableQueue" | join " " -}}
+{{- end -}}
+
+{{/*
 broker.properties lines for applicationUsers: role app<i> for the i-th entry.
 Artemis applies only the MOST SPECIFIC security match to an address (roles are
 not merged with the broker.xml "#" match), so every pattern also grants the
-admin role amq everything; otherwise the admin, the console and the mirror
-(which logs in as the admin) would lose access to those addresses.
+admin role amq everything, and with two locations the mirror role its
+permissions; otherwise the admin, the console and the mirror would lose access
+to those addresses.
 send    = send + create the address and its durable queue (auto-create on first send)
 consume = consume + browse + create the address and its queue, and the
           subscription queues a topic consumer needs
 */}}
 {{- define "artemis.appSecurity" -}}
 {{- $all := list "send" "consume" "browse" "createAddress" "deleteAddress" "createDurableQueue" "deleteDurableQueue" "createNonDurableQueue" "deleteNonDurableQueue" "manage" "view" "edit" -}}
+{{- $mirror := eq (len .Values.locations) 2 -}}
 {{- $grants := dict -}}
 {{- range $i, $a := .Values.applicationUsers | default list -}}
 {{- range ($a.send | default list) -}}
@@ -217,10 +238,36 @@ consume = consume + browse + create the address and its queue, and the
 {{- range $all }}
 securityRoles."{{ $pat }}".amq.{{ . }}=true
 {{- end }}
+{{- if $mirror }}
+{{- range splitList " " (include "artemis.mirrorPerms" $) }}
+securityRoles."{{ $pat }}".mirror.{{ . }}=true
+{{- end }}
+{{- end }}
 {{- range $rp := keys (get $grants $pat) | sortAlpha }}
 securityRoles."{{ $pat }}".{{ $rp }}=true
 {{- end }}
 {{- end -}}
+{{- end -}}
+
+{{/*
+Every broker.properties line the chart renders (the start script appends them
+after its own): application-user security, the mirror role on "#" (two
+locations; broker.properties ADDS this role to broker.xml's "#" match, the amq
+role keeps its rights), and the pre-created anycast queues.
+*/}}
+{{- define "artemis.brokerProperties" -}}
+{{- with include "artemis.appSecurity" . | trim }}
+{{ . }}
+{{- end }}
+{{- if eq (len .Values.locations) 2 }}
+{{- range splitList " " (include "artemis.mirrorPerms" .) }}
+securityRoles."#".mirror.{{ . }}=true
+{{- end }}
+{{- end }}
+{{- range .Values.queues | default list }}
+addressConfigurations."{{ . }}".routingTypes=ANYCAST
+addressConfigurations."{{ . }}".queueConfigs."{{ . }}".routingType=ANYCAST
+{{- end }}
 {{- end -}}
 
 {{/*
@@ -239,18 +286,106 @@ Memory in Mi or Gi, at least 1Gi: the JVM heap is half of it.
 {{- end -}}
 
 {{/*
-ha.enabled runs a primary/backup pair in ONE location; it does not combine
-with the two-location mirror.
+artemis 2.0.0 removed the shared-volume primary/backup (`ha.enabled`). An `ha`
+block left in an old values file is accepted while `enabled` is false.
 */}}
-{{- define "artemis.validateHa" -}}
-{{- if not (kindIs "bool" .Values.ha.enabled) -}}
-{{- fail (printf "artemis: ha.enabled must be true or false (got %v)." .Values.ha.enabled) -}}
+{{- define "artemis.validateLegacyHa" -}}
+{{- $ha := .Values.ha | default dict -}}
+{{- if and (kindIs "map" $ha) (eq (toString (get $ha "enabled")) "true") -}}
+{{- fail "artemis 2.0.0 removed the shared-volume primary/backup (`ha.enabled`). Its replacement, `replication.enabled`, stores messages on a different kind of volume, so an existing release cannot switch. Keep this release on 1.x, or install 2.0.0 as a NEW release with `replication.enabled: true`, move producers to it, let consumers drain the old release, then uninstall the old one. See 'Moving from ha.enabled' in the README." -}}
 {{- end -}}
-{{- if and .Values.ha.enabled (ne (len .Values.locations) 1) -}}
-{{- fail "artemis: ha.enabled runs a primary/backup pair in one location and does not combine with the two-location mirror. List exactly one location, or set ha.enabled: false." -}}
 {{- end -}}
-{{- if and .Values.ha.enabled .Values.publicAccess.enabled -}}
-{{- fail "artemis: ha.enabled does not combine with publicAccess.enabled: the public endpoint spreads console requests over both brokers, whose logins are separate. Reach each broker's console with cpln port-forward --replica (see the README), or set ha.enabled: false." -}}
+
+{{/*
+replication: pairs of brokers in ONE location, coordinated by the bundled
+ZooKeeper ensemble (the zookeeper subchart, rendered only with replication).
+Helm gives the subchart only `.Values.zookeeper`, so its location list repeats
+the brokers' and must match it; its topology must stay perLocation (the parent
+does not see the subchart's defaults, hence `default`).
+*/}}
+{{- define "artemis.validateReplication" -}}
+{{- $r := .Values.replication | default dict -}}
+{{- if not (kindIs "bool" $r.enabled) -}}
+{{- fail (printf "artemis: replication.enabled must be true or false (got %v)." $r.enabled) -}}
+{{- end -}}
+{{- if $r.enabled -}}
+{{- $p := toString $r.pairs -}}
+{{- if or (not (regexMatch "^[0-9]+$" $p)) (lt (int $p) 1) (gt (int $p) 4) -}}
+{{- fail (printf "artemis: replication.pairs must be a whole number from 1 to 4 (got %v)." $r.pairs) -}}
+{{- end -}}
+{{- if ne (len .Values.locations) 1 -}}
+{{- fail "artemis: replication runs its broker pairs in ONE location and does not combine with the two-location mirror. List exactly one location, or set replication.enabled: false." -}}
+{{- end -}}
+{{- if .Values.publicAccess.enabled -}}
+{{- fail "artemis: replication does not combine with publicAccess.enabled: the public endpoint would spread console requests over serving and backup brokers. Reach the serving broker's console with cpln port-forward --replica (see the README), or set publicAccess.enabled: false." -}}
+{{- end -}}
+{{- $zk := .Values.zookeeper | default dict -}}
+{{- if not $zk.credentialsSecretName -}}
+{{- fail "artemis: zookeeper.credentialsSecretName is required with replication -- it names the `dictionary` secret holding `username`, `password` and `quorumPassword`. Create that secret BEFORE installing; see Prerequisites in the README." -}}
+{{- end -}}
+{{- if eq (toString $zk.credentialsSecretName) (toString .Values.credentialsSecretName) -}}
+{{- fail "artemis: zookeeper.credentialsSecretName must name its own secret, not the broker admin's credentialsSecretName." -}}
+{{- end -}}
+{{- $want := list -}}{{- range .Values.locations -}}{{- $want = append $want (toString .name) -}}{{- end -}}
+{{- $got := list -}}{{- range ($zk.locations | default list) -}}{{- if kindIs "map" . -}}{{- $got = append $got (toString .name) -}}{{- end -}}{{- end -}}
+{{- if ne (join "," (sortAlpha $want)) (join "," (sortAlpha $got)) -}}
+{{- fail (printf "artemis: with replication, zookeeper.locations must list exactly the brokers' location (%s), got [%s]. Without it the ZooKeeper servers would run in every location of the GVC." (join ", " $want) (join ", " $got)) -}}
+{{- end -}}
+{{- if ne (toString ($zk.topology | default "perLocation")) "perLocation" -}}
+{{- fail (printf "artemis: zookeeper.topology must stay perLocation with replication (got %v): the brokers lock against the ZooKeeper servers in their own location." $zk.topology) -}}
+{{- end -}}
+{{- $za := $zk.internalAccess | default dict -}}
+{{- if eq (toString $za.type) "workload-list" -}}
+{{- $self := printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "artemis.name" .) -}}
+{{- if not (has $self ($za.workloads | default list)) -}}
+{{- fail (printf "artemis: zookeeper.internalAccess is workload-list, so its workloads must include the brokers (%s); otherwise no broker can reach the lock and none ever serves." $self) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.multiZone) -}}
+{{- fail (printf "artemis: multiZone must be true or false (got %v)." .Values.multiZone) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+externalAccess: every broker reachable from outside Control Plane over TLS on
+61616 through a domain the user controls (the GVC's dedicated load balancer).
+*/}}
+{{- define "artemis.validateExternalAccess" -}}
+{{- $x := .Values.externalAccess | default dict -}}
+{{- if $x.enabled -}}
+{{- if not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,}$" (toString $x.publicAddress)) -}}
+{{- fail (printf "artemis: externalAccess.publicAddress must be a domain name you control, e.g. artemis.example.com (got %q)." (toString $x.publicAddress)) -}}
+{{- end -}}
+{{- $cidrs := $x.inboundAllowCIDR | default list -}}
+{{- if or (not (kindIs "slice" $cidrs)) (eq (len $cidrs) 0) -}}
+{{- fail "artemis: externalAccess.inboundAllowCIDR must list at least one address range, e.g. [203.0.113.0/24] or [0.0.0.0/0]." -}}
+{{- end -}}
+{{- range $cidrs -}}
+{{- if not (regexMatch "^(([0-9]{1,3}[.]){3}[0-9]{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)/[0-9]{1,3}$" (toString .)) -}}
+{{- fail (printf "artemis: externalAccess.inboundAllowCIDR entry %q is not an address range in CIDR form, e.g. 203.0.113.0/24." (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+queues: anycast queue names, written into broker.properties keys.
+*/}}
+{{- define "artemis.validateQueues" -}}
+{{- $q := .Values.queues | default list -}}
+{{- if not (kindIs "slice" $q) -}}
+{{- fail (printf "artemis: queues must be a list of queue names, e.g. [orders] (got %v)." $q) -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- range $q -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+$" (toString .)) -}}
+{{- fail (printf "artemis: queue name %q may only contain letters, digits, '.', '_' and '-'." (toString .)) -}}
+{{- end -}}
+{{- if hasKey $seen (toString .) -}}
+{{- fail (printf "artemis: queue %q is listed more than once in queues." (toString .)) -}}
+{{- end -}}
+{{- $_ := set $seen (toString .) true -}}
 {{- end -}}
 {{- end -}}
 
@@ -259,6 +394,19 @@ Mirror settings: the catch-up timeout, the mode, the active-passive primary
 (one of the listed locations) and the takeover delay.
 */}}
 {{- define "artemis.validateMirror" -}}
+{{- if eq (len .Values.locations) 2 -}}
+{{- if not .Values.mirror.credentialsSecretName -}}
+{{- fail "artemis: mirror.credentialsSecretName is required with two locations -- it names the `dictionary` secret (username, password) the mirror between the two brokers logs in with. Create that secret BEFORE installing or upgrading; see Prerequisites in the README." -}}
+{{- end -}}
+{{- if eq (toString .Values.mirror.credentialsSecretName) (toString .Values.credentialsSecretName) -}}
+{{- fail "artemis: mirror.credentialsSecretName must name its own secret, not the admin's credentialsSecretName: the mirror login is never handed to clients and has no console or management rights." -}}
+{{- end -}}
+{{- range $i, $a := .Values.applicationUsers | default list -}}
+{{- if and (kindIs "map" $a) (eq (toString $a.secretName) (toString $.Values.mirror.credentialsSecretName)) -}}
+{{- fail (printf "artemis: applicationUsers[%d] uses the mirror's secret %q; give each application its own secret." $i (toString $a.secretName)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $t := toString .Values.mirror.catchUpTimeoutSeconds -}}
 {{- if or (not (regexMatch "^[0-9]+$" $t)) (lt (int $t) 30) (gt (int $t) 1800) -}}
 {{- fail (printf "artemis: mirror.catchUpTimeoutSeconds must be a whole number of seconds from 30 to 1800 (got %v)." .Values.mirror.catchUpTimeoutSeconds) -}}
@@ -312,8 +460,11 @@ unconditionally rendered -- so `is validation still wired up?` is one grep.
 {{- include "artemis.validateCredentials" . -}}
 {{- include "artemis.validateApplicationUsers" . -}}
 {{- include "artemis.validateResources" . -}}
-{{- include "artemis.validateHa" . -}}
+{{- include "artemis.validateLegacyHa" . -}}
+{{- include "artemis.validateReplication" . -}}
 {{- include "artemis.validateMirror" . -}}
+{{- include "artemis.validateExternalAccess" . -}}
+{{- include "artemis.validateQueues" . -}}
 {{- include "artemis.validateAccess" . -}}
 {{- include "artemis.validateSnapshots" . -}}
 {{- end -}}

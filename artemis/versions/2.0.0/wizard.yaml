@@ -7,6 +7,32 @@ title: Apache Artemis
 gvc:
   minLocations: 1
 
+imports:
+  - template: zookeeper
+    version: 1.0.0
+    when: self.replication.enabled
+    title: Replication ZooKeeper
+    after: brokers
+    steps:
+      - { id: ensemble, title: ZooKeeper ensemble, description: The ZooKeeper servers that decide which broker of each pair serves. }
+      - { id: storage, title: ZooKeeper storage }
+    exclude:
+      # A prerequisite: redeclared on the Credentials step, with the other secrets.
+      - credentialsSecretName
+      # Pinned to perLocation: the brokers lock against the servers in their own location (yamlOnly below).
+      - topology
+      # Must admit the brokers; the chart refuses a workload list without them (yamlOnly below).
+      - internalAccess
+    override:
+      locations:
+        description: The same location as the brokers.
+        minItems: 1
+        maxItems: 1
+
+migrations:
+  - fromVersions: "<2.0.0"
+    assume: { replication.enabled: false, multiZone: false }
+
 steps:
   - id: credentials
     title: Credentials
@@ -39,6 +65,54 @@ steps:
           requiredKeys: [username, password]
           create:
             suggestName: "context.releaseName + '-artemis-credentials'"
+      - path: mirror.credentialsSecretName
+        type: ref
+        label: Mirror credentials secret
+        when: size(self.locations) == 2
+        required: true
+        docs: "#mirror"
+        description: >-
+          A dictionary secret with the keys `username` and `password`: the login the two brokers' mirror
+          uses with each other. It is never handed to clients and cannot open the web console.
+        help: >-
+          Use its own username, not the admin's, and a hex password (no spaces, quotes or backslashes).
+          The brokers read it on every start, so after you change it, force a redeployment of the workload.
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [dictionary] }
+          mustExist: error
+          allowCreate: true
+          requiredKeys: [username, password]
+          create:
+            suggestName: "context.releaseName + '-artemis-mirror'"
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0 && size(self.locations) == 2
+        text: >-
+          2.0.0 gives the mirror its own login. Create the mirror credentials secret before you upgrade a
+          two-location release; both brokers restart together and the mirror reconnects with it.
+      - path: zookeeper.credentialsSecretName
+        type: ref
+        label: ZooKeeper credentials secret
+        when: self.replication.enabled
+        required: true
+        docs: "#replication"
+        description: >-
+          A dictionary secret with the keys `username` and `password` (the brokers log in to ZooKeeper
+          with them) and `quorumPassword` (the ZooKeeper servers authenticate to each other with it).
+        help: Use hex values, for example from `openssl rand -hex 24`.
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [dictionary] }
+          mustExist: error
+          allowCreate: true
+          requiredKeys: [username, password, quorumPassword]
+          create:
+            suggestName: "context.releaseName + '-artemis-zookeeper'"
       - path: applicationUsers
         type: list
         label: Application users
@@ -111,6 +185,28 @@ steps:
         mirrors: artemis.validateApplicationUsers
         paths: [applicationUsers]
         message: Every application user needs at least one address pattern to send to or consume from.
+      - rule: >-
+          size(self.locations) != 2 ||
+          self.applicationUsers.all(a, a.secretName != self.mirror.credentialsSecretName)
+        mirrors: artemis.validateMirror
+        paths: [applicationUsers]
+        message: Give each application its own secret, not the mirror's.
+      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != ''
+        mirrors: artemis.validateMirror
+        paths: [mirror.credentialsSecretName]
+        message: With two locations the mirror credentials secret is required.
+      - rule: size(self.locations) != 2 || self.mirror.credentialsSecretName != self.credentialsSecretName
+        mirrors: artemis.validateMirror
+        paths: [mirror.credentialsSecretName]
+        message: Give the mirror its own secret, not the admin's credentials secret.
+      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != ''"
+        mirrors: artemis.validateReplication
+        paths: [zookeeper.credentialsSecretName]
+        message: With replication the ZooKeeper credentials secret is required.
+      - rule: "!self.replication.enabled || self.zookeeper.credentialsSecretName != self.credentialsSecretName"
+        mirrors: artemis.validateReplication
+        paths: [zookeeper.credentialsSecretName]
+        message: Give ZooKeeper its own secret, not the admin's credentials secret.
 
   - id: brokers
     title: Brokers and locations
@@ -118,14 +214,14 @@ steps:
     sections:
       - fields:
           - type: note
-            when: context.mode == 'upgrade' && !self.ha.enabled
+            when: context.mode == 'upgrade' && !self.replication.enabled
             text: >-
               An upgrade restarts every broker at once; clients are refused until the brokers are back.
           - type: note
-            when: context.mode == 'upgrade' && self.ha.enabled
+            when: context.mode == 'upgrade' && self.replication.enabled
             text: >-
-              An upgrade restarts the two brokers one at a time. Each restart of the active broker hands
-              its clients to the other one, which takes a couple of seconds.
+              An upgrade restarts the brokers one at a time. When a serving broker restarts, its backup
+              takes over its clients.
           - type: note
             when: >-
               context.gvcLocations != null && self.locations.exists(l, l.name != '') &&
@@ -146,8 +242,8 @@ steps:
             newItem: { name: "" }
             itemLabel: item.name
             description: >-
-              One location runs one broker; two run one broker each, mirrored. A location not in this
-              GVC runs nothing.
+              One location runs one broker, or the replication pairs below; two run one broker each,
+              mirrored. A location not in this GVC runs nothing.
             help: >-
               With two locations, the brokers copy every message, acknowledgement and queue change to each
               other. Choose below whether one location serves clients (active-passive) or both do
@@ -166,28 +262,52 @@ steps:
                   message: >-
                     This location is not on the target GVC, so no broker would run there. Add it to the
                     GVC or pick one of its locations.
-      - id: ha
-        title: High availability
-        docs: "#high-availability"
-        when: size(self.locations) == 1 || self.ha.enabled
-        fields:
-          - path: ha.enabled
-            type: boolean
-            label: Primary and backup broker
+          - path: queues
+            type: list
+            label: Queues
+            docs: "#queues"
+            widget: tags
+            unique: true
+            item: { type: string }
             description: >-
-              Runs a primary and a backup broker in your one location on a shared volume. When the active
-              broker stops, the other takes over in about two seconds. Choose at install: it cannot be
-              changed later.
-            help: >-
-              Persistent messages are sent much more slowly than on a single broker, because every write
-              is synced to a shared network filesystem. Clients must use AMQP failover URLs that list both
-              brokers (AMQP or OpenWire); Core-protocol (`tcp://`) clients do not follow a takeover. One
-              location only: it does not combine with the two-location mirror, and the web console stays
-              private.
+              Anycast queues the brokers create at start, so messages sent before the first consumer
+              connects are kept. Removing a name later leaves the queue and its messages in place.
+          - path: multiZone
+            type: boolean
+            label: Spread across zones
+            description: >-
+              Places the brokers and their volumes in different availability zones of the location. Check
+              that the location supports zones first; once on, never turn it off.
+      - id: replication
+        title: Replication pairs
+        toggle: replication.enabled
+        docs: "#replication"
+        when: size(self.locations) != 2
+        description: >-
+          Runs the brokers in pairs in your one location: each write is copied to the pair's backup before
+          it is confirmed, and a bundled ZooKeeper ensemble decides which broker serves. When a serving
+          broker stops, its backup takes over without losing confirmed messages. Choose at install: it
+          cannot be turned on or off later. Off, one broker runs.
+        fields:
+          - path: replication.pairs
+            type: integer
+            label: Pairs
+            required: true
+            min: 1
+            max: 4
+            widget: stepper
+            description: >-
+              Each pair is two brokers; more pairs share the load, and messages move to the pair where
+              their consumer is connected. You can add pairs later; removing one needs the steps in the docs.
+          - type: note
+            text: >-
+              Clients must use a failover URL that lists every broker
+              (`replica-N.RELEASE_NAME-artemis.LOCATION.GVC_NAME.cpln.local:61616`); do not connect to the
+              workload's service name, which also reaches the backups. The web console stays private.
       - id: mirror
         title: Mirror
         docs: "#mirror"
-        when: size(self.locations) == 2
+        when: size(self.locations) == 2 && !self.replication.enabled
         fields:
           - path: mirror.mode
             type: enum
@@ -301,24 +421,41 @@ steps:
         mirrors: artemis.validateResources
         paths: [resources]
         message: Give each broker its memory as a whole number of `Mi` or `Gi`, at least `1Gi`.
-      - rule: "!self.ha.enabled || size(self.locations) == 1"
-        mirrors: artemis.validateHa
-        paths: [ha.enabled]
+      - rule: "!self.replication.enabled || size(self.locations) == 1"
+        mirrors: artemis.validateReplication
+        paths: [locations]
         message: >-
-          A primary and backup broker run in one location and do not combine with the two-location mirror.
-          List one location, or turn this off.
-      - rule: "!(self.ha.enabled && self.publicAccess.enabled)"
-        mirrors: artemis.validateHa
-        paths: [publicAccess.enabled]
+          Replication runs its broker pairs in one location and does not combine with the two-location
+          mirror. List one location, or turn replication off.
+      - rule: "!self.replication.enabled || (self.replication.pairs >= 1 && self.replication.pairs <= 4)"
+        mirrors: artemis.validateReplication
+        paths: [replication.pairs]
+        message: Run from 1 to 4 pairs.
+      - rule: self.queues.all(q, q.matches('^[A-Za-z0-9_.-]+$'))
+        mirrors: artemis.validateQueues
+        paths: [queues]
+        message: Name each queue with letters, digits, `.`, `_` and `-` only.
+      - rule: isUnique(self.queues)
+        mirrors: artemis.validateQueues
+        paths: [queues]
+        message: List each queue once.
+      - rule: oldSelf == null || self.replication.enabled == oldSelf.replication.enabled
+        paths: [replication.enabled]
         message: >-
-          With a primary and backup broker the web console stays private: the public endpoint would spread
-          your requests over both brokers, which keep separate logins. Reach the console with
-          `cpln port-forward --replica`.
-      - rule: oldSelf == null || self.ha.enabled == oldSelf.ha.enabled
-        paths: [ha.enabled]
+          Keep replication as installed. The pairs keep their messages in a different volume layout, so an
+          existing release cannot switch. To switch, install a new release and move your clients to it.
+      - rule: >-
+          oldSelf == null || !oldSelf.replication.enabled || !self.replication.enabled ||
+          self.replication.pairs >= oldSelf.replication.pairs
+        paths: [replication.pairs]
         message: >-
-          Keep this as installed. It changes the broker's volume type, which an existing volume cannot be
-          changed to, and messages do not carry over. To switch, install a new release.
+          Keep at least the installed number of pairs: the removed pair's messages would be stranded on its
+          volumes. Drain the pair first, as described under "Removing a pair" in the docs.
+      - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
+        paths: [multiZone]
+        message: >-
+          Keep zone spreading on: turning it off moves the brokers away from the zones that hold their
+          volumes, and they cannot start.
       - rule: size(self.locations) != 1
         severity: info
         paths: [locations]
@@ -378,8 +515,9 @@ steps:
             docs: "/reference/volumeset#capacity-and-billing"
             description: >-
               The size of each new broker volume. With two locations, a broker keeps the messages to copy
-              while the other location is down, so its volume grows for as long as the outage lasts. With a
-              primary and backup broker, one shared volume holds the data of both.
+              while the other location is down, so its volume grows for as long as the outage lasts. With
+              replication, every broker has its own volume, which also keeps a copy of its journal from before
+              its last failover.
           - type: note
             when: context.mode == 'upgrade'
             text: >-
@@ -392,7 +530,6 @@ steps:
           Snapshots of every broker's volume. A final snapshot is taken when the volume set is deleted,
           with or without a schedule.
         docs: "/reference/volumeset#snapshots"
-        when: "!self.ha.enabled"
         fields:
           - path: volumeset.snapshots.schedule
             type: string
@@ -511,8 +648,7 @@ steps:
               ports always stay internal.
             help: >-
               With it off, reach the console with `cpln port-forward RELEASE_NAME-artemis 8161:8161 --gvc
-              GVC_NAME` and open `http://localhost:8161/console`. Not available with a primary and backup
-              broker.
+              GVC_NAME` and open `http://localhost:8161/console`. Not available with replication.
         rules:
           - rule: self.internalAccess.type in ['same-gvc', 'same-org', 'workload-list']
             mirrors: artemis.validateAccess
@@ -535,11 +671,102 @@ steps:
             severity: info
             paths: [internalAccess.workloads]
             message: With "Specific workloads" and an empty list, no client can connect.
+          - rule: "!(self.replication.enabled && self.publicAccess.enabled)"
+            mirrors: artemis.validateReplication
+            paths: [publicAccess.enabled]
+            message: >-
+              With replication the web console stays private: the public endpoint would spread your requests
+              over serving and backup brokers. Reach the serving broker's console with
+              `cpln port-forward --replica`.
+      - id: external
+        title: External access
+        toggle: externalAccess.enabled
+        docs: "#external-access"
+        description: >-
+          Lets clients outside Control Plane reach every broker over TLS on port 61616, each at its own
+          hostname under a domain you control. Needs the GVC's dedicated load balancer, which is billed.
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Needs the GVC's dedicated load balancer (Configure domain → dedicated load balancing), a domain
+              you control, a CNAME per broker and the `_acme-challenge` CNAME. The workload's public endpoint
+              also serves the web console to these addresses.
+          - path: externalAccess.publicAddress
+            type: string
+            label: Domain
+            required: true
+            placeholder: artemis.example.com
+            description: >-
+              Brokers answer at `RELEASE_NAME-artemis-N-LOCATION.` under this domain, one hostname per broker.
+          - path: externalAccess.inboundAllowCIDR
+            type: list
+            label: Allowed address ranges
+            widget: tags
+            unique: true
+            item: { type: string }
+            description: Who may connect from outside, e.g. your office's range; `0.0.0.0/0` admits anyone.
+        rules:
+          - rule: self.externalAccess.publicAddress.matches('^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,}$')
+            mirrors: artemis.validateExternalAccess
+            paths: [externalAccess.publicAddress]
+            message: Enter a domain name you control, such as `artemis.example.com`.
+          - rule: size(self.externalAccess.inboundAllowCIDR) > 0
+            mirrors: artemis.validateExternalAccess
+            paths: [externalAccess.inboundAllowCIDR]
+            message: List at least one address range, such as `203.0.113.0/24` or `0.0.0.0/0`.
+          - rule: >-
+              self.externalAccess.inboundAllowCIDR.all(c,
+              c.matches('^(([0-9]{1,3}[.]){3}[0-9]{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)/[0-9]{1,3}$'))
+            mirrors: artemis.validateExternalAccess
+            paths: [externalAccess.inboundAllowCIDR]
+            message: Write each address range in CIDR form, such as `203.0.113.0/24`.
 
 rules:
+  - rule: "!has(self.ha) || !has(self.ha.enabled) || string(self.ha.enabled) != 'true'"
+    mirrors: artemis.validateLegacyHa
+    paths: [replication.enabled]
+    message: >-
+      `ha.enabled` was removed in 2.0.0. Remove the `ha` block, and use replication pairs in a new release
+      instead.
+  - rule: >-
+      oldSelf == null || !has(oldSelf.ha) || !has(oldSelf.ha.enabled) || string(oldSelf.ha.enabled) != 'true'
+    message: >-
+      Do not upgrade this release: it runs the shared-volume primary and backup broker that 2.0.0 removed,
+      and its volume cannot be reused. Keep it on 1.x, or install 2.0.0 as a new release with replication,
+      move producers to it, let consumers drain this one, then uninstall it.
+  - when: self.replication.enabled
+    rule: >-
+      self.zookeeper.locations.map(l, l.name).all(n, self.locations.exists(l, l.name == n)) &&
+      self.locations.all(l, self.zookeeper.locations.exists(z, z.name == l.name))
+    mirrors: artemis.validateReplication
+    paths: [zookeeper.locations]
+    message: List the brokers' location for the ZooKeeper servers too, and no other.
+  - when: self.replication.enabled
+    rule: "!has(self.zookeeper.topology) || self.zookeeper.topology == 'perLocation'"
+    mirrors: artemis.validateReplication
+    paths: [zookeeper.locations]
+    message: Keep `zookeeper.topology` at perLocation; the brokers lock against the servers in their own location.
+  - when: self.replication.enabled && context.gvc != null
+    rule: >-
+      !has(self.zookeeper.internalAccess) || self.zookeeper.internalAccess.type != 'workload-list' ||
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-artemis') in self.zookeeper.internalAccess.workloads
+    mirrors: artemis.validateReplication
+    paths: [zookeeper.locations]
+    message: >-
+      `zookeeper.internalAccess` lists specific workloads without the brokers; add them, or no broker can
+      reach ZooKeeper and none ever serves.
   - rule: "!has(self.gvc)"
     mirrors: artemis.validateNoGvcKey
     paths: [locations]
     message: >-
       The `gvc` key is not supported: this chart deploys into the GVC you install into. List its
       location(s) under `locations` and remove `gvc` from the values.
+
+yamlOnly:
+  - path: zookeeper.topology
+    reason: Pinned to perLocation with replication; the chart refuses any other value.
+  - path: zookeeper.internalAccess
+    reason: The default (same GVC) admits the brokers; a narrower list must include them, which the chart checks.
+  - path: ha
+    reason: "Retired in 2.0.0 (the shared-volume primary and backup broker): it must stay false, and the upgrade rule reads the installed value."

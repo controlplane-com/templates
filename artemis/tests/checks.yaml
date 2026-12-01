@@ -1,7 +1,8 @@
 # Feature checks for the artemis template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (user, password). The runner substitutes every {word} in a script, so shell variables here are
+# (user, password, ...). The `pairs` variant (2.0.0+, replication in one location) runs only the
+# checks without a scenarios filter and the pairs-* checks; its instance is /tmp/artemis/instance. The runner substitutes every {word} in a script, so shell variables here are
 # written $VAR, never with braces.
 #
 # The image ships the Artemis CLI (producer, consumer, queue stat) and bash with /dev/tcp, but no
@@ -10,6 +11,7 @@ checks:
   - id: core-produce-consume
     description: Ten messages produced over Core on 61616 are consumed back with the secret's login.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -34,6 +36,7 @@ checks:
   - id: amqp-5672-to-core
     description: A message sent over AMQP 1.0 on 5672 reaches a Core consumer on 61616 unchanged.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -56,6 +59,7 @@ checks:
   - id: wrong-password-refused
     description: A producer with a wrong password is refused and sends nothing (the control for the checks above).
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -75,6 +79,7 @@ checks:
   - id: stomp-roundtrip
     description: A STOMP client logs in on 61613 and its message reaches a Core consumer; a wrong password gets ERROR.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -107,6 +112,7 @@ checks:
   - id: mqtt-connack
     description: An MQTT 3.1.1 CONNECT on 1883 is accepted with the secret's login (CONNACK 0) and refused with a wrong password.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -158,6 +164,7 @@ checks:
       configured and its client acceptor open; the standby (second location) keeps its client acceptor
       closed while the primary serves.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -189,6 +196,7 @@ checks:
       (second location): the standby's copy of the queue holds them. The standby is read on its mirror
       port, which stays open while its client ports are closed.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -220,6 +228,7 @@ checks:
       are still there. On a fresh install that is the same version; after an upgrade it proves the
       journal on the volume carried over.
     since: 1.0.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -252,6 +261,7 @@ checks:
       refused the other's action, the producer is refused an address outside its pattern, and the
       producer is refused by the web console's Jolokia (the admin is not).
     since: 1.1.0
+    scenarios: "^(?!.*\\[pairs\\])"   # the single/mirror layout; the pairs variant has its own checks
     exec:
       workload: "{release}-artemis"
       container: artemis
@@ -276,3 +286,198 @@ checks:
     retries: 3
     retryDelaySeconds: 15
     timeoutSeconds: 180
+
+  - id: mirror-user-scoped
+    description: >-
+      The mirror logs in to the peer with its own secret (2.0.0): the mirror connection's user is
+      the mirror secret's, and that login is refused by the web console's Jolokia (the admin is not).
+      mirror-write-primary-read-standby proves the mirror still carries messages with it.
+    since: 2.0.0
+    scenarios: "^(?!.*\\[pairs\\])"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        mu=$(sed -n 's/^AMQPConnections\.[^.]*\.user=//p' /tmp/artemis/broker.properties | head -1)
+        j(){ B='{"type":"version"}'; A=$(printf '%s:%s' "$1" "$2" | base64 -w0)
+          exec 4<>/dev/tcp/127.0.0.1/8161
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$A" "${#B}" "$B" >&4
+          timeout 10 head -1 <&4 | grep -o ' [0-9][0-9][0-9] ' | tr -d ' '; exec 4<&-; }
+        echo "MIRROR_USER $mu JOLOKIA $(j '{mirror_user}' '{mirror_password}')/$(j '{user}' '{password}')"
+    expect:
+      stdout: "^MIRROR_USER e2e-mirror JOLOKIA 403/200$"
+    retries: 3
+    retryDelaySeconds: 15
+    timeoutSeconds: 60
+
+  - id: queues-precreated
+    description: >-
+      The queue listed in `queues` (2.0.0) exists on both brokers before any client has used it,
+      empty. Each broker is read on its mirror port, which stays open on the standby.
+    since: 2.0.0
+    scenarios: "^(?!.*\\[pairs\\])"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        cd /var/lib/artemis-instance || exit 1
+        cnt() {
+          ./bin/artemis queue stat --url "tcp://$1:61617" --user '{user}' --password '{password}' \
+            --queueName e2e.preq --maxColumnSize -1 2>/dev/null \
+            | awk -F'|' '{ n = $2; gsub(/ /, "", n) } n == "e2e.preq" { m = $5; gsub(/ /, "", m); print m; exit }'
+        }
+        STB='replica-0.{release}-artemis.{locations.1}.{gvc}.cpln.local'
+        echo "PREQ {locations.0} $(cnt 127.0.0.1) {locations.1} $(cnt "$STB")"
+    expect:
+      stdout: "^PREQ \\S+ 0 \\S+ 0$"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 120
+
+  - id: pairs-roles
+    description: >-
+      Replication pairs (2.0.0, pairs: 2): in each pair exactly one broker serves (Active) and the
+      other is a backup whose copy of the journal is in sync (ReplicaSync).
+    since: 2.0.0
+    scenarios: "\\[pairs\\]"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      replica: "{release}-artemis-0"
+      shell: bash
+      script: |
+        a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
+        st() {  # $1 replica index: Active, Backup, ReplicaSync of that broker
+          local h="replica-$1.{release}-artemis.{locations.0}.{gvc}.cpln.local" d hh b
+          d=$h; hh=$h; [ "$1" = "${HOSTNAME##*-}" ] && { d=127.0.0.1; hh=localhost; }
+          b='{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"{locations.0}-'$1'\"","attribute":["Active","Backup","ReplicaSync"]}'
+          exec 3<>"/dev/tcp/$d/8161" || return 1
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$hh" "$a" "${#b}" "$b" >&3
+          timeout 5 cat <&3 | grep -o '"Active":[a-z]*\|"Backup":[a-z]*\|"ReplicaSync":[a-z]*' | sort | tr '\n' ' '
+          exec 3<&-
+        }
+        live='"Active":true "Backup":false "ReplicaSync":true '
+        back='"Active":false "Backup":true "ReplicaSync":true '
+        for p in 0 1; do
+          x=$(st $((2 * p))); y=$(st $((2 * p + 1)))
+          if { [ "$x" = "$live" ] && [ "$y" = "$back" ]; } || { [ "$x" = "$back" ] && [ "$y" = "$live" ]; }; then
+            echo "PAIR$p OK"
+          else
+            echo "PAIR$p BAD [$x] [$y]"
+          fi
+        done
+    expect:
+      stdout: "^PAIR0 OK\\s+PAIR1 OK$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 90
+
+  - id: pairs-nodeids
+    description: >-
+      Replication pairs (2.0.0): both brokers of a pair share one 16-character node id, and the two
+      pairs' ids differ.
+    since: 2.0.0
+    scenarios: "\\[pairs\\]"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      replica: "{release}-artemis-0"
+      shell: bash
+      script: |
+        a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
+        nid() {
+          local h="replica-$1.{release}-artemis.{locations.0}.{gvc}.cpln.local" d hh b
+          d=$h; hh=$h; [ "$1" = "${HOSTNAME##*-}" ] && { d=127.0.0.1; hh=localhost; }
+          b='{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"{locations.0}-'$1'\"","attribute":"NodeID"}'
+          exec 3<>"/dev/tcp/$d/8161" || return 1
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$hh" "$a" "${#b}" "$b" >&3
+          timeout 5 cat <&3 | sed -n 's/.*"value":"\([^"]*\)".*/\1/p'
+          exec 3<&-
+        }
+        n0=$(nid 0); n1=$(nid 1); n2=$(nid 2); n3=$(nid 3)
+        echo "ids [$n0] [$n1] [$n2] [$n3]"
+        [ ${#n0} = 16 ] && [ ${#n2} = 16 ] && [ "$n0" = "$n1" ] && [ "$n2" = "$n3" ] && [ "$n0" != "$n2" ] && echo "NODEIDS OK"
+    expect:
+      stdout: "^NODEIDS OK$"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 90
+
+  - id: pairs-cluster-redistribution
+    description: >-
+      Replication pairs (2.0.0): ten messages sent to the pre-created queue on pair 0's serving
+      broker are consumed from pair 1's serving broker (the cluster moves them to the consumer).
+    since: 2.0.0
+    scenarios: "\\[pairs\\]"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      replica: "{release}-artemis-0"
+      shell: bash
+      script: |
+        a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
+        active() {  # $1 replica index: prints the index if that broker serves
+          local h="replica-$1.{release}-artemis.{locations.0}.{gvc}.cpln.local" d hh b
+          d=$h; hh=$h; [ "$1" = "${HOSTNAME##*-}" ] && { d=127.0.0.1; hh=localhost; }
+          b='{"type":"read","mbean":"org.apache.activemq.artemis:broker=\"{locations.0}-'$1'\"","attribute":"Active"}'
+          exec 3<>"/dev/tcp/$d/8161" || return 1
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$hh" "$a" "${#b}" "$b" >&3
+          timeout 5 cat <&3 | grep -q '"value":true' && echo "$1"
+          exec 3<&-
+        }
+        L0=$(active 0; active 1); L1=$(active 2; active 3)
+        echo "LIVE pair0=$L0 pair1=$L1"
+        A=/tmp/artemis/instance/bin/artemis
+        $A producer --url "tcp://replica-$L0.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
+          --destination queue://e2e.preq --message-count 10 2>&1 | grep -o 'Produced: [0-9]* messages'
+        $A consumer --url "tcp://replica-$L1.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
+          --destination queue://e2e.preq --message-count 10 --receive-timeout 20000 --break-on-null 2>&1 \
+          | grep -o 'Consumed: [0-9]* messages' | tail -1
+    expect:
+      stdout: "^LIVE pair0=[01] pair1=[23]\\s+Produced: 10 messages\\s+Consumed: 10 messages$"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 180
+
+  - id: pairs-failover-no-loss
+    description: >-
+      Replication pairs (2.0.0): twenty persistent messages (the producer default) sent to pair 0's serving broker are all
+      consumed from pair 0's OTHER broker after the serving one is stopped (Jolokia forceFailover)
+      and the backup takes over. Run from pair 1, which the failover does not touch.
+    since: 2.0.0
+    scenarios: "\\[pairs\\]"
+    exec:
+      workload: "{release}-artemis"
+      container: artemis
+      replica: "{release}-artemis-2"
+      shell: bash
+      script: |
+        a=$(printf '%s:%s' '{user}' '{password}' | base64 -w0)
+        jr() {  # $1 replica index, $2 JSON body
+          local h="replica-$1.{release}-artemis.{locations.0}.{gvc}.cpln.local"
+          exec 3<>"/dev/tcp/$h/8161" || return 1
+          printf 'POST /console/jolokia/ HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nOrigin: http://localhost\r\nAuthorization: Basic %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$h" "$a" "${#2}" "$2" >&3
+          timeout 5 cat <&3
+          exec 3<&-
+        }
+        mb() { printf '%s' 'org.apache.activemq.artemis:broker=\"{locations.0}-'"$1"'\"'; }
+        active() { jr "$1" '{"type":"read","mbean":"'"$(mb "$1")"'","attribute":"Active"}' 2>/dev/null | grep -q '"value":true'; }
+        L=""; for i in 0 1; do active $i && L=$i; done
+        [ -n "$L" ] || { echo "NO_ACTIVE in pair 0"; exit 1; }
+        O=$((L ^ 1)); Q="e2e.fo.$(date +%s%N)"; A=/tmp/artemis/instance/bin/artemis
+        $A producer --url "tcp://replica-$L.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
+          --destination "queue://$Q" --message-count 20 2>&1 | grep -o 'Produced: [0-9]* messages'
+        jr "$L" '{"type":"exec","mbean":"'"$(mb "$L")"'","operation":"forceFailover"}' >/dev/null 2>&1
+        t=0; until active "$O"; do sleep 3; t=$((t + 3)); [ $t -ge 120 ] && { echo "NO_TAKEOVER by replica-$O"; exit 1; }; done
+        n=$($A consumer --url "tcp://replica-$O.{release}-artemis.{locations.0}.{gvc}.cpln.local:61616" --user '{user}' --password '{password}' \
+          --destination "queue://$Q" --message-count 20 --receive-timeout 20000 --break-on-null 2>&1 | grep -o 'Consumed: [0-9]* messages' | tail -1 | grep -o '[0-9]*')
+        echo "FAILOVER_ACTIVE replica-$O CONSUMED $n"
+    expect:
+      stdout: "^Produced: 20 messages\\s+FAILOVER_ACTIVE replica-[01] CONSUMED 20$"
+    retries: 3
+    retryDelaySeconds: 60
+    timeoutSeconds: 240

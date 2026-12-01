@@ -78,6 +78,7 @@ image: apache/artemis:2.57.0
 resources: {cpu: 1000m, memory: 2Gi}   # Mi or Gi, at least 1Gi; the JVM heap is half of it
 volumeset:
   capacity: 10        # GiB per broker, new volumes only; with replication size for about 3x your largest backlog
+  autoscaling: {enabled: false, maxCapacity: 100, minFreePercentage: 10, scalingFactor: 1.2}   # grows volumes as they fill
   snapshots: {schedule: "0 3 * * *", retentionDuration: 7d}
 internalAccess: {type: same-gvc, workloads: []}   # same-gvc, same-org or workload-list
 publicAccess: {enabled: false}  # publishes the web console only; not with replication
@@ -93,13 +94,13 @@ Log in with an application user's secret, or the admin's. `RELEASE`, `GVC` and `
 |---|---|
 | Single broker, all protocols | `RELEASE-artemis.GVC.cpln.local:61616` (AMQP also `:5672`, STOMP `:61613`, MQTT `:1883`) |
 | Replication, AMQP (qpid-jms) | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION.GVC.cpln.local:61616,amqp://replica-1.…:61616,…)?failover.maxReconnectAttempts=-1` listing every broker |
-| Replication, Core | `(tcp://replica-0.RELEASE-artemis.LOCATION.GVC.cpln.local:61616,tcp://replica-1.…:61616)?ha=true&reconnectAttempts=-1` |
+| Replication, Core | `tcp://replica-N.RELEASE-artemis.LOCATION.GVC.cpln.local:61616`, the serving broker only; Core clients do not fail over across a pair, so use the AMQP URL above for failover |
 | Two locations | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION_A.GVC.cpln.local:61616,amqp://replica-0.RELEASE-artemis.LOCATION_B.GVC.cpln.local:61616)?failover.maxReconnectAttempts=-1`, primary first |
 | External access | `amqps://RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS:61616` (one hostname per broker) |
 | Web console (private) | `cpln port-forward RELEASE-artemis 8161:8161 --gvc GVC`, then `http://localhost:8161/console`; with replication add `--replica RELEASE-artemis-N` for the serving broker |
 | Web console (public) | `status.canonicalEndpoint` from `cpln workload get RELEASE-artemis --gvc GVC -o yaml` |
 
-With replication, **do not connect to `RELEASE-artemis.GVC.cpln.local`**: it also reaches the backups, which refuse clients. Port 61617 carries the mirror; do not point clients at it. OpenWire failover URLs need `randomize=false`.
+With replication, **do not connect to `RELEASE-artemis.GVC.cpln.local`**: it also reaches the backups, which refuse clients. Port 61617 carries the mirror; do not point clients at it.
 
 ### External access
 
@@ -123,7 +124,7 @@ The wizard refuses fewer pairs, because the last pair's messages would be strand
 - **Upgrades:** single and mirrored brokers restart at the same time, so clients are refused until they are back. With replication the brokers restart one at a time and each serving broker hands its clients to its backup, waiting up to 45 s first for a backup still copying its journal. A two-location 1.x release needs the mirror secret created and `mirror.credentialsSecretName` set in the same upgrade.
 - **ZooKeeper:** a broker waits for the ensemble at start and stops after 300 s without it. A serving broker that loses the ZooKeeper majority stops serving rather than risk two brokers of a pair serving, and its pair resumes when the majority is back. Each broker also keeps up to two copies of an older journal after it re-syncs; size `volumeset.capacity` for them.
 - **A message sent to an address with no queue is dropped.** List queues under `queues`, or let clients create them. Removing a name from `queues` leaves the queue and its messages in place.
-- **Secrets and volumes:** the brokers apply secrets on every start, so after rotating one run `cpln workload force-redeployment RELEASE-artemis --gvc GVC`; rotate the admin password and keep the username (a new username adds a second admin). Changing `volumeset.capacity` does not resize an existing volume: grow one with `cpln volumeset expand RELEASE-artemis-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
+- **Secrets and volumes:** the brokers apply secrets on every start, so after rotating one run `cpln workload force-redeployment RELEASE-artemis --gvc GVC`; rotate the admin password and keep the username (a new username adds a second admin). Changing `volumeset.capacity` does not resize an existing volume: set `volumeset.autoscaling.enabled: true` to grow volumes as they fill, or grow one with `cpln volumeset expand RELEASE-artemis-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
 - **Two locations:** a restarted broker refuses clients until it has caught up from its peer, or until `mirror.catchUpTimeoutSeconds`. The mirror is asynchronous and delivery is at least once, so consumers must tolerate a redelivered message; while one location is down, the other broker's volume grows with the messages it keeps for it. Adding a second location later does not copy existing messages: make the installed location the primary. If a location is lost for good, upgrade with only the survivor; before adding one back, delete its old volume (`cpln volumeset volume delete RELEASE-artemis-vs --location LOCATION --volume-index 0 --gvc GVC`) and set `mirror.primary` to the survivor.
 
 ## Links

@@ -1,0 +1,74 @@
+# artemis 2.0.0 — the default two-location shape: one broker in each of two nearby regions,
+# active-passive (the first location is the primary), the admin login in a prerequisite secret,
+# the mirror's own login in a second one (required with two locations in 2.0.0), at the 1Gi
+# floor (heap 512M), two application users (a producer that may only send to app.#, a consumer
+# that may only consume from it) and one pre-created queue. Cross-region checks move a handful
+# of small messages only. The `pairs` variant is replication in ONE location: 2 pairs (4 brokers)
+# and the bundled 3-server ZooKeeper ensemble, all in aws-us-east-1.
+locations: [aws-us-east-1, aws-us-east-2]
+timeoutSeconds: 900
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password]
+    entries: {username: admin}
+  producer:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e-producer}
+  consumer:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e-consumer}
+  mirror:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e-mirror}
+  zk:
+    type: dictionary
+    keys: [password, quorumPassword]
+    entries: {username: e2e-zk}
+
+vars:
+  user: admin
+  password: "{secrets.creds.password}"
+  producer_password: "{secrets.producer.password}"
+  consumer_password: "{secrets.consumer.password}"
+  mirror_user: e2e-mirror
+  mirror_password: "{secrets.mirror.password}"
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+  locations:
+    - name: aws-us-east-1               # primary (mirror.primary "" = the first entry)
+    - name: aws-us-east-2               # standby
+  mirror:
+    credentialsSecretName: "{secrets.mirror.name}"
+  resources: {cpu: 500m, memory: 1Gi}   # the smallest supported size
+  applicationUsers:
+    - secretName: "{secrets.producer.name}"
+      send: [app.#]
+    - secretName: "{secrets.consumer.name}"
+      consume: [app.#]
+  queues: [e2e.preq]
+  zookeeper:
+    credentialsSecretName: "{secrets.zk.name}"   # used by the pairs variant only
+
+variants:
+  - name: pairs
+    values:
+      locations:
+        - name: aws-us-east-1
+      replication:
+        enabled: true
+        pairs: 2
+      zookeeper:
+        locations:
+          - name: aws-us-east-1
+        resources: {cpu: 250m, memory: 768Mi}   # the zookeeper chart's own CI size
+    timeoutSeconds: 1500
+
+upgradeFrom:
+  - version: 1.1.0
+    values: new                         # 2.0.0 requires the mirror secret, which 1.1.0's values lack

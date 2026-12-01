@@ -33,8 +33,8 @@ queues: []
 
 # ─── Locations ────────────────────────────────────────────────────────────────
 # REQUIRED — list the location(s) of the GVC you install into (this chart never creates a GVC).
-# One entry: one broker (or, with replication, the pairs). Two entries: one broker per
-# location, kept in sync by a two-way AMQP mirror (not available with replication).
+# One entry: one broker (or, with replication, the pairs). Two entries: one broker per location
+# (with replication: one pair per location), kept in sync by a two-way AMQP mirror.
 # The GVC's other locations run nothing. A listed location the GVC does not have runs nothing.
 locations:
   - name: aws-us-east-1
@@ -49,22 +49,25 @@ mirror:
                               # active-active: both locations serve clients (consume each queue in one location only)
   primary: ""                 # active-passive: the location that serves clients; "" = the first entry in `locations`
   takeoverSeconds: 60         # active-passive: how long the primary broker must be unreachable before the other location opens
-  catchUpTimeoutSeconds: 180  # a restarted broker opens client ports once caught up from its peer, or after this long
+  catchUpTimeoutSeconds: 180  # a broker that starts cold opens client ports once caught up from the other location, or after this long
+  sync: false                 # true: every send waits for the other location (no loss if a region is lost) — but while
+                              # it is unreachable, sends BLOCK in both locations until it returns or you set false and upgrade
+  proxyImage: haproxy:3.2.28  # with replication: the sidecar that sends the mirror to the other location's serving broker
 
-# ─── Replication (high availability in one location) ─────────────────────────
+# ─── Replication (high availability in each location) ────────────────────────
 # set replication.enabled: true for zero-loss in-location failover and rolling upgrades without an outage
 replication:
   enabled: false  # true: brokers run in pairs that copy every write; a bundled ZooKeeper decides which serves. Choose at install
-  pairs: 1        # 1 to 4 pairs of 2 brokers; more pairs share the load. Scale up only (see README to remove a pair)
+  pairs: 1        # 1 to 4 pairs of 2 brokers in one location; exactly 1 with two locations. Scale up only (see README)
 
 # ─── ZooKeeper (replication only) ─────────────────────────────────────────────
 zookeeper:
   # REQUIRED with replication — CREATE IT BEFORE YOU INSTALL: a `dictionary` secret with
   # `username`, `password` (the brokers log in with these) and `quorumPassword`; hex values.
   credentialsSecretName: my-artemis-zookeeper-credentials
-  locations:              # REQUIRED with replication: the same location as `locations`
+  locations:              # REQUIRED with replication: the same location(s) as `locations`
     - name: aws-us-east-1
-  replicas: 3             # 3 (survives 1 server down) or 5 (survives 2)
+  replicas: 3             # per location: 3 (survives 1 server down) or 5 (survives 2)
   multiZone: false        # NEVER turn it off once on
 
 # ─── Zones ────────────────────────────────────────────────────────────────────

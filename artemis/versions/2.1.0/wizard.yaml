@@ -26,9 +26,9 @@ imports:
     override:
       locations:
         description: >-
-          Add the brokers' location (the one chosen under Brokers and locations), and no other: each
-          location's servers decide which broker of each pair there serves.
-        maxItems: 1
+          Add the same location(s) as the brokers (chosen under Brokers and locations), and no other:
+          each location runs its own ensemble, whose servers decide which broker of each pair there serves.
+        maxItems: 2
       multiZone:
         description: >-
           Spreads the ZooKeeper servers and their volumes across the location's availability zones. Set it
@@ -226,10 +226,9 @@ steps:
         title: Replication pairs
         toggle: replication.enabled
         docs: "#replication"
-        when: size(self.locations) != 2
         description: >-
-          Runs the brokers in pairs in your one location: each write is copied to the pair's backup before
-          it is confirmed, and a bundled ZooKeeper ensemble decides which broker serves. When a serving
+          Runs the brokers in pairs in each listed location: each write is copied to the pair's backup
+          before it is confirmed, and a bundled ZooKeeper ensemble decides which broker serves. When a serving
           broker stops, its backup takes over without losing confirmed messages. Choose at install: it
           cannot be turned on or off later. Off, one broker runs.
         fields:
@@ -243,6 +242,12 @@ steps:
             description: >-
               Each pair is two brokers; more pairs share the load, and messages move to the pair where
               their consumer is connected. You can add pairs later; removing one needs the steps in the docs.
+              With two locations, run one pair.
+          - type: note
+            when: size(self.locations) == 2
+            text: >-
+              With two locations, one pair runs in each location (pairs = 1). A sidecar sends the mirror to
+              whichever broker of the other location's pair serves.
           - type: note
             text: >-
               Clients must use a failover URL that lists every broker
@@ -268,7 +273,7 @@ steps:
       - id: mirror
         title: Mirror
         docs: "#mirror"
-        when: size(self.locations) == 2 && !self.replication.enabled
+        when: size(self.locations) == 2
         fields:
           - path: mirror.credentialsSecretName
             type: ref
@@ -350,8 +355,29 @@ steps:
             max: 1800
             suggestions: [120, 180, 300]
             description: >-
-              A restarted broker refuses clients until it has caught up from the other location, or until
-              this much time has passed when the other location cannot be reached.
+              A broker that starts cold refuses clients until it has caught up from the other location, or
+              until this much time has passed when the other location cannot be reached.
+          - path: mirror.sync
+            type: boolean
+            label: Synchronous mirror
+            description: >-
+              Every send waits until the other location holds it, so losing a whole location loses no
+              confirmed message. Each send takes one round trip between the locations longer.
+          - type: note
+            severity: warning
+            when: self.mirror.sync
+            text: >-
+              **Every send waits for the other location.** While it is unreachable, sends block in both
+              locations until it returns, or until you turn this off and upgrade. A location loss therefore
+              stops writes on the survivor too.
+          - path: mirror.proxyImage
+            type: string
+            label: Mirror proxy image
+            advanced: true
+            when: self.replication.enabled
+            required: true
+            description: >-
+              The image of the sidecar that sends the mirror to the other location's serving broker.
       - id: image
         title: Image and resources
         docs: "#image-and-resources"
@@ -409,12 +435,20 @@ steps:
         mirrors: artemis.validateResources
         paths: [resources]
         message: Give each broker its memory as a whole number of `Mi` or `Gi`, at least `1Gi`.
-      - rule: "!self.replication.enabled || size(self.locations) == 1"
+      - rule: "!self.replication.enabled || size(self.locations) == 1 || self.replication.pairs == 1"
         mirrors: artemis.validateReplication
-        paths: [locations]
+        paths: [replication.pairs]
         message: >-
-          Replication runs its broker pairs in one location and does not combine with the two-location
-          mirror. List one location, or turn replication off.
+          With two locations, replication runs one pair per location (pairs = 1). A release with more pairs
+          removes them first, as described under "Removing a pair" in the docs.
+      - rule: type(self.mirror.sync) == bool
+        mirrors: artemis.validateMirror
+        paths: [mirror.sync]
+        message: Turn the synchronous mirror on or off.
+      - rule: "!self.replication.enabled || size(self.locations) != 2 || self.mirror.proxyImage != ''"
+        mirrors: artemis.validateMirror
+        paths: [mirror.proxyImage]
+        message: With replication and two locations, the mirror proxy image is required.
       - rule: "!self.replication.enabled || (self.replication.pairs >= 1 && self.replication.pairs <= 4)"
         mirrors: artemis.validateReplication
         paths: [replication.pairs]
@@ -494,7 +528,32 @@ steps:
         message: >-
           The broker moves to a new, empty volume; messages on the old location's broker are left behind.
           Keep at least one of the installed locations.
-      - rule: oldSelf == null || !(size(oldSelf.locations) == 2 && size(self.locations) == 1)
+      - rule: >-
+          oldSelf == null || !oldSelf.replication.enabled || size(oldSelf.locations) != 1 ||
+          size(self.locations) != 2
+        severity: warning
+        paths: [locations]
+        message: >-
+          Adding a location restarts the ZooKeeper servers in the installed location, so its pair stops
+          serving once and, starting cold, refuses clients until it has caught up (up to about 2 minutes;
+          with active-passive the new location may open meanwhile). No messages are lost. Existing messages
+          are not copied to the new location.
+      - rule: oldSelf == null || self.mirror.sync == oldSelf.mirror.sync || !self.mirror.sync
+        severity: info
+        paths: [mirror.sync]
+        message: The brokers restart one at a time to pick this up.
+      - rule: >-
+          oldSelf == null || !oldSelf.replication.enabled ||
+          !(size(oldSelf.locations) == 2 && size(self.locations) == 1)
+        severity: info
+        paths: [locations]
+        message: >-
+          The pair and the ZooKeeper servers in the removed location stop, with any messages on them. The
+          other location keeps serving. Their volumes are kept: before you add that location back, delete
+          them (brokers at volume indexes 0 and 1 of `RELEASE_NAME-artemis-vs`, and the ZooKeeper servers'
+          volumes of `RELEASE_NAME-zookeeper-vs`, with `cpln volumeset volume delete ... --location
+          LOCATION`), or the returning brokers start on their old, out-of-date messages.
+      - rule: oldSelf == null || oldSelf.replication.enabled || !(size(oldSelf.locations) == 2 && size(self.locations) == 1)
         severity: info
         paths: [locations]
         message: >-

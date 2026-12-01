@@ -99,6 +99,9 @@ AMQPConnections.${C}.connectionElements.mirror.type=MIRROR
 AMQPConnections.${C}.connectionElements.mirror.messageAcknowledgements=true
 AMQPConnections.${C}.connectionElements.mirror.queueCreation=true
 AMQPConnections.${C}.connectionElements.mirror.queueRemoval=true
+{{- if .Values.mirror.sync }}
+AMQPConnections.${C}.connectionElements.mirror.sync=true
+{{- end }}
 PROPS_EOF
   [ "${MIRROR_OK}" = 1 ] || log "ERROR: no usable mirror user -- the peer's mirror cannot log in to this broker until the mirror secret is fixed (then force a redeployment)"
 fi

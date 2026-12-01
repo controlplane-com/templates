@@ -27,6 +27,17 @@ for j in $(seq 0 $((2 * PAIRS - 1))); do
   [ "${j}" = "${IDX}" ] && continue
   OTHERS="${OTHERS:+${OTHERS},}tcp://replica-${j}.${WL}.${ME}.${GVC}.cpln.local:61616"
 done
+{{- if eq (len .Values.locations) 2 }}
+# Two locations (one pair each): the other location is the mirror peer. The
+# pair link moves to 61617, which a serving broker always opens, because the
+# client acceptors (61616 among them) may be closed here. 61616 stays second in
+# the list for a peer still on a one-location config during an in-place upgrade.
+PEERLOC=""
+for l in ${LOCATIONS}; do [ "$l" != "${ME}" ] && PEERLOC="$l"; done
+[ -n "${PEERLOC}" ] || { log "FATAL: no other location in 'locations' (${LOCATIONS})"; exit 1; }
+PEERHOST="replica-${PEERIDX}.${WL}.${ME}.${GVC}.cpln.local"
+OTHERS="tcp://${PEERHOST}:61617,tcp://${PEERHOST}:61616"
+{{- end }}
 {{ include "artemis.replication.cid" . }}
 ZK_CONNECT="{{ include "artemis.replication.zkConnect" . }}"
 log "replica ${IDX}: pair ${PAIR} (peer replica-${PEERIDX}), coordination id ${CID}, ${PAIRS} pair(s) in ${ME}"
@@ -41,6 +52,36 @@ if [ -f "${VOL}/etc/broker.xml" ]; then
 fi
 printf 'replication\n' > "${VOL}/.artemis-layout" || { log "FATAL: cannot write to the volume ${VOL}"; exit 1; }
 mkdir -p "${DATA}" || { log "FATAL: cannot create ${DATA}"; exit 1; }
+{{- if eq (len .Values.locations) 2 }}
+
+# --- Two locations: does the GVC have the peer's location? -----------------
+# The platform accepts a localOptions entry for a location the GVC does not
+# have and simply never runs it, so a typo leaves this pair queueing mirror
+# events for a peer that never appears. Ask the GVC; fail-open on a failed
+# read; FATAL only while this broker holds no journal yet.
+GVC_LOCS=""
+if gvc_read; then
+  GVC_LOCS=$(printf '%s' "${GVC_BODY}" | tr -d ' \n\r' \
+    | sed -n 's/.*"locationLinks":\[\([^]]*\)\].*/\1/p' \
+    | tr ',' '\n' | sed 's#.*/##;s/"//g' | tr '\n' ' ')
+fi
+if [ "${GVC_HTTP}" != "200" ] || [ -z "${GVC_LOCS}" ]; then
+  log "WARNING: could not read the location list of GVC '${GVC}' (HTTP ${GVC_HTTP}) -- skipping the location check."
+else
+  case " ${GVC_LOCS} " in
+    *" ${PEERLOC} "*) log "GVC location check OK -- '${GVC}' has ${ME} and ${PEERLOC}" ;;
+    *)
+      if [ -z "$(ls -A "${DATA}/journal" 2>/dev/null)" ]; then
+        log "FATAL: the mirror peer's location '${PEERLOC}' (from 'locations') is not in GVC '${GVC}', which has: ${GVC_LOCS}"
+        log "Refusing to create a broker that would queue mirror events for a peer that can never start. Add the location to the GVC, or fix 'locations' in your values."
+        exit 1
+      fi
+      log "WARNING: the mirror peer's location '${PEERLOC}' is not in GVC '${GVC}', which has: ${GVC_LOCS}"
+      log "This broker already holds messages, so it keeps running -- but its mirror events queue up until the peer exists."
+      ;;
+  esac
+fi
+{{- end }}
 
 {{ include "artemis.script.externalCheck" . }}
 
@@ -108,6 +149,12 @@ MGR="<manager><class-name>org.apache.activemq.artemis.lockmanager.zookeeper.Cura
 HA="<ha-policy><replication><primary>${MGR}<group-name>p${PAIR}</group-name><coordination-id>${CID}</coordination-id></primary></replication></ha-policy>"
 HA="${HA}" perl -0pi -e 's#<ha-policy>.*?</ha-policy>#$ENV{HA}#s' "${X}"
 grep -q 'CuratorDistributedLockManager' "${X}" || { log "FATAL: could not set the replication policy in broker.xml"; exit 1; }
+{{- if eq (len .Values.locations) 2 }}
+# Two locations: this broker announces 61617 to its pair (the backup replicates
+# from the address announced here), so the pair link survives closed client ports.
+sed -i "s#<connector name=\"artemis\">tcp://${SELF}:61616<#<connector name=\"artemis\">tcp://${SELF}:61617<#" "${X}"
+grep -q "<connector name=\"artemis\">tcp://${SELF}:61617<" "${X}" || { log "FATAL: could not move the pair link to 61617 in broker.xml"; exit 1; }
+{{- end }}
 
 # --- ZooKeeper login (SASL) --------------------------------------------------
 # The broker's JAAS file (etc/login.config) gets the ZooKeeper client login.
@@ -137,6 +184,38 @@ acceptorConfigurations.hornetq.params.autoStart=false
 clusterConfigurations.my-cluster.messageLoadBalancingType=ON_DEMAND
 addressSettings."#".redistributionDelay=0
 PROPS_EOF
+{{- if eq (len .Values.locations) 2 }}
+# Two locations: the client acceptors start CLOSED (the supervisor below opens
+# them); the mirror acceptor on 61617 opens whenever this broker serves, and
+# this broker's mirror goes to 127.0.0.1:61620, the mirror-proxy sidecar, which
+# forwards to whichever broker of the other location's pair serves. Both
+# brokers of the pair carry the same connection name, so the queue of mirror
+# events not yet sent (replicated with the journal) resumes after a failover.
+C="to_${PEERLOC//-/_}"
+cat >> "${PROPS}" <<PROPS_EOF
+acceptorConfigurations.artemis.params.autoStart=false
+acceptorConfigurations.amqp.params.autoStart=false
+acceptorConfigurations.stomp.params.autoStart=false
+acceptorConfigurations.mqtt.params.autoStart=false
+acceptorConfigurations.mirror.factoryClassName=org.apache.activemq.artemis.core.remoting.impl.netty.NettyAcceptorFactory
+acceptorConfigurations.mirror.params.host=0.0.0.0
+acceptorConfigurations.mirror.params.port=61617
+acceptorConfigurations.mirror.params.protocols=CORE,AMQP
+AMQPConnections.${C}.uri=tcp://127.0.0.1:61620?connectionTTL=10000&clientFailureCheckPeriod=2000
+AMQPConnections.${C}.user=${ARTEMIS_MIRROR_USER:-}
+AMQPConnections.${C}.password=${ARTEMIS_MIRROR_PASSWORD:-}
+AMQPConnections.${C}.retryInterval=2000
+AMQPConnections.${C}.connectionElements.mirror.type=MIRROR
+AMQPConnections.${C}.connectionElements.mirror.messageAcknowledgements=true
+AMQPConnections.${C}.connectionElements.mirror.queueCreation=true
+AMQPConnections.${C}.connectionElements.mirror.queueRemoval=true
+{{- if .Values.mirror.sync }}
+AMQPConnections.${C}.connectionElements.mirror.sync=true
+{{- end }}
+PROPS_EOF
+[ "${MIRROR_OK}" = 1 ] || log "ERROR: no usable mirror user -- the other location's mirror cannot log in to this broker until the mirror secret is fixed (then force a redeployment)"
+log "mirror to ${PEERLOC} through the mirror-proxy sidecar (127.0.0.1:61620)"
+{{- end }}
 if [ -n "${ARTEMIS_BROKER_PROPERTIES:-}" ]; then
   printf '%s\n' "${ARTEMIS_BROKER_PROPERTIES}" >> "${PROPS}"
 fi
@@ -189,6 +268,11 @@ graceful_stop() {
   esac
   kill -TERM "${pid}" 2>/dev/null
 }
+{{- if eq (len .Values.locations) 2 }}
+
+{{ include "artemis.script.pairsSupervisor" . }}
+pairs_supervisor &
+{{- end }}
 
 # --- Run the broker as a child -------------------------------------------------
 # It exits by itself when it loses the ZooKeeper quorum (it stops rather than

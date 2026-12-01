@@ -1,13 +1,13 @@
 apiVersion: v2
 name: artemis
-description: Apache Artemis JMS and AMQP broker with replicated pairs or two-region mirroring
+description: Apache Artemis JMS and AMQP broker with replicated pairs and two-region mirroring
 type: application
-version: 2.0.0
+version: 2.1.0
 appVersion: "2.57.0"
 
 annotations:
   created: "2026-11-12"
-  lastModified: "2026-11-30"
+  lastModified: "2026-12-01"
   createsGvc: false
 
 dependencies:

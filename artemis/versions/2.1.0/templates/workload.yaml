@@ -49,7 +49,8 @@ spec:
       {{- $_ := set $env "ARTEMIS_PAIRS" (.Values.replication.pairs | int | toString) -}}
       {{- $_ := set $env "ARTEMIS_ZK_USER" (printf "cpln://secret/%s.username" .Values.zookeeper.credentialsSecretName) -}}
       {{- $_ := set $env "ARTEMIS_ZK_PASSWORD" (printf "cpln://secret/%s.password" .Values.zookeeper.credentialsSecretName) -}}
-      {{- else -}}
+      {{- end -}}
+      {{- if or (not $repl) (eq (len .Values.locations) 2) -}}
       {{- $_ := set $env "ARTEMIS_CATCHUP_TIMEOUT" (.Values.mirror.catchUpTimeoutSeconds | int | toString) -}}
       {{- $_ := set $env "ARTEMIS_MIRROR_MODE" (toString .Values.mirror.mode) -}}
       {{- $_ := set $env "ARTEMIS_PRIMARY" (include "artemis.primary" .) -}}
@@ -126,6 +127,27 @@ spec:
         - path: {{ if $repl }}/var/lib/artemis-data{{ else }}/var/lib/artemis-instance{{ end }}
           recoveryPolicy: retain
           uri: cpln://volumeset/{{ include "artemis.volume.name" . }}
+    {{- if and $repl (eq (len .Values.locations) 2) }}
+    {{- /*
+      Two locations with replication: the mirror connects to 127.0.0.1:61620,
+      this sidecar, which forwards to whichever broker of the other location's
+      pair serves. It reads no secret.
+    */}}
+    - name: mirror-proxy
+      image: {{ .Values.mirror.proxyImage | quote }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "artemis.inlineScript" (include "artemis.script.mirrorProxy" .) | nindent 10 }}
+      cpu: "100m"
+      memory: "128Mi"
+      inheritEnv: false
+      env:
+        - name: ARTEMIS_LOCATIONS
+          value: {{ $names := list }}{{ range .Values.locations }}{{ $names = append $names .name }}{{ end }}{{ join " " $names | quote }}
+        - name: ARTEMIS_PAIRS
+          value: {{ .Values.replication.pairs | int | toString | quote }}
+    {{- end }}
   identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "artemis.identity.name" . }}
   defaultOptions:
     {{- /*

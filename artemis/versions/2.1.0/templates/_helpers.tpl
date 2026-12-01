@@ -313,8 +313,8 @@ does not see the subchart's defaults, hence `default`).
 {{- if or (not (regexMatch "^[0-9]+$" $p)) (lt (int $p) 1) (gt (int $p) 4) -}}
 {{- fail (printf "artemis: replication.pairs must be a whole number from 1 to 4 (got %v)." $r.pairs) -}}
 {{- end -}}
-{{- if ne (len .Values.locations) 1 -}}
-{{- fail "artemis: replication runs its broker pairs in ONE location and does not combine with the two-location mirror. List exactly one location, or set replication.enabled: false." -}}
+{{- if and (eq (len .Values.locations) 2) (ne (int $p) 1) -}}
+{{- fail (printf "artemis: with two locations, replication runs exactly ONE pair per location (got replication.pairs: %v): the mirror between the locations follows one serving broker in each. Set replication.pairs: 1. A release already running more pairs removes them first; see \"Removing a pair\" in the README." $r.pairs) -}}
 {{- end -}}
 {{- if .Values.publicAccess.enabled -}}
 {{- fail "artemis: replication does not combine with publicAccess.enabled: the public endpoint would spread console requests over serving and backup brokers. Reach the serving broker's console with cpln port-forward --replica (see the README), or set publicAccess.enabled: false." -}}
@@ -329,7 +329,7 @@ does not see the subchart's defaults, hence `default`).
 {{- $want := list -}}{{- range .Values.locations -}}{{- $want = append $want (toString .name) -}}{{- end -}}
 {{- $got := list -}}{{- range ($zk.locations | default list) -}}{{- if kindIs "map" . -}}{{- $got = append $got (toString .name) -}}{{- end -}}{{- end -}}
 {{- if ne (join "," (sortAlpha $want)) (join "," (sortAlpha $got)) -}}
-{{- fail (printf "artemis: with replication, zookeeper.locations must list exactly the brokers' location (%s), got [%s]. Without it the ZooKeeper servers would run in every location of the GVC." (join ", " $want) (join ", " $got)) -}}
+{{- fail (printf "artemis: with replication, zookeeper.locations must list exactly the brokers' location(s) (%s), got [%s]. Without it the ZooKeeper servers would run in every location of the GVC." (join ", " $want) (join ", " $got)) -}}
 {{- end -}}
 {{- if ne (toString ($zk.topology | default "perLocation")) "perLocation" -}}
 {{- fail (printf "artemis: zookeeper.topology must stay perLocation with replication (got %v): the brokers lock against the ZooKeeper servers in their own location." $zk.topology) -}}
@@ -417,6 +417,12 @@ Mirror settings: the catch-up timeout, the mode, the active-passive primary
 {{- $k := toString .Values.mirror.takeoverSeconds -}}
 {{- if or (not (regexMatch "^[0-9]+$" $k)) (lt (int $k) 30) (gt (int $k) 1800) -}}
 {{- fail (printf "artemis: mirror.takeoverSeconds must be a whole number of seconds from 30 to 1800 (got %v)." .Values.mirror.takeoverSeconds) -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.mirror.sync) -}}
+{{- fail (printf "artemis: mirror.sync must be true or false (got %v)." .Values.mirror.sync) -}}
+{{- end -}}
+{{- if and .Values.replication.enabled (eq (len .Values.locations) 2) (not .Values.mirror.proxyImage) -}}
+{{- fail "artemis: mirror.proxyImage is required with replication and two locations: it is the image of the mirror-proxy sidecar (default haproxy:3.2.28)." -}}
 {{- end -}}
 {{- if .Values.mirror.primary -}}
 {{- $names := list }}{{ range .Values.locations }}{{ $names = append $names (toString .name) }}{{ end -}}

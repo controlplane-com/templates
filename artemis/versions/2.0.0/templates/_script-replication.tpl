@@ -101,9 +101,10 @@ if grep -q "<acceptor .*tcp://${SELF}:" "${X}"; then log "FATAL: could not bind 
 # Peers mode: both brokers of a pair are equal primaries sharing one
 # coordination id; the ZooKeeper lock picks the one that serves. group-name
 # keeps a broker that steps down paired with its own pair's broker.
-# session-ms 18000: ZooKeeper must stay unreachable this long before a serving broker
-# gives up its lock; 6000 expired during a routine ZooKeeper rolling restart and forced a failover.
-MGR="<manager><class-name>org.apache.activemq.artemis.lockmanager.zookeeper.CuratorDistributedLockManager</class-name><properties><property key=\"connect-string\" value=\"${ZK_CONNECT}\"/><property key=\"session-ms\" value=\"18000\"/><property key=\"namespace\" value=\"${WL}-${ME}\"/></properties></manager>"
+# session-ms 18000 + session-percent 100: ZooKeeper must stay unreachable a full 18 s before a
+# serving broker gives up its lock. The default session-percent (33) cuts the session to a third,
+# which expired during a routine ZooKeeper rolling restart and forced a failover.
+MGR="<manager><class-name>org.apache.activemq.artemis.lockmanager.zookeeper.CuratorDistributedLockManager</class-name><properties><property key=\"connect-string\" value=\"${ZK_CONNECT}\"/><property key=\"session-ms\" value=\"18000\"/><property key=\"session-percent\" value=\"100\"/><property key=\"namespace\" value=\"${WL}-${ME}\"/></properties></manager>"
 HA="<ha-policy><replication><primary>${MGR}<group-name>p${PAIR}</group-name><coordination-id>${CID}</coordination-id></primary></replication></ha-policy>"
 HA="${HA}" perl -0pi -e 's#<ha-policy>.*?</ha-policy>#$ENV{HA}#s' "${X}"
 grep -q 'CuratorDistributedLockManager' "${X}" || { log "FATAL: could not set the replication policy in broker.xml"; exit 1; }

@@ -8,6 +8,5 @@ tags: {{- include "duckdb.tags" . | nindent 4 }}
 aws:
   cloudAccountLink: //cloudaccount/{{ .Values.objectStore.aws.cloudAccountName }}
   policyRefs:
-    - cpln-connector
     - {{ .Values.objectStore.aws.policyName | quote }}
 {{- end }}

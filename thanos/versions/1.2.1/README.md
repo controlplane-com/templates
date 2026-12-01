@@ -191,6 +191,7 @@ Two requirements for cross-GVC endpoints, both **on the Prometheus side**:
 
 - **Query has no built-in authentication** — with `publicAccess.enabled: true`, anyone with the URL can run queries. Keep it off, or front Query with an authenticating proxy.
 - **Run exactly one Compactor per bucket, across all installs and regions** — a second one corrupts the block layout and requires manual repair. The Compactor runs one replica in **each location** of its GVC, so enable `compactor` in one install only, in a single-location GVC.
+- **Upgrading from 1.2.0:** this version removes the `cpln-connector` AWS policy from the workload identity, which now carries only your bucket-scoped policy. No action is needed.
 - **Upgrading from 1.0.0: `cpu`/`memory` in all three `resources` blocks were renamed to `maxCpu`/`maxMemory` in 1.1.0** — the old keys are silently ignored, so rename them.
 - **Cross-GVC stores need a firewall change on the Prometheus side** — the sidecar workload must allow inbound `same-org` or list this Query workload (see [Wiring Prometheus sources](#wiring-prometheus-sources)).
 - **Changing `stores:` takes effect via `helm upgrade`** — endpoints are workload args, so an upgrade safely redeploys Query with the new list.

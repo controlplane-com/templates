@@ -2,7 +2,7 @@ apiVersion: v2
 name: duckdb
 description: Scheduled DuckDB batch SQL jobs over object storage and attached databases — no server endpoint
 type: application
-version: 1.0.0
+version: 1.0.1
 appVersion: "1.5.5"
 
 dependencies:
@@ -12,5 +12,5 @@ dependencies:
 
 annotations:
   created: "2026-08-06"
-  lastModified: "2026-10-23"
+  lastModified: "2026-12-01"
   createsGvc: false

@@ -73,7 +73,7 @@ steps:
             example: true
             description: An AWS IAM policy scoped to the bucket (an AWS object, not a Control Plane policy).
             help: >-
-              The job's identity carries only `cpln-connector` and this policy. Grant `s3:ListBucket` and
+              The job's identity carries only this policy. Grant `s3:ListBucket` and
               `s3:GetBucketLocation` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`
               on its objects; drop the last two if the job only reads. The template docs have the full
               policy JSON.

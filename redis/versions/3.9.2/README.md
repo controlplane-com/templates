@@ -410,6 +410,7 @@ To use a backup, decompress it and start a standalone Redis or Valkey server wit
 
 - **From 3.4.x:** the default image is `redis:8`, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.
 - **From 3.5.0:** the backup identity carries only the bucket-scoped policy you supply. Make sure your IAM policy has the full action list under [AWS S3](#aws-s3) before upgrading.
+- **From 3.9.1:** this version removes the `cpln-connector` AWS policy from the backup identity, which now carries only your bucket-scoped policy. No action is needed.
 - **From 3.5.1:** resource blocks that expose both a reservation and a limit name the limit `maxCpu`/`maxMemory`. Rename `cpu`/`memory` in those blocks; an upgrade that still uses the old names is refused at render. Blocks that expose only a limit keep `cpu`/`memory`.
 
 ### Supported External Services

@@ -1,0 +1,27 @@
+# Feature checks for the thanos template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# The baseline runs Query with no stores (CI has no Prometheus to fan out to), so the checks prove the
+# query engine and its HTTP API: a PromQL expression is evaluated, and a malformed one is refused.
+
+checks:
+  - id: promql-evaluates
+    description: Query evaluates a PromQL expression over its HTTP API and returns the value.
+    exec:
+      workload: "{release}-thanos"
+      container: thanos-query
+      script: wget -qO- 'http://127.0.0.1:10902/api/v1/query?query=vector(42)'
+    expect:
+      stdout: '"status":"success".*"value":\[[0-9.]+,"42"\]'
+    retries: 6
+    retryDelaySeconds: 10
+
+  - id: rejects-bad-promql
+    description: A malformed expression is refused with 400 (the control for the check above).
+    exec:
+      workload: "{release}-thanos"
+      container: thanos-query
+      script: wget -qO- 'http://127.0.0.1:10902/api/v1/query?query=sum(' 2>&1; true
+    expect:
+      stdout: "400"
+      notStdout: '"status":"success"'

@@ -9,7 +9,6 @@ tags:
 aws:
   cloudAccountLink: //cloudaccount/{{ .Values.storage.cloudAccountName }}
   policyRefs:
-    - cpln-connector
     - "{{ .Values.storage.policyName }}"
 {{- end }}
 {{- if and .Values.historyServer.enabled (eq .Values.storage.provider "gcp") }}

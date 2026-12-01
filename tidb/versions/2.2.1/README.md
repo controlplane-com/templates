@@ -73,6 +73,13 @@ skip the wait.
 Backups additionally need a bucket and a Control Plane
 [cloud account](https://docs.controlplane.com/guides/create-cloud-account) — see [Backing Up](#backing-up).
 
+## Upgrading from 2.2.0
+
+An in-place `helm upgrade` with your existing values. This version removes the `cpln-connector` AWS
+policy from the backup identity, which now carries only your bucket-scoped policy; no action is needed.
+As with any chart version upgrade, every workload restarts once (see the next section for what that
+means for writes).
+
 ## Upgrading from 2.1.0
 
 An in-place `helm upgrade` with your existing values; nothing about how clients connect changes.

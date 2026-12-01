@@ -217,6 +217,7 @@ This template exposes nothing to connect to — it is a job, not a server. Obser
 - **Extensions are re-downloaded on every run** from `extensions.duckdb.org:443`, since there is no cache volume. Every execution therefore depends on that host being reachable — a job that runs fine today will fail if egress to it is later blocked. `httpfs` and `aws` autoload on first use of an `s3://` path.
 - **Runs never overlap** (`concurrencyPolicy: Forbid`) and a failed run is not retried (`restartPolicy: Never`) — the next scheduled run starts normally.
 - **Installing this template several times is scale-out, not high availability.** N releases with different scripts or schedules run independently, but there is no failover: if tonight's container dies, tonight's job did not happen.
+- **Upgrading from 1.0.0:** this version removes the `cpln-connector` AWS policy from the job's identity, which now carries only your bucket-scoped policy. No action is needed.
 - **One script per install, by design.** Multi-step, conditional or retrying pipelines belong in `airflow`.
 
 ## Links

@@ -204,7 +204,7 @@ steps:
             help: >-
               The policy needs the eight S3 actions listed under
               [Prerequisites](/template-catalog/templates/spark#prerequisites), on the bucket and on its objects.
-              The identity carries only `cpln-connector` and this policy.
+              The identity carries only this policy.
             pattern: '^[A-Za-z0-9+=,.@_-]+$'
             patternMessage: "Enter the name of your IAM policy, using letters, digits and + = , . @ _ -."
           - path: historyServer

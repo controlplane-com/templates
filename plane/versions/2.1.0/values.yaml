@@ -75,6 +75,9 @@ storage:
       memory: 512Mi
     volumeset:
       capacity: 10        # GiB (minimum 10)
+      snapshots:
+        schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+        retentionDuration: 7d    # how long each snapshot is kept
   s3:                     # external S3 or S3-compatible bucket (storage.type: s3)
     bucket: my-plane-bucket
     region: us-east-1

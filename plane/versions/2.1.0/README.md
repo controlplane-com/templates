@@ -77,6 +77,10 @@ storage:
     image: pgsty/silo:RELEASE.2026-10-18T00-00-00Z
     credentialsSecretName: my-plane-minio-credentials   # Prerequisites 5
     bucket: uploads
+    volumeset:
+      snapshots:
+        schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+        retentionDuration: 7d    # how long each snapshot is kept
   s3:
     bucket: my-plane-bucket
     region: us-east-1
@@ -103,6 +107,13 @@ rabbitmq:
 ```
 
 Each datastore and the object store also takes `resources` and `volumeset.capacity` (GiB, minimum 10).
+
+The object store volume (uploads and attachments) is snapshotted on the schedule above (a 5-field cron in UTC with a
+single fixed minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at
+render); deleting the volume set (uninstall) takes a final snapshot whatever the schedule. The database volumes are
+snapshotted daily at 03:00 UTC and kept 7 days by default (`postgres.volumeset.snapshots.schedule` /
+`postgresHA.volumeset.snapshots.schedule` and `retentionDuration`; `""` turns the schedule off). The Redis and
+RabbitMQ volumes are not snapshotted.
 
 ### Highly available database
 
@@ -284,6 +295,7 @@ cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql --
 
 ## Important Notes
 
+- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database and object store volumes.** Earlier versions never scheduled any. Set `storage.minio.volumeset.snapshots.schedule: ""`, `postgres.volumeset.snapshots.schedule: ""` and `postgresHA.volumeset.snapshots.schedule: ""` to keep them off.
 - **A `location` the GVC lacks runs nothing**: every Plane workload reports *"deactivated because maxScale is set to 0"* under `status.versions[].message` and logs nothing.
 - **"Waiting for migrations" on the api or worker means `{release}-plane-beat` is not running**: only the scheduler applies migrations.
 - **Backups are off by default, and they cover the database only**: turn them on under [Backups](#backups); attachments live in the object store, so back that up too.

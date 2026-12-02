@@ -332,6 +332,7 @@ defaultOptions'.
 {{- include "plane.validateStorage" . -}}
 {{- include "plane.validateInternalAccess" . -}}
 {{- include "plane.validateDatabase" . -}}
+{{- include "plane.validateSnapshots" . -}}
 {{- end }}
 
 {{/*
@@ -687,3 +688,15 @@ behaviour this catalog has proven, and a half-expanded URL would be silent.
 {{- define "plane.appBaseUrl" -}}
 {{- if .Values.plane.appUrl }}{{ .Values.plane.appUrl | quote }}{{ else }}"$(CPLN_GLOBAL_ENDPOINT)"{{ end }}
 {{- end }}
+
+{{/* A volume snapshot schedule runs at most hourly: a 5-field cron with a single fixed minute. */}}
+{{- define "plane.validateSnapshots" -}}
+{{- if eq .Values.storage.type "minio" -}}
+{{- $s := trim (toString (.Values.storage.minio.volumeset.snapshots.schedule | default "")) -}}
+{{- if $s -}}
+{{- if not (regexMatch "^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$" $s) -}}
+{{- fail (printf "plane: storage.minio.volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

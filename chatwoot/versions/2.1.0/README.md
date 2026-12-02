@@ -108,6 +108,9 @@ storage:
   local:
     volumeset:
       capacity: 10            # GiB (minimum 10); mounted at /app/storage
+      snapshots:
+        schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+        retentionDuration: 7d    # how long each snapshot is kept
   s3:                         # AWS S3 — keyless only
     bucket: my-chatwoot-bucket
     region: us-east-1
@@ -121,6 +124,10 @@ storage:
     auth:
       secretName: my-chatwoot-s3-keys         # dictionary secret with STORAGE_ACCESS_KEY_ID + STORAGE_SECRET_ACCESS_KEY
 ```
+
+The local attachment volume is snapshotted on the schedule above (a 5-field cron in UTC with a single fixed
+minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at render).
+Deleting the volume set (uninstall) takes a final snapshot whatever the schedule.
 
 ### SMTP / outbound email (optional)
 
@@ -176,6 +183,10 @@ postgres:                     # single-instance alternative (dev/lightweight)
     enabled: false            # see Storage setup
     provider: aws             # aws | gcp | minio
 ```
+
+The database volumes are snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgresHA.volumeset.snapshots.schedule` / `postgres.volumeset.snapshots.schedule` and `retentionDuration`;
+`""` turns the schedule off).
 
 ### Redis
 
@@ -478,6 +489,7 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 
 ## Important Notes
 
+- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database and local attachment volumes.** Earlier versions never scheduled any. Set `storage.local.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgres.volumeset.snapshots.schedule: ""` to keep them off.
 - **Restart the web workload after any Redis restart.** If the bundled Redis restarts (a redeploy, a reschedule, or an upgrade), background jobs and the cache reconnect on their own, but the web tier's real-time subscriber does **not** — live updates stop silently. Nothing is logged and the health endpoint stays green, so the only symptom is that agents and visitors stop seeing new messages until they refresh. Force-redeploy the `{release}-chatwoot` workload to restore it (about 3–4 minutes).
 - **Expect a few minutes of 503s during `helm upgrade`.** The upgrade restarts the bundled Redis, and the web readiness endpoint reports unhealthy without Redis, so every replica leaves the load balancer until Redis is back — measured at roughly 32% failed requests over a ~3 minute window. Upgrade during a quiet period.
 

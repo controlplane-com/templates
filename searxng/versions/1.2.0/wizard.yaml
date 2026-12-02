@@ -13,7 +13,6 @@ steps:
   - id: searxng
     title: SearXNG
     description: The SearXNG server and the key that signs its cookies.
-    docs: "#configuration"
     sections:
       - title: Server
         docs: "#searxng-server-and-resources"
@@ -77,7 +76,6 @@ steps:
   - id: search
     title: Search
     description: What SearXNG returns, how it throttles clients, and the /metrics endpoint.
-    docs: "#search-behavior"
     sections:
       - title: Search behavior
         docs: "#search-behavior"
@@ -162,9 +160,10 @@ steps:
   - id: access
     title: Access
     description: Who reaches the UI and API, from the internet and from inside the GVC.
-    docs: "#access"
     sections:
-      - fields:
+      - title: Access
+        docs: "#access"
+        fields:
           - path: publicAccess.enabled
             type: boolean
             label: Public HTTPS endpoint
@@ -210,9 +209,9 @@ steps:
   - id: redis
     title: Redis
     description: The bundled datastore for the limiter's counters and the state replicas share.
-    docs: "#redis"
     sections:
       - id: redis-bundle
+        docs: "#redis"
         title: Bundled Redis
         toggle: redis.enabled
         description: >-
@@ -269,7 +268,6 @@ steps:
         title: Redis password
         toggle: redis.redis.auth.fromSecret.enabled
         when: self.redis.enabled
-        docs: "#redis"
         description: >-
           Off, Redis accepts connections from the GVC without a password. On, Redis, the Sentinel and SearXNG
           read the password from the secret below.

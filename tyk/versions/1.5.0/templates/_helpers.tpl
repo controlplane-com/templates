@@ -48,13 +48,14 @@ reads. The subchart reads the same values, so Tyk and the store always agree.
 1.3.0 took both passwords as plaintext values and the redis subchart created
 {release}-redis-auth-password / {release}-sentinel-auth-password from them.
 Refuse the old keys so an upgrade carrying 1.3.0 values stops at render. The
-subchart's own defaults (enabled: false, value: your-password) are merged into
+subchart's own defaults (enabled: false, value: change-me-redis-password / change-me-sentinel-password since redis 3.9.x) are merged into
 .Values.redis, so only a value that differs from them counts.
 */ -}}
 {{- define "tyk.validateRedisPassword" -}}
 {{- range $tier := list "redis" "sentinel" -}}
 {{- $pw := dig "auth" "password" dict (index $.Values.redis $tier) -}}
-{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" "your-password" $pw)) "your-password") -}}
+{{- $default := printf "change-me-%s-password" $tier -}}
+{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" $default $pw)) $default) -}}
 {{- fail (printf "redis.%s.auth.password was removed in tyk 1.4.0: the Redis and Sentinel passwords are no longer values. Create two dictionary secrets, each with the key `password` (one for Redis, one for Sentinel), name them in redis.redis.auth.fromSecret.name and redis.sentinel.auth.fromSecret.name, and remove redis.redis.auth.password and redis.sentinel.auth.password. Upgrading from 1.3.0: the upgrade deletes the chart-created RELEASE-redis-auth-password and RELEASE-sentinel-auth-password secrets, so create the new secrets under NEW names holding your CURRENT passwords — see \"Upgrading from 1.3.0\" in the README." $tier) -}}
 {{- end -}}
 {{- end -}}

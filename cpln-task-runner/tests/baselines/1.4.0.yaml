@@ -1,0 +1,40 @@
+# cpln-task-runner 1.4.0 — the default install: API, Worker, and the bundled Redis (3 nodes) with Sentinel (3),
+# both persistent. The three prerequisite secrets are generated per run.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  redispw: hex
+  sentinelpw: hex
+  adminkey: hex
+
+secrets:
+  redis:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+  sentinel:
+    type: dictionary
+    entries:
+      password: "{gen.sentinelpw}"
+  admin:
+    type: opaque
+    payload: "{gen.adminkey}"
+
+vars:
+  redis_password: "{gen.redispw}"
+  admin_key: "{gen.adminkey}"
+
+values:
+  api:
+    admin:
+      apiKeySecretName: "{secrets.admin.name}"
+  redis:
+    redis:
+      auth:
+        fromSecret:
+          name: "{secrets.redis.name}"
+    sentinel:
+      auth:
+        fromSecret:
+          name: "{secrets.sentinel.name}"

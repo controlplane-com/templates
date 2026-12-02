@@ -160,8 +160,10 @@ internalAccess: # OPTIONAL - Sets the internal firewall scope
 redis:
   redis:
     resources:
-      cpu: 200m
-      memory: 256Mi
+      minCpu: 80m
+      maxCpu: 200m
+      minMemory: 128Mi
+      maxMemory: 256Mi
     replicas: 2
     auth:
       fromSecret:
@@ -174,8 +176,10 @@ redis:
       enabled: true
   sentinel:
     resources:
-      cpu: 200m
-      memory: 256Mi
+      minCpu: 80m
+      maxCpu: 200m
+      minMemory: 128Mi
+      maxMemory: 256Mi
     replicas: 3
     auth:
       fromSecret:
@@ -231,6 +235,16 @@ for n in 0 1; do rx $n redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER d
 ```
 
 The Sentinel password itself is kept in Sentinel's configuration on its volume, and this template has no procedure for changing it: keep the value it was installed with.
+
+## Upgrading from 1.4.0
+
+1.5.0 moves the bundled Redis from template version 3.4.2 to 3.9.2. Keep the same secrets.
+
+- **Rename the Redis and Sentinel resource limits:** `redis.redis.resources.cpu`/`memory` and `redis.sentinel.resources.cpu`/`memory` are now `maxCpu`/`maxMemory`. A values file that still uses the old names is refused at render, before anything changes.
+- Redis and Sentinel move from `redis:7.4` to `redis:8`. Redis 8 reads the 7.4 data directly, but the move is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the Redis volume set first if you want a rollback path, or pin `redis.redis.image` and `redis.sentinel.image` to `redis:7.4`.
+- The Redis backup identity, if you turned on `redis.backup` with AWS, no longer carries the `cpln-connector` policy, only your bucket-scoped one.
+
+The upgrade restarts Redis and Sentinel one node at a time; Sentinel fails over once, so the gateway sees a few seconds of reconnects to its key and rate-limit store.
 
 ## Upgrading from 1.3.0
 

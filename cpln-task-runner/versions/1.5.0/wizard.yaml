@@ -80,7 +80,6 @@ steps:
         help: >-
           Sentinel keeps the password it started with, so editing the secret alone locks the API and Worker
           out. To change it, follow "Rotating the Redis and Sentinel passwords" in the README.
-        docs: "#prerequisites"
         ref:
           kind: secret
           format: name

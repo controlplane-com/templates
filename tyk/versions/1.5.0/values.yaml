@@ -48,8 +48,10 @@ internalAccess: # OPTIONAL - Sets the internal firewall scope
 redis:
   redis:
     resources:
-      cpu: 200m
-      memory: 256Mi
+      minCpu: 80m
+      maxCpu: 200m
+      minMemory: 128Mi
+      maxMemory: 256Mi
     replicas: 2
     auth:
       fromSecret:
@@ -62,8 +64,10 @@ redis:
       enabled: true
   sentinel:
     resources:
-      cpu: 200m
-      memory: 256Mi
+      minCpu: 80m
+      maxCpu: 200m
+      minMemory: 128Mi
+      maxMemory: 256Mi
     replicas: 3
     auth:
       fromSecret:

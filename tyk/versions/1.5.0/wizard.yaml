@@ -14,7 +14,6 @@ steps:
   - id: secrets
     title: Secrets
     description: The prerequisite secrets the gateway and its Redis read, including your APIs and policies.
-    docs: "#prerequisites"
     sections:
       - fields:
           - type: note
@@ -218,7 +217,6 @@ steps:
   - id: gateway
     title: Gateway
     description: The gateway image and port, its compute and its autoscaling.
-    docs: "#configuration"
     sections:
       - title: Server
         docs: "#image-and-port"
@@ -303,10 +301,10 @@ steps:
   - id: access
     title: Access
     description: Who can reach the gateway, and with it the `/tyk` admin API.
-    docs: "#access"
     fields:
       - path: externalAccess
         type: boolean
+        docs: "#access"
         label: Serve on the public endpoint
         description: >-
           Publishes the gateway on its `*.cpln.app` endpoint, including the `/tyk` admin API on the same port,
@@ -353,9 +351,9 @@ steps:
     description: >-
       The bundled store for keys, rate limits and quotas: Redis with replicas, and Sentinel for failover. The
       gateway connects through Sentinel.
-    docs: "#redis-and-sentinel"
     sections:
       - title: Redis
+        docs: "#redis-and-sentinel"
         fields:
           - path: redis.redis.replicas
             type: integer
@@ -368,14 +366,14 @@ steps:
             type: boolean
             label: Persist Redis data
             description: Keeps keys, rate-limit counters and quotas on a volume across restarts.
-          - path: redis.redis.resources.cpu
+          - path: redis.redis.resources.maxCpu
             type: quantity
             quantity: cpu
             min: 25m
             label: Redis CPU limit
             required: true
             advanced: true
-          - path: redis.redis.resources.memory
+          - path: redis.redis.resources.maxMemory
             type: quantity
             quantity: memory
             min: 32Mi
@@ -386,18 +384,16 @@ steps:
             type: quantity
             quantity: cpu
             label: Redis CPU reservation
-            absent: true
             advanced: true
             min: 25m
-            description: Empty uses the redis chart's 80m. Releases from before 1.3.0 keep the value they set.
+            description: The redis chart's default is 80m. Releases from before 1.3.0 keep the value they set.
           - path: redis.redis.resources.minMemory
             type: quantity
             quantity: memory
             label: Redis memory reservation
-            absent: true
             advanced: true
             min: 32Mi
-            description: Empty uses the redis chart's 128Mi. Releases from before 1.3.0 keep the value they set.
+            description: The redis chart's default is 128Mi. Releases from before 1.3.0 keep the value they set.
           - path: redis.redis.firewall.internal_inboundAllowType
             type: enum
             label: Who can connect to Redis
@@ -411,20 +407,20 @@ steps:
           # the values set redis.redis.resources.minCpu / minMemory (carried from releases before 1.3.0). The API refuses
           # a limit below the reservation or above 4 times it, and memory (MiB) at 8 times the CPU (millicores) or more.
           - rule: >-
-              cpuMillicores(self.redis.redis.resources.cpu) >= (has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)
-            paths: [redis.redis.resources.cpu]
+              cpuMillicores(self.redis.redis.resources.maxCpu) >= (has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)
+            paths: [redis.redis.resources.maxCpu]
             message: The Redis CPU limit cannot be below its CPU reservation (80m unless set in YAML).
             messageExpression: >-
               'The Redis CPU limit cannot be below its CPU reservation of ' + string((has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)) + 'm.'
           - rule: >-
-              memoryBytes(self.redis.redis.resources.memory) >= (has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi'))
-            paths: [redis.redis.resources.memory]
+              memoryBytes(self.redis.redis.resources.maxMemory) >= (has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi'))
+            paths: [redis.redis.resources.maxMemory]
             message: The Redis memory limit cannot be below its memory reservation (128Mi unless set in YAML).
             messageExpression: >-
               'The Redis memory limit cannot be below its memory reservation of ' + string((has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi.'
           - rule: >-
-              cpuMillicores(self.redis.redis.resources.cpu) <= 4 * (has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)
-            paths: [redis.redis.resources.cpu]
+              cpuMillicores(self.redis.redis.resources.maxCpu) <= 4 * (has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)
+            paths: [redis.redis.resources.maxCpu]
             message: >-
               Redis is a stateful workload, and Control Plane allows a CPU limit of at most 4 times the CPU
               reservation (80m unless set in YAML): lower the Redis CPU limit.
@@ -432,8 +428,8 @@ steps:
               'Redis is a stateful workload that reserves ' + string((has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)) + 'm CPU, and Control Plane allows a ' +
               'limit of at most 4 times the reservation: set the Redis CPU limit to ' + string(4 * (has(self.redis.redis.resources.minCpu) && self.redis.redis.resources.minCpu != null ? cpuMillicores(self.redis.redis.resources.minCpu) : 80)) + 'm or less.'
           - rule: >-
-              memoryBytes(self.redis.redis.resources.memory) <= 4 * (has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi'))
-            paths: [redis.redis.resources.memory]
+              memoryBytes(self.redis.redis.resources.maxMemory) <= 4 * (has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi'))
+            paths: [redis.redis.resources.maxMemory]
             message: >-
               Redis is a stateful workload, and Control Plane allows a memory limit of at most 4 times the memory
               reservation (128Mi unless set in YAML): lower the Redis memory limit.
@@ -441,24 +437,24 @@ steps:
               'Redis is a stateful workload that reserves ' + string((has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi of memory, and Control ' +
               'Plane allows a limit of at most 4 times the reservation: set the Redis memory limit to ' +
               string(4 * (has(self.redis.redis.resources.minMemory) && self.redis.redis.resources.minMemory != null ? memoryBytes(self.redis.redis.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi or less.'
-          - rule: memoryBytes(self.redis.redis.resources.memory) <= 8 * 1048576 * cpuMillicores(self.redis.redis.resources.cpu)
-            paths: [redis.redis.resources.memory]
+          - rule: memoryBytes(self.redis.redis.resources.maxMemory) <= 8 * 1048576 * cpuMillicores(self.redis.redis.resources.maxCpu)
+            paths: [redis.redis.resources.maxMemory]
             message: >-
               The Redis memory limit in Mi must be at most 8 times its CPU limit in millicores: raise the CPU
               limit or lower the memory limit.
             messageExpression: >-
-              'The Redis memory limit must be at most ' + string(8 * cpuMillicores(self.redis.redis.resources.cpu)) +
-              'Mi with a CPU limit of ' + string(cpuMillicores(self.redis.redis.resources.cpu)) +
+              'The Redis memory limit must be at most ' + string(8 * cpuMillicores(self.redis.redis.resources.maxCpu)) +
+              'Mi with a CPU limit of ' + string(cpuMillicores(self.redis.redis.resources.maxCpu)) +
               'm (less than 8 Mi per millicore): raise the CPU limit or lower the memory limit.'
-          - rule: "!string(self.redis.redis.resources.cpu).matches('^[0-9]+([.][0-9]+)?$')"
+          - rule: "!string(self.redis.redis.resources.maxCpu).matches('^[0-9]+([.][0-9]+)?$')"
             severity: warning
-            paths: [redis.redis.resources.cpu]
+            paths: [redis.redis.resources.maxCpu]
             message: >-
               Give the Redis CPU limit a unit, such as `200m`. The bundled redis chart writes it unquoted, so a bare
               number reaches the platform as a number and the workload is rejected.
-          - rule: "!string(self.redis.redis.resources.memory).matches('^[0-9]+([.][0-9]+)?$')"
+          - rule: "!string(self.redis.redis.resources.maxMemory).matches('^[0-9]+([.][0-9]+)?$')"
             severity: warning
-            paths: [redis.redis.resources.memory]
+            paths: [redis.redis.resources.maxMemory]
             message: >-
               Give the Redis memory limit a unit, such as `256Mi`. The bundled redis chart writes it unquoted, so a
               bare number reaches the platform as a number and the workload is rejected.
@@ -475,14 +471,14 @@ steps:
             type: boolean
             label: Persist Sentinel state
             description: Keeps the current primary and the known replicas across Sentinel restarts.
-          - path: redis.sentinel.resources.cpu
+          - path: redis.sentinel.resources.maxCpu
             type: quantity
             quantity: cpu
             min: 25m
             label: Sentinel CPU limit
             required: true
             advanced: true
-          - path: redis.sentinel.resources.memory
+          - path: redis.sentinel.resources.maxMemory
             type: quantity
             quantity: memory
             min: 32Mi
@@ -493,18 +489,16 @@ steps:
             type: quantity
             quantity: cpu
             label: Sentinel CPU reservation
-            absent: true
             advanced: true
             min: 25m
-            description: Empty uses the redis chart's 80m. Releases from before 1.3.0 keep the value they set.
+            description: The redis chart's default is 80m. Releases from before 1.3.0 keep the value they set.
           - path: redis.sentinel.resources.minMemory
             type: quantity
             quantity: memory
             label: Sentinel memory reservation
-            absent: true
             advanced: true
             min: 32Mi
-            description: Empty uses the redis chart's 128Mi. Releases from before 1.3.0 keep the value they set.
+            description: The redis chart's default is 128Mi. Releases from before 1.3.0 keep the value they set.
           - path: redis.sentinel.firewall.internal_inboundAllowType
             type: enum
             label: Who can connect to Sentinel
@@ -518,20 +512,20 @@ steps:
           # the values set redis.sentinel.resources.minCpu / minMemory (carried from releases before 1.3.0). The API refuses
           # a limit below the reservation or above 4 times it, and memory (MiB) at 8 times the CPU (millicores) or more.
           - rule: >-
-              cpuMillicores(self.redis.sentinel.resources.cpu) >= (has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)
-            paths: [redis.sentinel.resources.cpu]
+              cpuMillicores(self.redis.sentinel.resources.maxCpu) >= (has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)
+            paths: [redis.sentinel.resources.maxCpu]
             message: The Sentinel CPU limit cannot be below its CPU reservation (80m unless set in YAML).
             messageExpression: >-
               'The Sentinel CPU limit cannot be below its CPU reservation of ' + string((has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)) + 'm.'
           - rule: >-
-              memoryBytes(self.redis.sentinel.resources.memory) >= (has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi'))
-            paths: [redis.sentinel.resources.memory]
+              memoryBytes(self.redis.sentinel.resources.maxMemory) >= (has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi'))
+            paths: [redis.sentinel.resources.maxMemory]
             message: The Sentinel memory limit cannot be below its memory reservation (128Mi unless set in YAML).
             messageExpression: >-
               'The Sentinel memory limit cannot be below its memory reservation of ' + string((has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi.'
           - rule: >-
-              cpuMillicores(self.redis.sentinel.resources.cpu) <= 4 * (has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)
-            paths: [redis.sentinel.resources.cpu]
+              cpuMillicores(self.redis.sentinel.resources.maxCpu) <= 4 * (has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)
+            paths: [redis.sentinel.resources.maxCpu]
             message: >-
               Sentinel is a stateful workload, and Control Plane allows a CPU limit of at most 4 times the CPU
               reservation (80m unless set in YAML): lower the Sentinel CPU limit.
@@ -539,8 +533,8 @@ steps:
               'Sentinel is a stateful workload that reserves ' + string((has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)) + 'm CPU, and Control Plane allows a ' +
               'limit of at most 4 times the reservation: set the Sentinel CPU limit to ' + string(4 * (has(self.redis.sentinel.resources.minCpu) && self.redis.sentinel.resources.minCpu != null ? cpuMillicores(self.redis.sentinel.resources.minCpu) : 80)) + 'm or less.'
           - rule: >-
-              memoryBytes(self.redis.sentinel.resources.memory) <= 4 * (has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi'))
-            paths: [redis.sentinel.resources.memory]
+              memoryBytes(self.redis.sentinel.resources.maxMemory) <= 4 * (has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi'))
+            paths: [redis.sentinel.resources.maxMemory]
             message: >-
               Sentinel is a stateful workload, and Control Plane allows a memory limit of at most 4 times the memory
               reservation (128Mi unless set in YAML): lower the Sentinel memory limit.
@@ -548,24 +542,24 @@ steps:
               'Sentinel is a stateful workload that reserves ' + string((has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi of memory, and Control ' +
               'Plane allows a limit of at most 4 times the reservation: set the Sentinel memory limit to ' +
               string(4 * (has(self.redis.sentinel.resources.minMemory) && self.redis.sentinel.resources.minMemory != null ? memoryBytes(self.redis.sentinel.resources.minMemory) : memoryBytes('128Mi')) / 1048576) + 'Mi or less.'
-          - rule: memoryBytes(self.redis.sentinel.resources.memory) <= 8 * 1048576 * cpuMillicores(self.redis.sentinel.resources.cpu)
-            paths: [redis.sentinel.resources.memory]
+          - rule: memoryBytes(self.redis.sentinel.resources.maxMemory) <= 8 * 1048576 * cpuMillicores(self.redis.sentinel.resources.maxCpu)
+            paths: [redis.sentinel.resources.maxMemory]
             message: >-
               The Sentinel memory limit in Mi must be at most 8 times its CPU limit in millicores: raise the CPU
               limit or lower the memory limit.
             messageExpression: >-
-              'The Sentinel memory limit must be at most ' + string(8 * cpuMillicores(self.redis.sentinel.resources.cpu)) +
-              'Mi with a CPU limit of ' + string(cpuMillicores(self.redis.sentinel.resources.cpu)) +
+              'The Sentinel memory limit must be at most ' + string(8 * cpuMillicores(self.redis.sentinel.resources.maxCpu)) +
+              'Mi with a CPU limit of ' + string(cpuMillicores(self.redis.sentinel.resources.maxCpu)) +
               'm (less than 8 Mi per millicore): raise the CPU limit or lower the memory limit.'
-          - rule: "!string(self.redis.sentinel.resources.cpu).matches('^[0-9]+([.][0-9]+)?$')"
+          - rule: "!string(self.redis.sentinel.resources.maxCpu).matches('^[0-9]+([.][0-9]+)?$')"
             severity: warning
-            paths: [redis.sentinel.resources.cpu]
+            paths: [redis.sentinel.resources.maxCpu]
             message: >-
               Give the Sentinel CPU limit a unit, such as `200m`. The bundled redis chart writes it unquoted, so a bare
               number reaches the platform as a number and the workload is rejected.
-          - rule: "!string(self.redis.sentinel.resources.memory).matches('^[0-9]+([.][0-9]+)?$')"
+          - rule: "!string(self.redis.sentinel.resources.maxMemory).matches('^[0-9]+([.][0-9]+)?$')"
             severity: warning
-            paths: [redis.sentinel.resources.memory]
+            paths: [redis.sentinel.resources.maxMemory]
             message: >-
               Give the Sentinel memory limit a unit, such as `256Mi`. The bundled redis chart writes it unquoted, so a
               bare number reaches the platform as a number and the workload is rejected.
@@ -633,6 +627,11 @@ yamlOnly:
     reason: The key name inside the Sentinel password secret; `password` matches the documented secret.
 
 migrations:
+  # 1.5.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory.
+  - { fromVersions: "<1.5.0", from: redis.redis.resources.cpu, to: redis.redis.resources.maxCpu }
+  - { fromVersions: "<1.5.0", from: redis.redis.resources.memory, to: redis.redis.resources.maxMemory }
+  - { fromVersions: "<1.5.0", from: redis.sentinel.resources.cpu, to: redis.sentinel.resources.maxCpu }
+  - { fromVersions: "<1.5.0", from: redis.sentinel.resources.memory, to: redis.sentinel.resources.maxMemory }
   # 1.0.0 ignored `resources` and ran the gateway with 100m CPU and 256Mi; 1.1.0 honours the values (50m / 128Mi
   # by default). Keep the size the gateway runs with.
   - fromVersions: "<1.1.0"

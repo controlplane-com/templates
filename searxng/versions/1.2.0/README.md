@@ -156,6 +156,10 @@ Keep `limiter.enabled: false` for this: the limiter's bot detection rejects requ
 | Metrics | `/metrics` on any of the addresses above — only when `metrics.secretName` is set | HTTP basic auth, any user, the password in that secret |
 | Redis | `{release}-redis.{gvc}.cpln.local:6379` | none, unless `redis.redis.auth.fromSecret.enabled: true` — then the `password` key of that secret |
 
+## Upgrading from 1.1.0
+
+1.2.0 moves the bundled Redis from template version 3.6.0 to 3.9.2. No action is needed: the image (`redis:8`) and the values keep their names. The upgrade restarts Redis once, which resets the rate limiter's counters. The Redis backup identity, if you turned on `redis.backup` with AWS, no longer carries the `cpln-connector` policy, only your bucket-scoped one.
+
 ## Upgrading from 1.0.0
 
 1.1.0 takes no password as a plaintext value. Carrying either old key forward fails the render with a message naming the replacement, before anything is changed.

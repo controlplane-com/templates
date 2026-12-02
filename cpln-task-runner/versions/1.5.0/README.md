@@ -234,6 +234,16 @@ sx 0 redis-cli -p 26379 --no-auth-warning -a NEW_SENTINEL_PASSWORD SENTINEL CKQU
 
 If both `fromSecret.name` values point at one secret, edit that one secret in step 3, each password under its own key.
 
+## Upgrading from 1.4.0
+
+1.5.0 moves the bundled Redis from template version 3.4.2 to 3.9.2. Keep the same values file and secrets; nothing else changes for the API or the Worker.
+
+- Redis and Sentinel move from `redis:7.4` to `redis:8`. Redis 8 reads the 7.4 data directly, but the move is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the Redis volume set first if you want a rollback path, or pin `redis.redis.image` and `redis.sentinel.image` to `redis:7.4`.
+- If your values file sets `cpu` or `memory` under `redis.redis.resources` or `redis.sentinel.resources`, rename them to `maxCpu` and `maxMemory`; the upgrade is refused at render until you do.
+- The Redis backup identity, if you turned on `redis.backup` with AWS, no longer carries the `cpln-connector` policy, only your bucket-scoped one.
+
+The upgrade restarts Redis and Sentinel one node at a time; Sentinel fails over once, so the API and the Worker see a few seconds of reconnects.
+
 ## Upgrading from 1.3.0
 
 1.4.0 no longer takes the Redis and Sentinel passwords as values, and no longer creates the `task-runner-secrets` secret. Use the CURRENT passwords: Redis and Sentinel keep the ones they started with, so new ones would lock the API and Worker out. To change them, upgrade first, then follow [Rotating the Redis and Sentinel passwords](#rotating-the-redis-and-sentinel-passwords).

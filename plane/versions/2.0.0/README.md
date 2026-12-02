@@ -244,11 +244,11 @@ cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --
    cpln workload stop NEW_RELEASE-plane NEW_RELEASE-plane-worker NEW_RELEASE-plane-beat --gvc GVC_NAME
    ```
 
-3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new Plane created:
+3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops the objects both databases have (objects only the new database has stay). If the copy stops on `cannot drop ... because other objects depend on it`, drop those objects in the new database and run it again:
 
    ```bash
    cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
 4. With the bundled object store (`storage.type: minio`), copy the attachments into the new one (replace `uploads` if you changed `storage.minio.bucket`). With `storage.type: s3` both releases use the same bucket, so skip this step.
@@ -268,18 +268,18 @@ To move a 1.x release to the highly available database instead, follow [Switchin
 
 Changing `postgres.enabled` / `postgresHA.enabled` on an existing release does not move the data: the new database starts empty, and the old one is deleted with its volumes. Move side by side instead, as in [Upgrading from 1.x](#upgrading-from-1x): install a NEW release in the other mode with the same `secrets.name`, database credentials secret and storage settings, then do steps 2, 4 and 5 there, with this copy as step 3.
 
-To the HA database (from a single-instance release, including a 1.x one), run the copy in the old database container:
+To the HA database (from a single-instance release, including a 1.x one), run the copy in the old database container. New HA clusters run PostgreSQL 18, so from a PostgreSQL 19 release this loads a 19 dump into an 18 server, which PostgreSQL does not guarantee; if the copy stops on an error, uninstall the new release and stay on the single-instance database:
 
 ```bash
 cpln workload exec OLD_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-  'export PGPASSWORD="$POSTGRES_PASSWORD"; pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -h NEW_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+  'export PGPASSWORD="$POSTGRES_PASSWORD"; pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -h NEW_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
 ```
 
 To the single-instance database (from an HA release), run it in the new database container:
 
 ```bash
 cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+  'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres-ha-proxy.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
 ```
 
 ## Important Notes

@@ -160,15 +160,17 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
+**Rename the Redis and Sentinel limits:** 2.0.0 moves the bundled Redis to template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
+
 **Move to PostgreSQL 19, side by side** (Infisical gets a new endpoint; secret reads and writes pause during the copy):
 
 1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and the same `postgres.config.credentialsSecretName` (plus your `smtp` and Redis password settings). The keys secret is what matters: every stored secret is encrypted with its `ENCRYPTION_KEY`, so a new release with new keys reads none of the copied data. Infisical initializes an empty database in the new release; do not sign up there.
 2. Stop both Infisical workloads, so nothing writes to either database (the databases keep running): `cpln workload stop OLD_RELEASE-infisical --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-infisical --gvc GVC_NAME`.
-3. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new Infisical created. Everything Infisical keeps is in this one database:
+3. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops the objects both databases have (objects only the new database has stay), and `ON_ERROR_STOP` stops the copy at the first error instead of loading duplicate rows. If it stops on `cannot drop ... because other objects depend on it`, drop those objects in the new database and run it again. Everything Infisical keeps is in this one database:
 
    ```bash
    cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
 4. Clear the new release's Redis, which still caches the empty install's settings and permissions, on the node that is currently the master (`LOCATION` is your GVC's location; nodes are numbered from 0 up to `redis.redis.replicas` minus one). Redis holds only caches and job queues, so nothing in the old Redis needs copying; jobs still queued there when you stopped Infisical are not carried over.

@@ -112,13 +112,13 @@ Sentinel password, so a Sentinel password would only lock it out — and the
 plaintext form (redis.sentinel.auth.password.enabled + .value) would make the
 redis subchart write the value into {release}-sentinel-auth-password straight
 from the Helm release (through 1.2.0 this check ran only with Redis auth on).
-The subchart's own default for password.value is "your-password" (merged into
+The subchart's own default for password.value is "change-me-sentinel-password" since redis 3.9.x (merged into
 these values), so only another value counts as "set". Also included from templates/validate/redis/auth.yaml, which Helm renders
 before the subchart.
 */}}
 {{- define "infisical.validateSentinelAuth" -}}
 {{- $s := dig "auth" dict (.Values.redis.sentinel | default dict) -}}
-{{- if or (dig "password" "enabled" false $s) (not (has (toString (dig "password" "value" "your-password" $s)) (list "" "your-password"))) (dig "fromSecret" "enabled" false $s) -}}
+{{- if or (dig "password" "enabled" false $s) (not (has (toString (dig "password" "value" "change-me-sentinel-password" $s)) (list "" "change-me-sentinel-password"))) (dig "fromSecret" "enabled" false $s) -}}
 {{- fail "infisical: redis.sentinel.auth must stay disabled — Infisical authenticates only the Redis nodes (REDIS_PASSWORD), not the Sentinels, and a plaintext redis.sentinel.auth.password would land in the Helm release. Remove redis.sentinel.auth from your values; the same-gvc firewall is the Sentinels' boundary. To require a Redis password, use redis.redis.auth.fromSecret (see Prerequisites in the README)." -}}
 {{- end -}}
 {{- end }}
@@ -139,13 +139,13 @@ NO compatibility fallbacks — the version bump IS the migration path.
 The Redis password became an optional user-created prerequisite secret in 1.2.0
 (the redis subchart's fromSecret method). A plaintext password carried forward
 from a 1.1.0 values file fails at render, naming the replacement. The subchart's
-own default for password.value is "your-password" (it is merged into these
+own default for password.value is "change-me-redis-password" since redis 3.9.x (it is merged into these
 values), so only a value other than that default counts as "set". Also included
 from templates/validate/redis/auth.yaml, which Helm renders before the subchart.
 */}}
 {{- define "infisical.validateRedisSecret" -}}
 {{- $pw := dig "auth" "password" dict (.Values.redis.redis | default dict) -}}
-{{- if or (dig "enabled" false $pw) (not (has (dig "value" "your-password" $pw) (list "" "your-password"))) -}}
+{{- if or (dig "enabled" false $pw) (not (has (dig "value" "change-me-redis-password" $pw) (list "" "change-me-redis-password"))) -}}
 {{- fail "infisical: redis.redis.auth.password was REMOVED in 1.2.0. To require a Redis password, create a `dictionary` secret holding the key `password`, set redis.redis.auth.fromSecret.enabled: true and redis.redis.auth.fromSecret.name to its name, and remove redis.redis.auth.password. If 1.1.0 ran with auth on, create it under a NEW name holding your CURRENT Redis password — see \"Upgrading from 1.1.0\" in the README." -}}
 {{- end -}}
 {{- end }}

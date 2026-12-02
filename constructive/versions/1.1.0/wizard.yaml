@@ -312,6 +312,15 @@ steps:
               The database keeps its PostgreSQL major: a release still on the 1.0.0 default image moves to the current
               PostgreSQL 18 build below, and an image you set yourself is kept. Keep the image on that major;
               see Upgrading from 1.0.0 in the README.
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.1.0') < 0
+            text: >-
+              This upgrade turns on a daily snapshot of the database volume at 03:00 UTC, kept for 7 days
+              (Snapshot schedule in the database storage settings). Clear the schedule to keep scheduled snapshots
+              off.
           - path: postgres.image
             type: string
             format: image

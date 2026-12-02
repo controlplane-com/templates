@@ -504,6 +504,15 @@ steps:
               New installs of this version run PostgreSQL 19. This release keeps the major its database was
               created with, so the image below stays on it. Moving the data to 19 is a copy into a new release
               that reuses the bucket and the secrets; see Upgrading from 2.x in the README.
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              This upgrade turns on a daily snapshot of the database volume at 03:00 UTC, kept for 7 days
+              (Snapshot schedule in the database storage settings). Clear the schedule to keep scheduled snapshots
+              off.
           - path: postgres.image
             type: string
             format: image
@@ -615,6 +624,14 @@ steps:
           schedule.
         docs: "/reference/volumeset#snapshots"
         fields:
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.1.0') < 0
+            text: >-
+              This upgrade turns on a daily snapshot of the ClickHouse volume at 03:00 UTC, kept for 7 days. Clear
+              the schedule to keep scheduled snapshots off.
           - path: clickhouse.volumeset.snapshots.schedule
             type: string
             format: cron

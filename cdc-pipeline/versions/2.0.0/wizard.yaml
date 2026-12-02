@@ -108,6 +108,14 @@ steps:
           resumes from its failover replication slot, and changes around the leader change can be delivered
           twice. Moving the cluster to PostgreSQL 18 is a copy into a new release; see "Upgrading from 1.x"
           in the README.
+      - type: note
+        severity: info
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          This upgrade turns on a daily snapshot of every database member's volume and of the Debezium offsets
+          volume at 03:00 UTC, kept for 7 days. Clear the schedules to keep scheduled snapshots off.
       - path: postgres-highly-available.config.credentialsSecretName
         type: ref
         label: Pipeline credentials secret

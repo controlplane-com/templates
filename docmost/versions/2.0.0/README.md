@@ -268,11 +268,11 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
    If `md5sum -c` reports a piece as `FAILED`, nothing was unpacked: delete that piece from `./copyparts`, then run the fetch loop and the last three commands again.
 
 3. Stop both Docmost workloads, so nothing writes to either database (the databases and Redis keep running): `cpln workload stop OLD_RELEASE-docmost --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-docmost --gvc GVC_NAME`.
-4. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops what the new Docmost created, and the dump recreates the `pg_trgm` and `unaccent` extensions Docmost's search uses:
+4. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops the objects both databases have (objects only the new database has stay), and `ON_ERROR_STOP` stops the copy at the first error instead of loading duplicate rows (if it stops on `cannot drop ... because other objects depend on it`, drop those objects in the new database and run it again). The dump also recreates the `pg_trgm` and `unaccent` extensions Docmost's search uses:
 
    ```bash
    cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
 5. Empty the new release's Redis, which still holds queue and collaboration state from the empty install, then start Docmost:

@@ -189,6 +189,8 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:16
 ```
 
+**Rename the Redis and Sentinel limits:** 2.0.0 moves the bundled Redis to template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
+
 **Move to PostgreSQL 19, side by side** (ToolJet gets a new endpoint and cannot write while the copy runs). Everything ToolJet keeps is in PostgreSQL: the app database, the ToolJet Database (`tooljet_db`, with a schema and a login role per workspace whose passwords ToolJet stores encrypted with `LOCKBOX_MASTER_KEY`) and `sample_db`. `pg_dumpall` copies all three databases and every role with its password, so the workspaces' roles keep working:
 
 1. Install 2.0.0 as a **new release** in the same GVC with the **same** `secrets.name` (its `LOCKBOX_MASTER_KEY` decrypts the stored datasource credentials and workspace role passwords) and the **same** `postgres.config.credentialsSecretName`. Wait until `NEW_RELEASE-tooljet` is ready; do not complete its onboarding.

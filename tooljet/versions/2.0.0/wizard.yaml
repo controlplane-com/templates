@@ -4,7 +4,7 @@ kind: TemplateWizard
 title: ToolJet
 
 # The ToolJet tier is stateless, but the bundled PostgreSQL (brings this limit with its import) and the
-# optional Redis + Sentinel tier (redis 3.4.3 has no descriptor, so its keys are parent fields below) are
+# optional Redis + Sentinel tier (its keys are parent fields below, not an import of the redis descriptor) are
 # single-location stateful workloads with no location handling.
 gvc:
   minLocations: 1
@@ -411,7 +411,7 @@ steps:
 # Rules over the imported values: their issues show on the imported fields' step.
 rules:
   # The chart itself renders secrets named <release>-tooljet-startup, and with Redis on <release>-redis-config
-  # and <release>-sentinel-config (redis 3.4.3).
+  # and <release>-sentinel-config (redis 3.9.2).
   - rule: >-
       !([self.secrets.name, self.postgres.config.credentialsSecretName] +
       (self.smtp.enabled && self.smtp.auth.secretName != '' ? [self.smtp.auth.secretName] : []) +
@@ -455,14 +455,18 @@ yamlOnly:
     reason: ToolJet connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: redis.redis.resources
     reason: >-
-      redis 3.4.3 names its limits cpu/memory beside minCpu/minMemory, a shape the resources field cannot bind;
-      the defaults suit the job queue.
+      The defaults suit the job queue; set the Redis limits (maxCpu, maxMemory) and reservations in YAML.
   - path: redis.sentinel.resources
     reason: >-
-      redis 3.4.3 names its limits cpu/memory beside minCpu/minMemory, a shape the resources field cannot bind;
-      a Sentinel needs little.
+      A Sentinel needs little; set its limits (maxCpu, maxMemory) and reservations in YAML.
 
 migrations:
+  # 2.0.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory
+  # (it refuses the old names at render).
+  - { fromVersions: "<2.0.0", from: redis.redis.resources.cpu, to: redis.redis.resources.maxCpu }
+  - { fromVersions: "<2.0.0", from: redis.redis.resources.memory, to: redis.redis.resources.maxMemory }
+  - { fromVersions: "<2.0.0", from: redis.sentinel.resources.cpu, to: redis.sentinel.resources.maxCpu }
+  - { fromVersions: "<2.0.0", from: redis.sentinel.resources.memory, to: redis.sentinel.resources.maxMemory }
   # Every 1.x release ran postgres:16 (1.x's values set it), and its data directory is PostgreSQL 16. Carry-over
   # would hand it the new default postgres:19, which refuses to start on that data: keep the installed image
   # instead. Claims the postgres import's own image migration (the import excludes `image` and binds it in

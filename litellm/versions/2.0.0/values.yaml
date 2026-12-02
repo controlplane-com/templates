@@ -85,15 +85,15 @@ redis:
         enabled: false
         name: ""              # prerequisite dictionary secret (key: password); used only when enabled
     resources:
-      cpu: 200m
-      memory: 256Mi
       minCpu: 80m
+      maxCpu: 200m
       minMemory: 128Mi
+      maxMemory: 256Mi
   sentinel:
     image: redis:7.4
     replicas: 3
     resources:
-      cpu: 200m
-      memory: 256Mi
       minCpu: 80m
+      maxCpu: 200m
       minMemory: 128Mi
+      maxMemory: 256Mi

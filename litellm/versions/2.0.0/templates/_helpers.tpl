@@ -97,12 +97,12 @@ redis.redis.auth.password (a plaintext Redis password in the values) was removed
 in 1.2.0: Redis auth now reads a prerequisite secret via redis.redis.auth.fromSecret.
 The redis subchart still accepts the old key (and would create a secret from the
 plaintext value), so refuse it here. Helm coalesces the subchart default
-(enabled: false, value: your-password) into these values, so only a value other
+(enabled: false, value: change-me-redis-password since redis 3.9.x) into these values, so only a value other
 than that default means the key was carried over.
 */}}
 {{- define "litellm.validateRedisPassword" -}}
 {{- $pw := dig "auth" "password" dict .Values.redis.redis -}}
-{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" "your-password" $pw)) "your-password") -}}
+{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" "change-me-redis-password" $pw)) "change-me-redis-password") -}}
   {{- fail "redis.redis.auth.password was removed in litellm 1.2.0: a plaintext Redis password no longer goes in the values. To require Redis AUTH, create a dictionary secret with the key `password`, then set redis.redis.auth.fromSecret.enabled: true and redis.redis.auth.fromSecret.name to its name, and remove redis.redis.auth.password. Upgrading from 1.1.0 with the password on: create it under a NEW name holding your CURRENT Redis password — see \"Upgrading from 1.1.0\" in the README." -}}
 {{- end -}}
 {{- end }}
@@ -134,13 +134,13 @@ Sentinel password would only lock it out — and the plaintext form
 (redis.sentinel.auth.password.enabled + .value) would make the redis subchart
 write the value into {release}-sentinel-auth-password straight from the Helm
 release (through 1.2.0 this check ran only with Redis auth on). The subchart's
-own default for password.value is "your-password" (merged into these values),
+own default for password.value is "change-me-sentinel-password" (redis 3.9.x) (merged into these values),
 so only another value counts as "set". Also included from
 templates/validate/redis/auth.yaml, which Helm renders before the subchart.
 */}}
 {{- define "litellm.validateSentinelAuth" -}}
 {{- $s := dig "auth" dict (.Values.redis.sentinel | default dict) -}}
-{{- if or (dig "password" "enabled" false $s) (not (has (toString (dig "password" "value" "your-password" $s)) (list "" "your-password"))) (dig "fromSecret" "enabled" false $s) -}}
+{{- if or (dig "password" "enabled" false $s) (not (has (toString (dig "password" "value" "change-me-sentinel-password" $s)) (list "" "change-me-sentinel-password"))) (dig "fromSecret" "enabled" false $s) -}}
 {{- fail "litellm: redis.sentinel.auth must stay disabled — LiteLLM sends only the Redis master password, not a Sentinel password (upstream #20734), and a plaintext redis.sentinel.auth.password would land in the Helm release. Remove redis.sentinel.auth from your values; the same-gvc firewall is the Sentinels' boundary. To require a Redis password, use redis.redis.auth.fromSecret (see Prerequisites in the README)." -}}
 {{- end -}}
 {{- end }}

@@ -171,15 +171,17 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
+**Rename the Redis and Sentinel limits:** 2.0.0 moves the bundled Redis to template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
+
 **Move to PostgreSQL 19, side by side** (the proxy gets a new endpoint and stops serving during the copy). LiteLLM keeps its virtual keys, teams, users, budgets, spend, and the models and provider credentials added in the Admin UI in its one database; Redis holds only caches and rate-limit counters, so nothing else needs copying:
 
 1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and `postgres.config.credentialsSecretName`, and the same `litellm.modelList` and `litellm.providerEnv`. The keys secret must be the same one: `LITELLM_SALT_KEY` encrypts the provider credentials stored in the database, and a different salt key cannot decrypt them; the same `LITELLM_MASTER_KEY` keeps your admin logins and scripts working. With Redis auth on, the new release can reuse the Redis password secret too.
 2. Stop sending traffic to the old proxy, then stop it so nothing writes to its database (`cpln workload stop OLD_RELEASE-litellm --gvc GVC_NAME`; the database keeps running). Once `NEW_RELEASE-litellm` is ready, stop it too (`cpln workload stop NEW_RELEASE-litellm --gvc GVC_NAME`).
-3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, and `--clean --if-exists` first drops what the new proxy created on its first start:
+3. Replace the new release's database with the old one, from inside the new database container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops the objects both databases have (objects only the new database has stay), and `ON_ERROR_STOP` stops the copy at the first error instead of loading duplicate rows. If it stops on `cannot drop ... because other objects depend on it`, drop those objects in the new database and run it again:
 
    ```bash
    cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
-     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q'
+     'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h OLD_RELEASE-postgres.GVC_NAME.cpln.local -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists | psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
 4. With Redis on, empty the new release's Redis so nothing the new proxy cached before the copy survives. `FLUSHALL` succeeds on the master and answers `READONLY` on the replicas, which follow the master (`LOCATION` is your GVC's location; `0 1 2` covers the default `redis.redis.replicas: 3`; add `--no-auth-warning -a REDIS_PASSWORD` after `redis-cli` with Redis auth on):

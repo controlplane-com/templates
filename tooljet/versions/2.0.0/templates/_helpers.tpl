@@ -92,12 +92,12 @@ redis.redis.auth.password (a plaintext Redis password in the values) was removed
 in 1.3.0: Redis auth now reads a prerequisite secret via redis.redis.auth.fromSecret.
 The redis subchart still accepts the old key (and would create a secret from the
 plaintext value), so refuse it here. Helm coalesces the subchart default
-(enabled: false, value: your-password) into these values, so only a value other
+(enabled: false, value: change-me-redis-password since redis 3.9.x) into these values, so only a value other
 than that default means the key was carried over.
 */}}
 {{- define "tooljet.validateRedisPassword" -}}
 {{- $pw := dig "auth" "password" dict .Values.redis.redis -}}
-{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" "your-password" $pw)) "your-password") -}}
+{{- if or (dig "enabled" false $pw) (ne (toString (dig "value" "change-me-redis-password" $pw)) "change-me-redis-password") -}}
   {{- fail "redis.redis.auth.password was removed in tooljet 1.3.0: a plaintext Redis password no longer goes in the values. To require Redis AUTH, create a dictionary secret with the key `password`, then set redis.redis.auth.fromSecret.enabled: true and redis.redis.auth.fromSecret.name to its name, and remove redis.redis.auth.password. Upgrading from 1.2.0 with the password on: create it under a NEW name holding your CURRENT Redis password — see \"Upgrading from 1.2.0\" in the README." -}}
 {{- end -}}
 {{- end }}

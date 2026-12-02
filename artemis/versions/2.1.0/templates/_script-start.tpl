@@ -150,16 +150,17 @@ acceptors() {
 # (an HTTP answer, not a TCP connect: through the platform mesh a connect
 # always succeeds). serving = its client acceptor is started; up = the broker
 # answers but its client acceptor is closed (starting or catching up);
-# auth = the broker answers but refuses this broker's admin login (the two
-# locations hold different admin passwords): alive, state unknown; down = no
-# answer.
+# auth = the broker answers with an HTTP 4xx: 401/403 refuse this broker's
+# admin login (the two locations hold different admin passwords), 429 is the
+# console's login rate limit after repeated failures: alive, state unknown;
+# down = no answer.
 peer_state() {
   local r
   r=$(jx "{\"type\":\"read\",\"mbean\":\"org.apache.activemq.artemis:broker=\\\"${PEERLOC}\\\",component=acceptors,name=\\\"artemis\\\"\",\"attribute\":\"Started\"}" "${PEER}" 2>/dev/null)
   case "${r}" in
     *'"value":true'*) echo serving ;;
     *'"status":200'*) echo up ;;
-    "HTTP/1.1 401"*|"HTTP/1.1 403"*) echo auth ;;
+    "HTTP/1.1 4"*) echo auth ;;
     *) echo down ;;
   esac
 }
@@ -224,17 +225,20 @@ gate() {
 }
 standby() {
   started
-  local open=0 down="" closed="" up=0 warned=-1 st T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
+  local open=0 down="" closed="" up=0 warned=-1 polled=-100 st="" T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
   log "broker started; standing by -- client acceptors stay closed while the primary ${PEERLOC} serves clients"
   while true; do
-    st=$(peer_state)
+    # after a 4xx (a refused login) poll only every 60 s, so this loop does not
+    # keep the primary's console login rate limit tripped
+    if [ "${st}" = auth ] && [ $((SECONDS - polled)) -lt 60 ]; then sleep 5; continue; fi
+    polled=${SECONDS}; st=$(peer_state)
     if [ "${st}" = auth ]; then
       # alive but unreadable: hold the current role and count no time towards
       # a takeover or a failback (a real outage answers with nothing or a 503)
       down=""; closed=""; up=0
       if [ "${warned}" -lt 0 ] || [ $((SECONDS - warned)) -ge 60 ]; then
         warned=${SECONDS}
-        log "WARN: ${PEERLOC} answers but refuses this broker's admin login -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
+        log "WARN: ${PEERLOC} answers but refuses this broker's admin login (HTTP 401/403, or 429 after repeated failures) -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
       fi
     elif [ "${st}" = serving ]; then
       down=""; closed=""; up=$((up + 1))

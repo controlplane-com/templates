@@ -12,9 +12,8 @@ acceptors start CLOSED (autoStart=false) on every broker; the supervisor opens
 them once its own broker serves:
 - warm: this broker was a synced backup moments ago (an in-pair takeover). Its
   journal is the old serving broker's, so it opens at once.
-- cold: the pair restarted, or the location came back. If the mirror-proxy
-  refuses 127.0.0.1:61620, no broker serves in the other location and it opens
-  at once. Otherwise it first catches up from the other location's serving
+- cold: the pair restarted, or the location came back. If no broker of the
+  other location answers, it opens at once. Otherwise it first catches up from the other location's serving
   broker (read through the proxy), as the single-broker mirror does; the
   active-passive primary then also holds while the other location has messages
   it lacks.
@@ -48,8 +47,10 @@ acceptors() {
 # far_state: the other location's pair, read from each of its brokers over
 # Jolokia (an HTTP answer, not a TCP connect: through the platform mesh a connect
 # always succeeds). serving = a broker there has its client acceptor started;
-# auth = a broker there answers but refuses this broker's admin login (the two
-# locations hold different admin passwords): alive, state unknown; up = a broker
+# auth = a broker there answers with an HTTP 4xx: 401/403 refuse this broker's
+# admin login (the two locations hold different admin passwords), 429 is the
+# console's login rate limit after repeated failures (it then refuses even the
+# right password for a while): alive, state unknown; up = a broker
 # there answers (a backup, a broker still catching up); down = no answer from
 # either (the mesh's own 503 for a broker that is not ready).
 far_state() {
@@ -59,8 +60,8 @@ far_state() {
     r=$(jx '{"type":"read","mbean":"org.apache.activemq.artemis:broker=*,component=acceptors,name=\"artemis\"","attribute":"Started"}' "${h}" 2>/dev/null)
     case "${r}" in
       *'"Started":true'*) echo serving; return ;;
-      "HTTP/1.1 401"*|"HTTP/1.1 403"*) auth=1 ;;
       "HTTP/1.1 200"*) up=1 ;;
+      "HTTP/1.1 4"*) auth=1 ;;
     esac
   done
   if [ "${auth}" = 1 ]; then echo auth; elif [ "${up}" = 1 ]; then echo up; else echo down; fi
@@ -76,9 +77,24 @@ qtotal() {
 FAR=tcp://127.0.0.1:61620
 catch_up() {
   local t0=${SECONDS} row near=0 CATCHUP_MAX=20 MYQ='$ACTIVEMQ_ARTEMIS_MIRROR_to_'"${ME//-/_}"
-  if ! (exec 3<>/dev/tcp/127.0.0.1/61620) 2>/dev/null; then
-    WHY="no far broker serving"; return
-  fi
+  local st said=0
+  # The mirror link: the mirror-proxy accepts 127.0.0.1:61620 only while a broker
+  # of the other location serves. Open without catching up ONLY when no broker
+  # there answers at all; while one answers but the link is refused, hold (up to
+  # the catch-up timeout) -- never skip the catch-up while the link is down.
+  while ! (exec 3<>/dev/tcp/127.0.0.1/61620) 2>/dev/null; do
+    st=$(far_state)
+    if [ "${st}" = down ]; then WHY="no far broker serving"; return; fi
+    if [ $((SECONDS - t0)) -ge "${ARTEMIS_CATCHUP_TIMEOUT:-180}" ]; then
+      WHY="timeout after $((SECONDS - t0))s: the mirror link to ${PEERLOC} stayed refused although ${PEERLOC} answers (${st})"
+      log "WARN: ${WHY}"; return
+    fi
+    if [ "${said}" = 0 ]; then
+      said=1
+      log "WARN: ${PEERLOC} answers (${st}) but the mirror link (mirror-proxy, 127.0.0.1:61620) is refused; client acceptors stay CLOSED until it opens or ${ARTEMIS_CATCHUP_TIMEOUT:-180}s pass"
+    fi
+    sleep 5
+  done
   log "broker serves; client acceptors closed until caught up from ${PEERLOC}"
   WHY=timeout
   while [ $((SECONDS - t0)) -lt "${ARTEMIS_CATCHUP_TIMEOUT:-180}" ]; do
@@ -117,7 +133,7 @@ catch_up() {
   fi
 }
 pairs_supervisor() {
-  local r act open=0 synced=-100000 WARM=60 fl=-100 st down="" closed="" up=0 warned=-1
+  local r act open=0 synced=-100000 WARM=60 fl=-100 iv=5 st down="" closed="" up=0 warned=-1
   local T=${ARTEMIS_TAKEOVER:-60} C=${ARTEMIS_CATCHUP_TIMEOUT:-180}
   while true; do
     r=$(jx "{\"type\":\"read\",\"mbean\":\"${MBEAN}\",\"attribute\":[\"Active\",\"Backup\",\"ReplicaSync\"]}" 2>/dev/null)
@@ -125,15 +141,18 @@ pairs_supervisor() {
     act=0
     case "${r}" in *'"Active":true'*) act=1 ;; esac
     case "${r}" in *'"Backup":true'*) case "${r}" in *'"ReplicaSync":true'*) synced=${SECONDS} ;; esac ;; esac
-    if [ "${ROLE}" = passive ] && [ $((SECONDS - fl)) -ge 5 ]; then
-      fl=${SECONDS}; st=$(far_state)
+    # poll every 5 s; after a 4xx (a refused login) only every 60 s, so the
+    # supervisor does not keep the other location's console login rate limit
+    # tripped (it then refuses the operator's right password too)
+    if [ "${ROLE}" = passive ] && [ $((SECONDS - fl)) -ge "${iv}" ]; then
+      fl=${SECONDS}; st=$(far_state); iv=5; [ "${st}" = auth ] && iv=60
       if [ "${st}" = auth ]; then
         # alive but unreadable: hold the current role and count no time towards
         # a takeover or a failback (a real outage answers with nothing or a 503)
         down=""; closed=""; up=0
         if [ "${warned}" -lt 0 ] || [ $((SECONDS - warned)) -ge 60 ]; then
           warned=${SECONDS}
-          log "WARN: ${PEERLOC} answers but refuses this broker's admin login -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
+          log "WARN: ${PEERLOC} answers but refuses this broker's admin login (HTTP 401/403, or 429 after repeated failures) -- the two locations hold different admin passwords; holding the current role (no takeover, no failback) until they match"
         fi
       elif [ "${st}" = serving ]; then
         down=""; closed=""; up=$((up + 1))
@@ -246,25 +265,57 @@ haproxy -c -q -f "${CFG}" || { log "FATAL: the generated HAProxy configuration i
 log "following the serving broker of ${PEERLOC} (${N} brokers, AMQP header check on 61617)"
 
 # --- Gate: the listener is open only while a far broker serves -------------
-adm() { exec 5<>/dev/tcp/127.0.0.1/61621 || return 1; printf '%s\n' "$1" >&5; timeout 2 cat <&5; exec 5<&-; }
+# adm CMD: one admin-socket command; prints the reply. Non-zero when the socket
+# does not answer (1) or HAProxy rejects the command (2).
+adm() {
+  local out
+  exec 5<>/dev/tcp/127.0.0.1/61621 || return 1
+  printf '%s\n' "$1" >&5 || { exec 5<&-; return 1; }
+  out=$(timeout 2 cat <&5); exec 5<&-
+  printf '%s\n' "${out}"
+  case "${out}" in *[Ff]ail*|*[Ee]rror*|*"No such"*|*"Unknown command"*|*"cannot"*) return 2 ;; esac
+  return 0
+}
+# gate: reconcile the listener with the far brokers every second. The listener
+# state is READ BACK from HAProxy (`show stat`, mirror_in FRONTEND status) on
+# every pass, never remembered: a command that HAProxy did not apply is retried,
+# and a listener that cannot be brought to the wanted state restarts the sidecar.
 gate() {
-  local open=1 up i
-  # Close the listener as soon as the admin socket answers (no broker
-  # connects this early; the broker starts far more slowly than HAProxy).
-  for i in $(seq 1 50); do
-    if adm "disable frontend mirror_in" >/dev/null 2>&1; then open=0; break; fi
+  local st up have want cmd out rc bad=0 last="" i
+  for i in $(seq 1 100); do
+    adm "show info" >/dev/null 2>&1 && break
     sleep 0.1
   done
-  if [ "${open}" = 0 ]; then log "mirror port CLOSED until a far broker serves"
-  else log "WARNING: could not reach the HAProxy admin socket to close the mirror port"; fi
   while kill -0 "${HP}" 2>/dev/null; do
-    up=$(adm "show stat" 2>/dev/null | awk -F, '$1 ~ /^far_/ && $2 ~ /^r[0-9]+$/ && $18 == "UP" {n++} END {print n+0}')
-    if [ "${up:-0}" -gt 0 ] && [ "${open}" = 0 ]; then
-      adm "enable frontend mirror_in" >/dev/null 2>&1 && open=1 && log "far broker serving: mirror port OPEN"
-    elif [ "${up:-0}" = 0 ] && [ "${open}" = 1 ]; then
-      adm "disable frontend mirror_in" >/dev/null 2>&1 && open=0 && log "no far broker serving: mirror port CLOSED"
+    st=$(adm "show stat" 2>/dev/null)
+    have=$(printf '%s\n' "${st}" | awk -F, '$1 == "mirror_in" && $2 == "FRONTEND" {print $18; exit}')
+    if [ -z "${have}" ]; then
+      bad=$((bad + 1)); log "ERROR: the HAProxy admin socket gave no listener state (${bad})"
+    else
+      up=$(printf '%s\n' "${st}" | awk -F, '$1 ~ /^far_/ && $2 ~ /^r[0-9]+$/ && $18 == "UP" {n++} END {print n+0}')
+      want=PAUSED; cmd="disable frontend mirror_in"
+      if [ "${up:-0}" -gt 0 ]; then want=OPEN; cmd="enable frontend mirror_in"; fi
+      if [ "${have}" = "${want}" ]; then
+        bad=0
+        if [ "${have}" != "${last}" ]; then
+          last=${have}
+          if [ "${have}" = OPEN ]; then log "far broker serving: mirror port OPEN"
+          else log "no far broker serving: mirror port CLOSED"; fi
+        fi
+      else
+        out=$(adm "${cmd}" 2>&1); rc=$?
+        [ "${rc}" = 0 ] || log "ERROR: '${cmd}' failed (rc ${rc}): $(printf '%s' "${out}" | tr '\n' ' ')"
+        bad=$((bad + 1))
+        [ "${bad}" -gt 1 ] && log "WARNING: mirror port is ${have}, wanted ${want} (attempt ${bad})"
+        # the next pass re-reads the state; no sleep for the first correction
+        [ "${bad}" = 1 ] && continue
+      fi
     fi
-    sleep 1
+    if [ "${bad}" -ge 15 ]; then
+      log "ERROR: cannot bring the mirror port to ${want:-a known state} -- restarting the sidecar"
+      kill -TERM "${HP}" 2>/dev/null; return
+    fi
+    if [ -z "${last}" ]; then sleep 0.1; else sleep 1; fi
   done
 }
 haproxy -W -db -f "${CFG}" &

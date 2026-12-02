@@ -53,7 +53,7 @@ Debezium's pgoutput decoding needs wal_level = logical on the bundled cluster.
 {{/*
 Refuse controlplanecorporation/patroni-postgres 0.1-0.7: they carry a pgvector older than 0.8.7
 (CVE-2026-103484). Added in 1.1.2, when the bundled postgres-highly-available 2.8.0 had no guard of its
-own; postgres-highly-available 3.0.0 (this chart from 2.0.0) refuses them too, and this check is kept so
+own; postgres-highly-available 3.x (this chart from 2.0.0) refuses them too, and this check is kept so
 the error names this chart's own key. An empty value is refused as well, since it would hand the subchart
 an empty image. Same matching as pg-ha.validateImage: other registries, digests and non-version tags pass.
 */}}

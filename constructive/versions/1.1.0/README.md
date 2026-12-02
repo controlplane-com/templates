@@ -113,6 +113,8 @@ postgres:
     maxMemory: 1Gi
   volumeset:
     capacity: 10 # initial capacity in GiB (minimum is 10)
+    snapshots:
+      schedule: "0 3 * * *" # snapshots of the database volume, daily at 3am UTC, kept 7 days; "" turns them off
   # How the database's major-version guard names its fix in the logs: this chart's values path, wizard field,
   # README section and the image to pin. Leave as is.
   upgradeHint:
@@ -251,6 +253,7 @@ The Docs pane lists the types and mutations generated from your modules. If the 
 - Jobs that modules enqueue are not processed: this template runs no job worker.
 - A PostgreSQL restart interrupts the API at any replica count, and the first `helm upgrade` after an install can restart it.
 - Use a single-location GVC: the bundled database runs in one location. Uninstalling deletes the database volume.
+- Upgrading from 1.0.0 turns on daily snapshots of the database volume (`postgres.volumeset.snapshots.schedule`); set it to `""` to keep them off.
 
 ## Links
 

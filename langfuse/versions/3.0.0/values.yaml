@@ -133,7 +133,7 @@ redis:
 
 # ─── ClickHouse ───────────────────────────────────────────────────────────────
 # Stores all traces, observations and scores; powers the dashboards. Data parts
-# live in the object store above; the volumeset holds local metadata only.
+# live in the object store above; the volumeset holds the metadata that maps them.
 clickhouse:
   image: clickhouse/clickhouse-server:26.8 # Langfuse 4 needs 25.12 or newer; the chart refuses older tags
   resources:
@@ -148,3 +148,6 @@ clickhouse:
   credentialsSecretName: my-langfuse-clickhouse
   volumeset:
     capacity: 10 # initial capacity in GiB (minimum is 10)
+    snapshots:
+      schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d    # how long each snapshot is kept

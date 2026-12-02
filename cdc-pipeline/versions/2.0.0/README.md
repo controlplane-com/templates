@@ -12,7 +12,7 @@ from the database into Kafka topics.
 An umbrella chart. It deploys and wires together three existing templates rather than reimplementing them;
 each component's own README is the reference for its knobs, storage and backups:
 
-- **`postgres-highly-available`** (3.0.0) — the CDC source: three Patroni-managed PostgreSQL 18 members with
+- **`postgres-highly-available`** (3.1.0) — the CDC source: three Patroni-managed PostgreSQL 18 members with
   `wal_level = logical`, etcd, and an HAProxy endpoint that always reaches the leader. A cluster created by
   1.x keeps PostgreSQL 17.
 - **`kafka`** — the transport: a three-broker KRaft cluster with SASL users, the `debezium` user among its
@@ -95,6 +95,8 @@ postgres-highly-available:
   image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters; a 1.x cluster keeps 17; tags 0.1-0.7 are refused
   volumeset:
     capacity: 10 # GiB per member; a quarter of it caps the WAL a replication slot may hold back
+    snapshots:
+      schedule: "0 3 * * *" # snapshots of every member's volume, daily at 3am UTC; "" turns them off
   proxy:
     enabled: true # Debezium connects through the HAProxy leader endpoint; keep it on
   backup:
@@ -155,6 +157,9 @@ debezium-server:
       saslUsername: "debezium" # must be a client-listener user and a Kafka super user
   volumeset:
     capacity: 10 # offsets; deleting it makes the connector snapshot every table again
+    snapshots:
+      schedule: "0 3 * * *" # snapshots of the offsets volume, daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d # how long each snapshot is kept
 ```
 
 ### Kafbat UI (optional)
@@ -186,7 +191,7 @@ kafka:
 
 ## Upgrading from 1.x
 
-2.0.0 moves the database to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18;
+2.0.0 moves the database to the `postgres-highly-available` 3.1.0 template. New clusters run PostgreSQL 18;
 an existing cluster keeps PostgreSQL 17 in place, because the new image
 (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version
 of its data directory. The upgrade needs no pin. What changes:
@@ -382,6 +387,7 @@ needs the new password too.
 - **A 1.x database stays on PostgreSQL 17 after the upgrade; new clusters run 18.** Moving to 18 is a copy into a new release — see [Moving to PostgreSQL 18](#moving-to-postgresql-18).
 - **Debezium's replication slot follows a database switchover.** It is a PostgreSQL 17+ failover slot (`debezium-server.source.postgres.slotFailover`), so every replica holds a synchronized copy and Debezium resumes on the new leader; changes around a leader change can be delivered twice, so consumers must tolerate duplicates.
 - **Dependency versions are pinned in `Chart.yaml`** and move only with a new version of this template.
+- **The database and Debezium offsets volumes are snapshotted daily at 03:00 UTC** and each snapshot is kept seven days (`postgres-highly-available.volumeset.snapshots`, `debezium-server.volumeset.snapshots`; `schedule: ""` turns one off). Upgrading from 1.x turns these schedules on.
 - **Uninstalling deletes every volume set** (database, Kafka topics, Debezium offsets); final snapshots are kept for seven days.
 
 ## Links

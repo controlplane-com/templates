@@ -103,6 +103,8 @@ postgres:
     credentialsSecretName: my-litellm-db-credentials  # PREREQUISITE dictionary secret (username, password, database) — must exist BEFORE install
   volumeset:
     capacity: 10              # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # snapshots of the database volume, daily at 3am UTC, kept 7 days; "" turns them off
 ```
 
 ### Redis
@@ -261,6 +263,7 @@ Check the object size before restoring from one.
 - **Redis ships authless by default** (same-GVC firewall is the boundary). To require AUTH, create the Redis password secret and set `redis.redis.auth.fromSecret.enabled: true` with its name; changing it later follows [Rotating the Redis password](#rotating-the-redis-password).
 - **Postgres data survives reinstall of the proxy** — to reset virtual keys/spend you must also reinstall the database (its volumeset).
 - **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release that keeps the same keys secret. See [Upgrading from 1.x](#upgrading-from-1x).
+- Upgrading a 1.x release also turns on daily snapshots of the database volume (`postgres.volumeset.snapshots.schedule`); set it to `""` to keep them off.
 - **First install self-heals a brief DB-timing gap.** On a cold install the proxy can start before Postgres accepts connections and log a `P1001` error with one restart; it recovers automatically once the database is ready (about 1.5–2 minutes to healthy). No action needed.
 
 ## Links

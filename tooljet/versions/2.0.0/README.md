@@ -9,7 +9,7 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
 ## Architecture
 
 - **ToolJet server** — a `standard` HTTP workload (`RELEASE_NAME-tooljet`, port 3000) serving the UI + API; scale with `tooljet.replicas`. Runs DB migrations automatically on boot. PostgREST (ToolJet Database API) and a fallback Redis run inside the container — no extra workloads.
-- **PostgreSQL** (`postgres` subchart 4.0.2, PostgreSQL 19) — one instance, three databases, all auto-created on first boot: `tooljet` (apps, users, encrypted datasource creds), `tooljet_db` (the ToolJet Database, with one schema and one login role per workspace) and `sample_db` (ToolJet's sample data source). A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
+- **PostgreSQL** (`postgres` subchart 4.1.0, PostgreSQL 19) — one instance, three databases, all auto-created on first boot: `tooljet` (apps, users, encrypted datasource creds), `tooljet_db` (the ToolJet Database, with one schema and one login role per workspace) and `sample_db` (ToolJet's sample data source). A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, optional) — shared job queue + multiplayer coordination; required when `tooljet.replicas >= 2`. Pinned to one data node + one sentinel.
 - **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds ToolJet's root-of-trust keys.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and ToolJet connects with it.
@@ -120,6 +120,8 @@ postgres:
     maxMemory: 1Gi
   volumeset:
     capacity: 10              # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # snapshots of the database volume, daily at 3am UTC, kept 7 days; "" turns them off
 ```
 
 ### Redis (optional — required for replicas >= 2)
@@ -282,6 +284,7 @@ Check the object size before restoring from one.
 ## Important Notes
 
 - **Upgrading a 1.x release needs `postgres.image: postgres:16`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a `pg_dumpall` into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
+- Upgrading a 1.x release also turns on daily snapshots of the database volume (`postgres.volumeset.snapshots.schedule`); set it to `""` to keep them off.
 - **Every prerequisite secret must exist before install** — the keys secret (`secrets.name`), the database credentials secret (`postgres.config.credentialsSecretName`) and, with Redis auth on, the Redis password secret (`redis.redis.auth.fromSecret.name`). A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
 - **`SECRET_KEY_BASE` and `LOCKBOX_MASTER_KEY` are write-once — never rotate them.** Rotating `LOCKBOX_MASTER_KEY` corrupts every stored datasource credential.
 - **Without a ToolJet license the free tier allows 2 apps** — creating a third is refused with `You have reached your maximum limit for apps.`

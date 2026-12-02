@@ -324,6 +324,9 @@ debezium-server:
   volumeset:
     capacity: 10
     performanceClass: general-purpose-ssd
+    snapshots:
+      schedule: "0 3 * * *"    # offsets volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d    # how long each snapshot is kept
 
   firewall:
     internal:

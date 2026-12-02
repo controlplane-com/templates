@@ -1,6 +1,6 @@
 CDC pipeline {{ .Release.Name }} is deploying in GVC {{ .Values.global.cpln.gvc }}.
   Source database: {{ .Release.Name }}-postgres-ha-proxy.{{ .Values.global.cpln.gvc }}.cpln.local:5432
-    (postgres-highly-available 3.0.0, {{ index .Values "postgres-highly-available" "image" }})
+    (postgres-highly-available 3.1.0, {{ index .Values "postgres-highly-available" "image" }})
   Change events:   {{ .Release.Name }}-cluster.{{ .Values.global.cpln.gvc }}.cpln.local:9092
     (topics {{ index .Values "debezium-server" "source" "serverName" }}.<schema>.<table>)
 

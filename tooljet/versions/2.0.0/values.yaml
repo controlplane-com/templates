@@ -47,7 +47,7 @@ internalAccess:
   # workloads:
   #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
-# ─── PostgreSQL (subchart: postgres 4.0.2) — app DB + ToolJet Database ──
+# ─── PostgreSQL (subchart: postgres 4.1.0) — app DB + ToolJet Database ──
 # The bundled PostgreSQL can back itself up on a schedule. Every knob of the
 # `postgres` template is available under this key — nothing extra to install:
 #   postgres.backup.enabled: true

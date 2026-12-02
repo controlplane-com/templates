@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     title: Bundled PostgreSQL
     after: capture
     steps:
@@ -387,10 +387,38 @@ steps:
             options:
               - { value: general-purpose-ssd, label: General purpose SSD }
               - { value: high-throughput-ssd, label: High throughput SSD }
+          - path: debezium-server.volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Offsets volume snapshot schedule (UTC)
+            description: >-
+              Leave it empty to turn scheduled snapshots off. A final snapshot is taken when the volume set is
+              deleted, with or without a schedule.
+            docs: "/reference/volumeset#snapshots"
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+          - path: debezium-server.volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep offsets snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
         rules:
           - rule: oldSelf == null || self['debezium-server'].volumeset.capacity >= oldSelf['debezium-server'].volumeset.capacity
             paths: [debezium-server.volumeset.capacity]
             message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+          - rule: >-
+              self['debezium-server'].volumeset.snapshots.schedule != null &&
+              (self['debezium-server'].volumeset.snapshots.schedule == '' ||
+              self['debezium-server'].volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            # Mirrors the debezium-server subchart's debezium.validateSnapshots (a subchart define, so no mirrors key).
+            paths: [debezium-server.volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
 
 # Rules over the imported values: their issues show on the imported fields' steps.
 rules:

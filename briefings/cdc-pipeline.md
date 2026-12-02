@@ -12,9 +12,9 @@ database.
 
 | Component | Source | Role |
 |---|---|---|
-| `postgres-highly-available` | dependency, pinned **3.0.0** since 2.0.0 (image `patroni-postgres:0.9`: new clusters PG 18, 1.x clusters stay PG 17) | the CDC source (`walLevel: logical`), with automatic failover |
+| `postgres-highly-available` | dependency, pinned **3.1.0** since 2.0.0 (image `patroni-postgres:0.9`: new clusters PG 18, 1.x clusters stay PG 17) | the CDC source (`walLevel: logical`), with automatic failover |
 | `kafka` | dependency, pinned **4.3.0** | the transport; `User:debezium` is a super user; SASL passwords from the credentials secret; health sidecar and Kafka exporter off |
-| `debezium-server` | dependency, pinned **1.3.0** | reads the replication stream through HAProxy, writes to Kafka; creates its slot as a PG 17+ failover slot |
+| `debezium-server` | dependency, pinned **1.4.0** since 2.0.0 | reads the replication stream through HAProxy, writes to Kafka; creates its slot as a PG 17+ failover slot |
 | `validation.yaml` | this chart | cross-component checks at render |
 | `policy-kafka-credentials.yaml` | this chart | its only resource: `reveal` on the credentials secret for the kafka identity (`<release>`, from kafka's own `kafka.name` helper, via `cdc.kafka.identityName`) |
 
@@ -114,15 +114,22 @@ database.
 
 ## What 2.0.0 changed (work item 5605, PostgreSQL 19 batch 7, 2026-11-30)
 
-- **postgres-highly-available 2.8.0 → 3.0.0** (`patroni-postgres:0.9`, bundles PG 14-18). New clusters run
+- **postgres-highly-available 2.8.0 → 3.1.0** (`patroni-postgres:0.9`, bundles PG 14-18). New clusters run
   **PostgreSQL 18**; a 1.x cluster keeps 17 in place (each member runs its data directory's major), so no pin.
-  Nothing else in the pipeline moves: kafka 4.3.0, debezium-server 1.3.0 (Debezium 3.0.8) unchanged. The 0.9
+  kafka 4.3.0 unchanged; debezium-server 1.3.0 → 1.4.0 (still Debezium 3.0.8; 1.4.0 only adds the snapshot knob).
+- **Daily volume snapshots (work item 5219, carried in 2026-12-02):** pg-ha 3.1.0 and debezium-server 1.4.0 each
+  default `volumeset.snapshots.schedule: "0 3 * * *"` (7d; `""` = off; at most hourly, refused at render by the
+  subchart). 1.x rendered retention with no schedule, so the upgrade turns both schedules on. The parent declares
+  `debezium-server.volumeset.snapshots` in its values and binds both fields plus a rule mirroring
+  `debezium.validateSnapshots` in its Debezium Server wizard group (the pg-ha fields come with the import). Kafka's
+  log volumesets already snapshot daily at 00:00 (`kafka.kafka.volumes.logs.snapshots`, unchanged); the pg-ha etcd
+  volumeset (`{rel}-etcd-vs`) has no schedule — a candidate, not done. The 0.9
   default makes the 1.1.2 image pin equal to pg-ha's own default; `cdc.validatePostgresHAImage` is kept so the
   error names this chart's key (pg-ha 3.0.0 also refuses 0.1-0.7, and its error fires first at render).
 - **Upgrade = the 1.1.2 shape:** a rolling Patroni restart with a leader change; Debezium resumes from its
   failover slot. pg-ha's slot settings (`ignore_slots`, `sync_replication_slots`, `hot_standby_feedback`) are
-  identical in 2.8.0 and 3.0.0. Default logical backup image → `postgres-backup:18.2.0` (backs up 17 and 18).
-  pg-ha 3.0.0 drops `cpln-connector` from the AWS backup identity; 2.8.0 attached no `aws::ReadOnlyAccess`, so
+  identical in 2.8.0 and 3.1.0. Default logical backup image → `postgres-backup:18.2.0` (backs up 17 and 18).
+  pg-ha 3.x drops `cpln-connector` from the AWS backup identity; 2.8.0 attached no `aws::ReadOnlyAccess`, so
   no IAM change for users. This chart itself attaches `cpln-connector` nowhere.
 - **Debezium 3.0 lists PostgreSQL 12-17, not 18.** A local Debezium-on-18 probe was blocked (host disk full,
   Docker store I/O errors); a fresh 2.0.0 install (CI + live) is the proof that Debezium 3.0.8 streams from

@@ -59,6 +59,9 @@ jetstream:
 
 volumeset:
   capacity: 10 # initial capacity in GiB per replica (minimum is 10)
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots of every server's volume, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
 
 # Any additional valid NATS configuration — appended verbatim to the generated
 # server config at startup. A syntax error here is a container that will not

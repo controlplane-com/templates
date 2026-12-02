@@ -194,6 +194,34 @@ steps:
             rules:
               - rule: oldSelf == null || !oldSelf.jetstream.enabled || self.volumeset.capacity >= oldSelf.volumeset.capacity
                 message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volumes.
+          - path: volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: >-
+              Snapshots of every server's JetStream volume. Leave it empty to turn scheduled snapshots off; a
+              final snapshot is taken when the volume set is deleted either way.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+            docs: "/reference/volumeset#snapshots"
+            rules:
+              - rule: >-
+                  self.volumeset.snapshots.schedule != null &&
+                  (self.volumeset.snapshots.schedule == '' ||
+                  self.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+                mirrors: nats.validateSnapshots
+                message: >-
+                  Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+                  empty string ("") to turn them off.
+          - path: volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
         rules:
           - rule: >-
               sum(self.locations.map(l, l.replicas == null ? 0 : l.replicas)) != 2

@@ -102,7 +102,12 @@ jetstream:
 
 volumeset:
   capacity: 10 # initial capacity in GiB per replica (minimum is 10)
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots of every server's volume, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
 ```
+
+The schedule is a 5-field cron in UTC with a single fixed minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at render. Deleting the volume set (uninstall, or turning JetStream off) takes a final snapshot whatever the schedule, kept for `retentionDuration`.
 
 ### Extra configuration
 
@@ -205,7 +210,8 @@ Values that moved or were removed in 3.0.0 — the chart names each one at rende
 - **Rotating the password does not apply by itself.** After updating the secret, run `cpln workload force-redeployment RELEASE-nats --gvc GVC`; until then the old password keeps working. Clients need the new password once the servers restart. While the redeploy rolls (a few minutes), restarted and not-yet-restarted servers refuse each other's routes, so messages published on one side do not reach subscribers on the other until every server has restarted; rotate in a quiet window.
 - **Every location in `locations` must already exist in the GVC.** The platform accepts a location a GVC does not have without any error — the servers there simply never start. Each server checks this against the live GVC at boot: with JetStream enabled a fresh server refuses to start, and an already-initialised one warns and keeps serving rather than taking a live cluster down. Look for `[nats]` lines in the workload log.
 - **Locations in the GVC that are not in `locations` run nothing.** Their deployment reads `This workload location is deactivated because maxScale is set to 0`. That is intended, not a failure.
-- **JetStream state lives on the volume set.** Uninstalling deletes it. Streams default to `num_replicas: 1`, so a stream only survives a server loss if you set `num_replicas` to 3 or more when you create it — that is per-stream, in your application, not a setting in this template.
+- **JetStream state lives on the volume set.** Uninstalling deletes it, after a final volume snapshot kept for `volumeset.snapshots.retentionDuration`. Streams default to `num_replicas: 1`, so a stream only survives a server loss if you set `num_replicas` to 3 or more when you create it — that is per-stream, in your application, not a setting in this template.
+- **Upgrading from 3.1.0 or earlier turns on daily volume snapshots, and deleting the volume set now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumeset.snapshots.schedule: ""` to keep scheduled ones off.
 - **`nats_extra_config` is injected verbatim and stored in the Helm release.** A syntax error there is a container that will not start, not a render failure; never put credentials in it.
 - **Pinning a single `/32` in `allowCIDR` will lock you out when your egress IP rotates.** Measured: a corporate proxy pool moved the client to a different address and the endpoint began returning 403 against a perfectly healthy workload; widening the range restored access in ~4 minutes. Use a range wide enough to cover your egress, not just the address you happen to have today.
 - **A firewall change takes up to ~10 minutes to propagate.** After changing `allowCIDR` or `internalAccess`, keep re-testing rather than concluding the knob is broken.

@@ -277,6 +277,17 @@ error instead of the destructive-upgrade refusal.
 {{- include "nats.validatePorts" . -}}
 {{- include "nats.validateInternalAccess" . -}}
 {{- include "nats.validateAuth" . -}}
+{{- include "nats.validateSnapshots" . -}}
+{{- end -}}
+
+{{/* A volume snapshot schedule runs at most hourly: a 5-field cron with a single fixed minute. */}}
+{{- define "nats.validateSnapshots" -}}
+{{- $s := trim (toString (.Values.volumeset.snapshots.schedule | default "")) -}}
+{{- if $s -}}
+{{- if not (regexMatch "^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$" $s) -}}
+{{- fail (printf "nats: volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $s) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 

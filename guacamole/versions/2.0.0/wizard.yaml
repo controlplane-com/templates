@@ -229,6 +229,15 @@ steps:
           New installs of this version run PostgreSQL 19. This release keeps the major its data was created
           with, so the image below stays on it. Moving the data to 19 is a dump and restore into a new
           release; see Upgrading from 1.x in the README.
+      - type: note
+        severity: info
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          This upgrade turns on a daily snapshot of the database volume at 03:00 UTC, kept for 7 days
+          (Snapshot schedule in the database storage settings). Clear the schedule to keep scheduled
+          snapshots off.
       - path: postgres.image
         type: string
         format: image

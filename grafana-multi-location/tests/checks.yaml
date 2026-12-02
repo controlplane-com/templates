@@ -42,7 +42,9 @@ checks:
   - id: dashboard-reaches-every-location
     description: >-
       A dashboard saved through the Grafana API is stored in the stretched database and reads back from the
-      Patroni member in every location, so every location's Grafana sees the same dashboards.
+      Patroni member in every location, so every location's Grafana sees the same dashboards. Grafana 12+
+      keeps dashboards in unified storage (the `resource` table), older releases in `dashboard`, so the
+      read-back looks in both.
     exec:
       workload: "{release}-postgres"
       container: patroni-postgres
@@ -63,7 +65,9 @@ checks:
         for h in $hosts; do
           total=$((total + 1))
           for i in $(seq 1 20); do
-            if psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>/dev/null | grep -qx "$M"; then
+            if { psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>/dev/null
+                 psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select name from resource where name = '$M'" 2>/dev/null
+               } | grep -qx "$M"; then
               found=$((found + 1)); break
             fi
             sleep 3

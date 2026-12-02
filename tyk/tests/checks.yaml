@@ -37,7 +37,7 @@ checks:
         H={release}-tyk-api-gateway.{gvc}.cpln.local
         req() { exec 3<>/dev/tcp/$H/8080 || return 1; printf '%b' "$1" >&3; timeout 15 cat <&3; exec 3>&-; }
         echo "NOKEY $(req "GET /tyk/apis HTTP/1.1\r\nHost: $H\r\nConnection: close\r\n\r\n" | head -1)"
-        echo "WITHKEY $(req "GET /tyk/apis HTTP/1.1\r\nHost: $H\r\nX-Tyk-Authorization: {admin_key}\r\nConnection: close\r\n\r\n" | tail -1)"
+        echo "WITHKEY $(req "GET /tyk/apis HTTP/1.1\r\nHost: $H\r\nX-Tyk-Authorization: {admin_key}\r\nConnection: close\r\n\r\n" | tr -d '\r\n')"
     expect:
       stdout: '(?s)^NOKEY HTTP/1\.1 403.*^WITHKEY .*"api_id"\s*:\s*"e2e"'
     retries: 6

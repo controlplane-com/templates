@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database server step, which holds this database's image and compute; the database type
@@ -35,7 +35,7 @@ imports:
       - image
       - resources
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -59,7 +59,7 @@ imports:
           Keep Same GVC: Dify's tiers connect like any other workload. The database password is the guard against
           code run in the sandbox; narrowing this to Dify's own workloads is a planned follow-up.
   - template: redis
-    version: 3.9.0
+    version: 3.9.2
     when: self.redis.enabled
     title: Redis
     # After the database steps. Only the resources step stays: the password secret is on the Credentials step,

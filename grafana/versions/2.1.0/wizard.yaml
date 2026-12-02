@@ -12,7 +12,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -37,7 +37,7 @@ imports:
           workload under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -125,7 +125,7 @@ steps:
             label: Redis minimum CPU
             required: true
             advanced: true
-          - path: redis.redis.resources.cpu
+          - path: redis.redis.resources.maxCpu
             type: quantity
             quantity: cpu
             label: Redis maximum CPU
@@ -137,7 +137,7 @@ steps:
             label: Redis minimum memory
             required: true
             advanced: true
-          - path: redis.redis.resources.memory
+          - path: redis.redis.resources.maxMemory
             type: quantity
             quantity: memory
             label: Redis maximum memory
@@ -155,7 +155,7 @@ steps:
             label: Sentinel minimum CPU
             required: true
             advanced: true
-          - path: redis.sentinel.resources.cpu
+          - path: redis.sentinel.resources.maxCpu
             type: quantity
             quantity: cpu
             label: Sentinel maximum CPU
@@ -167,7 +167,7 @@ steps:
             label: Sentinel minimum memory
             required: true
             advanced: true
-          - path: redis.sentinel.resources.memory
+          - path: redis.sentinel.resources.maxMemory
             type: quantity
             quantity: memory
             label: Sentinel maximum memory
@@ -176,13 +176,13 @@ steps:
         rules:
           # Redis and Sentinel are stateful workloads: the platform rejects a max:min ratio above 4:1.
           - rule: >-
-              cpuMillicores(self.redis.redis.resources.cpu) <= 4 * cpuMillicores(self.redis.redis.resources.minCpu) &&
-              memoryBytes(self.redis.redis.resources.memory) <= 4 * memoryBytes(self.redis.redis.resources.minMemory)
+              cpuMillicores(self.redis.redis.resources.maxCpu) <= 4 * cpuMillicores(self.redis.redis.resources.minCpu) &&
+              memoryBytes(self.redis.redis.resources.maxMemory) <= 4 * memoryBytes(self.redis.redis.resources.minMemory)
             paths: [redis.redis.resources.minCpu, redis.redis.resources.minMemory]
             message: The Redis maximum CPU and memory can each be at most 4 times their minimum on a stateful workload.
           - rule: >-
-              cpuMillicores(self.redis.sentinel.resources.cpu) <= 4 * cpuMillicores(self.redis.sentinel.resources.minCpu) &&
-              memoryBytes(self.redis.sentinel.resources.memory) <= 4 * memoryBytes(self.redis.sentinel.resources.minMemory)
+              cpuMillicores(self.redis.sentinel.resources.maxCpu) <= 4 * cpuMillicores(self.redis.sentinel.resources.minCpu) &&
+              memoryBytes(self.redis.sentinel.resources.maxMemory) <= 4 * memoryBytes(self.redis.sentinel.resources.minMemory)
             paths: [redis.sentinel.resources.minCpu, redis.sentinel.resources.minMemory]
             message: The Sentinel maximum CPU and memory can each be at most 4 times their minimum on a stateful workload.
           - rule: >-
@@ -688,6 +688,11 @@ yamlOnly:
     reason: Grafana connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
 
 migrations:
+  # 2.1.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory.
+  - { fromVersions: "<2.1.0", from: redis.redis.resources.cpu, to: redis.redis.resources.maxCpu }
+  - { fromVersions: "<2.1.0", from: redis.redis.resources.memory, to: redis.redis.resources.maxMemory }
+  - { fromVersions: "<2.1.0", from: redis.sentinel.resources.cpu, to: redis.sentinel.resources.maxCpu }
+  - { fromVersions: "<2.1.0", from: redis.sentinel.resources.memory, to: redis.sentinel.resources.maxMemory }
   # A 1.x release never set postgres.image, so it runs postgres:18 (the postgres 3.4.1 subchart's default), and
   # its data directory is PostgreSQL 18. Carry-over would hand it the new default postgres:19, which refuses to
   # start on that data: keep the installed image instead. Claims the postgres import's own image migration (the

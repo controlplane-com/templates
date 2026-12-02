@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database server step, which follows the Database, login and keys step that picks it.
@@ -37,7 +37,7 @@ imports:
           Langflow connects to its database like any other workload: keep Same GVC, or add the Langflow workload under
           Allowed workloads.
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -61,7 +61,7 @@ imports:
           Langflow connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Langflow
           workload under Allowed workloads.
   - template: redis
-    version: 3.9.0
+    version: 3.9.2
     when: self.redis.enabled
     title: Redis
     # Right after the Langflow step whose Redis job queue switch turns it on.

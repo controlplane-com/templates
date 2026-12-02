@@ -238,6 +238,15 @@ Point the LangGraph SDK (`langgraph_sdk.get_client(url=...)`) or Agent Chat UI a
 
 Aegra has no UI of its own. To chat with an agent in a browser, open the hosted [Agent Chat UI](https://agentchat.vercel.app) with your public URL and a graph name, for example `https://agentchat.vercel.app/?apiUrl=PUBLIC_URL&assistantId=stress_test`. The browser calls Aegra directly, so it needs the public URL, and anyone with that URL can call your agents unless your image adds an auth handler.
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled PostgreSQL to template version 4.0.2 → 4.1.0 (single instance) and 3.0.0 → 3.1.0 (highly available), and the bundled Redis from 3.9.0 to 3.9.2. Keep the same values file and secrets.
+
+- **Daily database snapshots turn on.** Earlier versions scheduled none. The PostgreSQL volumes are now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`postgresHA.volumeset.snapshots.schedule` / `postgres.volumeset.snapshots.schedule` and `retentionDuration`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- The Redis backup identity, if you turned on `redis.backup` with AWS, no longer carries the `cpln-connector` policy, only your bucket-scoped one.
+
+The upgrade restarts the database and Redis workloads one replica at a time.
+
 ## Upgrading from 1.x
 
 **Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19 (`pgvector/pgvector:0.8.7-pg19`). A 1.x release's data directory was created by PostgreSQL 18, and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Aegra restarts until its database is back, and the logs repeat `[pg-guard] REFUSING TO START`.

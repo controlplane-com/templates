@@ -42,4 +42,6 @@
 - **Catalog:** `agentSecrets` is `kind: other` (its keys are user-chosen; the validator requires fixed keys for a dictionary). The `postgres.backup` / `postgresHA.backup` blocks are declared in `values.yaml` (logto pattern) so the catalog can list the bucket, cloud-account and MinIO-keys prerequisites.
 
 ## Status
+
+- **2.1.0 (2026-12-02): postgres 4.0.2 → 4.1.0, postgres-highly-available 3.0.0 → 3.1.0, redis 3.9.0 → 3.9.2.** Database volumes now take daily snapshots (03:00 UTC, kept 7d; `""` turns them off — work item 5219); the Redis backup identity no longer carries `cpln-connector` (work item 5619). Baseline `tests/baselines/2.1.0.yaml` upgrades from 2.0.0.
 2.0.0: single-instance PostgreSQL 19 (postgres 4.0.2 with `pgvector/pgvector:0.8.7-pg19`, backup image 19.1.0), HA on postgres-highly-available 3.0.0 (new clusters 18, logical backup image 18.2.0), NOTES.txt upgrade warning with the pgvector pin, wizard image carry-over + cross-major warning, README "Upgrading from 1.x". The chart's identity never attached `cpln-connector`. CI: `fresh-is-19`, refused-then-pinned upgrade from 1.0.0 (`guard-holds`, `pinned-stays-18`, `thread-persists`), and an `ha` variant (fresh HA install, `ha-is-18`).

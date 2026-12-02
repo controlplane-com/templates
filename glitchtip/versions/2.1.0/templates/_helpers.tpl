@@ -217,12 +217,12 @@ IS the migration path.
 The Redis password became a user-created prerequisite secret in 1.4.0 (the
 redis subchart's fromSecret method). A plaintext password carried forward from
 a 1.3.x values file fails at render, naming the replacement. The subchart's own
-default for password.value is "your-password" (it is merged into these values),
+default for password.value is "your-password" (redis 3.4.x) / "change-me-redis-password" (3.9.x) (it is merged into these values),
 so only a value other than that default counts as "set".
 */}}
 {{- define "glitchtip.validateRedisSecret" -}}
 {{- $pw := dig "auth" "password" dict (.Values.redis.redis | default dict) -}}
-{{- if or (dig "enabled" false $pw) (not (has (dig "value" "your-password" $pw) (list "" "your-password"))) -}}
+{{- if or (dig "enabled" false $pw) (not (has (dig "value" "change-me-redis-password" $pw) (list "" "your-password" "change-me-redis-password"))) -}}
 {{- fail "glitchtip: redis.redis.auth.password was REMOVED in 1.4.0. The Redis password is now a prerequisite `dictionary` secret you create (key: password), named by redis.redis.auth.fromSecret.name. Upgrading from 1.3.x: create it under a NEW name holding your CURRENT Redis password, set redis.redis.auth.fromSecret.name to that name, and remove redis.redis.auth.password — see \"Upgrading from 1.3.1\" in the README." -}}
 {{- end -}}
 {{- end }}

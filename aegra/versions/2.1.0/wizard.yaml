@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # The Database step comes first for its prerequisite secret; the server settings (the parent's Database
@@ -39,7 +39,7 @@ imports:
           Aegra connects to its database like any other workload: keep Same GVC, or add the Aegra workload under
           Allowed workloads.
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -63,7 +63,7 @@ imports:
           Aegra connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Aegra
           workload under Allowed workloads.
   - template: redis
-    version: 3.9.0
+    version: 3.9.2
     title: Redis
     after: dbserver
     steps:

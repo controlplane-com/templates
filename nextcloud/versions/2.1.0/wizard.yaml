@@ -12,7 +12,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # After the Advanced step, which holds the server, storage and network of the same database.
@@ -36,7 +36,7 @@ imports:
       - volumeset
       - internalAccess
   - template: postgres-highly-available
-    version: 3.0.0
+    version: 3.1.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -65,7 +65,7 @@ imports:
           Nextcloud connects through the HAProxy endpoint like any other workload: keep Same GVC, or add both
           Nextcloud workloads under Allowed workloads.
   - template: redis
-    version: 3.9.1
+    version: 3.9.2
     when: self.redis.enabled
     title: Redis
     # Its remaining steps only apply to production mode, which the chart refuses; in dev mode every setting
@@ -829,7 +829,34 @@ steps:
             help: >-
               Holds the users, shares, file index and activity. Uninstalling the release deletes the volume set, so
               the data does not survive a reinstall.
+          - path: postgres.volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Database snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+            docs: "/reference/volumeset#snapshots"
+          - path: postgres.volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep database snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
         rules:
+          # Restated from the postgres descriptor (postgres.validateSnapshots): excluding its volumeset dropped the
+          # check, which the subchart still performs.
+          - rule: >-
+              self.postgres.volumeset.snapshots.schedule != null &&
+              (self.postgres.volumeset.snapshots.schedule == '' ||
+              self.postgres.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            paths: [postgres.volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
           - rule: oldSelf == null || self.postgres.volumeset.capacity >= oldSelf.postgres.volumeset.capacity
             paths: [postgres.volumeset.capacity]
             message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.

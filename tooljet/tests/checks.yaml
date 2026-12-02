@@ -1,0 +1,210 @@
+# Feature checks for the tooljet template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
+# admin_password).
+#
+# The app checks are Node scripts run in the ToolJet container against its own 127.0.0.1:3000. The first
+# one sets up the Super Admin (the first-run onboarding a user does in the browser), so every later check
+# can sign in. The ToolJet Database checks create a table and a row through ToolJet's API: ToolJet hands
+# them to the PostgREST inside its container, which runs them in tooljet_db as the workspace's own role
+# (user_<workspace id>), so a row read back proves ToolJet, PostgREST and PostgreSQL all work together.
+# The database checks run psql in the bundled postgres container (local socket, as the POSTGRES_USER the
+# credentials secret sets). The runner reads any {word} as a placeholder, so the scripts avoid that shape
+# (no JavaScript template literals).
+checks:
+  - id: tooljet-healthy
+    description: ToolJet answers its health endpoint (the server starts only after its migrations ran).
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        node -e '
+        fetch("http://127.0.0.1:3000/api/health")
+          .then(async (r) => console.log("HEALTH " + r.status + " " + (await r.text()).slice(0, 200)))
+          .catch((e) => console.log("ERR " + e));'
+    expect:
+      stdout: "^HEALTH 200 "
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: admin-login-and-table-row
+    description: >-
+      The Super Admin is set up (first run) and signs in, then creates a ToolJet Database table tagged with
+      the running version, inserts a row through the PostgREST proxy and reads it back.
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        V='{version}' EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const tag = process.env.V.split(".").join("_");
+        const table = "e2e_" + tag;
+        const note = "e2e-" + process.env.V;
+        (async () => {
+          // First run only: an already set-up instance refuses this, which is fine.
+          const s = await fetch(U + "/onboarding/setup-super-admin", { method: "POST", headers: J,
+            body: JSON.stringify({ email: process.env.EMAIL, name: "E2E Admin", password: process.env.PW, workspaceName: "e2e" }) });
+          console.log("SETUP " + s.status);
+          const r = await fetch(U + "/authenticate", { method: "POST", headers: J,
+            body: JSON.stringify({ email: process.env.EMAIL, password: process.env.PW }) });
+          const body = await r.json();
+          console.log("LOGIN " + r.status);
+          const org = body.current_organization_id || body.currentOrganizationId;
+          const H = { ...J, Cookie: r.headers.getSetCookie().map((x) => x.split(";")[0]).join("; "), "tj-workspace-id": org };
+          // Reuse the table on a re-run or a no-op upgrade, else create it.
+          const list = await (await fetch(U + "/tooljet-db/organizations/" + org + "/tables", { headers: H })).json();
+          let t = (list.result || []).find((x) => x.table_name === table);
+          if (!t) {
+            const c = await fetch(U + "/tooljet-db/organizations/" + org + "/table", { method: "POST", headers: H,
+              body: JSON.stringify({ table_name: table, columns: [
+                { column_name: "id", data_type: "serial", constraints_type: { is_primary_key: true, is_not_null: true, is_unique: false } },
+                { column_name: "note", data_type: "character varying", constraints_type: { is_primary_key: false, is_not_null: false, is_unique: false } }] }) });
+            const cb = await c.json();
+            console.log("CREATE " + c.status + " " + JSON.stringify(cb).slice(0, 300));
+            t = cb.result;
+          }
+          const ins = await fetch(U + "/tooljet-db/proxy/" + t.id, { method: "POST", headers: H, body: JSON.stringify({ note }) });
+          console.log("INSERT " + ins.status + " " + (await ins.text()).slice(0, 300));
+          const g = await fetch(U + "/tooljet-db/proxy/" + t.id + "?note=eq." + encodeURIComponent(note), { headers: H });
+          const rows = await g.json();
+          console.log("READ " + g.status + " " + JSON.stringify(rows).slice(0, 300));
+          if (Array.isArray(rows) && rows.some((x) => x.note === note)) console.log("ROW " + note);
+        })().catch((e) => console.log("ERR " + e));'
+    expect:
+      stdout: "(?s)^LOGIN 20[01]$.*^ROW e2e-"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: rejects-bad-password
+    description: A wrong password for the Super Admin is refused (the control for the check above).
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        EMAIL='{admin_email}' node -e '
+        fetch("http://127.0.0.1:3000/api/authenticate", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: process.env.EMAIL, password: "wrong-password" }) })
+          .then((r) => console.log("LOGIN " + r.status))
+          .catch((e) => console.log("ERR " + e));'
+    expect:
+      stdout: "^LOGIN 401$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: data-survives-upgrade
+    description: >-
+      The ToolJet Database row written on the version this scenario installed first is still readable
+      through ToolJet as the workspace role. On a fresh install that is the same version; after an upgrade it
+      proves the app data, the ToolJet Database and its role carried over.
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        V='{installed_version}' EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const table = "e2e_" + process.env.V.split(".").join("_");
+        const note = "e2e-" + process.env.V;
+        (async () => {
+          const r = await fetch(U + "/authenticate", { method: "POST", headers: J,
+            body: JSON.stringify({ email: process.env.EMAIL, password: process.env.PW }) });
+          const body = await r.json();
+          const org = body.current_organization_id || body.currentOrganizationId;
+          const H = { ...J, Cookie: r.headers.getSetCookie().map((x) => x.split(";")[0]).join("; "), "tj-workspace-id": org };
+          const list = await (await fetch(U + "/tooljet-db/organizations/" + org + "/tables", { headers: H })).json();
+          const t = (list.result || []).find((x) => x.table_name === table);
+          if (!t) return console.log("NO TABLE " + table);
+          const rows = await (await fetch(U + "/tooljet-db/proxy/" + t.id + "?note=eq." + encodeURIComponent(note), { headers: H })).json();
+          console.log(Array.isArray(rows) && rows.some((x) => x.note === note) ? "ROW " + note : "NO ROW " + JSON.stringify(rows).slice(0, 300));
+        })().catch((e) => console.log("ERR " + e));'
+    expect:
+      stdout: "^ROW e2e-"
+    retries: 6
+    retryDelaySeconds: 15
+
+  # ── PostgreSQL 19 (2.0.0) ──
+  - id: fresh-is-19
+    description: A fresh install runs the bundled PostgreSQL on 19 (an upgrade pinned to an older major keeps that major).
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]{4}$"
+    retries: 3
+
+  - id: guard-passes
+    description: >-
+      On its own data the major-version guard hands over to the server: no guard file, and postgres is
+      PID 1.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        [ -e /tmp/pg-major-guard ] && echo GUARD_FILE_PRESENT || echo NO_GUARD_FILE
+        echo "PID1=$(cat /proc/1/comm)"
+    expect:
+      stdout: "(?s)^NO_GUARD_FILE$.*^PID1=postgres$"
+
+  - id: tooljet-db-role-and-schema
+    description: >-
+      The ToolJet Database lives in tooljet_db with a role and a schema per workspace (user_ and workspace_
+      followed by the workspace id): the objects the README's move to PostgreSQL 19 carries with pg_dumpall.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        psql -U "$POSTGRES_USER" -d tooljet_db -Atc "SELECT 'ROLES=' || count(*) FROM pg_roles WHERE rolname LIKE 'user\_%' AND rolcanlogin"
+        psql -U "$POSTGRES_USER" -d tooljet_db -Atc "SELECT 'SCHEMAS=' || count(*) FROM pg_namespace WHERE nspname LIKE 'workspace\_%'"
+    expect:
+      stdout: "(?s)^ROLES=[1-9][0-9]*$.*^SCHEMAS=[1-9][0-9]*$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: pinned-stays-16
+    description: >-
+      A 1.3.0 release upgraded with postgres.image pinned to postgres:16 (the guard's fix) runs PostgreSQL 16
+      on its original data directory. The counterpart of fresh-is-19.
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.3\\.0 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+    expect:
+      stdout: "(?s)^DATA=16$.*^SERVER_VERSION_NUM=16[0-9]{4}$"
+    retries: 3
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.3.0 release (data on PostgreSQL 16) is held by the postgres boot guard: the data
+      directory is still 16, no postgres process runs, and the guard file names this chart's pin.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=16$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:16.*Upgrade > Database server > Postgres image"
+    retries: 8
+    retryDelaySeconds: 15

@@ -1,0 +1,19 @@
+apiVersion: v2
+name: langfuse
+description: Langfuse LLM observability platform with Postgres, Redis, and ClickHouse
+type: application
+version: 3.0.0
+appVersion: "4.70.1"
+
+annotations:
+  created: "2026-05-29"
+  lastModified: "2026-12-02"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+  - name: postgres
+    version: 4.1.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

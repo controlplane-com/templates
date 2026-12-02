@@ -1,0 +1,35 @@
+# Default install of 2.0.0: single-instance PostgreSQL 19, Redis + Sentinel (auth off), one proxy replica,
+# public endpoint. No real model provider: OPENAI_API_KEY is a dummy, and no check calls a provider.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  master: hex
+  salt: hex
+
+secrets:
+  keys:
+    type: dictionary
+    entries:
+      LITELLM_MASTER_KEY: "sk-{gen.master}"
+      LITELLM_SALT_KEY: "sk-{gen.salt}"
+      OPENAI_API_KEY: sk-e2e-dummy-not-a-real-key
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: litellm, database: litellm}
+
+values:
+  secrets:
+    name: "{secrets.keys.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.0.0 runs the bundled PostgreSQL on 19, so a plain upgrade of a 1.2.1 release (data on PostgreSQL 18) must
+# be REFUSED by the postgres boot guard with the data untouched; the upgrade pinned to postgres:18, as the
+# guard says, then succeeds, and the virtual key and model created on 1.2.1 survive.
+upgradeFrom:
+  - version: 1.2.1
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}

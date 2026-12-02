@@ -1,0 +1,183 @@
+# Feature checks for the litellm template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# No check calls a model provider (the baseline's OPENAI_API_KEY is a dummy): the app checks use the
+# proxy's own admin API with the master key. The LiteLLM image has Python but no curl, so they are Python
+# scripts run in the litellm container against 127.0.0.1:4000, reading LITELLM_MASTER_KEY from the
+# container's environment. The runner reads any {word} as a placeholder, so the scripts build JSON with
+# json.dumps(dict(...)) and never use f-strings or brace literals. The database checks run psql in the
+# bundled postgres container (local socket, as the POSTGRES_USER the credentials secret sets).
+checks:
+  - id: readiness-db-connected
+    description: /health/readiness reports the proxy connected to its PostgreSQL.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import json, urllib.request
+        body = json.load(urllib.request.urlopen("http://127.0.0.1:4000/health/readiness", timeout=20))
+        print("DB=" + str(body.get("db")))
+        EOF
+    expect:
+      stdout: "^DB=connected$"
+    retries: 5
+    retryDelaySeconds: 15
+
+  - id: wrong-key-refused
+    description: The master key lists the models; a wrong key is refused with 401 on the same request.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import os, urllib.request, urllib.error
+        def models(key):
+            req = urllib.request.Request("http://127.0.0.1:4000/v1/models", headers=dict(Authorization="Bearer " + key))
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        code, body = models(os.environ["LITELLM_MASTER_KEY"])
+        print("MASTER " + str(code) + (" LISTS_DEFAULT_MODEL" if "gpt-4o-mini" in body else ""))
+        code, body = models("sk-e2e-wrong-key-0000")
+        print("WRONG " + str(code))
+        EOF
+    expect:
+      stdout: "(?s)^MASTER 200 LISTS_DEFAULT_MODEL$.*^WRONG 401$"
+    retries: 3
+
+  - id: virtual-key-works
+    description: >-
+      The master key mints a virtual key (written to PostgreSQL) for this version, and that key, not the master
+      key, authenticates a model list.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import json, os, urllib.request, urllib.error
+        base = "http://127.0.0.1:4000"
+        key = "sk-e2e-vkey-{version}"
+        def call(path, auth, data=None):
+            req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + auth, "Content-Type": "application/json"},
+                                         data=None if data is None else json.dumps(data).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        code, body = call("/v1/models", key)
+        if code != 200:
+            code, body = call("/key/generate", os.environ["LITELLM_MASTER_KEY"], dict(key=key, key_alias="e2e-vkey-{version}"))
+            print("GENERATE " + str(code))
+            code, body = call("/v1/models", key)
+        print("VKEY " + str(code) + (" LISTS_DEFAULT_MODEL" if "gpt-4o-mini" in body else ""))
+        EOF
+    expect:
+      stdout: "^VKEY 200 LISTS_DEFAULT_MODEL$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: virtual-key-survives
+    description: The virtual key minted by the first installed version still authenticates after every upgrade.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import urllib.request, urllib.error
+        req = urllib.request.Request("http://127.0.0.1:4000/v1/models", headers=dict(Authorization="Bearer sk-e2e-vkey-{installed_version}"))
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                print("SURVIVED " + str(r.status))
+        except urllib.error.HTTPError as e:
+            print("LOST " + str(e.code))
+        EOF
+    expect:
+      stdout: "^SURVIVED 200$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: db-model-survives
+    description: >-
+      A model added through the admin API (stored in PostgreSQL, its provider key encrypted with the salt key)
+      by the first installed version is still served in the model list after every upgrade.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import json, os, urllib.request, urllib.error
+        base = "http://127.0.0.1:4000"
+        master = os.environ["LITELLM_MASTER_KEY"]
+        name = "e2e-db-model-{installed_version}"
+        def call(path, data=None):
+            req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + master, "Content-Type": "application/json"},
+                                         data=None if data is None else json.dumps(data).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        code, body = call("/v1/models")
+        if "{version}" == "{installed_version}" and name not in body:
+            code, _ = call("/model/new", dict(model_name=name, litellm_params=dict(model="openai/gpt-4o-mini", api_key="sk-e2e-dummy-db-model")))
+            print("ADDED " + str(code))
+            code, body = call("/v1/models")
+        print("MODEL " + ("LISTED" if name in body else "MISSING"))
+        EOF
+    expect:
+      stdout: "^MODEL LISTED$"
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: fresh-is-19
+    description: A fresh install runs the bundled PostgreSQL on 19 (an upgrade pinned to an older major keeps that major).
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "SERVER_VERSION_NUM=$(psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c 'show server_version_num')"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]{4}$"
+
+  - id: pinned-stays-18
+    description: >-
+      A 1.2.1 release upgraded with postgres.image pinned to postgres:18 (the guard's fix) runs PostgreSQL 18
+      on its original data directory. The counterpart of fresh-is-19.
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.2\\.1 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        echo "SERVER_VERSION_NUM=$(psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c 'show server_version_num')"
+    expect:
+      stdout: "(?s)^DATA=18$.*^SERVER_VERSION_NUM=18[0-9]{4}$"
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.2.1 release (data on PostgreSQL 18) is held by the postgres boot guard: the data
+      directory is still 18, no postgres process runs, and the guard file names the pin.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18"
+    retries: 8
+    retryDelaySeconds: 15

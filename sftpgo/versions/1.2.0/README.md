@@ -228,7 +228,7 @@ Complete the steps for your chosen backend before installing.
 
 1. Create your GCS bucket. Set `storage.gcp.bucket`.
 2. If you do not have one, create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for your GCP project. Set `storage.gcp.cloudAccountName`.
-3. No policy to author — the template grants the workload identity `roles/storage.objectAdmin` scoped to the bucket automatically. Ensure your cloud account setup (per the Create a Cloud Account guide) permits its service account to receive that binding.
+3. No policy to author — the template grants the workload identity `roles/storage.objectAdmin` scoped to the bucket automatically. Grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket.
 
 ### S3-compatible (MinIO, R2, Wasabi, …)
 

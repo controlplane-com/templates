@@ -1,0 +1,21 @@
+{{- /*
+  topology global only: each server reads its own GVC at boot to confirm that
+  every listed location exists. The platform does not validate localOptions
+  locations, so a missing one is otherwise accepted silently and the ensemble
+  forms with fewer members than it counts on. Scoped to the ONE install GVC;
+  never `target: all`, which would grant view on every GVC in the org.
+*/}}
+{{- if eq .Values.topology "global" }}
+kind: policy
+name: {{ include "zookeeper.policy.gvc.name" . }}
+description: Apache ZooKeeper GVC read policy
+tags: {{- include "zookeeper.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - view
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "zookeeper.identity.name" . }}
+targetKind: gvc
+targetLinks:
+  - //gvc/{{ .Values.global.cpln.gvc }}
+{{- end }}

@@ -1,0 +1,16 @@
+kind: volumeset
+name: {{ include "zookeeper.volume.name" . }}
+description: Apache ZooKeeper volumeset
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "zookeeper.tags" . | nindent 2 }}
+spec:
+  {{- /* one volume per server: myid, snapshots (/data/version-2) and the transaction log (/data/datalog) */}}
+  fileSystemType: ext4
+  initialCapacity: {{ .Values.volumeset.capacity }}
+  performanceClass: general-purpose-ssd
+  snapshots:
+    createFinalSnapshot: true
+    retentionDuration: {{ .Values.volumeset.snapshots.retentionDuration | quote }}
+    {{- if .Values.volumeset.snapshots.schedule }}
+    schedule: {{ .Values.volumeset.snapshots.schedule | quote }}
+    {{- end }}

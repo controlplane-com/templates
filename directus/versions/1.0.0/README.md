@@ -15,7 +15,7 @@ Directus 12 is licensed MSCL-1.0-GPL. **Without a license key it runs on the fre
 
 ## Prerequisites
 
-Two secrets must exist **before** you install, in a GVC with **one location**. If a secret is missing, the deployment waits with no log lines; `cpln workload get-deployments {release}-directus --gvc {gvc} -o yaml` names it under `status.versions[].message`. If you create a secret after installing, run `cpln workload force-redeployment {release}-directus --gvc {gvc}`; the deployment does not pick it up on its own.
+Two secrets must exist **before** you install, in a GVC with **one location**. If a secret is missing, the deployment waits with no log lines; `cpln workload get-deployments {release}-directus --gvc {gvc} -o yaml` names it under `status.versions[].message`. If you create a secret after installing, the deployment recovers on its own within about 10 minutes; `cpln workload force-redeployment {release}-directus --gvc {gvc}` skips the wait.
 
 **1. Directus secret** — a `dictionary` with the token signing secret and the first administrator. `adminEmail` and `adminPassword` are read on the first boot only:
 

@@ -1,0 +1,6 @@
+{{- include "zookeeper.validate" . }}
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "zookeeper.identity.name" . }}
+description: Apache ZooKeeper identity
+tags: {{- include "zookeeper.tags" . | nindent 2 }}

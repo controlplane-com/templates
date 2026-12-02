@@ -147,7 +147,7 @@ Backups are off by default and need no cloud account. They cover PostgreSQL (acc
 }
 ```
 
-**Google Cloud Storage**: grant the cloud account's service account **Storage Object Admin** on the bucket, then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
+**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
 
 **MinIO or S3-compatible**: create a dictionary secret with `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
 
@@ -260,7 +260,7 @@ Use `http://localhost:8000` in step 2, not another host name: Plausible accepts 
 - **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values, on that upgrade and every later one; without it PostgreSQL refuses to start on the existing data. See [Upgrading from 1.x](#upgrading-from-1x).
 - **Uninstalling deletes both volumes.** Each keeps one final snapshot for 7 days; after that the data is gone.
 - **Do not change the signing key.** A new `SECRET_KEY_BASE` logs everyone out and breaks two-factor logins for every enrolled user.
-- **A deployment that never starts and shows no logs** is a missing prerequisite secret. Check `cpln workload get-deployments RELEASE_NAME-plausible --gvc GVC_NAME -o yaml`, field `status.versions[].message`. After creating the secret, run `cpln workload force-redeployment WORKLOAD --gvc GVC_NAME` for every workload whose message names it (`RELEASE_NAME-plausible`, and `RELEASE_NAME-clickhouse-server` for the ClickHouse secret); a deployment does not pick it up on its own.
+- **A deployment that never starts and shows no logs** is a missing prerequisite secret. Check `cpln workload get-deployments RELEASE_NAME-plausible --gvc GVC_NAME -o yaml`, field `status.versions[].message`. After you create the secret, each paused deployment recovers on its own within about 10 minutes. To skip the wait, run `cpln workload force-redeployment WORKLOAD --gvc GVC_NAME` for every workload whose message names it (`RELEASE_NAME-plausible`, and `RELEASE_NAME-clickhouse-server` for the ClickHouse secret).
 - **A `FATAL` about the location in the Plausible log** means `clickhouse.locations[0].name` is not your GVC's location, or the GVC has more than one location.
 - **Visitor IP and country** come from the leftmost `X-Forwarded-For` entry.
 - **Community Edition** has no funnels, ecommerce revenue goals, SSO or Sites API; those are Plausible Cloud features. The Stats API and shared dashboard links are available.

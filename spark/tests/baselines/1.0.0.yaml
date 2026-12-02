@@ -1,0 +1,7 @@
+# spark 1.0.0 — the default install: master and one worker, Spark Connect and the History Server off.
+# The History Server needs a bucket and a cloud account, which CI does not have; it is proven in the
+# test round.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+values: {}

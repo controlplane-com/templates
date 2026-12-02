@@ -12,11 +12,11 @@
 | Resource | Purpose |
 |---|---|
 | `workload` (stateful) `{release}-minio` | `minScale`=`maxScale`=`replicas`, `replicaDirect`, `scalingPolicy: Parallel`, readiness + liveness probes |
-| `volumeset` `{release}-minio-vs` | `/data` per replica, `ext4`, SSD, final snapshot + 7-day retention |
+| `volumeset` `{release}-minio-vs` | `/data` per replica, `ext4`, SSD, daily snapshot 03:00 UTC (1.6.0+), final snapshot, 7-day retention |
 | `secret` (opaque) `{release}-minio-startup` | Boot script: peer list, self-maps `replica-N` in `/etc/hosts` |
 | `identity` + `policy` | `reveal` on the startup secret and the user's credentials secret (no cpln-connector) |
 
-## Key knobs (1.5.0)
+## Key knobs (1.6.0)
 
 | Knob | Default | Meaning |
 |---|---|---|
@@ -24,6 +24,7 @@
 | `replicas` | `6` | Even, ≥ 4, fixed at install; replica-direct quota is 6 |
 | `admin.credentialsSecretName` | `my-minio-credentials` | REQUIRED `dictionary` secret: `username`, `password` |
 | `resources` / `volumeset.capacity` | 1/2 CPU, 2Gi/4Gi / 10 GiB | Capacity is per replica; usable ≈ `replicas × capacity ÷ 2` |
+| `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | `""` = off; render guard + wizard rule refuse more than hourly (5219) |
 | `internalAccess.type` | `same-gvc` | `none` breaks the cluster |
 
 ## Probes and rollout (1.5.0, work item 5745)
@@ -35,7 +36,8 @@
   CI check `ready-without-quorum` re-proves it, so an image bump that changes it fails CI.
 - **Accepted cost (maintainer ruling 2026-11-25):** a node can take traffic a second before it serves.
   During a 6-node rollout a 1 req/s client lost 3 of ~2,040 requests; clients must retry. A stricter exec
-  check was ruled out; a `preStop` sleep for the stopping node is a follow-up.
+  check was ruled out. A `preStop` sleep was tried (2026-11-30) and dropped: no failure came from the
+  stopping node (MinIO drains in-flight requests); they are hangs on healthy nodes while a peer is replaced.
 - Rollout one replica at a time, ~2 min each. Cold start (fresh, or stop/start with data): all ready ~32 s.
 - 1.4.0 → 1.5.0 in place: same workload, same volumes, objects byte-identical.
 - Drift clean. A no-op upgrade right after a fresh install does **not** restart nodes (measured: workload
@@ -55,4 +57,4 @@
 ## Status
 
 1.3.0 credentials secret; 1.4.0 Silo. **1.5.0 (2026-11-25):** probes, `Parallel`, first `tests/`
-(upgrade from 1.4.0); values unchanged.
+(upgrade from 1.4.0); values unchanged. **1.6.0 (2026-11-30):** daily volume snapshots (5219).

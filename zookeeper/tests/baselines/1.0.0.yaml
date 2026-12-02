@@ -1,0 +1,35 @@
+# zookeeper 1.0.0. The GVC has three locations so the `global` variant can form one ensemble across
+# them. The default topology (perLocation) runs two of them, 3 servers each, to prove the two ensembles
+# are independent and that the unlisted third location runs nothing. Resources are a small size
+# (heap 384 MiB). Cross-location checks move a handful of tiny znodes only.
+locations: [aws-us-east-1, aws-us-east-2, aws-us-west-2]
+timeoutSeconds: 900
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password, quorumPassword]
+    entries: {username: e2e}
+
+vars:
+  zk_version: 3.9.7
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+  topology: perLocation
+  replicas: 3
+  locations:
+    - name: "{locations.0}"
+    - name: "{locations.1}"
+  multiZone: true              # both perLocation locations support zone spread
+  resources: {cpu: 250m, memory: 768Mi}
+
+variants:
+  - name: global
+    values:
+      topology: global
+      multiZone: false           # the third location does not support zone spread
+      locations:                 # replaces the list above: one server in each of the three locations
+        - name: "{locations.0}"
+        - name: "{locations.1}"
+        - name: "{locations.2}"

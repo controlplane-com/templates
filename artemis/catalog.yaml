@@ -7,11 +7,11 @@ category: messaging
 topology: multi-location
 
 summary: >-
-  Apache Artemis, the successor to ActiveMQ Classic: a JMS, MQTT, STOMP and OpenWire message broker
-  that speaks AMQP 1.0, unlike RabbitMQ's AMQP 0-9-1. It runs one broker; a primary and a backup in
-  one location sharing a volume, the backup taking over in seconds; or one broker in each of two
-  locations kept in sync by a two-way AMQP mirror, active-passive or active-active. Pick it for JMS
-  or AMQP 1.0 queues that survive a broker or region loss, not for a retained, replayable log.
+  Apache Artemis, the successor to ActiveMQ Classic: a JMS, MQTT, STOMP and OpenWire broker that
+  speaks AMQP 1.0. It runs one broker; replicated pairs in one location, coordinated by a bundled
+  ZooKeeper, that fail over in seconds without losing acknowledged messages; or one broker in each
+  of two locations kept in sync by a two-way AMQP mirror. Brokers can be exposed over TLS. Pick it
+  for JMS or AMQP 1.0 queues that survive a broker or region loss, not for a replayable log.
 
 keywords:
   - activemq
@@ -33,6 +33,10 @@ keywords:
   - failover
   - high availability
   - primary backup
+  - replication
+  - zookeeper
+  - zero message loss
+  - external access
   - qpid-jms
 
 useCases:
@@ -43,6 +47,7 @@ useCases:
   - Accept messages in two regions with per-region queues
   - Replace an ActiveMQ Classic broker
   - Bridge MQTT devices and AMQP services through one broker
+  - Expose brokers to clients outside Control Plane over TLS
 
 alternativeTo:
   - Apache ActiveMQ Classic
@@ -67,7 +72,21 @@ prerequisites:
     keys: [username, password]
     valuesPath: credentialsSecretName
     required: true
-    description: Broker admin and console login, also used by the mirror and usable by clients. Create it before installing; when missing the workload waits with no logs.
+    description: Broker admin and console login, usable by clients. Create it before installing; when missing the workload waits with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password]
+    valuesPath: mirror.credentialsSecretName
+    required: false
+    when: two locations are listed
+    description: The mirror's own login between the two brokers (2.0.0+), not the admin's; required before installing or upgrading a two-location release.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password, quorumPassword]
+    valuesPath: zookeeper.credentialsSecretName
+    required: false
+    when: replication.enabled is true
+    description: The brokers' login to the bundled ZooKeeper ensemble and the servers' shared quorum password (2.0.0+).
   - kind: secret
     secretType: dictionary
     keys: [username, password]
@@ -79,3 +98,16 @@ prerequisites:
     valuesPath: locations
     required: true
     description: An existing GVC containing every location listed in locations; a listed location the GVC lacks runs nothing.
+  - kind: other
+    valuesPath: externalAccess.publicAddress
+    required: false
+    when: externalAccess.enabled is true
+    description: A domain you control with its apex verified in Control Plane, and the GVC's dedicated load balancer enabled.
+
+related:
+  - template: zookeeper
+    relation: companion
+    note: Bundled as the lock service of the replication pairs
+  - template: kafka
+    relation: alternative
+    note: A retained, replayable log with majority-quorum durability

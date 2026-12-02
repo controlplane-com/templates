@@ -138,7 +138,7 @@ internalAccess:
 ### Google Cloud Storage
 
 1. Create a GCS bucket.
-2. Create a Control Plane cloud account for your GCP project.
+2. Create a Control Plane cloud account for your GCP project, and grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket.
 3. Set `storage.gcp.bucket` and `storage.gcp.cloudAccountName`. The template grants the workload identity `roles/storage.objectAdmin` on exactly that bucket.
 
 ### S3-compatible (MinIO, R2, Wasabi, …)

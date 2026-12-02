@@ -11,7 +11,7 @@
 
 ## Prerequisites
 
-Three secrets must exist **before** you install, in a GVC with **one location**. If a secret is missing, the deployment waits and `cpln logs` shows nothing; `cpln workload get-deployments RELEASE-wordpress --gvc YOUR-GVC -o yaml` names it under `status.versions[].message`. After creating it, run `cpln workload force-redeployment` on `RELEASE-wordpress` and `RELEASE-maria`.
+Three secrets must exist **before** you install, in a GVC with **one location**. If a secret is missing, the deployment waits and `cpln logs` shows nothing; `cpln workload get-deployments RELEASE-wordpress --gvc YOUR-GVC -o yaml` names it under `status.versions[].message`. After you create it, the deployment recovers on its own within about 10 minutes; to skip the wait, run `cpln workload force-redeployment` on `RELEASE-wordpress` and `RELEASE-maria`.
 
 **1. Administrator**: a `dictionary` WordPress creates its admin account from on first boot:
 

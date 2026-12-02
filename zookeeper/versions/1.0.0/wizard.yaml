@@ -52,13 +52,15 @@ steps:
           - type: note
             when: context.mode == 'upgrade'
             text: >-
-              The topology, the number of servers and the locations are fixed at install and cannot be
-              changed here.
+              The topology and the number of servers are fixed at install and cannot be changed here. With
+              one ensemble per location you can add locations at the end of the list; the installed locations
+              stay, in their order. With one ensemble across locations, the locations cannot change.
           - type: note
             when: context.mode == 'install'
             text: >-
-              Choose the topology, the number of servers and the locations carefully: they are fixed at
-              install and cannot be changed by an upgrade.
+              Choose the topology, the number of servers and the locations carefully: an upgrade cannot
+              change the topology or the number of servers, nor remove or reorder locations (with one
+              ensemble per location it can add locations at the end of the list).
           - type: note
             when: context.mode == 'upgrade' && self.topology == 'global'
             text: >-
@@ -213,11 +215,22 @@ steps:
           Keep the number of servers as installed. The ensemble's membership comes from it, and resizing a
           running ensemble is not supported. To change it, install a new release.
       - rule: >-
-          oldSelf == null || self.locations.map(l, l.name) == oldSelf.locations.map(l, l.name)
+          oldSelf == null || self.locations.map(l, l.name) == oldSelf.locations.map(l, l.name) ||
+          (self.topology == 'perLocation' && oldSelf.topology == 'perLocation' &&
+            size(oldSelf.locations) > 0 && size(self.locations) >= size(oldSelf.locations) &&
+            (size(oldSelf.locations) < 1 || self.locations[0].name == oldSelf.locations[0].name) &&
+            (size(oldSelf.locations) < 2 || self.locations[1].name == oldSelf.locations[1].name) &&
+            (size(oldSelf.locations) < 3 || self.locations[2].name == oldSelf.locations[2].name) &&
+            (size(oldSelf.locations) < 4 || self.locations[3].name == oldSelf.locations[3].name) &&
+            (size(oldSelf.locations) < 5 || self.locations[4].name == oldSelf.locations[4].name) &&
+            (size(oldSelf.locations) < 6 || self.locations[5].name == oldSelf.locations[5].name) &&
+            (size(oldSelf.locations) < 7 || self.locations[6].name == oldSelf.locations[6].name))
         paths: [locations]
         message: >-
-          Keep the locations, in the installed order. The ensemble's membership comes from them, and
-          changing them on a running release is not supported. To change them, install a new release.
+          Keep the installed locations, in the installed order. The ensemble's membership comes from them,
+          and removing or reordering them on a running release is not supported; with one ensemble per
+          location you can add locations at the end of the list. To change them otherwise, install a new
+          release.
 
   - id: storage
     title: Storage

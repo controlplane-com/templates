@@ -48,3 +48,5 @@
   environment — verified against a live MinIO with negative controls before the design was settled, so
   no startup-script substitution is needed. AWS and GCP were already keyless via cloud identity and are
   unchanged.
+- **`cpln-connector` removed from the workload identity in 1.2.1** (work item 5619): it let a workload attach any policy to its own org-tagged AWS role. With `storage.type: aws` the identity carries only the user's bucket-scoped policy; an upgrade drops it from the existing identity with no action needed.
+- **E2E:** `thanos/tests/` from 1.2.1 (Query only: PromQL evaluates, a malformed query is refused; upgrade from 1.2.0); `driftBlocks: true`. The storage tier needs a bucket and is proven in test rounds.

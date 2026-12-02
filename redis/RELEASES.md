@@ -1,3 +1,10 @@
+# Release Notes - Version 3.9.2
+
+## What's New
+
+- **Security: backup identity**: the AWS backup identity no longer carries the `cpln-connector` policy, only your bucket-scoped IAM policy. Backups work as before; no action is needed.
+
+
 # Release Notes - Version 3.9.1
 
 ## What's New

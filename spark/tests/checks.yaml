@@ -1,0 +1,40 @@
+# Feature checks for the spark template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# The checks run in the master container: the worker must register with the master, and a SparkPi job
+# submitted to the cluster must run on it and print its result.
+
+# No drift left on a default install: drift fails the run, not warns.
+driftBlocks: true
+
+checks:
+  - id: worker-registered
+    description: The worker registered with the master and is ALIVE.
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      script: |
+        python3 -c "import json,urllib.request;d=json.load(urllib.request.urlopen('http://127.0.0.1:8080/json'));print('ALIVE', d.get('aliveworkers'), 'STATUS', d.get('status'))"
+    expect:
+      stdout: "^ALIVE 1 STATUS ALIVE$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: sparkpi-runs
+    description: A SparkPi job submitted to the cluster runs on the worker and prints its result.
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      shell: bash
+      script: |
+        export SPARK_LOCAL_IP=$(hostname -i | awk '{print $1}')
+        /opt/spark/bin/spark-submit \
+          --master spark://{release}-spark-master.{gvc}.cpln.local:7077 \
+          --conf spark.driver.host=$SPARK_LOCAL_IP \
+          --class org.apache.spark.examples.SparkPi \
+          /opt/spark/examples/jars/spark-examples_2.13-4.0.4.jar 10 2>/dev/null
+    expect:
+      stdout: "^Pi is roughly 3\\.1"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 300

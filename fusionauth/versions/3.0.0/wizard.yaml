@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     title: Bundled PostgreSQL
     after: dbserver
     steps:

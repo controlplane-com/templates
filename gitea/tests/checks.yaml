@@ -71,9 +71,9 @@ checks:
     retries: 4
     retryDelaySeconds: 15
 
-  # ── Bundled PostgreSQL 19 (the postgres 4.0.2 subchart, from 2.0.0) ──
+  # ── Bundled PostgreSQL 19 (the postgres 4.1.0 subchart, from 2.0.0) ──
   - id: fresh-is-19
-    description: A fresh install runs PostgreSQL 19 (the postgres 4.0.2 subchart).
+    description: A fresh install runs PostgreSQL 19 (the postgres 4.1.0 subchart).
     since: 2.0.0
     scenarios: "^install "
     exec:

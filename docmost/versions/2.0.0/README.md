@@ -88,6 +88,9 @@ storage:
   local:
     volumeset:
       capacity: 10            # GiB (minimum 10); mounted at /app/data/storage
+      snapshots:
+        schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+        retentionDuration: 7d    # how long each snapshot is kept
   s3:
     bucket: my-docmost-bucket
     region: us-east-1
@@ -99,6 +102,10 @@ storage:
       secretName: ""          # optional dictionary secret with AWS_S3_ACCESS_KEY_ID + AWS_S3_SECRET_ACCESS_KEY; required for MinIO
   fileUploadSizeLimit: 50mb   # max single attachment size
 ```
+
+The local attachment volume is snapshotted on the schedule above (a 5-field cron in UTC with a single fixed
+minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at render).
+Deleting the volume set (uninstall) takes a final snapshot whatever the schedule.
 
 ### SMTP / email (optional)
 
@@ -140,6 +147,9 @@ redis:
   volumeset:
     capacity: 10              # GiB (minimum 10); AOF persistence
 ```
+
+The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgres.volumeset.snapshots.schedule` and `retentionDuration`; `""` turns the schedule off).
 
 ## Storage setup
 
@@ -329,7 +339,7 @@ Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzippe
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.0.2/README.md).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md).
 
 **A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
 database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
@@ -344,6 +354,7 @@ Check the object size before restoring from one.
 - **Secure your workspace on first visit** — the first browser session to reach the UI creates the admin account and workspace; install and set it up promptly.
 - **`replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
 - **With SMTP off, member invites cannot be delivered** — the production image sends no mail and logs no invite links. Configure `smtp.*` before inviting members; the solo/first-admin experience works fine without it.
+- **Upgrading from 1.x turns on daily snapshots of the database and local attachment volumes.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` and `storage.local.volumeset.snapshots.schedule: ""` to keep them off.
 - **Pages and attachments survive reinstall** — documents live in the Postgres volumeset, local attachments in the storage volumeset; to wipe all data, delete those volumesets too.
 
 ## Links

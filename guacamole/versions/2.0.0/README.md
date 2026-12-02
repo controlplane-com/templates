@@ -104,6 +104,9 @@ postgres:
     capacity: 10                # GiB (minimum 10)
 ```
 
+The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgres.volumeset.snapshots.schedule` and `retentionDuration`; `""` turns the schedule off).
+
 ## Supported protocols
 
 `guacd:1.6.0` has **RDP, VNC, SSH and telnet** compiled in. The Kubernetes protocol is not included.
@@ -200,6 +203,7 @@ For the bucket, [cloud account](https://docs.controlplane.com/guides/create-clou
 - **Public access is off by default.** This gateway fronts your internal machines, so expose it deliberately (see Connecting) rather than by default. Firewall changes take ~30 s to a few minutes to propagate.
 - **Rotating the database secret needs `ALTER ROLE` first and a forced redeployment** (`cpln workload force-redeployment`) of the Guacamole workload, not the database — a running workload keeps the values it started with.
 - **Connections, users and history survive reinstall** in the Postgres volumeset; delete that volumeset to wipe everything.
+- **Upgrading from 1.x turns on daily snapshots of the database volume.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links
 

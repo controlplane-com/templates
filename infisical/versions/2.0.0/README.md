@@ -118,6 +118,9 @@ postgres:
     capacity: 10               # GiB (minimum 10)
 ```
 
+The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgres.volumeset.snapshots.schedule` and `retentionDuration`; `""` turns the schedule off).
+
 ### Redis
 
 ```yaml
@@ -274,6 +277,7 @@ Check the object size before restoring from one.
 - **Stored secrets live in Postgres and survive an app restart/reinstall** — to wipe all data you must also reinstall the Postgres dependency (its volumeset).
 - **Set `smtp.requireTls: false` for a plaintext mail catcher** (e.g. Mailpit); real providers on port 587 need it left `true`.
 - **First boot takes ~2–5 minutes** — the app waits for Postgres to finish initializing and runs its migrations, logging transient `ECONNRESET` / "Boot up migration failed" retries in the meantime. This is normal; it becomes `ready` once migrations complete.
+- **Upgrading from 1.x turns on daily snapshots of the database volume.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links
 

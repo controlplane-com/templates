@@ -65,6 +65,9 @@ postgres:
     provider: aws # Options: aws, gcp, or minio (minio keys go in a prerequisite secret — see the postgres template README)
 ```
 
+The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgres.volumeset.snapshots.schedule` and `retentionDuration`; `""` turns the schedule off).
+
 ## Getting Started
 
 1. **Automatic Database Setup**: A PostgreSQL database is automatically created and connected to FusionAuth.
@@ -270,10 +273,11 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - **Create the database credentials secret before installing.** A missing prerequisite secret leaves the workloads waiting with zero log lines — see Prerequisites for how to diagnose it.
 - **Rotating the database secret needs `ALTER ROLE` plus a forced redeployment** — Postgres keeps the password it was initialized with, and a running workload keeps the values it started with.
 - **First boot waits on PostgreSQL by design.** The startup script polls for up to five minutes; a FusionAuth container that looks stuck early in an install is usually just waiting for the database.
+- **Upgrading from 2.x turns on daily snapshots of the database volume.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links
 
 - [FusionAuth Documentation](https://fusionauth.io/docs/)
 - [FusionAuth setup wizard](https://fusionauth.io/docs/get-started/download-and-install/setup-wizard)
 - [FusionAuth configuration reference](https://fusionauth.io/docs/reference/configuration)
-- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.0.2/README.md)
+- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md)

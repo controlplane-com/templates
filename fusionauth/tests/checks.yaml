@@ -118,7 +118,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: fresh-is-19
-    description: A fresh install runs the bundled PostgreSQL on 19 (postgres 4.0.2), with FusionAuth's schema in it.
+    description: A fresh install runs the bundled PostgreSQL on 19 (postgres 4.1.0), with FusionAuth's schema in it.
     since: 3.0.0
     scenarios: "^install "
     exec:

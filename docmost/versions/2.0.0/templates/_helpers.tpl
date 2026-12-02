@@ -151,3 +151,17 @@ render, naming its replacement and the upgrade procedure.
 {{- fail "docmost: redis.credentialsSecretName is required — the name of the prerequisite dictionary secret holding the Redis password (key: password; letters, digits, - and _ only). It must exist BEFORE install." -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+The platform rejects volume snapshot schedules more frequent than hourly, at
+apply time only -- the release would be left half-installed. A schedule runs at
+most hourly when its minute field is a single fixed minute.
+*/}}
+{{- define "docmost.validateSnapshots" -}}
+{{- $s := trim (toString (.Values.storage.local.volumeset.snapshots.schedule | default "")) -}}
+{{- if $s -}}
+{{- if not (regexMatch "^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$" $s) -}}
+{{- fail (printf "docmost: storage.local.volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

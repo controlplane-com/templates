@@ -7,14 +7,15 @@
 # 127.0.0.1, so they hold in either database mode. NocoDB keeps its users and bases in PostgreSQL, so a
 # sign-in and a base read back only pass when the server and its database both work. The HA checks run in
 # a Patroni member (curl, psql, python3) and are scoped to the scenarios that run the HA database: the [ha]
-# variant and the upgrade from 1.4.1, whose baseline is HA. The single-instance checks run in the postgres
-# container and are scoped to the default fresh install.
+# variant and the upgrade from 1.4.1, whose baseline is HA. Upgrades from 2.x start on the single-instance
+# default and run the single-instance checks. The single-instance checks run in the postgres
+# container and are scoped to the default fresh install and upgrades from 2.x.
 # (Inside scripts, write $VAR rather than the braced form, and keep a space inside any other braces: the
 # runner fills every {name} placeholder and fails on an unknown one.)
 checks:
   - id: cluster-healthy
     description: Patroni reports exactly one leader and every other member streaming from it.
-    scenarios: "\\[ha\\]|^upgrade "   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
+    scenarios: "\\[ha\\]|^upgrade 1\\."   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -115,7 +116,7 @@ checks:
       from 2.0.0.
     issue: "#5376"
     since: 1.4.1
-    scenarios: "\\[ha\\]|^upgrade "   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
+    scenarios: "\\[ha\\]|^upgrade 1\\."   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -142,7 +143,7 @@ checks:
       17 min) goes unseen.
     issue: "#5376"
     since: 1.4.1
-    scenarios: "\\[ha\\]|^upgrade "   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
+    scenarios: "\\[ha\\]|^upgrade 1\\."   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -171,7 +172,7 @@ checks:
       The HA database (postgres-highly-available 3.0.0 from 2.0.0) runs PostgreSQL 18 on a cluster this version
       created, and a cluster created by 1.x keeps PostgreSQL 17 after the upgrade, on every member.
     since: 2.0.0
-    scenarios: "\\[ha\\]|^upgrade "   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
+    scenarios: "\\[ha\\]|^upgrade 1\\."   # the HA database: the [ha] variant, and the upgrade from 1.4.1's HA baseline
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -198,7 +199,7 @@ checks:
   - id: single-fresh-is-19
     description: A fresh single-instance install runs PostgreSQL 19 (the postgres 4.0.2 subchart).
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])"
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -213,7 +214,7 @@ checks:
       On its own PostgreSQL 19 data the major-version guard hands over to the server: no guard file, and
       postgres is PID 1.
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])"
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -229,7 +230,7 @@ checks:
       The base admin-signin-and-base created through NocoDB is a row in NocoDB's metadata in the PostgreSQL 19
       server, so the app runs on the new major (not only the database).
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])"
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
     exec:
       workload: "{release}-postgres"
       container: postgresql

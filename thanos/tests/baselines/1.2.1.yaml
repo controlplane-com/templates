@@ -1,0 +1,10 @@
+# thanos 1.2.1 — Query only, the default install: one replica, no stores, storage tier off. The storage
+# tier (Store Gateway, Compactor) needs a bucket and a cloud account, which CI does not have; it is
+# proven in the test round.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+values: {}
+
+upgradeFrom:
+  - version: 1.2.0

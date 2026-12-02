@@ -56,6 +56,7 @@
 - **Master loss = minutes of downtime, not data loss** — no Master HA in v1 (out of scope).
 - **Multi-location GVC is unaddressed.** No `localOptions`/placement pinning, so a GVC with several locations runs a master (and every tier) per location. Docs + README say install into a single-location GVC; a chart guard is a follow-up candidate.
 - **GCP roles are two different grants:** the cloud account's service account needs `roles/storage.admin` (to create the bucket binding); the chart binds the workload identity to `roles/storage.objectAdmin` on the bucket. The README previously conflated them as "Storage Admin (`roles/storage.objectAdmin`)" (corrected 2026-10-01).
+- **`cpln-connector` removed from the workload identity in 1.0.1** (work item 5619): it let a workload attach any policy to its own org-tagged AWS role. The identity carries only the user's bucket-scoped policy; an upgrade drops it from the existing identity with no action needed.
 
 ## Test evidence (2026-09-25, test-gvc, aws-us-east-1)
 - Core: master + single worker register (Master JSON `aliveworkers=1`); SparkPi completed (`Pi is roughly 3.14`), 20 tasks on the worker.
@@ -69,3 +70,4 @@
 - All `internalAccess` options (same-gvc, workload-list, same-org) and worker scale-up/down verified; teardown clean (no volumesets).
   - **Write-path note:** daemons get the S3A jars from `SPARK_DIST_CLASSPATH` (prelude); user submits from a fresh exec shell get them from `spark.{driver,executor}.extraClassPath` in the mounted spark-defaults.conf — a shell-scoped `SPARK_DIST_CLASSPATH` alone would NOT reach an exec-shell driver.
 - Drift gate: no-op `helm upgrade` on the default config → every resource `Unchanged`.
+- **Drift: clean from 1.0.1** — every HTTP probe declares `scheme: HTTP` and every probe `successThreshold: 1`, as the API stores them. E2E: `spark/tests/` from 1.0.1 (master + one worker, SparkPi on the cluster, upgrade from 1.0.0); `driftBlocks: true`.

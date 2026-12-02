@@ -201,7 +201,7 @@ upgrading</b>; if it already matches, no action is needed. Nothing else changes.
 
 1. Create the bucket. Set `backup.gcp.bucket` to match.
 2. Create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for the GCP project, and set `backup.gcp.cloudAccountName`.
-3. Grant the cloud account's service account `roles/storage.objectAdmin` on that bucket. The template requests exactly that role and no more.
+3. Grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket. The template binds the identity to `roles/storage.objectAdmin` on exactly that bucket, and nothing more.
 
 ### Restoring
 

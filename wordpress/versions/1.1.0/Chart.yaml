@@ -1,0 +1,19 @@
+apiVersion: v2
+name: wordpress
+description: WordPress websites and blogs with a bundled MariaDB database and persistent media storage
+type: application
+version: 1.1.0
+appVersion: "7.1.4"
+
+annotations:
+  created: "2026-08-31"
+  lastModified: "2026-12-02"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+  - name: mariadb
+    version: 1.5.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

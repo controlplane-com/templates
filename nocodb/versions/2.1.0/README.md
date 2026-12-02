@@ -105,6 +105,9 @@ storage:
   local:
     volumeset:
       capacity: 10            # GiB (minimum 10); mounted at /usr/app/data
+      snapshots:
+        schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+        retentionDuration: 7d    # how long each snapshot is kept
   s3:
     bucket: my-nocodb-bucket
     region: us-east-1
@@ -116,6 +119,10 @@ storage:
       secretName: ""          # optional dictionary secret with NC_S3_ACCESS_KEY + NC_S3_ACCESS_SECRET; required for MinIO
   fileUploadSizeLimit: 20971520   # max single attachment size in BYTES (upstream default 20971520 = 20 MiB); applies to both storage modes
 ```
+
+The local attachment volume is snapshotted on the schedule above (a 5-field cron in UTC with a single fixed
+minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at render).
+Deleting the volume set (uninstall) takes a final snapshot whatever the schedule.
 
 ### SMTP / email (optional)
 
@@ -184,6 +191,10 @@ postgresHA:
   backup:
     enabled: false            # see Storage setup; mode: logical | wal-g, provider: aws | gcp | minio
 ```
+
+The database volumes are snapshotted daily at 03:00 UTC and each snapshot kept 7 days by default
+(`postgresHA.volumeset.snapshots.schedule` / `postgres.volumeset.snapshots.schedule` and `retentionDuration`;
+`""` turns the schedule off).
 
 ## Storage setup
 
@@ -485,6 +496,7 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 
 ## Important Notes
 
+- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database and local attachment volumes.** Earlier versions never scheduled any. Set `storage.local.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgres.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 19 (single-instance, the default) and 18 (HA).** A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. An existing HA cluster keeps PostgreSQL 17 with no action. See [Upgrading from 1.x](#upgrading-from-1x).
 - **All three prerequisite secrets must exist before install** — a missing `secrets.name`, database credentials or Redis secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic. The `secrets.name` keys are write-once: rotating `NC_AUTH_JWT_SECRET` logs out every user, and changing `NC_CONNECTION_ENCRYPT_KEY` makes stored external-data-source credentials undecryptable.
 - **Signup is open by default** — with public access on, anyone who reaches the URL can create an account. Invite-only is an in-app setting (Team & Settings), not an environment variable, so turn it on in the UI right after install.

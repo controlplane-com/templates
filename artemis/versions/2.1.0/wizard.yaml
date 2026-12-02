@@ -756,7 +756,8 @@ steps:
             severity: warning
             text: >-
               Needs the GVC's dedicated load balancer (Configure domain → dedicated load balancing), a domain
-              you control, a CNAME per broker and the `_acme-challenge` CNAME. The workload's public endpoint
+              you control, the two CNAMEs the domain's status lists, and a CNAME per broker to its OWN
+              location's endpoint (RELEASE-artemis-GVCALIAS.LOCATION.controlplane.us; see the README). The workload's public endpoint
               also serves the web console to these addresses.
           - path: externalAccess.publicAddress
             type: string

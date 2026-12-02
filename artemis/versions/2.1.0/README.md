@@ -98,8 +98,8 @@ Log in with an application user's secret, or the admin's. `RELEASE`, `GVC` and `
 | Replication, AMQP (qpid-jms) | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION.GVC.cpln.local:61616,amqp://replica-1.…:61616,…)?failover.maxReconnectAttempts=-1` listing every broker |
 | Replication, Core | `tcp://replica-N.RELEASE-artemis.LOCATION.GVC.cpln.local:61616`, the serving broker only; Core clients do not fail over across a pair, so use the AMQP URL above for failover |
 | Two locations | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION_A.GVC.cpln.local:61616,amqp://replica-0.RELEASE-artemis.LOCATION_B.GVC.cpln.local:61616)?failover.maxReconnectAttempts=-1`, primary first |
-| Two locations with replication | the same, listing `replica-0` and `replica-1` of both locations (primary's first), with `&failover.amqpOpenServerListAction=IGNORE` added: without it a client can follow the brokers' own address list to port 61617 and skip the closed client ports |
-| External access | `amqps://RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS:61616` (one hostname per broker) |
+| Two locations with replication | the same, listing `replica-0` and `replica-1` of both locations (primary's first), with `&failover.amqpOpenServerListAction=IGNORE` added, which keeps the client on the URLs you gave it |
+| External access | `amqps://RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS:61616` (one hostname per broker; `PUBLIC_ADDRESS` itself serves no TLS) |
 | Web console (private) | `cpln port-forward RELEASE-artemis 8161:8161 --gvc GVC`, then `http://localhost:8161/console`; with replication add `--replica RELEASE-artemis-N` for the serving broker |
 | Web console (public) | `status.canonicalEndpoint` from `cpln workload get RELEASE-artemis --gvc GVC -o yaml` |
 
@@ -108,10 +108,16 @@ With replication, **do not connect to `RELEASE-artemis.GVC.cpln.local`**: it als
 ### External access
 
 1. Enable the GVC's dedicated load balancer (Configure domain → dedicated load balancing) and verify your domain's apex in Control Plane.
-2. Install with `externalAccess.enabled: true` and `publicAddress`. The chart creates a domain resource with one hostname per broker.
-3. At your DNS provider, create a CNAME per broker, `RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS`, to the target the domain's status lists, plus the `_acme-challenge` CNAME it shows. Clients connect with TLS.
+2. Install with `externalAccess.enabled: true` and `publicAddress`. The chart creates a domain resource with one hostname per broker; clients connect with TLS to those hostnames only.
+3. At your DNS provider, create the two records the domain's status lists (`cpln domain get PUBLIC_ADDRESS -o json | jq '.status.dnsConfig'`): `PUBLIC_ADDRESS` CNAME `GVCALIAS.cpln.app` and `_acme-challenge.PUBLIC_ADDRESS` CNAME `_acme-challenge.cpln.app`.
+4. Create one CNAME per broker, `RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS`, pointing at **its own location's** endpoint, `RELEASE-artemis-GVCALIAS.LOCATION.controlplane.us`. Do not point brokers at `GVCALIAS.cpln.app`: that name routes to one location's load balancer, and the other location's brokers then reset at TLS. Print the targets:
 
-External access opens the workload's firewall to `inboundAllowCIDR`, so the web console at the canonical endpoint is reachable from those ranges too (login required). Uninstall deletes the domain resource; your DNS records stay.
+   ```bash
+   W=$(cpln workload get RELEASE-artemis --gvc GVC -o json | jq -r '.status.canonicalEndpoint | ltrimstr("https://") | split(".")[0]')
+   for L in LOCATION_1 LOCATION_2; do echo "RELEASE-artemis-N-$L.PUBLIC_ADDRESS -> $W.$L.controlplane.us"; done
+   ```
+
+External access opens the workload's firewall to `inboundAllowCIDR`, so the web console at the canonical endpoint is reachable from those ranges too (login required). For a few minutes after enabling the load balancer or changing `inboundAllowCIDR`, it can answer 421 or 403. Uninstall deletes the domain resource; your DNS records stay.
 
 ### Removing a pair
 

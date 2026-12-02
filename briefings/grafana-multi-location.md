@@ -465,3 +465,4 @@ check against the REAL `$CPLN_ENDPOINT` behind istio-envoy (proven against a rea
 against the platform); the `view` policy actually returning 200 rather than 403; `redisML.engine:
 valkey` end to end under Grafana's Sentinel client; and an install into a GVC that genuinely has an
 extra or a missing location.
+- **2.1.0 (2026-12-02): postgres-multi-location 2.0.0 → 2.1.0, redis-multi-location 3.0.0 → 3.1.0.** Database image moves to patroni-postgres 0.8 (CVE-2026-103484; the upgrade restarts the members, ~2 min write interruption); database and Redis volumes take daily snapshots (work item 5219); backup identities no longer carry `cpln-connector` (work item 5619; the README's AWS step no longer says it does). E2E onboarded: `tests/` (Grafana + alerting evaluator healthy on the stretched DB, admin login 200/401, a dashboard saved via the API reads back from every location's Patroni member; 3 locations, upgrade from 2.0.0). Not yet drift-proven, so no `driftBlocks`.

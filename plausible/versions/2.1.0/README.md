@@ -188,6 +188,15 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled PostgreSQL to template version 4.1.0 (from 4.0.1) and ClickHouse to 3.2.0 (from 3.1.0). Keep the same values file and secrets.
+
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The PostgreSQL and ClickHouse volumes are now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`postgres.volumeset.snapshots.*` and `clickhouse.volumeset.snapshots.*`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- With `postgres.backup` on AWS or `clickhouse.provider: aws`, those identities no longer carry the `cpln-connector` policy, only your bucket-scoped one. Nothing else is needed; the upgrade removes the policy from the existing identities.
+
+The upgrade restarts the PostgreSQL and ClickHouse workloads.
+
 ## Upgrading from 1.x
 
 New installs run PostgreSQL 19. The database of a 1.x release was created by PostgreSQL 18 (or the major

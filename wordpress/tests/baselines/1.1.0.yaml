@@ -1,0 +1,32 @@
+# Default install: one WordPress replica, bundled MariaDB, public endpoint, no backups.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  rootpw: hex
+
+secrets:
+  admin:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2eadmin, email: e2e-admin@example.com}
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: wordpress, database: wordpress}
+  root:
+    type: opaque
+    payload: "{gen.rootpw}"
+
+values:
+  location: aws-us-east-1
+  admin:
+    secretName: "{secrets.admin.name}"
+  mariadb:
+    credentialsSecretName: "{secrets.db.name}"
+    rootPasswordSecretName: "{secrets.root.name}"
+
+# 1.0.0 is the previous version (same values shape). The upgrade moves mariadb 1.4.1 → 1.5.0
+# (daily volume snapshots on; no cpln-connector on backup identities).
+upgradeFrom:
+  - version: 1.0.0

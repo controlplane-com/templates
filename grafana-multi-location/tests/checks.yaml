@@ -1,0 +1,77 @@
+# Feature checks for the grafana-multi-location template. Each runs after install (and after each upgrade) on
+# every version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}
+# {locations.N}, and the baseline vars (admin_password, pg_user, pg_password, pg_db).
+#
+# The Grafana image has no shell tools worth relying on, so every check runs in a Patroni member of the bundled
+# postgres-multi-location cluster (bash, curl, python3, psql) and calls Grafana over its service DNS.
+checks:
+  - id: grafana-database-ok
+    description: >-
+      The UI tier and the dedicated alerting evaluator both report a healthy database on /api/health, which
+      only a Grafana connected to the stretched PostgreSQL does.
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        for w in {release}-grafana {release}-grafana-alerting; do
+          echo "$w $(curl -s --max-time 10 http://$w.{gvc}.cpln.local:3000/api/health | tr -d ' \r\n')"
+        done
+    expect:
+      stdout: '(?s)-grafana \{.*"database":"ok".*-grafana-alerting \{.*"database":"ok"'
+    retries: 20
+    retryDelaySeconds: 15
+
+  - id: admin-login
+    description: >-
+      The admin account from the prerequisite password secret signs in to the API (200), and a wrong password
+      is refused (401).
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        U=http://{release}-grafana.{gvc}.cpln.local:3000/api/user
+        echo "GOOD $(curl -si --max-time 10 -u 'admin:{admin_password}' $U | head -1 | tr -d '\r')"
+        echo "BAD $(curl -si --max-time 10 -u 'admin:wrong-password' $U | head -1 | tr -d '\r')"
+    expect:
+      stdout: '(?s)^GOOD HTTP/\S+ 200.*^BAD HTTP/\S+ 401'
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: dashboard-reaches-every-location
+    description: >-
+      A dashboard saved through the Grafana API is stored in the stretched database and reads back from the
+      Patroni member in every location, so every location's Grafana sees the same dashboards.
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      location: "{locations.2}"
+      shell: bash
+      script: |
+        M="e2e$(date +%s%N | cut -c1-16)"
+        B='{"dashboard":{"uid":"'$M'","title":"'$M'","panels":[]},"overwrite":true}'
+        curl -s --max-time 15 -u 'admin:{admin_password}' -H 'Content-Type: application/json' \
+          -X POST --data "$B" http://{release}-grafana.{gvc}.cpln.local:3000/api/dashboards/db | tr -d '\r\n'
+        echo
+        export PGPASSWORD='{pg_password}'
+        hosts=$(curl -s localhost:8008/cluster | python3 -c '
+        import json, sys
+        for m in json.load(sys.stdin)["members"]: print(m["host"])
+        ')
+        found=0; total=0
+        for h in $hosts; do
+          total=$((total + 1))
+          for i in $(seq 1 20); do
+            if psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>/dev/null | grep -qx "$M"; then
+              found=$((found + 1)); break
+            fi
+            sleep 3
+          done
+        done
+        echo "FOUND $found OF $total"
+    expect:
+      stdout: '(?s)"status":"success".*^FOUND 3 OF 3$'
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 300

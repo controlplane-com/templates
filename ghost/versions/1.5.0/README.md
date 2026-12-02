@@ -180,6 +180,15 @@ gcloud storage buckets update gs://BUCKET_NAME --lifecycle-file=lifecycle.json
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 1.4.0
+
+1.5.0 moves the bundled MySQL to template version 1.6.0 (from 1.5.2). Keep the same values file and secrets.
+
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The MySQL volume is now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`mysql.volumeset.snapshots.schedule` and `retentionDuration`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- The backup identity (`mysql.backup` with AWS) no longer carries the `cpln-connector` policy, only your bucket-scoped one. Backups need nothing else; the upgrade removes the policy from the existing identity.
+
+The upgrade restarts the MySQL workload.
+
 ## Upgrading from 1.2.0
 
 `mysql.config` (database name, user, password and root password) was removed: the database credentials are now the two prerequisite secrets above, the same ones the `mysql` template requires on its own. An upgrade that still carries `mysql.config` or `mysql.enablePhpMyAdmin` is refused at render, before anything changes.

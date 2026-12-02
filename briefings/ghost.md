@@ -63,3 +63,4 @@
 - **SMTP is a prerequisite secret**, not values: user creates a dictionary secret with keys `user`,`password` and sets `mail.secretName` (plus `mail.host/from`). Empty `secretName` = email fully off (member magic-links/newsletters won't send).
 - **Uninstall + reinstall to reset:** DB + content volumesets are `retain`; a fresh install over old volumes keeps old data/credentials. Use a new release name or uninstall (drops volumesets) for a clean slate.
 - **cpu:minCpu ratio:** the mysql subchart defaults are overridden (`minCpu: 150m` vs `maxCpu: 500m`) to stay under the platform's 4:1 cap — don't restore the subchart's own defaults.
+- **1.5.0 (2026-12-02): mysql 1.5.2 → 1.6.0.** The MySQL volume now takes daily snapshots (03:00 UTC, kept 7d; `""` turns them off — work item 5219); the MySQL backup identity no longer carries `cpln-connector` (work item 5619). Baseline `tests/baselines/1.5.0.yaml` upgrades from 1.4.0.

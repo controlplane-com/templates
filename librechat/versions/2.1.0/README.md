@@ -152,6 +152,15 @@ internalAccess:
   workloads: []
 ```
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled MongoDB to template version 1.5.0 (from 1.4.2), pgvector to 2.1.0 (from 2.0.1, with `rag.enabled`) and Redis to 3.9.2 (from 3.9.1, with `redis.enabled`). Keep the same values file and secrets.
+
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The MongoDB volume, and the pgvector volume with `rag.enabled`, are now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`mongodb.volumeset.snapshots.*`, `pgvector.volumeset.snapshots.*`); the bundled Redis already took its own. Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- With a MongoDB or Redis backup on AWS, those backup identities no longer carry the `cpln-connector` policy, only your bucket-scoped one. Nothing else is needed; the upgrade removes the policy from the existing identities.
+
+The upgrade restarts the database and Redis workloads.
+
 ## Upgrading from 1.x
 
 2.0.0 moves the bundled pgvector (document search) to PostgreSQL 19. With `rag.enabled: false` there is no pgvector and the upgrade needs nothing. With document search on, the 1.x data directory is PostgreSQL 18, and PostgreSQL only starts under the major version that created it: a PostgreSQL 19 image does not start on it and changes nothing on the volume. `{release}-pgvector` stays not ready and its logs repeat `[pg-guard] REFUSING TO START`.

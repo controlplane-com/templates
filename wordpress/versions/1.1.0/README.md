@@ -140,6 +140,15 @@ cpln workload exec RELEASE-wordpress --gvc YOUR-GVC --container wordpress -- \
   php -r '$_SERVER["HTTP_HOST"]="localhost"; require "/var/www/html/wp-load.php"; wp_set_password("YOUR-NEW-PASSWORD", 1);'
 ```
 
+## Upgrading from 1.0.0
+
+1.1.0 moves the bundled MariaDB to template version 1.5.0 (from 1.4.1). Keep the same values file and secrets.
+
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The MariaDB volume is now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`mariadb.volumeset.snapshots.schedule` and `retentionDuration`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- The backup identity (`mariadb.backup` with AWS) no longer carries the `cpln-connector` policy, only your bucket-scoped one. Backups need nothing else; the upgrade removes the policy from the existing identity.
+
+The upgrade restarts the MariaDB workload.
+
 ## Important Notes
 
 - **Install into a single-location GVC and set `location` to that location.** WordPress is pinned to it, but the bundled MariaDB runs in every location the GVC has, and a second location means a second, separate database. A boot-time check refuses a fresh install on a multi-location GVC; do not add or remove GVC locations under a live release.

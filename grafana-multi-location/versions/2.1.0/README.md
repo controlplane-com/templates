@@ -63,6 +63,14 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled app database to postgres-multi-location 2.1.0 (from 2.0.0) and the alerting-HA Redis to redis-multi-location 3.1.0 (from 3.0.0). Keep the same values file and secrets.
+
+- **The database image moves to `controlplanecorporation/patroni-postgres:0.8`,** which fixes CVE-2026-103484. The upgrade restarts the Patroni members, which interrupts writes in every location for about two minutes and can lose the last writes acknowledged before it, so stop alert-rule and dashboard edits first. If your values pin `postgresML.image` to 0.7 or earlier, the chart refuses to render: set it to `0.8` or remove it.
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The database volumes, and the Redis and Sentinel volumes when `alerting.highAvailability.enabled` is on, are now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`postgresML.volumeset.snapshots.*`, `redisML.redis.volumeset.snapshots.*`, `redisML.sentinel.volumeset.snapshots.*`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- With `postgresML.backup` or the Redis backup on AWS, the backup identity no longer carries the `cpln-connector` policy, only your bucket-scoped one. Nothing else is needed; the upgrade removes the policy from the existing identity.
+
 ## Migrating from 1.x
 
 **1.x created its own GVC. 2.0.0 does not — it deploys into the GVC you install it into.**
@@ -504,7 +512,7 @@ Only needed with `postgresML.backup.enabled: true`.
 2. Create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account)
    for the AWS account holding the bucket, and set `postgresML.backup.aws.cloudAccountName`.
 3. Create an IAM policy scoped to exactly that bucket (replace `YOUR_BUCKET_NAME`) and set
-   `postgresML.backup.aws.policyName` to its name. The identity gets this policy and `cpln-connector`
+   `postgresML.backup.aws.policyName` to its name. The identity gets this policy
    only — no broad managed policy.
 
 ```json

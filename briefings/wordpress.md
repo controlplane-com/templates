@@ -38,3 +38,4 @@
 - **DB password change:** `ALTER USER` first, then update the secret and force-redeploy both workloads; MariaDB reads the secret only at first init.
 - **Wizard rule:** `mariadb.internalAccess` may not be `none`, and a workload-list must include `{release}-wordpress` (mirrors `wordpress.validate`).
 - **Upstream mariadb 1.4.1 drift** is tracked as a separate mariadb PR, not in this template.
+- **1.1.0 (2026-12-02): mariadb 1.4.1 → 1.5.0.** The MariaDB volume now takes daily snapshots (03:00 UTC, kept 7d — work item 5219); the MariaDB backup identity no longer carries `cpln-connector` (work item 5619). Baseline upgrades from 1.0.0.

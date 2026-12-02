@@ -355,7 +355,7 @@ Check the object size before restoring from one.
 - **`replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
 - **With SMTP off, member invites cannot be delivered** — the production image sends no mail and logs no invite links. Configure `smtp.*` before inviting members; the solo/first-admin experience works fine without it.
 - **Upgrading from 1.x turns on daily snapshots of the database and local attachment volumes.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` and `storage.local.volumeset.snapshots.schedule: ""` to keep them off.
-- **Pages and attachments survive reinstall** — documents live in the Postgres volumeset, local attachments in the storage volumeset; to wipe all data, delete those volumesets too.
+- **Uninstalling deletes your pages and local attachments** — documents live in the Postgres volumeset and local attachments in the storage volumeset, and `cpln helm uninstall` deletes both (each takes a final snapshot first; an S3 bucket is not touched). They survive restarts and upgrades of the same release; to keep data across a reinstall, back it up first.
 
 ## Links
 

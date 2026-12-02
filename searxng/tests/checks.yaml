@@ -1,0 +1,50 @@
+# Feature checks for the searxng template. Each runs after install (and after each upgrade) on every version in
+# its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# The checks run in the bundled Redis node (bash + redis-cli) and speak HTTP/1.1 to SearXNG over bash's
+# /dev/tcp. The default install keeps the limiter off, so Redis stays empty; the [limiter] variant turns it on
+# and proves SearXNG keeps its counters in the bundled Redis.
+driftBlocks: true
+
+checks:
+  - id: search-api-answers
+    description: >-
+      /healthz answers OK and a JSON search returns SearXNG's result document for the query (the "query"
+      field echoes it whatever the upstream engines return).
+    scenarios: "^(?!.*\\[limiter\\])"
+    exec:
+      workload: "{release}-redis"
+      container: redis
+      shell: bash
+      script: |
+        H={release}-searxng.{gvc}.cpln.local
+        req() { exec 3<>/dev/tcp/$H/8080 || return 1; printf '%b' "$1" >&3; timeout 30 cat <&3; exec 3>&-; }
+        req "GET /healthz HTTP/1.1\r\nHost: $H\r\nConnection: close\r\n\r\n" | tail -1; echo
+        req "GET /search?q=e2eprobe&format=json HTTP/1.1\r\nHost: $H\r\nConnection: close\r\n\r\n" | tail -1
+    expect:
+      stdout: '(?s)^OK$.*"query"\s*:\s*"e2eprobe"'
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: limiter-uses-redis
+    description: >-
+      With the limiter on, a scripted JSON request is refused (429) while a browser-like request is served,
+      and the limiter's counters land in the bundled Redis.
+    scenarios: "\\[limiter\\]"
+    exec:
+      workload: "{release}-redis"
+      container: redis
+      shell: bash
+      script: |
+        H={release}-searxng.{gvc}.cpln.local
+        req() { exec 3<>/dev/tcp/$H/8080 || return 1; printf '%b' "$1" >&3; timeout 30 cat <&3 | head -1; exec 3>&-; }
+        UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        echo "BOT $(req "GET /search?q=e2eprobe&format=json HTTP/1.1\r\nHost: $H\r\nConnection: close\r\n\r\n")"
+        echo "BROWSER $(req "GET /search?q=e2eprobe HTTP/1.1\r\nHost: $H\r\nUser-Agent: $UA\r\nAccept: text/html\r\nAccept-Language: en-US\r\nAccept-Encoding: gzip, deflate\r\nX-Forwarded-For: 203.0.113.7\r\nConnection: close\r\n\r\n")"
+        redis-cli --scan --pattern 'SearXNG_counter_*' | head -1 | sed 's/^/KEY /'
+    expect:
+      stdout: '(?s)^BOT HTTP/1\.1 429.*^BROWSER HTTP/1\.1 200.*^KEY SearXNG_counter_'
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 120

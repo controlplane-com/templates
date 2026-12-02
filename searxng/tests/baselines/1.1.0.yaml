@@ -1,0 +1,16 @@
+# searxng 1.1.0 — the default install: one SearXNG replica and the bundled single Redis node with one Sentinel,
+# limiter off. The signing-key secret is generated per run.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  signkey: hex
+
+secrets:
+  signkey:
+    type: opaque
+    payload: "{gen.signkey}"
+
+values:
+  secretKey:
+    secretName: "{secrets.signkey.name}"

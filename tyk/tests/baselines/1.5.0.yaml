@@ -1,0 +1,53 @@
+# tyk 1.5.0 — the default install: one gateway (autoscaling 1-3), the bundled Redis (2 nodes) and Sentinel (3),
+# both persistent, with one keyless API definition and one policy. All five prerequisite secrets are generated
+# per run.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminkey: hex
+  redispw: hex
+  sentinelpw: hex
+
+secrets:
+  admin:
+    type: opaque
+    payload: "{gen.adminkey}"
+  apis:
+    type: dictionary
+    entries:
+      e2e.json: '{"api_id":"e2e","name":"e2e","org_id":"default","use_keyless":true,"active":true,"version_data":{"not_versioned":true,"versions":{"Default":{"name":"Default","use_extended_paths":true}}},"proxy":{"listen_path":"/e2e/","target_url":"http://example.invalid","strip_listen_path":true}}'
+  policies:
+    type: opaque
+    payload: '{"e2e-policy":{"org_id":"default","active":true,"rate":10,"per":60,"quota_max":-1,"access_rights":{"e2e":{"api_id":"e2e","api_name":"e2e","versions":["Default"]}}}}'
+  redis:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+  sentinel:
+    type: dictionary
+    entries:
+      password: "{gen.sentinelpw}"
+
+vars:
+  admin_key: "{gen.adminkey}"
+  redis_password: "{gen.redispw}"
+
+values:
+  adminSecretName: "{secrets.admin.name}"
+  apiSecretName: "{secrets.apis.name}"
+  policySecretName: "{secrets.policies.name}"
+  redis:
+    redis:
+      auth:
+        fromSecret:
+          name: "{secrets.redis.name}"
+    sentinel:
+      auth:
+        fromSecret:
+          name: "{secrets.sentinel.name}"
+
+# 1.4.0 is the previous version (same values shape; the baseline sets no resource limits). The upgrade moves
+# the bundled Redis 3.4.2 → 3.9.2 (redis:7.4 → redis:8) on persistent volumes.
+upgradeFrom:
+  - version: 1.4.0

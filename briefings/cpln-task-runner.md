@@ -20,7 +20,7 @@
 | *(user-created)* opaque secret | The admin API key — payload IS the key |
 | redis subchart | Redis + Sentinel workloads, volumes, their own identity/policy |
 
-## Key knobs (shipped 1.4.0 defaults)
+## Key knobs (shipped 1.5.0 defaults)
 `image` (`controlplanecorporation/cpln-task-runner:0.4`) | `api.public.enabled` (**false** as of 1.3.0) | `api.admin.apiKeySecretName` (`my-cpln-task-runner-admin-key`, **must exist before install**) | `api.resources.cpu/memory` (500m / 512Mi) | `api.replicas` (1–3) | `worker.replicas` (1–5) | `worker.resources` (1 / 1Gi) | `worker.env.concurrency` (10) | `worker.env.taskTimeoutSec` (1800) | `worker.env.maxRetry` (5) | `worker.env.allowPrivateUrls` (false) | `redis.redis.auth.fromSecret.name` (`my-cpln-task-runner-redis-credentials`) and `redis.sentinel.auth.fromSecret.name` (`my-cpln-task-runner-sentinel-credentials`), both **must exist before install** | `…passwordKey` (`password` in both) | `…fromSecret.enabled` (must stay `true`, chart fails otherwise) | `redis.{redis,sentinel}.persistence.enabled` (true)
 
 ## Troubleshooting / considerations
@@ -53,3 +53,4 @@
 ## Status
 - **1.4.0 deploy-tested 2026-10-21 with one shared secret** (fresh install, both upgrades from 1.3.0, removed-key refusals, missing-secret self-heal, admin-key and live Redis/Sentinel rotation); the switch to two secrets by default was re-tested the same day (fresh install, upgrade from 1.3.0, rotation, one shared secret). **Deploy-tested at 1.3.0** (2026-08-19; the earlier "not yet deploy-tested" line here was stale). The pre-rewrite docs page records the live results: `/admin/clients` returned `401` with no header and with a wrong key and `200` with the correct one, over both the public endpoint and in-GVC DNS; with an empty key name it served the client list unauthenticated through a port-forward; the `createSecret: false` path worked with non-default key names; a missing admin secret self-healed (measured 8 min 43 s); disabling public access surfaces as `421`, not `403`.
 - Not recorded anywhere that survives: the no-op `helm upgrade` drift gate result for both workloads. Treat it as owed.
+- **1.5.0 (2026-12-02): bundled redis 3.4.2 → 3.9.2.** Redis/Sentinel move `redis:7.4` → `redis:8` (one-way; README says snapshot or pin 7.4); `redis.*.resources.cpu`/`memory` become `maxCpu`/`maxMemory` (refused at render until renamed); the Redis backup identity no longer carries `cpln-connector` (work item 5619). E2E onboarded: `cpln-task-runner/tests/` (task enqueued → delivered via the asynq processed counter, admin key enforced, Redis wrong-password control; upgrade from 1.4.0); `driftBlocks: true`.

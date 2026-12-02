@@ -59,6 +59,7 @@ spec:
     capacityAI: false
     debug: false
     suspend: false
+    timeoutSeconds: 5     # the platform default, declared so the stored spec matches the render
   firewallConfig:
     external:
       inboundAllowCIDR: []

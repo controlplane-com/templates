@@ -42,6 +42,9 @@ storeGateway:
     minMemory: 512Mi
   volumeset:
     capacity: 10 # GiB — local index/meta cache; safe to lose (rebuilds on start)
+    snapshots:
+      schedule: ""           # volume snapshots; off by default (a cache); at most hourly, e.g. "0 3 * * *"
+      retentionDuration: 1d  # how long each snapshot is kept
 
 compactor:
   enabled: false # compacts + downsamples bucket blocks — MUST be the ONLY compactor on the bucket, across all installs (runs one per GVC location: use a single-location GVC)
@@ -52,6 +55,9 @@ compactor:
     minMemory: 512Mi
   volumeset:
     capacity: 20 # GiB — compaction workspace; size ~2x two weeks of raw blocks
+    snapshots:
+      schedule: ""           # volume snapshots; off by default (scratch space); at most hourly, e.g. "0 3 * * *"
+      retentionDuration: 1d  # how long each snapshot is kept
   retention: # per-resolution bucket retention; "0d" keeps forever
     raw: "0d"
     fiveMinutes: "0d"

@@ -87,6 +87,9 @@ storeGateway:
     minMemory: 512Mi
   volumeset:
     capacity: 10        # GiB — local cache; safe to lose (rebuilds on start)
+    snapshots:
+      schedule: ""           # off by default (a cache); at most hourly, e.g. "0 3 * * *"
+      retentionDuration: 1d
 
 compactor:
   enabled: false        # MUST be the ONLY compactor on the bucket — one install, single-location GVC
@@ -97,11 +100,16 @@ compactor:
     minMemory: 512Mi
   volumeset:
     capacity: 20        # GiB — workspace; size ~2x two weeks of raw blocks
+    snapshots:
+      schedule: ""           # off by default (scratch space); at most hourly, e.g. "0 3 * * *"
+      retentionDuration: 1d
   retention:            # per-resolution bucket retention; "0d" keeps forever
     raw: "0d"
     fiveMinutes: "0d"
     oneHour: "0d"
 ```
+
+Both volumes hold nothing that is not already in the bucket (the Store Gateway's index cache rebuilds on start; the Compactor's workspace is scratch), so scheduled volume snapshots are off and no final snapshot is taken on uninstall. A schedule is a 5-field cron in UTC with a single fixed minute: the platform takes snapshots at most hourly, and the chart refuses a more frequent schedule at render.
 
 ### Object storage (used only when the storage tier is enabled)
 
@@ -191,6 +199,7 @@ Two requirements for cross-GVC endpoints, both **on the Prometheus side**:
 
 - **Query has no built-in authentication** — with `publicAccess.enabled: true`, anyone with the URL can run queries. Keep it off, or front Query with an authenticating proxy.
 - **Run exactly one Compactor per bucket, across all installs and regions** — a second one corrupts the block layout and requires manual repair. The Compactor runs one replica in **each location** of its GVC, so enable `compactor` in one install only, in a single-location GVC.
+- **Upgrading from 1.2.1 or earlier:** the Store Gateway and Compactor volume sets no longer take a final snapshot on uninstall, and take no scheduled snapshots unless you set one: both only hold data that is already in the bucket. Earlier versions kept snapshots for 7 days but never scheduled any.
 - **Upgrading from 1.2.0:** this version removes the `cpln-connector` AWS policy from the workload identity, which now carries only your bucket-scoped policy. No action is needed.
 - **Upgrading from 1.0.0: `cpu`/`memory` in all three `resources` blocks were renamed to `maxCpu`/`maxMemory` in 1.1.0** — the old keys are silently ignored, so rename them.
 - **Cross-GVC stores need a firewall change on the Prometheus side** — the sidecar workload must allow inbound `same-org` or list this Query workload (see [Wiring Prometheus sources](#wiring-prometheus-sources)).

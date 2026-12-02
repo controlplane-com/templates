@@ -8,7 +8,12 @@ spec:
   fileSystemType: ext4
   initialCapacity: {{ .Values.compactor.volumeset.capacity }}
   performanceClass: general-purpose-ssd
+  # Holds nothing that is not already in the bucket: no final snapshot on uninstall, and no
+  # scheduled snapshots unless compactor.volumeset.snapshots.schedule is set.
   snapshots:
-    createFinalSnapshot: true
-    retentionDuration: 7d
+    createFinalSnapshot: false
+    retentionDuration: {{ .Values.compactor.volumeset.snapshots.retentionDuration | quote }}
+    {{- if .Values.compactor.volumeset.snapshots.schedule }}
+    schedule: {{ .Values.compactor.volumeset.snapshots.schedule | quote }}
+    {{- end }}
 {{- end }}

@@ -106,6 +106,7 @@ config:
 
 {{- define "thanos.validate" -}}
 {{- include "thanos.validateObjstoreCreds" . -}}
+{{- include "thanos.validateSnapshots" . -}}
 {{- if lt (int .Values.replicas) 1 -}}
 {{- fail "thanos: replicas must be at least 1" -}}
 {{- end -}}
@@ -148,6 +149,19 @@ config:
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+
+{{/* A volume snapshot schedule runs at most hourly: a 5-field cron with a single fixed minute. */}}
+{{- define "thanos.validateSnapshots" -}}
+{{- range $c := list "storeGateway" "compactor" -}}
+{{- $s := trim (toString ((index $.Values $c).volumeset.snapshots.schedule | default "")) -}}
+{{- if $s -}}
+{{- if not (regexMatch "^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$" $s) -}}
+{{- fail (printf "thanos: %s.volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $c $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 
 
 {{/* Labeling */}}

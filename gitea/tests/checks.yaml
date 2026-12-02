@@ -1,73 +1,144 @@
-# Feature checks for the gitea template. Each runs after install (and after each upgrade) on every
-# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
-# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (admin_user, admin_password).
+# Feature checks for the gitea template. Each runs after install (and after each upgrade) on every version in
+# its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_user,
+# admin_password, pg_user, pg_password, pg_db). The runner fills every {name} in a script, so the scripts
+# write shell variables as $NAME, never with braces.
 #
-# The checks run in the Gitea container (rootless image: curl and git) against its own HTTP port on
-# 127.0.0.1:3000. The runner reads any brace-wrapped word as a placeholder, so the scripts use $VAR,
-# never the braced shell form.
+# The app checks run in the Gitea container (busybox sh, curl and git) against its own listener on
+# 127.0.0.1:3000. The database checks run in the bundled PostgreSQL's container.
 checks:
-  - id: admin-auth
-    description: >-
-      The site admin from the prerequisite secret authenticates on the API (HTTP 200, login echoed back),
-      and a wrong password is refused with HTTP 401.
+  - id: admin-login
+    description: The admin from the auth secret signs in to Gitea's API, which needs the database and the secret.
     exec:
       workload: "{release}-gitea"
       container: gitea
+      shell: sh
       script: |
-        B=http://127.0.0.1:3000/api/v1
-        body=$(curl -s -u '{admin_user}:{admin_password}' "$B/user")
-        echo "$body" | grep -q '"login":"{admin_user}"' && echo ADMIN_OK || echo "ADMIN_BAD $body"
-        code=$(curl -s -o /dev/null -w '%{''http_code}' -u '{admin_user}:wrong-password' "$B/user")
-        [ "$code" = 401 ] && echo WRONG_REFUSED || echo "WRONG_ACCEPTED $code"
+        curl -s -m 20 -u '{admin_user}:{admin_password}' http://127.0.0.1:3000/api/v1/user \
+          | grep -o '"login":"[^"]*"' | sed 's/^"login":"\(.*\)"$/LOGIN \1/'
     expect:
-      stdout: "(?s)^ADMIN_OK\nWRONG_REFUSED$"
+      stdout: "^LOGIN gitea_admin$"
     retries: 8
     retryDelaySeconds: 15
 
-  - id: repo-push-clone
-    description: >-
-      A repository created through the API (named for the running version) takes a pushed commit, and a
-      fresh clone over HTTP reads the pushed file back.
+  - id: rejects-bad-password
+    description: A wrong admin password is refused with 401 and returns no user (the control for the check above).
     exec:
       workload: "{release}-gitea"
       container: gitea
+      shell: sh
       script: |
-        set -e
-        B=http://127.0.0.1:3000
-        R=e2e-{version}
-        M="e2e-$(date +%s)"
-        curl -s -o /dev/null -u '{admin_user}:{admin_password}' -H 'content-type: application/json' \
-          -X POST "$B/api/v1/user/repos" -d '{"name":"'"$R"'","auto_init":true,"default_branch":"main"}'
-        W=$(mktemp -d)
-        U="http://{admin_user}:{admin_password}@127.0.0.1:3000/{admin_user}/$R.git"
-        git clone -q "$U" "$W/a"
-        cd "$W/a"
-        echo "$M" > marker.txt
-        git add marker.txt
-        git -c user.name=e2e -c user.email=e2e@example.com commit -q -m "$M"
-        git push -q origin HEAD
-        git clone -q "$U" "$W/b"
-        grep -qx "$M" "$W/b/marker.txt" && echo "CLONED $M"
-        rm -rf "$W"
+        curl -s -m 20 -D /tmp/e2e-bad.h -o /tmp/e2e-bad.json -u '{admin_user}:wrong-password' \
+          http://127.0.0.1:3000/api/v1/user
+        head -1 /tmp/e2e-bad.h | awk '{print "STATUS " $2}'
+        cat /tmp/e2e-bad.json; rm -f /tmp/e2e-bad.h /tmp/e2e-bad.json
     expect:
-      stdout: "^CLONED e2e-"
-    retries: 4
-    retryDelaySeconds: 20
-    timeoutSeconds: 180
+      stdout: "^STATUS 401$"
+      notStdout: '"login"'
 
-  - id: data-survives-upgrade
+  - id: repo-survives-upgrade
     description: >-
-      The repository pushed on the version this scenario installed first still clones with its marker
-      file. On a fresh install that is the same version; after an upgrade it proves the repository volume
-      and the database carried over.
+      Creates a repository tagged with the running version and pushes a commit to it over Git-over-HTTP, then
+      clones the repository created on the version this scenario installed first and reads its commit back.
+      The repository row lives in the database and the Git data on the volume, so after an upgrade this proves
+      both carried over.
     exec:
       workload: "{release}-gitea"
       container: gitea
+      shell: sh
       script: |
+        A='{admin_user}:{admin_password}'
+        R=e2e-{version}
         W=$(mktemp -d)
-        if git clone -q "http://{admin_user}:{admin_password}@127.0.0.1:3000/{admin_user}/e2e-{installed_version}.git" "$W/c" \
-          && grep -q '^e2e-' "$W/c/marker.txt"; then echo PERSISTED; else echo "MISSING e2e-{installed_version}"; fi
+        curl -s -m 20 -o /dev/null -u "$A" -H 'Content-Type: application/json' \
+          -d '{"name":"'"$R"'","private":true}' http://127.0.0.1:3000/api/v1/user/repos
+        if ! git ls-remote --exit-code "http://$A@127.0.0.1:3000/{admin_user}/$R.git" main >/dev/null 2>&1; then
+          git init -q -b main "$W/push" && printf '%s\n' '{version}' > "$W/push/marker" &&
+            git -C "$W/push" add marker &&
+            git -C "$W/push" -c user.name=e2e -c user.email=e2e@example.com commit -qm e2e &&
+            git -C "$W/push" push -q "http://$A@127.0.0.1:3000/{admin_user}/$R.git" main 2>&1 || echo "PUSH FAILED"
+        fi
+        echo "WANT {installed_version}"
+        if git clone -q "http://$A@127.0.0.1:3000/{admin_user}/e2e-{installed_version}.git" "$W/clone" 2>/dev/null; then
+          echo "MARKER $(cat "$W/clone/marker")"
+        else
+          echo "CLONE FAILED"
+        fi
         rm -rf "$W"
     expect:
-      stdout: "^PERSISTED$"
+      stdout: "(?s)^WANT (\\S+)$.*^MARKER \\1$"
+      notStdout: "PUSH FAILED"
+    retries: 4
+    retryDelaySeconds: 15
+
+  # ── Bundled PostgreSQL 19 (the postgres 4.1.0 subchart, from 2.0.0) ──
+  - id: fresh-is-19
+    description: A fresh install runs PostgreSQL 19 (the postgres 4.1.0 subchart).
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'show server_version_num' 2>&1)"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]{4}$"
+
+  - id: guard-passes
+    description: >-
+      On data of its own major the major-version guard hands over to the server: no guard file, and postgres
+      is PID 1.
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        [ -e /tmp/pg-major-guard ] && echo GUARD_FILE_PRESENT || echo NO_GUARD_FILE
+        echo "PID1=$(cat /proc/1/comm)"
+    expect:
+      stdout: "(?s)^NO_GUARD_FILE$.*^PID1=postgres$"
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.x release is refused by the database's major-version guard: the data directory is
+      still 18, no postgres process runs, and the guard file names this chart's pin and wizard field.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: repos-in-database
+    description: >-
+      The repositories Gitea created are rows in the bundled database, reached with the credentials secret's
+      password, including the one created on the version this scenario installed first; a wrong database
+      password is refused (the control).
+    since: 2.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        H=$(hostname -i | awk '{print $1}')
+        echo "WANT e2e-{installed_version}"
+        PGPASSWORD='{pg_password}' psql -h "$H" -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'REPO ' || lower_name from repository where lower_name like 'e2e-%' order by id" 2>&1
+        PGPASSWORD=wrong-password psql -h "$H" -U {pg_user} -d {pg_db} -c "select 1" >/dev/null 2>&1 \
+          && echo BAD_PASSWORD_ACCEPTED || echo BAD_PASSWORD_REFUSED
+    expect:
+      stdout: "(?s)^WANT (\\S+)$.*^REPO \\1$.*^BAD_PASSWORD_REFUSED$"
+    retries: 4
+    retryDelaySeconds: 15

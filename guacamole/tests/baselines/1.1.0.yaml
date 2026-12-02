@@ -1,0 +1,25 @@
+# guacamole 1.1.0 default install: bundled PostgreSQL 18, private (no public endpoint). The starting point of
+# 2.0.0's refused-then-pinned upgrade.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+secrets:
+  admin:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2eadmin}
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: guacamole, database: guacamole}
+
+vars:
+  admin_username: e2eadmin
+  admin_password: "{secrets.admin.password}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"

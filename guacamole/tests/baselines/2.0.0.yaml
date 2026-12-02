@@ -1,0 +1,33 @@
+# guacamole 2.0.0 default install: bundled PostgreSQL 19, private (no public endpoint).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+secrets:
+  admin:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2eadmin}
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: guacamole, database: guacamole}
+
+vars:
+  admin_username: e2eadmin
+  admin_password: "{secrets.admin.password}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.0.0 runs the bundled PostgreSQL on 19, so a plain upgrade of a 1.1.0 release (data on PostgreSQL 18) must
+# be REFUSED by the postgres boot guard with the data untouched; the upgrade pinned to postgres:18, as the guard
+# says, then succeeds and the connection created on 1.1.0 survives. 1.0.0 is not a source: it took the database
+# credentials as values and its upgrade needs a hand-made secret holding them (README, "Upgrading from 1.0.0").
+upgradeFrom:
+  - version: 1.1.0
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}

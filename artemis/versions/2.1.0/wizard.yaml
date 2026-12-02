@@ -26,8 +26,11 @@ imports:
     override:
       locations:
         description: >-
-          Add the same location(s) as the brokers (chosen under Brokers and locations), and no other:
-          each location runs its own ensemble, whose servers decide which broker of each pair there serves.
+          Enter the same location(s) as the brokers (chosen under Brokers and locations), in the same
+          order, and no other: each location runs its own ensemble, whose servers decide which broker of
+          each pair there serves. This list is not filled in for you.
+        required: true
+        minItems: 1
         maxItems: 2
       multiZone:
         description: >-
@@ -253,6 +256,11 @@ steps:
               Clients must use a failover URL that lists every broker
               (`replica-N.RELEASE_NAME-artemis.LOCATION.GVC_NAME.cpln.local:61616`); do not connect to the
               workload's service name, which also reaches the backups. The web console stays private.
+          - type: note
+            severity: warning
+            text: >-
+              The ZooKeeper credentials secret must exist **before** you install (or create it below). If
+              it is missing, the deployment waits.
           - path: zookeeper.credentialsSecretName
             type: ref
             label: ZooKeeper credentials secret
@@ -275,6 +283,11 @@ steps:
         docs: "#mirror"
         when: size(self.locations) == 2
         fields:
+          - type: note
+            severity: warning
+            text: >-
+              The mirror credentials secret must exist **before** you install (or create it below). If it
+              is missing, the deployment waits.
           - path: mirror.credentialsSecretName
             type: ref
             label: Mirror credentials secret
@@ -322,8 +335,9 @@ steps:
             severity: warning
             when: self.mirror.mode == 'active-active'
             text: >-
-              **Active-active delivers some messages more than once.** The mirror copies asynchronously, so
-              a message consumed in one location can be delivered again in the other: when one queue is
+              **Active-active delivers some messages more than once.** Both locations hold a copy of
+              each message and deliver it on their own, so a message consumed in one location can be
+              delivered again in the other: when one queue is
               consumed in both locations at once, and after a location outage or a broken link between them.
               Consumers must be idempotent (processing the same message twice is harmless), and each queue
               should be consumed in one location at a time.
@@ -514,7 +528,7 @@ steps:
           self.mirror.mode != 'active-passive' ||
           oldSelf.locations.exists(o, o.name == ((self.mirror.primary == null || self.mirror.primary == '')
             ? self.locations[0].name : self.mirror.primary))
-        severity: warning
+        severity: info
         paths: [mirror.primary]
         message: >-
           Set the primary location to the installed location, which holds the messages. The added location
@@ -532,7 +546,7 @@ steps:
       - rule: >-
           oldSelf == null || !oldSelf.replication.enabled || size(oldSelf.locations) != 1 ||
           size(self.locations) != 2
-        severity: warning
+        severity: info
         paths: [locations]
         message: >-
           Adding a location restarts the ZooKeeper servers in the installed location, so its pair stops
@@ -709,6 +723,7 @@ steps:
           - path: publicAccess.enabled
             type: boolean
             label: Publish the web console
+            when: "!self.replication.enabled"
             description: >-
               Publishes only the web console, over HTTPS on the workload's public endpoint. The message
               ports always stay internal.
@@ -757,8 +772,11 @@ steps:
             text: >-
               Needs the GVC's dedicated load balancer (Configure domain → dedicated load balancing), a domain
               you control, the two CNAMEs the domain's status lists, and a CNAME per broker to its OWN
-              location's endpoint (RELEASE-artemis-GVCALIAS.LOCATION.controlplane.us; see the README). The workload's public endpoint
-              also serves the web console to these addresses.
+              location's endpoint, `RELEASE_NAME-artemis-GVCALIAS.LOCATION.controlplane.us`, where GVCALIAS is
+              the GVC's alias (`cpln gvc get GVC_NAME -o json | jq -r .alias`). The steps and a command that
+              prints every target are in the
+              [README](https://github.com/controlplane-com/templates/blob/main/artemis/versions/2.1.0/README.md#external-access).
+              The workload's public endpoint also serves the web console to these addresses.
           - path: externalAccess.publicAddress
             type: string
             label: Domain

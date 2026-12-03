@@ -90,11 +90,23 @@ set -uo pipefail
 TIER=master
 {{ include "yugabytedb.script.prelude" . }}
 
+# Bind RPC to this replica's own IP and loopback, never 0.0.0.0: a wildcard bind
+# registers the hostname ({workload}-0) as the private address, and that name is
+# the same in every location, so masters resolve each other's address to themselves
+# (seen in a three-location probe: the master list and leader lookup break).
+POD_IP=$(hostname -i 2>/dev/null | awk '{print $1}')
+if [ -n "${POD_IP}" ]; then
+  RPC_BIND="${POD_IP}:7100,127.0.0.1:7100"
+else
+  logerr "WARNING: could not read this replica's IP -- binding RPC to 0.0.0.0:7100"
+  RPC_BIND="0.0.0.0:7100"
+fi
+
 exec /home/yugabyte/bin/yb-master \
   --fs_data_dirs=/mnt/disk0 \
   --master_addresses="${YBTPL_MASTER_ADDRESSES}" \
   --replication_factor="${YBTPL_REPLICATION_FACTOR}" \
-  --rpc_bind_addresses=0.0.0.0:7100 \
+  --rpc_bind_addresses="${RPC_BIND}" \
   --server_broadcast_addresses="${SELF_FQDN}:7100" \
   --webserver_interface=0.0.0.0 \
   --placement_cloud=cpln \

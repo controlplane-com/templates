@@ -11,8 +11,7 @@ summary: >-
   holding the cluster metadata and yb-tserver data nodes on their own volumes, serving a
   PostgreSQL-compatible API (YSQL) on port 5433 and a Cassandra-compatible API (YCQL) on 9042.
   Passwords come from a prerequisite secret; an optional cron streams ysql_dumpall backups to S3
-  or GCS. Three nodes in one location survive a node loss; three locations keep serving after
-  losing one. Pick it for PostgreSQL- and Cassandra-compatible data that scales out across
+  or GCS. Three nodes tolerate a node loss; three locations each hold a copy of every tablet. Pick it for PostgreSQL- and Cassandra-compatible data that scales out across
   nodes or regions.
 
 keywords:
@@ -39,7 +38,7 @@ keywords:
   - sql
 
 useCases:
-  - PostgreSQL-compatible database that scales out and survives node or region loss
+  - PostgreSQL-compatible database that scales out and tolerates node failures
   - One cluster serving both SQL apps and Cassandra-style wide-column apps
   - Replace a manually sharded PostgreSQL setup with one distributed database
   - Geo-distributed transactional data with strong consistency across regions

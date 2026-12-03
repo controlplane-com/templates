@@ -27,7 +27,9 @@ no data yet refuses to start when a listed location is missing, with a named err
 ```
 
 **2. A dictionary secret with the credentials**, created before you install. If it is missing, the
-tservers wait and `cpln logs` shows nothing.
+tservers wait and `cpln logs` shows nothing; `cpln workload get-deployments RELEASE-yugabytedb-tserver -o yaml`
+names the secret under `status.versions[].message`. Once you create it the tservers start on their own
+within about 10 minutes; `cpln workload force-redeployment` is faster.
 
 ```bash
 cpln secret create-dictionary --name my-yugabytedb-credentials \
@@ -44,6 +46,8 @@ cpln secret create-dictionary --name my-yugabytedb-credentials \
 
 ## Configuration
 
+### Locations
+
 ```yaml
 locations:
   - name: aws-us-east-1
@@ -51,17 +55,75 @@ locations:
 
 replicationFactor: 3
 
+multiZone: false
+```
+
+- `replicationFactor` (1, 3, 5 or 7) is the number of copies of every tablet and of masters. It must be at least the number of locations and at most the total tservers. 1 is for testing only.
+- One location with RF 3 tolerates the loss of one server. With three locations and RF 3, each location holds a copy of every tablet, so the cluster is designed to keep serving when one location is lost.
+- `multiZone: true` spreads servers across zones; see Important Notes before you turn it on.
+
+### Credentials and APIs
+
+```yaml
 credentialsSecretName: my-yugabytedb-credentials
 
 ycql:
   enabled: true
 ```
 
-- **One location, RF 3** (the default) survives the loss of a server. **Three locations, RF 3, at least one tserver each** survives the loss of a whole location.
-- `replicationFactor` is 1, 3, 5 or 7, at least the number of locations, and at most the total tservers. It is also the number of masters.
-- `resources.master` / `resources.tserver` are per server; write memory in `Mi` or `Gi` (tservers need at least `2Gi`). 85% of it becomes YugabyteDB's hard memory limit.
-- `internal_access.type` (`same-gvc`, `same-org` or `workload-list` with `internal_access.workloads`) controls who reaches the tservers. This release's own workloads are always allowed; the masters accept this release only.
-- `volumeset.tserver.autoscaling.enabled: true` grows tserver volumes automatically.
+### Resources
+
+```yaml
+image: yugabytedb/yugabyte:2025.2.9.1-b3
+
+resources:
+  master:
+    cpu: 1
+    memory: 2Gi
+  tserver:
+    cpu: 2
+    memory: 4Gi
+```
+
+Per server. Write memory in `Mi` or `Gi` (tservers need at least `2Gi`); 85% of it becomes YugabyteDB's hard memory limit.
+
+### Storage
+
+```yaml
+volumeset:
+  master:
+    capacity: 10 # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d   # how long each snapshot is kept
+  tserver:
+    capacity: 20 # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d   # how long each snapshot is kept
+    autoscaling:
+      enabled: false
+      maxCapacity: 200        # GiB
+      minFreePercentage: 20   # YugabyteDB needs ~20% headroom for compactions
+      scalingFactor: 1.2
+```
+
+### Internal Access
+
+```yaml
+internal_access:
+  type: same-gvc # options: same-gvc, same-org, workload-list
+  workloads:     # only used when type is workload-list
+    #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+external_access: # outbound from the servers, e.g. postgres_fdw targets; [] blocks all
+  tserver_outboundAllowCIDR: []
+  master_outboundAllowCIDR: []
+```
+
+`internal_access` controls who reaches the tservers (every tserver port, including the 9000 web UI).
+This release's own workloads are always allowed; the masters accept this release only. A firewall change
+can take a few minutes to take effect.
 
 ### Storage setup
 
@@ -155,9 +217,12 @@ cpln workload exec RELEASE-yugabytedb-tserver --gvc GVC_NAME -- bash -c \
    /home/yugabyte/bin/yb-admin --master_addresses "$YBTPL_MASTER_ADDRESSES" get_load_move_completion'
 ```
 
-- **`multiZone`: never turn it off once on.** The volumes are spread across zones, and a server whose volume is in another zone cannot be scheduled.
-- **Rotating passwords:** update the secret, then force a redeployment of the tserver workload; the first tserver applies the YSQL passwords at start. YCQL has no trusted local login, so change the `cassandra` password first with `ycqlsh` (`ALTER ROLE cassandra WITH PASSWORD '...'` using the old one), or the tserver logs `bootstrap WARNING: ycql-password`.
-- **The master (7000) and tserver (9000) web UIs have no authentication.** They are reachable only from this release's workloads and through `cpln port-forward`.
+  After the scale-down is applied, run the same command with `change_blacklist REMOVE` for each host, or a
+  tserver added back later under that name never receives tablets.
+
+- **`multiZone`: never turn it off once on.** The volumes are spread across zones, and a server whose volume is in another zone cannot be scheduled. Turning it on later is safe; keep `multiZone: true` in your values on every upgrade. If it was turned off, upgrade with it on again and force a redeployment of both workloads. Confirm every location of the GVC supports it first: in `aws-us-west-2` a stateful workload with block volumes and `multiZone` on has wedged with no error.
+- **Rotating passwords:** update the secret, then force a redeployment of the tserver workload; the first tserver applies the YSQL passwords at start. YCQL has no trusted local login, so change the `cassandra` password first with `ycqlsh` (`ALTER ROLE cassandra WITH PASSWORD = '...';` logged in with the old one), or the tserver logs `bootstrap WARNING: ycql-password`.
+- **The master (7000) and tserver (9000) web UIs have no authentication.** The master UI is reachable only from this release's workloads and through `cpln port-forward`; the tserver UI is reachable by every workload `internal_access` allows, like YSQL.
 - **Extensions:** `pgcrypto`, `uuid-ossp`, `hstore`, `pg_stat_statements` and `vector` (pgvector) work. PostGIS and TimescaleDB do not.
 - **Backups are logical and YSQL-only.** Volume snapshots also run daily; there is no point-in-time recovery.
 

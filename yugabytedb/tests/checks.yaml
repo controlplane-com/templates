@@ -42,8 +42,8 @@ checks:
 
   - id: placement
     description: >-
-      The first tserver set the cluster's placement: cloud cpln, one block per location, numReplicas equal
-      to replicationFactor.
+      The first tserver set the cluster's placement: cloud cpln, numReplicas equal to replicationFactor,
+      and exactly one placement block per configured location (all three on the three-loc variant).
     exec:
       workload: "{release}-yugabytedb-tserver"
       container: yb-tserver
@@ -52,11 +52,64 @@ checks:
         c=$(/home/yugabyte/bin/yb-admin --master_addresses "$YBTPL_MASTER_ADDRESSES" get_universe_config 2>&1)
         n=$(echo "$c" | grep -o '"numReplicas":[0-9]*' | cut -d: -f2)
         clouds=$(echo "$c" | grep -o '"placementCloud":"[^"]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
-        echo "NUM $n CLOUDS $clouds"
-        echo "$c" | grep -o '"placementZone":"[^"]*"' | cut -d'"' -f4 | sort | sed 's/^/ZONE /'
-        [ "$n" = "{rf}" ] && [ "$clouds" = "cpln " ] && echo "$c" | grep -q '"placementZone":"{locations.0}"' && echo PLACEMENT_OK
+        zones=$(echo "$c" | grep -o '"placementZone":"[^"]*"' | cut -d'"' -f4 | sort | tr '\n' ' ')
+        want=$(echo $YBTPL_LOCATIONS | tr ' ' '\n' | sort | tr '\n' ' ')
+        echo "NUM $n CLOUDS $clouds ZONES $zones WANT $want"
+        [ "$n" = "{rf}" ] && [ "$clouds" = "cpln " ] && [ "$zones" = "$want" ] && [ -n "$zones" ] && echo PLACEMENT_OK
     expect:
       stdout: "^PLACEMENT_OK$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: unlisted-locations-run-nothing
+    description: >-
+      Default install in a three-location GVC: every master and tserver registered is in the one listed
+      location, none in the GVC's other two. (A replica crash-looping in an unlisted location would also
+      fail the run's readiness wait, which covers every replica in every location.)
+    scenarios: "^(?!.*\\[three-loc\\])"
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        Y=/home/yugabyte/bin/yb-admin
+        all=$( { $Y --master_addresses "$YBTPL_MASTER_ADDRESSES" list_all_masters; $Y --master_addresses "$YBTPL_MASTER_ADDRESSES" list_all_tablet_servers; } 2>&1 | grep -o 'replica-[0-9]*\.{release}-yugabytedb-[a-z]*\.[a-z0-9-]*\.' )
+        echo "IN_LISTED $(echo "$all" | grep -c '\.{locations.0}\.$')"
+        echo "IN_UNLISTED $(echo "$all" | grep -c '\.{locations.1}\.$\|\.{locations.2}\.$')"
+        [ "$(echo "$all" | grep -c '\.{locations.0}\.$')" -ge 6 ] && ! echo "$all" | grep -q '\.{locations.1}\.$\|\.{locations.2}\.$' && echo ONLY_LISTED
+    expect:
+      stdout: "^ONLY_LISTED$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: three-loc-tablet-spread
+    description: >-
+      Three-loc variant: every tablet of a YSQL table has a replica in each of the three locations, so
+      no location holds the only copy of any data.
+    scenarios: "\\[three-loc\\]"
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        set -e
+        Y=/home/yugabyte/bin/yb-admin; M="$YBTPL_MASTER_ADDRESSES"
+        PGPASSWORD='{app_password}' ysqlsh -h 127.0.0.1 -p 5433 -U {app_user} -d {app_db} -X -q -v ON_ERROR_STOP=1 -c \
+          "create table if not exists e2e (id bigserial primary key, version text not null, marker text not null)"
+        # pod IP (RPC host) -> location, from each tserver's broadcast FQDN
+        map=$($Y --master_addresses "$M" list_all_tablet_servers | awk 'NR>1 {split($2,a,":"); split($NF,b,"."); print a[1], b[3]}')
+        echo "$map" | sed 's/^/TSERVER /'
+        bad=0; t=0
+        while read -r tab leader followers; do
+          t=$((t+1))
+          locs=$(for h in $(echo "$leader,$followers" | tr ',' ' '); do echo "$map" | awk -v ip="${h%:*}" '$1==ip {print $2}'; done | sort -u | tr '\n' ' ')
+          echo "TABLET $tab LOCATIONS $locs"
+          [ "$(echo $locs | wc -w)" = 3 ] || bad=$((bad+1))
+        done < <($Y --master_addresses "$M" list_tablets ysql.{app_db} e2e 0 include_followers | awk -F'\t' 'NR>1 {gsub(/ /,""); print $1, $3, $5}')
+        echo "TABLETS $t NOT_SPREAD $bad"
+        [ "$t" -ge 1 ] && [ "$bad" = 0 ] && echo SPREAD_OK
+    expect:
+      stdout: "^SPREAD_OK$"
     retries: 8
     retryDelaySeconds: 15
 

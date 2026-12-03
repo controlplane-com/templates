@@ -14,8 +14,9 @@ steps:
       - type: note
         severity: warning
         text: >-
-          The credentials secret must exist **before** you install. If it is missing, the tservers wait
-          and `cpln logs` shows nothing at all.
+          The credentials secret must exist **before** you install. If it is missing, the tservers wait,
+          `cpln logs` shows nothing, and the tserver deployment's `status.versions[].message` names the
+          secret. Once it exists they start within about 10 minutes; a force redeployment is faster.
       - path: credentialsSecretName
         type: ref
         label: Credentials secret
@@ -65,11 +66,11 @@ steps:
           of tservers in each location.
       - type: note
         when: context.mode == 'install'
-        text: Surviving the loss of a whole location needs three locations and a replication factor of 3.
+        text: Spreading the data so a whole location can be lost needs three locations and a replication factor of 3.
         textExpression: >-
           size(self.locations) >= 3 && self.replicationFactor >= 3 ?
-          'Every location holds a copy of every tablet, so the cluster keeps serving when a whole location is lost.' :
-          'One location survives the loss of a server, not of the location. Surviving the loss of a whole location needs three locations and a replication factor of 3.'
+          'Every location holds a copy of every tablet, a placement designed to keep the cluster serving when one location is lost.' :
+          'One location tolerates the loss of a server, not of the location. Spreading the data so a whole location can be lost needs three locations and a replication factor of 3.'
       - type: note
         when: >-
           context.gvcLocations != null && self.locations.exists(l, l.name != '') &&
@@ -124,8 +125,8 @@ steps:
         required: true
         immutable: The placement is set on the first deploy, and the number of masters follows it.
         description: >-
-          The copies of every tablet, and the number of yb-master servers. 3 survives the loss of one
-          server, or of one location with three locations.
+          The copies of every tablet, and the number of yb-master servers. 3 tolerates the loss of one
+          server.
         options:
           - { value: 1, label: "1 (testing)" }
           - { value: 3, label: "3" }
@@ -180,8 +181,8 @@ steps:
         paths: [locations]
         message: >-
           Before removing tservers, drain them: `yb-admin change_blacklist ADD` the tservers being removed,
-          wait for `get_load_move_completion` to reach 100, then apply. Removing them first leaves tablets
-          under-replicated.
+          wait for `get_load_move_completion` to reach 100, then apply. Afterwards run `change_blacklist
+          REMOVE` for them, or a tserver added back under that name never receives tablets.
 
   - id: servers
     title: Servers
@@ -196,7 +197,7 @@ steps:
         rules:
           - rule: oldSelf == null || self.image == oldSelf.image
             severity: info
-            message: Changing the image restarts every master and tserver, one at a time.
+            message: Changing the image restarts every master and tserver, one at a time within each location.
       - path: resources.master
         type: resources
         label: Master resources

@@ -9,7 +9,7 @@ Latest: 1.0.0 (new template).
 - Icon: the Y mark from yugabyte.com's `safari-pinned.svg`, colored #FF5F3B, 512×512 transparent.
 
 ## Common use cases
-- A PostgreSQL-compatible database that scales out and survives a node (one location) or a whole location (three locations) — replaces Aurora PostgreSQL / Spanner-style managed services.
+- A PostgreSQL-compatible database that scales out and tolerates a node loss (one location), with a three-location placement designed to survive losing a location (not yet proven live, T07/T23) — replaces Aurora PostgreSQL / Spanner-style managed services.
 - One cluster for both SQL apps and Cassandra-style wide-column apps (replaces Amazon Keyspaces / a separate Cassandra).
 - Alternative to cockroach (Postgres wire, no Cassandra API, no passwords) and tidb (MySQL wire).
 
@@ -30,11 +30,11 @@ Latest: 1.0.0 (new template).
 **Key knobs:** `locations` (set fixed after install; tservers per location changeable) · `replicationFactor` (1/3/5/7, fixed) · `credentialsSecretName` (dictionary `superuserPassword`/`username`/`password`/`database`) · `ycql.enabled` (true) · `resources.master` 1/2Gi, `resources.tserver` 2/4Gi (≥2Gi) · `multiZone` (false; never off once on) · `volumeset.*` · `internal_access` (tservers; masters accept own release only) · `external_access` outbound CIDRs · `backup.*` (off).
 
 ## Troubleshooting / considerations
-- Missing secret: no logs at all (secret env resolution blocks the container); create it, then force-redeployment.
+- Missing secret: no logs at all; `get-deployments … -o yaml` → `status.versions[].message` names it. Creating it self-recovers within ~10 min; force-redeployment is faster.
 - Bootstrap log lines on tserver replica 0: `bootstrap FAILED: <step>` (placement, credentials, ysql-credentials) retries every 15 s; `bootstrap WARNING: ycql-password` = the cassandra role accepts neither the secret's password nor the default (a rotated secret: YCQL has no trusted local login, so change it with ycqlsh first).
 - Rotation: update the secret, force-redeploy the tserver workload. A restored dump carries the source cluster's role passwords until the next tserver restart.
-- Scale-down: `change_blacklist ADD` + `get_load_move_completion` = 100 first; remaining tservers ≥ RF.
+- Scale-down: `change_blacklist ADD` + `get_load_move_completion` = 100 first; remaining tservers ≥ RF; `change_blacklist REMOVE` afterwards.
 - Backups are logical, YSQL only; restore = `ysqlsh -f` into a fresh release (`already exists` errors for the release-created roles/db are expected). No PITR (deferred), no pooler (YSQL Connection Manager off), no yugabyted UI.
 - Extensions: pgcrypto, uuid-ossp, hstore, pg_stat_statements, vector verified locally; PostGIS/TimescaleDB unsupported.
-- Master (7000) and tserver (9000) UIs are unauthenticated; reachable only from the release and via port-forward.
+- Master (7000) UI unauthenticated, reachable only from the release and via port-forward; tserver (9000) UI unauthenticated and reachable by whatever `internal_access` allows (workload firewalls are per workload, not per port).
 - Status: built and probed locally (docker, fake API); NOT yet tested live on Control Plane. See build-notes-yugabytedb.md for the open live rows.

@@ -293,7 +293,36 @@ steps:
             required: true
             suggestions: [10, 20, 50]
             description: Per member.
+          - path: etcd.volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: etcd snapshot schedule (UTC)
+            description: >-
+              Snapshots of the etcd volumes. Leave it empty to turn scheduled snapshots off; a final snapshot is
+              taken when the volume set is deleted either way.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+            advanced: true
+          - path: etcd.volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep etcd snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+            advanced: true
         rules:
+          # Restates the etcd subchart's own snapshot-schedule guard (the subchart is not imported).
+          - rule: >-
+              self.etcd.volumeset.snapshots.schedule != null &&
+              (self.etcd.volumeset.snapshots.schedule == '' ||
+              self.etcd.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            paths: [etcd.volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
           - rule: self.etcd.replicas % 2 == 1
             paths: [etcd.replicas]
             message: etcd needs an odd number of members (3, 5 or 7) to keep a quorum.

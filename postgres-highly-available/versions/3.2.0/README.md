@@ -138,6 +138,11 @@ etcd:
   resources: # resources specific to etcd
     cpu: 500m
     memory: 512Mi
+  volumeset:
+    capacity: 10
+    snapshots:
+      schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d    # how long each snapshot is kept
   
   tuning: # history compaction — leave these unless you know you need to change them
     autoCompactionMode: periodic # periodic (retention is a duration) or revision (a revision count)
@@ -146,6 +151,9 @@ etcd:
 
   internal_access: # same behavior as postgres settings
 ```
+
+The etcd volumes are snapshotted on the schedule above (a 5-field cron in UTC with a single fixed minute; `""`
+turns it off). Uninstalling takes a final snapshot whatever the schedule.
 
 **Leave compaction on.** etcd keeps every historical revision until something compacts it, and Patroni
 renews its leader lease every ~10 seconds — so the backend grows with time alone, whether or not anyone
@@ -452,6 +460,7 @@ release. Read them back with `cpln secret reveal SECRET_NAME -o yaml`.
 
 ## Important Notes
 
+- **Upgrading from 3.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **`walLevel` sets `wal_level` only when the cluster is created** — on an existing release follow [WAL level and logical replication](#wal-level-and-logical-replication).
 - **A replica that stays down does not fill the primary's disk** — Patroni keeps a replication slot per member, and `max_slot_wal_keep_size` caps the WAL those slots retain at a quarter of `volumeset.capacity`. A member offline long enough to exceed that has its slot invalidated and is re-cloned automatically when it returns.

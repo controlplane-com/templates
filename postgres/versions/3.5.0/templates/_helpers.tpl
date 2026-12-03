@@ -29,6 +29,13 @@ Postgres Policy Name
 {{- end }}
 
 {{/*
+Backup MinIO credential reveal: its own policy, created when backups are turned on (see policy.yaml)
+*/}}
+{{- define "postgres.backup.reveal.policy.name" -}}
+{{- printf "%s-pg-backup-reveal" .Release.Name }}
+{{- end }}
+
+{{/*
 Postgres Volume Set Name
 */}}
 {{- define "postgres.volume.name" -}}

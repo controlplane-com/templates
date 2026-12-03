@@ -78,6 +78,7 @@ spec:
         httpGet:
           path: /api/status
           port: 8080
+          scheme: HTTP
         initialDelaySeconds: 10
         periodSeconds: 15
         failureThreshold: 20
@@ -87,6 +88,7 @@ spec:
         httpGet:
           path: /api/status
           port: 8080
+          scheme: HTTP
         initialDelaySeconds: 120
         periodSeconds: 30
         failureThreshold: 5

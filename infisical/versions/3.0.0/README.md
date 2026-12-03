@@ -161,7 +161,7 @@ Without the right token the page shows "The setup token is missing or incorrect.
 3.0.0 makes the setup token required and moves Infisical from v0.162.14 to v0.167.21.
 
 1. **Check who is admin.** Through 2.0.0 the first visitor to a new instance became its admin. Sign in, open Admin > Resource Overview and confirm that the only Server Admin is your own account. If anyone else is, treat the instance as compromised: do not upgrade it in place; rotate everything stored in it, and restore from a backup taken before that account appeared, or reinstall from scratch with a new keys secret.
-2. **Add `INSTANCE_SETUP_TOKEN` to your keys secret before you upgrade.** Without it the new Infisical waits on the missing key while the previous version keeps serving. Your admin already exists, so the token is never asked for; it only has to be present (6-32 characters). In the editor, add one line under `data:` next to `ENCRYPTION_KEY` and `AUTH_SECRET` and leave those two untouched:
+2. **Add `INSTANCE_SETUP_TOKEN` to your keys secret before you upgrade.** Without it the new version stays unready with `CreateContainerConfigError: couldn't find key INSTANCE_SETUP_TOKEN in Secret …` (in `cpln workload get-deployments RELEASE_NAME-infisical --gvc GVC_NAME`) while the previous version keeps serving. Once you add the key, the new version takes over after a few minutes; `cpln workload force-redeployment RELEASE_NAME-infisical --gvc GVC_NAME` speeds that up. Your admin already exists, so the token is never asked for; it only has to be present (6-32 characters). In the editor, add one line under `data:` next to `ENCRYPTION_KEY` and `AUTH_SECRET` and leave those two untouched:
 
    ```bash
    openssl rand -hex 16                              # the value to add
@@ -173,8 +173,10 @@ Without the right token the page shows "The setup token is missing or incorrect.
 
    ```bash
    cpln volumeset snapshot create RELEASE_NAME-pg-vs --gvc GVC_NAME --snapshot-name before-infisical-3
-   cpln volumeset snapshot get RELEASE_NAME-pg-vs --gvc GVC_NAME     # the snapshot is listed
+   cpln volumeset snapshot get RELEASE_NAME-pg-vs --gvc GVC_NAME
    ```
+
+   Repeat the `snapshot get` until `before-infisical-3` shows `Completed`; upgrade only then.
 
 4. **Upgrade** with your usual values. With `infisical.replicas` of 2 or more, old and new replicas serve side by side for a moment and requests that land on an old one can fail until the rollout finishes.
 

@@ -12,7 +12,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.0.2
+    version: 4.1.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver

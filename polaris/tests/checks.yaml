@@ -13,7 +13,7 @@
 checks:
   - id: cluster-healthy
     description: Patroni reports exactly one leader and every other member streaming from it.
-    scenarios: "\\[ha\\]|^install 1\\.|^upgrade "   # HA metastore runs only; the 2.0.0 default install is single-instance
+    scenarios: "\\[ha\\]|^install 1\\.|^upgrade 1\\."   # HA metastore runs only; the 2.0.0 default install is single-instance
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -111,7 +111,7 @@ checks:
     description: The HA leader runs patroni-postgres 0.8 or later, with pgvector 0.8.7 (CVE-2026-103484), from 1.3.1.
     issue: "#5376"
     since: 1.3.1
-    scenarios: "\\[ha\\]|^install 1\\.|^upgrade "   # HA metastore runs only
+    scenarios: "\\[ha\\]|^install 1\\.|^upgrade 1\\."   # HA metastore runs only
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -137,7 +137,7 @@ checks:
       17 min) goes unseen.
     issue: "#5376"
     since: 1.3.1
-    scenarios: "\\[ha\\]|^install 1\\.|^upgrade "   # HA metastore runs only
+    scenarios: "\\[ha\\]|^install 1\\.|^upgrade 1\\."   # HA metastore runs only
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres

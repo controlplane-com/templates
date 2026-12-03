@@ -223,8 +223,9 @@ steps:
             type: boolean
             label: Spread across zones
             description: >-
-              Places the brokers and their volumes in different availability zones of the location. Check
-              that the location supports zones first; once on, never turn it off.
+              Places the brokers and their volumes in different availability zones of the location. Ask
+              Control Plane support whether the location supports zones first (in one without them the
+              deployment reports "multizone enabled in an incompatible cluster"); once on, never turn it off.
       - id: replication
         title: Replication pairs
         toggle: replication.enabled

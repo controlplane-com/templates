@@ -22,7 +22,8 @@
 
 - **URLs:** every process derives the dashboard canonical URL (`SERVER_URL`, cookie domain, token issuer) and the gRPC broadcast address by rewriting its own `CPLN_GLOBAL_ENDPOINT` prefix. Tokens embed both; the server checks `server_url` against its own, so every process must agree.
 - **DATABASE_URL** is composed in each start script with every credential byte percent-encoded (Hatchet does not encode its `DATABASE_POSTGRES_*` parts).
-- **Availability:** engine replicas coordinate only through Postgres. See S6 in the test report for the multi-replica result.
+- **Availability (S6, live 12-03):** engine replicas coordinate only through Postgres, and gRPC load balancing per request is fine with long-lived worker streams. With 2 replicas: 600 events through the example worker, then a run where one replica's engine was killed mid-load (back in about 4 s, gate kept): 300/300 executed exactly once. Default stays 1 (D8); 2 is the E2E baseline.
+- **Public gRPC (U1, live):** the engine's canonical endpoint on 443 serves gRPC over TLS; a worker on a laptop ran 50 events with a token minted after enabling it.
 
 ## Key knobs
 `images.tag` · `engine.replicas` · `dashboard.replicas` · `engine.publicAccess.*` (workers outside cpln, TLS on 443) · `dashboard.publicAccess.*` · `smtp.*` · `exampleWorker.enabled` · `internalAccess` · `postgresHA.enabled` / `postgres.enabled`
@@ -37,4 +38,6 @@
 - **Migrations are one-way:** upgrade `images.tag` forward only (wizard warns on a downgrade).
 - **Tokens and public gRPC:** after toggling `engine.publicAccess.enabled`, mint new tokens or set `HATCHET_CLIENT_HOST_PORT`.
 - **API tokens expire after 90 days by default** (`--expiresIn` to extend).
+- **First start:** Patroni/HAProxy settle for 2-3 min; the bootstrap waits and reopens a dropped lock session (fixed after the first live install crashed once). Default install ready about 3 min after `helm install`.
+- **LISTEN reconnects:** the pgHA HAProxy `timeout client 2m` drops idle LISTEN sessions; Hatchet logs `WRN error in listener … unexpected EOF` and reconnects. No lost tasks in any load test. Raising that timeout belongs in postgres-highly-available, if ever.
 - **Out of scope (follow-ups):** RabbitMQ queue (1.1), OAuth login, Slack alerts, Prometheus metrics, custom domains, split engine services, multi-location.

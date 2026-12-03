@@ -540,7 +540,14 @@ steps:
           each recent day and week. Backups without a manifest, including every backup taken by a
           version without verified backups (before 3.5.0, or 4.0.0 to 4.1.0), are never deleted. Not
           available with Google Cloud Storage yet.
+          Turn it on after the first backup has run: with no verified backup yet, the job fails.
         fields:
+          - type: note
+            severity: warning
+            text: >-
+              Create the cleanup credential before you install: on MinIO a user and its dictionary
+              secret, on AWS the IAM policy. Both can list, read and delete under the prefix, and
+              must not be the backup job's. The README has the policy JSON.
           - path: backup.retention.dryRun
             type: boolean
             label: Dry run (log only)

@@ -55,7 +55,7 @@ spec:
           command:
             - /bin/bash
             - "-c"
-            - exec 3<>/dev/tcp/127.0.0.1/9100 && exec 4<>/dev/tcp/127.0.0.1/5433
+            - exec 3<>/dev/tcp/$(hostname -i | cut -d' ' -f1)/9100 && exec 4<>/dev/tcp/127.0.0.1/5433
         initialDelaySeconds: 15
         periodSeconds: 15
         timeoutSeconds: 5

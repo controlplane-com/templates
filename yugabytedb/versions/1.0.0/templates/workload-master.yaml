@@ -40,7 +40,7 @@ spec:
           command:
             - /bin/bash
             - "-c"
-            - exec 3<>/dev/tcp/127.0.0.1/7100
+            - exec 3<>/dev/tcp/$(hostname -i | cut -d' ' -f1)/7100
         initialDelaySeconds: 10
         periodSeconds: 10
         timeoutSeconds: 5

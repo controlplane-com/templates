@@ -33,14 +33,30 @@ case " ${YBTPL_LOCATIONS} " in
      exit 1 ;;
 esac
 
-# --- Mesh self-hairpin avoidance ---
-# Every server advertises its own replica FQDN, and dials it itself (a master
-# finds itself in --master_addresses that way). Through the mesh that is a
-# call to its own VIP, which is reset while the replica is not ready. Pin ONLY
-# this replica's own name to loopback; every other workload still resolves it
-# through mesh DNS.
+# --- RPC bind address and mesh self-hairpin avoidance ---
+# Every server advertises its own replicaDirect FQDN (unique per location, stable
+# across restarts) and dials it itself (a master finds itself in
+# --master_addresses that way). Through the mesh that is a call to its own VIP,
+# which is reset while the replica is not ready, so pin ONLY this replica's own
+# name to its own pod IP; every other workload still resolves it through mesh DNS.
+# RPC binds to that same name, so the private address servers register is the
+# FQDN too. Rejected forms, each seen breaking `list_all_masters`/leader lookup:
+#   0.0.0.0              registers the bare hostname ({workload}-0), the same in
+#                        every location;
+#   <pod IP>,127.0.0.1   goes stale when a replica restarts with a new IP, and
+#                        peers then fall back to 127.0.0.1 and reach THEMSELVES;
+#   the pod's cluster DNS name  contains the GVC alias as namespace, so it is
+#                        also the same in every location.
+POD_IP=$(hostname -i 2>/dev/null | awk '{print $1}')
+if [ -n "${POD_IP}" ]; then
+  RPC_HOST="${SELF_FQDN}"
+else
+  logerr "WARNING: could not read this replica's IP -- binding RPC to 0.0.0.0"
+  POD_IP=127.0.0.1
+  RPC_HOST=0.0.0.0
+fi
 if ! grep -q " ${SELF_FQDN}\$" /etc/hosts 2>/dev/null; then
-  echo "127.0.0.1 ${SELF_FQDN}" >> /etc/hosts
+  echo "${POD_IP} ${SELF_FQDN}" >> /etc/hosts
 fi
 
 # --- GVC location check ---
@@ -90,23 +106,12 @@ set -uo pipefail
 TIER=master
 {{ include "yugabytedb.script.prelude" . }}
 
-# Bind RPC to this replica's own IP and loopback, never 0.0.0.0: a wildcard bind
-# registers the hostname ({workload}-0) as the private address, and that name is
-# the same in every location, so masters resolve each other's address to themselves
-# (seen in a three-location probe: the master list and leader lookup break).
-POD_IP=$(hostname -i 2>/dev/null | awk '{print $1}')
-if [ -n "${POD_IP}" ]; then
-  RPC_BIND="${POD_IP}:7100,127.0.0.1:7100"
-else
-  logerr "WARNING: could not read this replica's IP -- binding RPC to 0.0.0.0:7100"
-  RPC_BIND="0.0.0.0:7100"
-fi
 
 exec /home/yugabyte/bin/yb-master \
   --fs_data_dirs=/mnt/disk0 \
   --master_addresses="${YBTPL_MASTER_ADDRESSES}" \
   --replication_factor="${YBTPL_REPLICATION_FACTOR}" \
-  --rpc_bind_addresses="${RPC_BIND}" \
+  --rpc_bind_addresses="${RPC_HOST}:7100" \
   --server_broadcast_addresses="${SELF_FQDN}:7100" \
   --webserver_interface=0.0.0.0 \
   --placement_cloud=cpln \
@@ -132,15 +137,6 @@ set -uo pipefail
 TIER=tserver
 {{ include "yugabytedb.script.prelude" . }}
 
-# Bind RPC to this replica's own IP and loopback (the upstream chart's
-# mesh-compatible form); clients and peers use the advertised FQDN.
-POD_IP=$(hostname -i 2>/dev/null | awk '{print $1}')
-if [ -n "${POD_IP}" ]; then
-  RPC_BIND="${POD_IP}:9100,127.0.0.1:9100"
-else
-  logerr "WARNING: could not read this replica's IP -- binding RPC to 0.0.0.0:9100"
-  RPC_BIND="0.0.0.0:9100"
-fi
 
 ysql_socket() { ls -d /tmp/.yb.*5433 2>/dev/null | head -1; }
 
@@ -192,7 +188,13 @@ SQL
     done
     rm -f "${rc}" "${cql}"
     if [ -z "${ok}" ]; then
-      if grep -qi 'authenticat\|password\|credentials' /tmp/yb-bootstrap.log; then
+      if grep -qi 'authenticat\|password\|credentials' /tmp/yb-bootstrap.log && [ $(( $(date +%s) - BOOT_START )) -lt 300 ]; then
+        # Right after a restart YCQL rejects even the correct password for a
+        # while (its role data is not loaded yet; seen live ~7 s after start).
+        # Retry for the first 5 minutes before calling it a real mismatch.
+        logerr "bootstrap FAILED: ycql-password (YCQL refused both passwords; retrying while it settles)"
+        return 1
+      elif grep -qi 'authenticat\|password\|credentials' /tmp/yb-bootstrap.log; then
         # Neither the secret's password nor the default works: the YCQL
         # password was changed by hand, or the secret was rotated. YCQL has no
         # trusted local login, so this cannot be fixed from here.
@@ -205,6 +207,8 @@ SQL
   fi
   return 0
 }
+
+BOOT_START=$(date +%s)
 
 bootstrap() {
   local start now last=0
@@ -240,7 +244,7 @@ fi
 exec /home/yugabyte/bin/yb-tserver \
   --fs_data_dirs=/mnt/disk0 \
   --tserver_master_addrs="${YBTPL_MASTER_ADDRESSES}" \
-  --rpc_bind_addresses="${RPC_BIND}" \
+  --rpc_bind_addresses="${RPC_HOST}:9100" \
   --server_broadcast_addresses="${SELF_FQDN}:9100" \
   --webserver_interface=0.0.0.0 \
   --pgsql_proxy_bind_address=0.0.0.0:5433 \

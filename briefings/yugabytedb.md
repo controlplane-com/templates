@@ -1,0 +1,40 @@
+# YugabyteDB — Maintainer Briefing
+
+Latest: 1.0.0 (new template).
+
+## What it is
+- YugabyteDB 2025.2.9.1 (LTS series): distributed SQL that serves a PostgreSQL 15-compatible API (YSQL, port 5433) and a Cassandra-compatible API (YCQL, port 9042) from one Raft-replicated cluster. Apache-2.0 for the database; nothing paid or gated in what we ship (YugabyteDB Anywhere and Aeon, the paid control planes, are not used).
+- Image: official `yugabytedb/yugabyte:2025.2.9.1-b3` (AlmaLinux 8, runs as root, tini entrypoint; has curl, python3, ysqlsh, ycqlsh, yb-admin). We run `yb-master` / `yb-tserver` directly, not the `yugabyted` wrapper or its UI.
+- Backup image: our own `ghcr.io/controlplane-com/backup-images/yugabytedb-backup:2025.2.9.1` (server image + AWS CLI v2 + gcloud, `ysql_dumpall | gzip` streamed to S3/GCS via a `.partial` object). Built locally only; NOT published yet.
+- Icon: the Y mark from yugabyte.com's `safari-pinned.svg`, colored #FF5F3B, 512×512 transparent.
+
+## Common use cases
+- A PostgreSQL-compatible database that scales out and survives a node (one location) or a whole location (three locations) — replaces Aurora PostgreSQL / Spanner-style managed services.
+- One cluster for both SQL apps and Cassandra-style wide-column apps (replaces Amazon Keyspaces / a separate Cassandra).
+- Alternative to cockroach (Postgres wire, no Cassandra API, no passwords) and tidb (MySQL wire).
+
+## Architecture on cpln
+| Resource | Purpose |
+|---|---|
+| `{release}-yugabytedb-master` stateful | `replicationFactor` masters, split over `locations` remainder-first (tidb rule), `replicaDirect` |
+| `{release}-yugabytedb-tserver` stateful | `tserverReplicas` per location; YSQL 5433, YCQL 9042, RPC 9100, UI 9000 |
+| two volumesets | `xfs`, master 10 GiB / tserver 20 GiB, daily snapshots 7d, tserver autoscaling optional |
+| `-identity` + `-policy` | `reveal` on exactly `credentialsSecretName` (backup identity is a 2nd principal) |
+| `-gvc-policy` | `view` on the install GVC (`targetKind: gvc`), for the boot location check |
+| `-backup` cron (optional) | runs in `backup.location` only; own identity (AWS policyRef / GCP objectAdmin binding on the bucket) |
+
+- Each server broadcasts `replica-N.{workload}.{loc}.{gvc}.cpln.local` and pins it to 127.0.0.1 in /etc/hosts. Placement = cloud `cpln`, region = zone = location; tserver replica 0 of the first location runs `modify_placement_info` once, then sets the YSQL superuser/app role/database and the YCQL `cassandra` password from the secret (env `YBTPL_*`, never in argv), at every start.
+- Three-layer GVC defence: render `fail` on a `gvc` key; `defaultOptions` 0/0 + full `localOptions`; boot GVC read (FATAL on a fresh data dir, WARNING with data). A server running in an unlisted location exits.
+- Readiness is quorum-independent (loopback `/dev/tcp`: master 7100; tserver 9100 + 5433). No liveness probe. Memory hard limit = 85% of the container memory (Mi/Gi only).
+
+**Key knobs:** `locations` (set fixed after install; tservers per location changeable) · `replicationFactor` (1/3/5/7, fixed) · `credentialsSecretName` (dictionary `superuserPassword`/`username`/`password`/`database`) · `ycql.enabled` (true) · `resources.master` 1/2Gi, `resources.tserver` 2/4Gi (≥2Gi) · `multiZone` (false; never off once on) · `volumeset.*` · `internal_access` (tservers; masters accept own release only) · `external_access` outbound CIDRs · `backup.*` (off).
+
+## Troubleshooting / considerations
+- Missing secret: no logs at all (secret env resolution blocks the container); create it, then force-redeployment.
+- Bootstrap log lines on tserver replica 0: `bootstrap FAILED: <step>` (placement, credentials, ysql-credentials) retries every 15 s; `bootstrap WARNING: ycql-password` = the cassandra role accepts neither the secret's password nor the default (a rotated secret: YCQL has no trusted local login, so change it with ycqlsh first).
+- Rotation: update the secret, force-redeploy the tserver workload. A restored dump carries the source cluster's role passwords until the next tserver restart.
+- Scale-down: `change_blacklist ADD` + `get_load_move_completion` = 100 first; remaining tservers ≥ RF.
+- Backups are logical, YSQL only; restore = `ysqlsh -f` into a fresh release (`already exists` errors for the release-created roles/db are expected). No PITR (deferred), no pooler (YSQL Connection Manager off), no yugabyted UI.
+- Extensions: pgcrypto, uuid-ossp, hstore, pg_stat_statements, vector verified locally; PostGIS/TimescaleDB unsupported.
+- Master (7000) and tserver (9000) UIs are unauthenticated; reachable only from the release and via port-forward.
+- Status: built and probed locally (docker, fake API); NOT yet tested live on Control Plane. See build-notes-yugabytedb.md for the open live rows.

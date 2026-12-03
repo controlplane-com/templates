@@ -1,0 +1,181 @@
+# Feature checks for the yugabytedb template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version} {locations.N}, and the baseline vars
+# (app_user, app_password, app_db, super_password, rf, tservers).
+#
+# Every check runs in the yb-tserver container: the image carries ysqlsh, ycqlsh and yb-admin, and the
+# container's YBTPL_MASTER_ADDRESSES env var lists the masters.
+checks:
+  - id: masters-quorum
+    description: Every yb-master is ALIVE, there are replicationFactor of them, and exactly one leads.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        out=$(/home/yugabyte/bin/yb-admin --master_addresses "$YBTPL_MASTER_ADDRESSES" list_all_masters 2>&1)
+        a=$(echo "$out" | grep ALIVE | grep -c 'replica-[0-9]*\.{release}-yugabytedb-master\.'); l=$(echo "$out" | grep -c LEADER)
+        echo "ALIVE $a LEADER $l (want {rf} and 1)"
+        [ "$a" = "{rf}" ] && [ "$l" = 1 ] && echo QUORUM_OK
+    expect:
+      stdout: "^QUORUM_OK$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: tservers-alive
+    description: Every yb-tserver registered with its replica FQDN and is ALIVE.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        out=$(/home/yugabyte/bin/yb-admin --master_addresses "$YBTPL_MASTER_ADDRESSES" list_all_tablet_servers 2>&1)
+        a=$(echo "$out" | grep ALIVE | grep -c 'replica-[0-9]*\.{release}-yugabytedb-tserver\.')
+        echo "ALIVE $a (want {tservers})"
+        echo "$out" | grep -v ALIVE | grep -o 'replica-[^ ]*' | sed 's/^/NOT_ALIVE /'
+        [ "$a" = "{tservers}" ] && echo TSERVERS_OK
+    expect:
+      stdout: "^TSERVERS_OK$"
+      notStdout: "^NOT_ALIVE "
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: placement
+    description: >-
+      The first tserver set the cluster's placement: cloud cpln, one block per location, numReplicas equal
+      to replicationFactor.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        c=$(/home/yugabyte/bin/yb-admin --master_addresses "$YBTPL_MASTER_ADDRESSES" get_universe_config 2>&1)
+        n=$(echo "$c" | grep -o '"numReplicas":[0-9]*' | cut -d: -f2)
+        clouds=$(echo "$c" | grep -o '"placementCloud":"[^"]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')
+        echo "NUM $n CLOUDS $clouds"
+        echo "$c" | grep -o '"placementZone":"[^"]*"' | cut -d'"' -f4 | sort | sed 's/^/ZONE /'
+        [ "$n" = "{rf}" ] && [ "$clouds" = "cpln " ] && echo "$c" | grep -q '"placementZone":"{locations.0}"' && echo PLACEMENT_OK
+    expect:
+      stdout: "^PLACEMENT_OK$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: ysql-write-read
+    description: The application user writes a row through the tserver service and reads it back.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        set -e
+        export PGPASSWORD='{app_password}'
+        H={release}-yugabytedb-tserver.{gvc}.cpln.local
+        M="e2e-$(date +%s%N)"
+        ysqlsh -h "$H" -p 5433 -U {app_user} -d {app_db} -X -v ON_ERROR_STOP=1 -q -c "
+          create table if not exists e2e (id bigserial primary key, version text not null, marker text not null);
+          insert into e2e (version, marker) values ('{version}', '$M');"
+        echo "WANT $M"
+        echo "GOT $(ysqlsh -h "$H" -p 5433 -U {app_user} -d {app_db} -X -tAc "select marker from e2e where marker = '$M'")"
+    expect:
+      stdout: "^WANT (e2e-[0-9]+)\\n(?:.*\\n)*GOT \\1$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180
+
+  - id: ysql-wrong-password
+    description: A wrong application password is refused (the control for the write-read check).
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        PGPASSWORD=wrong-password ysqlsh -h {release}-yugabytedb-tserver.{gvc}.cpln.local -p 5433 -U {app_user} -d {app_db} -X -tAc "select 'LOGGED_IN'" 2>&1
+        echo "EXIT=$?"
+    expect:
+      stdout: "password authentication failed for user"
+      notStdout: "(LOGGED_IN|^EXIT=0$)"
+
+  - id: ysql-superuser-password
+    description: The YSQL superuser takes the secret's password, and the image default `yugabyte` is refused.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        H={release}-yugabytedb-tserver.{gvc}.cpln.local
+        PGPASSWORD='{super_password}' ysqlsh -h "$H" -p 5433 -U yugabyte -d yugabyte -X -tAc "select 'SUPER ' || current_user"
+        PGPASSWORD=yugabyte ysqlsh -h "$H" -p 5433 -U yugabyte -d yugabyte -X -tAc "select 'DEFAULT_ACCEPTED'" 2>&1 | grep -m1 -o 'password authentication failed'
+    expect:
+      stdout: "(?s)^SUPER yugabyte$.*password authentication failed"
+      notStdout: "DEFAULT_ACCEPTED"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: ycql-write-read
+    description: >-
+      YCQL logs in as cassandra with the secret's password (the default `cassandra` is refused) and a row
+      written to a keyspace reads back.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        H={release}-yugabytedb-tserver.{gvc}.cpln.local
+        M="e2e-$(date +%s%N)"
+        ycqlsh "$H" 9042 -u cassandra -p '{super_password}' -e "
+          CREATE KEYSPACE IF NOT EXISTS e2e;
+          CREATE TABLE IF NOT EXISTS e2e.kv (k text PRIMARY KEY, v text);
+          INSERT INTO e2e.kv (k, v) VALUES ('$M', '{version}');" 2>&1
+        echo "WANT $M"
+        echo "GOT $(ycqlsh "$H" 9042 -u cassandra -p '{super_password}' -e "SELECT k FROM e2e.kv WHERE k = '$M';" 2>&1 | grep -o "e2e-[0-9]*")"
+        ycqlsh "$H" 9042 -u cassandra -p cassandra -e "SELECT 'DEFAULT_ACCEPTED' FROM system.local;" 2>&1 | grep -m1 -o 'Bad credentials\|DEFAULT_ACCEPTED'
+    expect:
+      stdout: "(?s)^WANT (e2e-[0-9]+)\\nGOT \\1$.*^Bad credentials$"
+      notStdout: "DEFAULT_ACCEPTED"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180
+
+  - id: cross-location-read
+    description: >-
+      A row written through a tserver in the first location reads back from a tserver in the last one
+      (three-location variant).
+    scenarios: "\\[three-loc\\]"
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      location: "{locations.2}"
+      shell: bash
+      script: |
+        set -e
+        export PGPASSWORD='{app_password}'
+        W=replica-0.{release}-yugabytedb-tserver.{locations.0}.{gvc}.cpln.local
+        M="e2e-x-$(date +%s%N)"
+        ysqlsh -h "$W" -p 5433 -U {app_user} -d {app_db} -X -v ON_ERROR_STOP=1 -q -c "
+          create table if not exists e2e (id bigserial primary key, version text not null, marker text not null);
+          insert into e2e (version, marker) values ('{version}', '$M');"
+        echo "WANT $M"
+        echo "GOT $(ysqlsh -h 127.0.0.1 -p 5433 -U {app_user} -d {app_db} -X -tAc "select marker from e2e where marker = '$M'")"
+        [ "${CPLN_LOCATION##*/}" = "{locations.2}" ] && echo "READ_IN_LAST_LOCATION"
+    expect:
+      stdout: "(?s)^WANT (e2e-x-[0-9]+)\\nGOT \\1$.*^READ_IN_LAST_LOCATION$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180
+
+  - id: data-survives-upgrade
+    description: >-
+      The row written on the version this scenario installed first is still there. On a fresh install
+      that is the same version; after an upgrade it proves the cluster's data carried over.
+    exec:
+      workload: "{release}-yugabytedb-tserver"
+      container: yb-tserver
+      shell: bash
+      script: |
+        n=$(PGPASSWORD='{app_password}' ysqlsh -h {release}-yugabytedb-tserver.{gvc}.cpln.local -p 5433 -U {app_user} -d {app_db} -X -tAc \
+          "select count(*) from e2e where version = '{installed_version}'" 2>/tmp/e2e.err)
+        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (rows for {installed_version}: ${n:-none}) $(cat /tmp/e2e.err)"
+    expect:
+      stdout: "^PERSISTED$"
+    retries: 4
+    retryDelaySeconds: 15

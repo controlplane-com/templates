@@ -1,0 +1,107 @@
+kind: workload
+name: {{ include "yugabytedb.master.name" . }}
+description: YugabyteDB yb-master (cluster metadata, Raft)
+tags: {{- include "yugabytedb.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: yb-master
+      cpu: {{ .Values.resources.master.cpu | quote }}
+      memory: {{ .Values.resources.master.memory | quote }}
+      image: {{ .Values.image }}
+      inheritEnv: false
+      {{- /* tini as PID 1 reaps the children YugabyteDB starts */}}
+      command: /sbin/tini
+      args:
+        - "--"
+        - /bin/bash
+        - "-c"
+        - {{- include "yugabytedb.inlineScript" (include "yugabytedb.script.master" .) | nindent 10 }}
+      env:
+        {{- include "yugabytedb.commonEnv" . | nindent 8 }}
+        - name: YBTPL_WORKLOAD
+          value: {{ include "yugabytedb.master.name" . | quote }}
+        - name: YBTPL_MEMORY_LIMIT_BYTES
+          value: {{ include "yugabytedb.hardLimitBytes" .Values.resources.master.memory | quote }}
+      ports:
+        - number: 7000
+          protocol: tcp
+        - number: 7100
+          protocol: tcp
+      {{- /*
+        Readiness = this yb-master is up and listening, checked on loopback. It
+        must NOT need a leader: the platform resets inbound to a not-ready
+        replicaDirect replica, so a leader-gated probe can keep the masters from
+        ever reaching each other (tidb PD, measured 2026-10-02). No liveness
+        probe: a dead server exits the container.
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - "-c"
+            - exec 3<>/dev/tcp/127.0.0.1/7100
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        timeoutSeconds: 5
+        successThreshold: 1
+        failureThreshold: 3
+      volumes:
+        - path: /mnt/disk0
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "yugabytedb.masterVolume.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.identity.name" . }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 0   # a GVC location this release did not ask for runs NOTHING
+      metric: disabled
+      minScale: 0   # localOptions below supplies the real count per configured location
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  {{- /*
+    Every localOptions entry carries the COMPLETE field set: the API completes
+    a partial entry from its own platform defaults, not from defaultOptions.
+    The master count per location is the yugabytedb.mastersIn split, which
+    yugabytedb.masterAddresses reproduces.
+  */}}
+  localOptions:
+    {{- range $i, $loc := .Values.locations }}
+    {{- $n := int (include "yugabytedb.mastersIn" (dict "root" $ "i" $i)) }}
+    {{- if gt $n 0 }}
+    - autoscaling:
+        maxConcurrency: 0
+        maxScale: {{ $n }}
+        metric: disabled
+        minScale: {{ $n }}
+        scaleToZeroDelay: 300
+        target: 100
+      capacityAI: false
+      debug: false
+      location: //location/{{ $loc.name }}
+      multiZone:
+        enabled: {{ $.Values.multiZone }}
+      suspend: false
+      timeoutSeconds: 5
+    {{- end }}
+    {{- end }}
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR: {{ .Values.external_access.master_outboundAllowCIDR | default list | toJson }}
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        {{- include "yugabytedb.ownWorkloadLinks" . | nindent 8 }}
+  loadBalancer:
+    replicaDirect: true
+  supportDynamicTags: false

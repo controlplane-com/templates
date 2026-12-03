@@ -125,6 +125,11 @@ postgresHA:
 postgres:
   enabled: false
   image: postgres:19
+  resources: # the subchart's own 256Mi cap is OOM-killed under the engine's connection pool
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1
+    maxMemory: 1Gi
   upgradeHint: # how the PostgreSQL boot guard names the fix in its log; leave as is
     imageKey: postgres.image
     consoleField: "Upgrade > Database server > Postgres image"

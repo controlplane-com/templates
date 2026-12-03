@@ -50,7 +50,7 @@ cpln secret create-dictionary --name my-hatchet-db-credentials \
   --entry database=hatchet
 ```
 
-**If a secret does not exist at install time, the deployment waits silently.** The only signal is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-hatchet-engine --gvc GVC_NAME -o yaml`. Create the secret and run `cpln workload force-redeployment RELEASE_NAME-hatchet-engine --gvc GVC_NAME`. A malformed admin or keys secret stops the `bootstrap` container with a `FATAL:` line naming the problem.
+**If a secret does not exist at install time, the deployment waits silently.** A missing database secret holds the database and the dashboard as well as the engine. The only signal is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-hatchet-engine --gvc GVC_NAME -o yaml`. Create the secret; the workloads recover on their own within about 10 minutes, or immediately with `cpln workload force-redeployment WORKLOAD_NAME --gvc GVC_NAME` on each waiting workload. A malformed admin or keys secret stops the `bootstrap` container with a `FATAL:` line naming the problem.
 
 **Email (optional):** an SMTP server. If it needs authentication, a dictionary secret with `username` and `password`, named in `smtp.credentialsSecretName`.
 
@@ -64,14 +64,24 @@ images:
   tag: v0.120.24
 
 engine:
-  replicas: 1 # 1-3. 2+ keeps tasks dispatching while a replica restarts (README "High availability")
+  replicas: 1 # 1-3. 2+ keeps tasks dispatching while a replica restarts (README Important Notes)
+  resources:
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1000m
+    maxMemory: 1Gi
   publicAccess:
-    enabled: false # true: workers anywhere connect to the engine's canonical endpoint on :443 over TLS (README "Workers outside Control Plane")
+    enabled: false # true: workers anywhere connect to the engine's canonical endpoint on :443 over TLS (README Connecting)
     allowedCIDRs: # IP ranges allowed to reach the public engine; every call still needs an API token
       - 0.0.0.0/0
 
 dashboard:
   replicas: 1 # 1-2
+  resources:
+    minCpu: 100m
+    minMemory: 256Mi
+    maxCpu: 500m
+    maxMemory: 512Mi
   publicAccess:
     enabled: true # signup is off: only accounts you create can log in. false = API reachable internally only, no browser login
     allowedCIDRs: # IP ranges allowed to open the dashboard
@@ -87,6 +97,23 @@ internalAccess: # internal firewall for the engine (gRPC :7070) and dashboard (:
 
 Upgrade `images.tag` forward only: Hatchet's database migrations are one-way.
 
+### Secrets
+
+The three prerequisite secrets from Prerequisites, by name:
+
+```yaml
+admin:
+  secretName: my-hatchet-admin # email + password, read on first boot only
+keys:
+  secretName: my-hatchet-keys # never change after install
+postgresHA:
+  config:
+    credentialsSecretName: my-hatchet-db-credentials
+postgres:
+  config:
+    credentialsSecretName: my-hatchet-db-credentials # used when postgres.enabled: true
+```
+
 ### Email
 
 ```yaml
@@ -101,7 +128,28 @@ smtp:
 
 ### Database
 
-Highly available PostgreSQL is the default. Set `postgresHA.enabled: false` and `postgres.enabled: true` for a single instance. Every other key under `postgresHA` and `postgres`, including `backup`, passes through to the [postgres-highly-available](https://docs.controlplane.com/template-catalog/templates/postgres-highly-available) and [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) templates. PgBouncer must stay off (Hatchet's queue relies on LISTEN/NOTIFY), and the chart refuses to render with it on.
+Highly available PostgreSQL is the default. Set `postgresHA.enabled: false` and `postgres.enabled: true` for a single instance:
+
+```yaml
+postgresHA:
+  enabled: true
+  image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters
+  replicas: 3
+  volumeset:
+    capacity: 10 # initial capacity in GiB per replica (minimum is 10)
+
+postgres:
+  enabled: false
+  image: postgres:19
+  resources:
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1
+    maxMemory: 1Gi
+  volumeset:
+    capacity: 10 # initial capacity in GiB (minimum is 10)
+```
+ Every other key under `postgresHA` and `postgres`, including `backup`, passes through to the [postgres-highly-available](https://docs.controlplane.com/template-catalog/templates/postgres-highly-available) and [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) templates. PgBouncer must stay off (Hatchet's queue relies on LISTEN/NOTIFY), and the chart refuses to render with it on.
 
 ## Connecting
 
@@ -139,15 +187,10 @@ cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootst
 
 - **High availability:** `engine.replicas: 2` keeps tasks dispatching while a replica restarts. The PostgreSQL connection budget caps the engine at 3 replicas with one dashboard replica, or 2 with two; the chart refuses other combinations.
 - **The keys secret is permanent.** Changing or losing it invalidates every API token and every value Hatchet has encrypted.
-- Signup is off and stays off: the open-source edition cannot verify emails, so open signup would let anyone claim an invite sent to another address.
-- With `engine.publicAccess.enabled`, anyone who can reach the endpoint can attempt a connection; every call still needs a valid API token. Narrow `allowedCIDRs` to your workers' egress IPs where you can.
-- Member invites are sent by email only with `smtp.enabled`. Without SMTP, invites still appear for the member after they log in.
+- With `engine.publicAccess.enabled`, narrow `allowedCIDRs` to your workers' egress IPs where you can; every call still needs a valid API token.
 - API tokens expire after 90 days unless created with a longer `--expiresIn` (or a longer expiry in the dashboard).
-- Above about 100 tasks per second sustained, Hatchet recommends RabbitMQ as the message queue; this template uses PostgreSQL.
 - Use a single-location GVC: the bundled database runs in one location.
-- During a database failover dispatch pauses until PostgreSQL promotes a new leader; the engine and workers reconnect on their own.
 - Uninstalling deletes the database volumes, and with them every run, event and account.
-- SSO, audit logs and fine-grained roles are Hatchet Cloud features and are not in the open-source edition.
 
 ## Links
 

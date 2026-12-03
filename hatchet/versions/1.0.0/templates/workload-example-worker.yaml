@@ -17,8 +17,8 @@ spec:
         - "-c"
         - {{- include "hatchet.inlineScript" (include "hatchet.script.token" .) | nindent 10 }}
       inheritEnv: false
-      minCpu: 25m
-      minMemory: 32Mi
+      minCpu: 50m
+      minMemory: 64Mi
       cpu: 250m
       memory: 256Mi
       env:

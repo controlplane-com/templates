@@ -26,7 +26,7 @@
 - Settings the chart sets (database, site URL, file storage, SMTP when enabled, plugin uploads) are greyed out in the System Console; everything else is edited there and stored in the database.
 
 ## Key knobs
-`location` · `admin.secretName` · `postgres.config.credentialsSecretName` · `mattermost.siteUrl` · `storage.type` local|s3 · `email.enabled` · `plugins.enableUploads` · `publicAccess.enabled` · `postgresHA.enabled`
+`location` · `admin.secretName` · `postgres.config.credentialsSecretName` · `mattermost.siteUrl` · `storage.type` local|s3 (`storage.s3.pathPrefix` for a shared bucket) · `email.enabled` · `plugins.enableUploads` · `publicAccess.enabled` · `postgresHA.enabled`
 
 ## Troubleshooting / considerations
 - Deployment stuck with no logs → a prerequisite secret is missing; `cpln workload get-deployments` → `status.versions[].message` names it; recovers within ~10 min of creating it.

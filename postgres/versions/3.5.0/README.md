@@ -413,7 +413,7 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 Each backup is a gzip-compressed `pg_dumpall` script; replay it against the `postgres` maintenance database as the superuser from your prerequisite secret. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-postgres 5432:5432 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname. `already exists` errors for the role and database the server created at first boot are expected.
 
 Pick a backup that has a `.manifest.json` next to it, and check the download against the manifest
-before replaying it (on macOS use `shasum -a 256` for `sha256sum`). Backups taken before 3.5.0
+before replaying it (needs `jq`; on macOS use `shasum -a 256` for `sha256sum`). Backups taken before 3.5.0
 have no manifest; skip the check for those.
 
 ```bash

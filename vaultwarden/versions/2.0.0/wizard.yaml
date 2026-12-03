@@ -305,11 +305,21 @@ steps:
 
   - id: accounts
     title: Accounts and admin
-    description: Who can register, and the optional /admin panel.
+    description: Who can register, and the /admin panel that invites the first account.
     sections:
       - title: Sign-ups and invitations
         docs: "#sign-ups-and-invitations"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              From 2.0.0 open registration is off by default. Existing accounts keep working. To keep
+              registration open, turn it on below; otherwise choose an admin token secret so you can
+              invite new users from /admin. Settings saved in /admin (`/data/config.json`) still win over
+              these values.
           - type: note
             severity: warning
             when: >-
@@ -322,8 +332,8 @@ steps:
             type: boolean
             label: Open registration
             description: >-
-              Anyone can create an account in the web vault. On by default so the first users can register
-              right after install.
+              Anyone who reaches the web vault can create an account. Off by default: the first account is
+              invited from the /admin panel and then registers in the web vault.
           - path: signups.domainsWhitelist
             type: list
             label: Email domains allowed to register
@@ -353,11 +363,21 @@ steps:
             mirrors: vaultwarden.validate
             paths: [signups.verify]
             message: Email verification needs an SMTP server. Set one under Email, or turn verification off.
+          - rule: >-
+              self.signups.allowed || self.admin.tokenSecretName != '' ||
+              size(self.signups.domainsWhitelist) > 0
+            mirrors: vaultwarden.validateFirstUser
+            paths: [admin.tokenSecretName]
+            message: >-
+              With open registration off and no allowed email domains, nobody could create an account.
+              Choose an admin token secret, so you can invite the first user from /admin, or set the
+              email domains allowed to register.
       - title: Admin panel
         docs: "#admin-panel"
         description: >-
-          The /admin page manages users, organizations and server settings. It stays disabled while no
-          token secret is chosen.
+          The /admin page invites users and manages users, organizations and server settings. It stays
+          disabled while no token secret is chosen, which is only allowed with open registration or allowed
+          email domains.
         fields:
           - type: note
             severity: warning
@@ -381,7 +401,7 @@ steps:
               (no doubled `$` signs). You sign in to /admin with the token itself, not the hash.
             help: >-
               Generate the hash with `docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash`; it
-              prints a string starting with `$argon2`. Vaultwarden reads it when the replica starts, so after
+              prints `ADMIN_TOKEN='$argon2id$...'`: store only the part between the quotes. Vaultwarden reads it when the replica starts, so after
               you change the secret run `cpln workload force-redeployment RELEASE_NAME-vaultwarden --gvc GVC_NAME`;
               until then the old token keeps working. See
               [Rotating the admin token](#rotating-the-admin-token).
@@ -394,7 +414,7 @@ steps:
               create:
                 encoding: plain
                 suggestName: "context.releaseName + '-vaultwarden-admin-token'"
-                hint: "Generate the content with: docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash (store the $argon2 string as-is)"
+                hint: "Generate the content with: docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash (store the $argon2id string between the quotes, as-is)"
           - type: note
             when: self.admin.tokenSecretName != ''
             text: >-

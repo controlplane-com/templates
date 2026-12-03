@@ -1,0 +1,68 @@
+# Feature checks for the vaultwarden template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}, and
+# the baseline var admin_token (2.0.0 and later).
+#
+# Status lines come from `curl -i` (the runner's placeholder syntax rules out curl's -w format).
+# Every check runs in the Vaultwarden container itself (the image carries curl) against port 80 on
+# localhost, so it needs no internal firewall opening. The registration body is the one the Bitwarden
+# clients send to the legacy endpoint (/identity/accounts/register); the server only stores the key and
+# hashes the master-password hash, so dummy values register a real (unusable) account.
+checks:
+  - id: app-alive
+    description: Vaultwarden answers /alive with the current server time (its database is open).
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        curl -s -m 10 http://localhost:80/alive 2>&1
+    expect:
+      stdout: '^"20[0-9]{2}-[0-9]{2}-[0-9]{2}T'
+    retries: 6
+    retryDelaySeconds: 10
+
+  - id: registration-closed
+    description: >-
+      A stranger cannot claim an account on a default install: registering an address nobody invited is
+      refused (security ticket 5618; 1.x accepted it).
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        E="e2e-stranger-$(date +%s)@example.com"
+        curl -s -i -m 15 -H 'Content-Type: application/json' \
+          -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+          http://localhost:80/identity/accounts/register 2>&1
+    expect:
+      stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
+      notStdout: '"object"\s*:\s*"register"'
+
+  - id: admin-invite-registers
+    description: >-
+      The first-user path works without SMTP: the admin logs in to /admin with the token from the
+      prerequisite secret, invites an address, and that address then registers while registration is
+      closed (the control for registration-closed).
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        B=http://localhost:80
+        E="e2e-invited-$(date +%s)@example.com"
+        C=$(curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
+          | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p')
+        [ -n "$C" ] && echo ADMIN_LOGIN_OK || echo ADMIN_LOGIN_FAILED
+        echo INVITE
+        curl -s -i -m 15 -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" \
+          $B/admin/invite 2>&1
+        echo; echo REGISTER
+        curl -s -i -m 15 -H 'Content-Type: application/json' \
+          -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+          $B/identity/accounts/register 2>&1
+    expect:
+      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
+      notStdout: 'Registration not allowed'
+    retries: 2
+    retryDelaySeconds: 120

@@ -19,23 +19,29 @@ backup:
   retention: 7d # how long each snapshot is kept (e.g. 7d, 720h, 30d)
 
 # ─── Sign-ups & Invitations ───────────────────────────────────────────────────
-# Registration is OPEN by default so a fresh install is immediately usable.
-# After onboarding your users, lock down: set allowed=false or restrict
-# registration with domainsWhitelist.
+# Registration is CLOSED by default: a stranger who reaches the public endpoint
+# cannot create an account. The first account comes from an invitation sent from
+# the /admin panel (works without SMTP: the invited address then registers in the
+# web vault). The chart refuses to render when sign-ups are off, the admin token
+# is empty and domainsWhitelist is empty, because nobody could create an account.
 signups:
-  allowed: true # open registration on the public endpoint — turn off after onboarding
+  allowed: false # open registration on the public endpoint — anyone who reaches it can create an account
   domainsWhitelist: [] # when set, ONLY these email domains can register (overrides allowed) and receive org invites, e.g. [mycompany.com]
   verify: false # require email verification at registration (needs smtp.host)
 
 invitations:
-  allowed: true # existing org owners can invite users; invited emails may register
+  allowed: true # org owners can invite users; invited emails may register while sign-ups are closed
 
-# ─── Admin Panel (/admin — disabled by default) ───────────────────────────────
-# To enable, create BEFORE install an opaque secret (encoding: plain) holding
-# the argon2 hash of your admin token:
+# ─── Admin Panel (/admin) ─────────────────────────────────────────────────────
+# REQUIRED on a default install: the /admin panel is how the first account is
+# invited. Create this opaque secret (encoding: plain) BEFORE install, holding the
+# argon2 hash of an admin token you choose (see the README); a missing secret
+# makes the deployment wait silently. Generate the hash with:
 #   docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash
+# Set "" to disable /admin, which is only accepted with signups.allowed=true or a
+# non-empty signups.domainsWhitelist.
 admin:
-  tokenSecretName: "" # name of your pre-created opaque secret (e.g. my-vaultwarden-admin-token); empty = /admin disabled
+  tokenSecretName: my-vaultwarden-admin-token # name of your pre-created opaque secret; "" = /admin disabled
 
 # ─── SMTP (optional — invites, verification, 2FA email) ───────────────────────
 smtp:

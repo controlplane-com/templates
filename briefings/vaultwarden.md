@@ -28,16 +28,18 @@
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `signups.allowed` | `true` | open registration ON by maintainer ruling (usability) — turn off after onboarding |
+| `signups.allowed` | `false` (2.0.0; was `true`) | open registration — off since 2.0.0 (security ticket 5618: a stranger could claim an account on a fresh public install) |
 | `signups.domainsWhitelist` | `[]` | when non-empty, OVERRIDES `signups.allowed`: only these email domains can register (open or not), and org invites and email changes are limited to them too (upstream `config.rs` `is_signup_allowed`) |
-| `admin.tokenSecretName` | `""` | `/admin` panel off; set to a pre-created secret holding an argon2 hash (a scrambled, uncrackable form of the token) to enable |
+| `admin.tokenSecretName` | `my-vaultwarden-admin-token` (2.0.0; was `""`) | REQUIRED prerequisite on a default install: pre-created opaque secret holding the argon2 hash of the admin token; `/admin` is how the first account is invited. `""` (panel off) only renders with `signups.allowed: true` or a non-empty `domainsWhitelist` (`vaultwarden.validateFirstUser`, mirrored by a wizard rule) |
+| `invitations.allowed` | `true` | org owners invite users; an invited address registers while registration is closed |
 | `smtp.*` / `smtp.authSecretName` | off | outgoing email (invites, verification) via user's mail server |
 | `icons.disableDownload` | `false` | website icons fetched by default; set true for privacy (fetching reveals which sites users store) |
 | `publicAccess.enabled` | `true` | required — apps connect over the public HTTPS endpoint |
 
 ## Troubleshooting / considerations
 
-- **Signups are OPEN by default** (maintainer ruling: usability first) — the vault registration page is internet-reachable on the public endpoint. The documented post-onboarding step: set `signups.allowed=false` or restrict with `signups.domainsWhitelist`.
+- **Registration is CLOSED by default since 2.0.0** (security ticket 5618 reversed the 1.x "open by default" usability ruling, MAJOR bump). First account: log in to `/admin` with the plaintext token → Users → Invite User → the invited address registers in the web vault. Without SMTP upstream records an `Invitation` row and `register/send-verification-email` + `register/finish` accept that address (source-read at 1.36.0: `admin.rs invite_user`, `identity.rs register_verification_email`, `accounts.rs _register`); an uninvited address gets 400 "Registration not allowed or user already exists". CI proves both (`tests/checks.yaml`).
+- **Upgrading from 1.x:** a release that kept the 1.x defaults goes from open to closed registration and now needs the admin token secret (missing secret = silent wait). A `/data/config.json` written from `/admin` still overrides the env vars, so an install whose admin saved settings may keep its old registration setting. README top note lists the three choices (token secret, domain list, or `signups.allowed: true`).
 - **Admin panel settings override Helm values.** Saving settings in `/admin` writes `/data/config.json`, which silently wins over env vars from then on. If a values change "doesn't take", check for that file (delete it to return control to values).
 - **Admin token hash goes in raw.** Store the argon2 output (starts with `$argon2`) as-is in the secret — the `$$` doubling advice in upstream docs is for docker-compose only and will break login here.
 - **Never change the domain casually.** Passkey/WebAuthn logins (fingerprint/security-key sign-in) are bound to the exact URL; moving from canonical endpoint to a custom domain breaks them until re-registered.

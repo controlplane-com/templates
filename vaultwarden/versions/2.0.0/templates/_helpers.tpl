@@ -58,7 +58,18 @@ Vaultwarden Policy Name
 {{- if and .Values.smtp.authSecretName (not .Values.smtp.host) -}}
 {{- fail "vaultwarden: smtp.authSecretName is set but smtp.host is empty — the secret would be granted with no SMTP feature consuming it" -}}
 {{- end -}}
+{{- include "vaultwarden.validateFirstUser" . -}}
 {{- end }}
+
+{{/*
+With registration closed, no admin token and no domain allow-list, nothing can
+create an account: the /admin invite is the only way in for a closed server.
+*/}}
+{{- define "vaultwarden.validateFirstUser" -}}
+{{- if and (not .Values.signups.allowed) (not .Values.admin.tokenSecretName) (not .Values.signups.domainsWhitelist) -}}
+{{- fail "vaultwarden: with signups.allowed=false and no signups.domainsWhitelist, admin.tokenSecretName is required — the /admin panel is the only way to invite the first account. Create the admin token secret (see the README), or set signups.domainsWhitelist to your email domains" -}}
+{{- end -}}
+{{- end -}}
 
 
 {{/* Labeling */}}

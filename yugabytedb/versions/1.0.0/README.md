@@ -40,7 +40,10 @@ cpln secret create-dictionary --name my-yugabytedb-credentials \
 ```
 
 `superuserPassword` replaces the default password of the YSQL `yugabyte` and YCQL `cassandra` superusers;
-`username`, `password` and `database` create the application role and the YSQL database it owns.
+`username`, `password` and `database` create the application role and the YSQL database it owns. On a first
+install the defaults (`yugabyte`/`yugabyte`, `cassandra`/`cassandra`) are accepted from the moment the first
+tserver is ready until `replicationFactor` tservers are up and the secret's password is applied, so keep
+`internal_access` narrow if other workloads in the GVC are untrusted.
 
 **3. For backups only**, a bucket and a Control Plane cloud account. See [Storage setup](#storage-setup).
 

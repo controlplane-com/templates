@@ -30,6 +30,7 @@ Latest: 1.0.0 (new template).
 **Key knobs:** `locations` (set fixed after install; tservers per location changeable) · `replicationFactor` (1/3/5/7, fixed) · `credentialsSecretName` (dictionary `superuserPassword`/`username`/`password`/`database`) · `ycql.enabled` (true) · `resources.master` 1/2Gi, `resources.tserver` 2/4Gi (≥2Gi) · `multiZone` (false; never off once on) · `volumeset.*` · `internal_access` (tservers; masters accept own release only) · `external_access` outbound CIDRs · `backup.*` (off).
 
 ## Troubleshooting / considerations
+- Default-password window (measured 2026-12-03, fresh RF3 install, from another workload): `yugabyte/yugabyte` and `cassandra/cassandra` accepted for ~70 s, from tserver-0 ready until the RF-th tserver lets bootstrap apply the secret.
 - Missing secret: no logs at all; `get-deployments … -o yaml` → `status.versions[].message` names it. Creating it self-recovers within ~10 min; force-redeployment is faster.
 - Bootstrap log lines on tserver replica 0: `bootstrap FAILED: <step>` (placement, credentials, ysql-credentials) retries every 15 s; `bootstrap WARNING: ycql-password` = the cassandra role accepts neither the secret's password nor the default (a rotated secret: YCQL has no trusted local login, so change it with ycqlsh first).
 - Rotation: update the secret, force-redeploy the tserver workload. A restored dump carries the source cluster's role passwords until the next tserver restart.

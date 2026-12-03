@@ -84,6 +84,32 @@ checks:
       stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
       notStdout: '^HTTP/\S+ 20[04]\b'
 
+  - id: verification-email-invited
+    description: >-
+      The web vault's registration path works for an invited address: after an /admin invite (no SMTP),
+      send-verification-email returns 200 with a registration token (the control for
+      verification-email-refused).
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        B=http://localhost:80
+        E="e2e-invited2-$(date +%s)@example.com"
+        C=$(curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
+          | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p')
+        [ -n "$C" ] && echo ADMIN_LOGIN_OK || echo ADMIN_LOGIN_FAILED
+        curl -s -m 15 -o /dev/null -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" $B/admin/invite
+        echo VERIFY
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
+          $B/identity/accounts/register/send-verification-email 2>&1
+    expect:
+      stdout: '(?s)^ADMIN_LOGIN_OK$.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\.'
+      notStdout: 'Registration not allowed'
+    retries: 2
+    retryDelaySeconds: 120
+
   - id: account-survives-upgrade
     description: >-
       An account registered on the installed version (registration was open on 1.x) still exists after the

@@ -374,10 +374,40 @@ steps:
       - title: Auth
         docs: "#auth"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              2.0.0 turns sign-up off by default. If your app calls `supabase.auth.signUp()`, turn
+              **Disable sign-ups** off and either enable SMTP below, so new users verify their email, or
+              allow sign-up without email verification. Existing users are not affected. See
+              [Upgrading from 1.x](#upgrading-from-1-x).
           - path: auth.disableSignup
             type: boolean
             label: Disable sign-ups
-            description: Prevents new user registration.
+            description: >-
+              Prevents new user registration. Create users in Studio (Authentication, Add user) or with
+              the admin API and the `serviceRoleKey`.
+            docs: "#first-run"
+          - path: auth.allowSignupWithoutEmailVerification
+            type: boolean
+            label: Allow sign-up without email verification
+            when: "!self.auth.disableSignup && !self.auth.smtp.enabled"
+            description: >-
+              Without SMTP every sign-up is confirmed at once, so anyone who can reach the API can create
+              an account. Turn this on only if that is what you want.
+        rules:
+          - rule: >-
+              self.auth.disableSignup || self.auth.smtp.enabled ||
+              self.auth.allowSignupWithoutEmailVerification
+            mirrors: supabase.validate
+            paths: [auth.disableSignup]
+            message: >-
+              Sign-up is on without SMTP, so every new account would be confirmed with no email
+              verification. Disable sign-ups, enable SMTP, or turn on Allow sign-up without email
+              verification.
       - id: smtp
         title: Email (SMTP)
         toggle: auth.smtp.enabled

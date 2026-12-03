@@ -1,0 +1,83 @@
+# Feature checks for the supabase template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (anon_key,
+# service_key).
+#
+# The checks are Node scripts (the Studio image's Node 20, built-in fetch) run in the Studio container
+# against Kong's internal address, the same path every client takes. The runner reads any brace-wrapped
+# word as a placeholder, so the scripts use string concatenation, never template literals, and keep a
+# space inside every object literal.
+checks:
+  - id: admin-creates-user-who-signs-in
+    description: >-
+      The service_role key creates a confirmed user through Kong's admin route, and that user signs in with
+      the password (POST /auth/v1/token?grant_type=password) while a wrong password is refused. After an
+      upgrade, the user created on {installed_version} still signs in. This is how the first user is made
+      once sign-up is off.
+    exec:
+      workload: "{release}-studio"
+      container: studio
+      script: |
+        node - <<'JS'
+        (async () => {
+          const base = 'http://{release}-kong.{gvc}.cpln.local:8000/auth/v1';
+          const AK = '{anon_key}';
+          const SK = '{service_key}';
+          const json = (k) => ({ 'apikey': k, 'content-type': 'application/json' });
+          const pw = (v) => 'E2e-' + v + '-pass-7Qz';
+          const mail = (v) => 'e2e-' + v.replace(/\./g, '-') + '@example.com';
+          const c = await fetch(base + '/admin/users', { method: 'POST', headers: json(SK),
+            body: JSON.stringify({ email: mail('{version}'), password: pw('{version}'), email_confirm: true }) });
+          const cb = await c.text();
+          const created = c.status === 200 && cb.includes(mail('{version}'));
+          const existed = c.status === 422 && cb.includes('email_exists');
+          console.log(created || existed ? 'CREATE_OK' : 'CREATE_BAD ' + c.status + ' ' + cb.slice(0, 160));
+          const signIn = async (v, p) => {
+            const r = await fetch(base + '/token?grant_type=password', { method: 'POST', headers: json(AK),
+              body: JSON.stringify({ email: mail(v), password: p }) });
+            const b = await r.text();
+            return [r.status, b];
+          };
+          const [s1, b1] = await signIn('{version}', pw('{version}'));
+          console.log(s1 === 200 && b1.includes('"access_token"') && b1.includes(mail('{version}')) ? 'SIGNIN_NEW_OK' : 'SIGNIN_NEW_BAD ' + s1 + ' ' + b1.slice(0, 160));
+          const [s2, b2] = await signIn('{installed_version}', pw('{installed_version}'));
+          console.log(s2 === 200 && b2.includes('"access_token"') ? 'SIGNIN_INSTALLED_OK' : 'SIGNIN_INSTALLED_BAD ' + s2 + ' ' + b2.slice(0, 160));
+          const [s3, b3] = await signIn('{version}', 'wrong-password-xyz');
+          console.log(s3 === 400 && !b3.includes('"access_token"') ? 'WRONG_PASSWORD_REFUSED' : 'WRONG_PASSWORD_BAD ' + s3 + ' ' + b3.slice(0, 160));
+        })().catch((e) => console.log('ERROR ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^CREATE_OK$.*^SIGNIN_NEW_OK$.*^SIGNIN_INSTALLED_OK$.*^WRONG_PASSWORD_REFUSED$"
+    retries: 12
+    retryDelaySeconds: 15
+
+  - id: public-signup-refused
+    issue: "#5618"
+    since: 2.0.0
+    description: >-
+      Sign-up is off by default: POST /auth/v1/signup with the anon key is refused by Auth itself with 422
+      signup_disabled (not by Kong), and the would-be account does not exist afterwards (the service_role
+      lookup is the control). On 1.2.0 the same request returned 200 and a confirmed user.
+    exec:
+      workload: "{release}-studio"
+      container: studio
+      script: |
+        node - <<'JS'
+        (async () => {
+          const base = 'http://{release}-kong.{gvc}.cpln.local:8000/auth/v1';
+          const AK = '{anon_key}';
+          const SK = '{service_key}';
+          const email = 'e2e-stranger-' + Date.now() + '@example.com';
+          const r = await fetch(base + '/signup', { method: 'POST', headers: { 'apikey': AK, 'content-type': 'application/json' },
+            body: JSON.stringify({ email: email, password: 'Stranger-pass-9Xk' }) });
+          const b = await r.text();
+          console.log(r.status === 422 && b.includes('signup_disabled') && !b.includes('access_token') ? 'SIGNUP_REFUSED' : 'SIGNUP_NOT_REFUSED ' + r.status + ' ' + b.slice(0, 160));
+          const l = await fetch(base + '/admin/users?page=1&per_page=1000', { headers: { 'apikey': SK } });
+          const lb = await l.text();
+          console.log(l.status === 200 && lb.includes('"users"') ? (lb.includes(email) ? 'STRANGER_EXISTS' : 'STRANGER_ABSENT') : 'LIST_BAD ' + l.status + ' ' + lb.slice(0, 160));
+        })().catch((e) => console.log('ERROR ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^SIGNUP_REFUSED$.*^STRANGER_ABSENT$"
+    retries: 8
+    retryDelaySeconds: 15

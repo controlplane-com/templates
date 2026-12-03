@@ -123,6 +123,9 @@ http://{{ include "supabase.kong.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.l
 {{- if and .Values.auth.smtp.enabled (not .Values.auth.smtp.passwordSecretName) -}}
   {{- fail "supabase: auth.smtp.passwordSecretName is required when auth.smtp.enabled is true — it names the opaque secret holding the SMTP password." -}}
 {{- end -}}
+{{- if and (not .Values.auth.disableSignup) (not .Values.auth.smtp.enabled) (not .Values.auth.allowSignupWithoutEmailVerification) -}}
+  {{- fail "supabase: auth.disableSignup is false while auth.smtp.enabled is false — without SMTP every sign-up is confirmed automatically, so anyone who can reach the API could create an account with no email verification. Either keep auth.disableSignup: true (create users in Studio or with the admin API), enable auth.smtp so sign-ups verify their email, or set auth.allowSignupWithoutEmailVerification: true to accept open, unverified sign-up. See Users and sign-up in the README." -}}
+{{- end -}}
 {{- if and .Values.kong.publicAccess.enabled (not .Values.kong.publicAccess.siteUrl) -}}
   {{- fail "supabase: kong.publicAccess.siteUrl is required when kong.publicAccess.enabled is true" -}}
 {{- end -}}

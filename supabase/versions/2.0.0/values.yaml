@@ -81,7 +81,14 @@ auth:
   minReplicas: 1
   maxReplicas: 3
 
-  disableSignup: false  # set true to prevent new user registration
+  # Sign-up is OFF: create users in Studio (Authentication → Add user) or with the
+  # admin API and the serviceRoleKey. Apps that call supabase.auth.signUp() need
+  # disableSignup: false plus SMTP (email verification) or the opt-in below.
+  disableSignup: true
+  # Only read when disableSignup is false and SMTP is off: without SMTP every
+  # sign-up is confirmed automatically, so anyone who can reach the API gets an
+  # account. The chart refuses that combination unless this is true.
+  allowSignupWithoutEmailVerification: false
 
   # SMTP — required for magic link (passwordless login), signup email
   # confirmation, and password reset. Disable to skip email-based flows entirely.

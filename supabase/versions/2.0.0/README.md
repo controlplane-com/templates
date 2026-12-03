@@ -160,7 +160,8 @@ auth:
   image: supabase/gotrue:v2.170.0
   minReplicas: 1
   maxReplicas: 3
-  disableSignup: false  # set true to prevent new user registration
+  disableSignup: true  # sign-up off: create users in Studio or with the admin API (see First Run)
+  allowSignupWithoutEmailVerification: false  # read only with disableSignup: false and SMTP off
 
 realtime:
   enabled: true
@@ -178,7 +179,7 @@ scale horizontally as usual.
 
 #### SMTP
 
-Required for magic links, signup confirmation, and password reset. With SMTP disabled, signups are auto-confirmed and email flows are unavailable.
+Required for magic links, signup confirmation, and password reset. With SMTP disabled, email flows are unavailable and any sign-up is confirmed at once with no email verification, so the chart refuses `disableSignup: false` without SMTP unless you also set `allowSignupWithoutEmailVerification: true`.
 
 ```yaml
 auth:
@@ -214,6 +215,9 @@ printf '%s' 'YOUR_GITHUB_CLIENT_SECRET' | cpln secret create-opaque --name my-su
 ```
 
 This template wires **GitHub** and **Google** only — Auth (GoTrue) supports more providers, but any other key under `auth.providers` is not passed to Auth and has no effect. In your provider's console set the JavaScript origin to `kong.publicAccess.siteUrl` and the redirect URI to `{siteUrl}/auth/v1/callback`. OAuth requires `kong.publicAccess.enabled: true` — providers will not redirect to internal hostnames.
+While `disableSignup: true`, OAuth signs in existing users only; a first-time OAuth login is refused
+with `signup_disabled`. Letting new users in through OAuth needs `disableSignup: false`, which without
+SMTP also needs `allowSignupWithoutEmailVerification: true` and so opens email sign-up as well.
 
 ### Storage
 
@@ -485,6 +489,26 @@ import { createClient } from '@supabase/supabase-js'
 const supabase = createClient('https://api.my-app.com', 'YOUR_ANON_KEY')
 ```
 
+### First Run
+
+Sign-up is off by default, so nobody can register through the API. Create users yourself:
+
+- **Studio:** open the dashboard, go to **Authentication → Users → Add user → Create new user**, and
+  keep **Auto Confirm User** checked.
+- **Admin API:** with the Kong port forwarded (`cpln port-forward {release-name}-kong 8000:8000 --gvc {gvc}`),
+  call the admin route with the `serviceRoleKey`:
+
+  ```bash
+  SERVICE_ROLE_KEY="$(cpln secret reveal my-supabase-jwt -o json | jq -r .data.serviceRoleKey)"
+  curl -sS -X POST http://localhost:8000/auth/v1/admin/users \
+    -H "apikey: $SERVICE_ROLE_KEY" -H 'Content-Type: application/json' \
+    -d '{"email":"alice@example.com","password":"A-STRONG-PASSWORD","email_confirm":true}'
+  ```
+
+  `email_confirm: true` lets the user sign in with the password right away. Users then sign in with
+  `supabase.auth.signInWithPassword()`. A `supabase.auth.signUp()` call is refused with
+  `422 signup_disabled` until you turn sign-up on (see [Upgrading from 1.x](#upgrading-from-1x)).
+
 ## Rotating a credential
 
 The prerequisite secrets live outside Helm, so updating one changes nothing by itself — running workloads keep the value they booted with. After you update a secret, force the workloads that read it to pick it up:
@@ -531,8 +555,25 @@ cpln workload exec {release-name}-postgres --gvc {gvc} --container wal-g-backup 
 
 A restore means `wal-g backup-fetch` into an **empty** data directory plus WAL replay, and the chart provides no built-in path for that — treat it as a manual recovery following the [WAL-G PostgreSQL docs](https://github.com/wal-g/wal-g/blob/master/docs/PostgreSQL.md), never against the live volume set. If you restore into a new cluster, give it a new `backup.aws.prefix` (or `backup.gcp.prefix`) before re-enabling backups so it does not collide with the original's WAL stream.
 
+## Upgrading from 1.x
+
+2.0.0 turns sign-up off by default (`auth.disableSignup: true`). 1.x defaulted to open sign-up with
+every account confirmed automatically when SMTP was off, so anyone who could reach the API could
+create a confirmed account. Existing users, their sessions and their OAuth logins are not affected.
+
+- **Your app creates users itself** (Studio, the admin API, or no sign-up at all): upgrade as is.
+- **Your app calls `supabase.auth.signUp()`, or lets first-time users in through OAuth:** set
+  `auth.disableSignup: false` together with either `auth.smtp.enabled: true` (new users verify their
+  email) or `auth.allowSignupWithoutEmailVerification: true` (keeps the 1.x behaviour). With
+  `disableSignup: false`, SMTP off and no opt-in, the upgrade fails at render with a message naming
+  these options, and the running release is left unchanged.
+
+`cpln helm upgrade` does not reuse the installed values, so put these keys in the values file you
+upgrade with.
+
 ## Important Notes
 
+- **Sign-up is off by default.** Create users in Studio or with the admin API (see [First Run](#first-run)). Turning it on without SMTP needs `auth.allowSignupWithoutEmailVerification: true`, which lets anyone who can reach the API create a confirmed account.
 - **Create the three prerequisite secrets before installing.** A missing secret leaves the deployment waiting on it, which looks like a broken install rather than a missing prerequisite.
 - **`serviceRoleKey` bypasses row-level security.** It is the full-admin credential for your data — server-side only, never in client code. It is also the only key Kong admits to `/auth/v1/admin/` and `/pg/`; the published `anonKey` is refused there with `403 You cannot consume this service`.
 - **The dashboard login only applies through Kong.** Studio enforces nothing itself, so `studio.allowedCidrs` exposes it without a password — leave it empty and reach the dashboard at Kong's URL.

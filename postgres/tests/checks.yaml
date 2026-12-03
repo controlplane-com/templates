@@ -106,3 +106,28 @@ checks:
     expect:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set image=postgres:18"
     retries: 8
+
+  # From 3.5.0 / 4.2.0 a backup counts only when the dump ends with pg_dumpall's end-of-cluster marker.
+  # Defined once and instantiated per line, because 4.0.0-4.1.0 do not have it.
+  - &dump-end-marker
+    id: dump-end-marker
+    description: >-
+      A full pg_dumpall of this server ends with the end-of-cluster marker the backup job requires, and
+      the same dump cut in half does not (the control: a truncated dump must never pass).
+    since: 3.5.0
+    until: 3.99.99
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        F=/tmp/e2e-dumpall.sql
+        pg_dumpall -h "$H" -U {pg_user} -l {pg_db} > "$F" || { echo "DUMP_FAILED"; exit 1; }
+        M='^-- PostgreSQL database cluster dump complete$'
+        tail -c 4096 "$F" | grep -q "$M" && echo FULL_HAS_MARKER || echo FULL_NO_MARKER
+        head -c $(( $(wc -c < "$F") / 2 )) "$F" | tail -c 4096 | grep -q "$M" && echo TRUNCATED_HAS_MARKER || echo TRUNCATED_NO_MARKER
+        rm -f "$F"
+    expect:
+      stdout: "(?s)^FULL_HAS_MARKER$.*^TRUNCATED_NO_MARKER$"

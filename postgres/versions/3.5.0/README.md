@@ -9,8 +9,9 @@ failing-over cluster use `postgres-highly-available`, or `postgres-multi-locatio
 - **Postgres workload** (`{release}-postgres`, stateful) — one replica, PostgreSQL 18, port 5432.
 - **Volume set** (`{release}-pg-vs`) — `PGDATA` on `ext4`, general-purpose SSD, daily snapshots with 7-day retention.
 - **PgBouncer workload** (`{release}-pgbouncer`, serverless) — connection pooler in front of Postgres. Optional (`pgbouncer.enabled`).
-- **Backup workload** (`{release}-postgres-backup`, cron) — scheduled `pg_dump` to S3, GCS or MinIO. Optional (`backup.enabled`).
-- **Identity and policy** — `reveal` on exactly the secrets this release uses, plus a bucket-scoped cloud binding when backups are on.
+- **Backup workload** (`{release}-postgres-backup`, cron) — scheduled, verified `pg_dumpall` to S3, GCS or MinIO. Optional (`backup.enabled`).
+- **Backup cleanup workload** (`{release}-postgres-backup-cleanup`, cron) — deletes old verified backups on a daily/weekly policy, with its own identity and credential. Optional (`backup.retention.enabled`, S3 and MinIO).
+- **Identities and policies** — `reveal` on exactly the secrets each workload uses, plus a bucket-scoped cloud binding when backups are on. The backup job can write but not delete; only the cleanup can delete.
 
 No secret is created by this chart: the database credentials are a secret you create yourself.
 
@@ -37,9 +38,11 @@ No secret is created by this chart: the database credentials are a secret you cr
 
 2. **For backups only** — a bucket and, for AWS or GCP, a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account):
-   - **AWS S3** — bucket + cloud account + a bucket-scoped IAM policy.
-   - **Google Cloud Storage** — bucket + cloud account with the Storage Admin role.
-   - **MinIO / S3-compatible** — bucket + endpoint + a credentials secret. No cloud account.
+   - **AWS S3** — bucket + cloud account + a prefix-scoped IAM policy for the backup job, and a second
+     one for the cleanup when retention is on.
+   - **Google Cloud Storage** — bucket + cloud account with the Storage Admin role. No retention cleanup.
+   - **MinIO / S3-compatible** — bucket + endpoint + a credentials secret for a write-only user, and a
+     second secret for a cleanup user when retention is on. No cloud account.
 
    See [Storage setup](#storage-setup) for the steps per provider.
 
@@ -116,10 +119,15 @@ pgbouncer:
 
 ### Backups
 
+Each backup is checked before it counts: the job compares the size and checksum of the uploaded
+bytes with what the bucket stored, tests the gzip stream, and checks that the dump ran to its end.
+Only then does it write `<backup>.sql.gz.manifest.json` next to the dump. A dump without a manifest
+is not a verified backup.
+
 ```yaml
 backup: # compatible with Postgres 17+
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.1.0 # tag 18.1.0 = Postgres 18, 17.1.0 = Postgres 17
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.3.0 # tag 18.x = Postgres 18, 17.1.0 = Postgres 17
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
@@ -132,7 +140,7 @@ backup: # compatible with Postgres 17+
     bucket: my-postgres-bucket
     region: us-east-1
     cloudAccountName: my-s3-cloud-account
-    policyName: my-postgres-backup-policy # bucket-scoped IAM policy, see README
+    policyName: my-postgres-backup-policy # IAM policy for the backup job: write + read, no delete (README, Storage setup)
     prefix: postgres/backups # folder name where your backups will be stored
 
   gcp:
@@ -144,14 +152,40 @@ backup: # compatible with Postgres 17+
     endpoint: http://my-minio-workload:9000 # e.g. http://WORKLOAD_NAME:9000 for an internal MinIO template deployment
     bucket: my-postgres-bucket
     # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
-    # secret holding `accessKey` and `secretKey`. See Storage setup in the README.
+    # secret holding `accessKey` and `secretKey` of a write-only user. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
+
+  # ─── Retention cleanup ─────────────────────────────────────────────
+  # A separate job with its own credential deletes old VERIFIED backups (those with a manifest).
+  # Dumps without a manifest, including those from versions before 3.5.0, are never deleted.
+  # Not available with provider gcp yet.
+  retention:
+    enabled: false
+    dryRun: true           # true = only log what would be deleted; set false to delete
+    schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
+    keepDaily: 7           # newest backup of each of the 7 most recent days that have one
+    keepWeekly: 4          # newest backup of each of the 4 most recent ISO weeks that have one
+    maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+
+    resources:
+      cpu: 100m
+      memory: 128Mi
+
+    aws:
+      policyName: my-postgres-cleanup-policy # IAM policy for the cleanup: list + read + delete, no write (README)
+    minio:
+      # REQUIRED PREREQUISITE SECRET when retention is on and provider is `minio` — a `dictionary` secret
+      # with `accessKey` and `secretKey` of a list/read/delete user, NOT the backup's. See Storage setup.
+      credentialsSecretName: my-postgres-minio-cleanup-credentials
 ```
 
 ## Storage setup
 
-Complete these before installing with `backup.enabled: true`.
+Complete these before installing with `backup.enabled: true`. The backup job and the retention
+cleanup use **separate credentials**: the backup job can write and read but never delete, and the
+cleanup can list, read and delete but never write. In the JSON below, replace `BUCKET_NAME` and
+`PREFIX` (your `backup.<provider>.prefix`, e.g. `postgres/backups`).
 
 ### AWS S3
 
@@ -161,31 +195,42 @@ Complete these before installing with `backup.enabled: true`.
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for the AWS account
    holding the bucket. Set `backup.aws.cloudAccountName` to its name.
 
-3. Create an AWS IAM policy scoped to exactly that bucket (replace `YOUR_BUCKET_NAME`), and set
-   `backup.aws.policyName` to the policy's name.
+3. Create the **backup** IAM policy and set `backup.aws.policyName` to its name. `s3:GetObject` is
+   what lets the job read back the stored object's size and checksum after the upload.
 
 ```json
 {
     "Version": "2012-10-17",
     "Statement": [
         {
+            "Sid": "WriteAndVerifyPostgresBackups",
             "Effect": "Allow",
-            "Action": [
-                "s3:GetObject",
-                "s3:PutObject",
-                "s3:DeleteObject",
-                "s3:ListBucket",
-                "s3:GetObjectVersion",
-                "s3:DeleteObjectVersion",
-                "s3:GetBucketLocation",
-                "s3:AbortMultipartUpload",
-                "s3:ListBucketMultipartUploads",
-                "s3:ListMultipartUploadParts"
-            ],
-            "Resource": [
-                "arn:aws:s3:::YOUR_BUCKET_NAME",
-                "arn:aws:s3:::YOUR_BUCKET_NAME/*"
-            ]
+            "Action": ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"],
+            "Resource": "arn:aws:s3:::BUCKET_NAME/PREFIX/*"
+        }
+    ]
+}
+```
+
+4. **With retention only:** create the **cleanup** IAM policy and set
+   `backup.retention.aws.policyName` to its name. It must be a different policy from step 3.
+
+```json
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "ListPostgresBackupPrefix",
+            "Effect": "Allow",
+            "Action": "s3:ListBucket",
+            "Resource": "arn:aws:s3:::BUCKET_NAME",
+            "Condition": {"StringLike": {"s3:prefix": ["PREFIX/*"]}}
+        },
+        {
+            "Sid": "ReadAndDeletePostgresBackups",
+            "Effect": "Allow",
+            "Action": ["s3:GetObject", "s3:DeleteObject"],
+            "Resource": "arn:aws:s3:::BUCKET_NAME/PREFIX/*"
         }
     ]
 }
@@ -199,81 +244,179 @@ Complete these before installing with `backup.enabled: true`.
    for the GCP project holding the bucket, and set `backup.gcp.cloudAccountName` to its name.
 
 3. Grant the cloud account's service account the **Storage Admin** (`roles/storage.admin`) role on
-   the project. The chart additionally binds the identity to `roles/storage.objectAdmin` on exactly
-   the bucket in `backup.gcp.bucket`.
+   the project. The chart binds the backup identity to `roles/storage.objectCreator` and
+   `roles/storage.objectViewer` on exactly the bucket in `backup.gcp.bucket`: it can create and read
+   objects, and cannot delete or overwrite them. GCS roles apply to the whole bucket, not a prefix.
+
+Retention cleanup is not available on GCS yet; expire old backups with a lifecycle rule
+([Backup retention](#backup-retention)).
 
 ### MinIO / S3-compatible
 
-No cloud account is needed — credentials are supplied as a secret.
+No cloud account is needed. Create one MinIO user for the backup job and, with retention, a second
+one for the cleanup. Each gets its own policy and its own secret.
 
 1. Create the bucket in MinIO. Set `backup.minio.bucket` to its name.
 
 2. Set `backup.minio.endpoint` to the S3 API address including the port. For the `minio` template
    deployed in the same GVC that is `http://WORKLOAD_NAME:9000`.
 
-3. Create the credentials secret and set `backup.minio.credentialsSecretName` to its name. For the
-   `minio` template these are its `admin.username` and `admin.password`:
+3. Save the step 3 AWS JSON as `writer.json` and, with retention, the step 4 JSON as `cleanup.json`
+   (same `BUCKET_NAME` and `PREFIX`). With an `mc` alias for your MinIO root user, create the users
+   and their secrets:
 
    ```bash
+   WRITER_SECRET="$(openssl rand -hex 20)"
+   mc admin policy create ALIAS postgres-backup-writer writer.json
+   mc admin user add ALIAS pg-backup-writer "$WRITER_SECRET"
+   mc admin policy attach ALIAS postgres-backup-writer --user pg-backup-writer
    cpln secret create-dictionary --name my-postgres-minio-credentials \
-     --entry accessKey=MINIO_ACCESS_KEY \
-     --entry secretKey=MINIO_SECRET_KEY
+     --entry accessKey=pg-backup-writer --entry secretKey="$WRITER_SECRET"
+
+   # With retention only:
+   CLEANUP_SECRET="$(openssl rand -hex 20)"
+   mc admin policy create ALIAS postgres-backup-cleanup cleanup.json
+   mc admin user add ALIAS pg-backup-cleanup "$CLEANUP_SECRET"
+   mc admin policy attach ALIAS postgres-backup-cleanup --user pg-backup-cleanup
+   cpln secret create-dictionary --name my-postgres-minio-cleanup-credentials \
+     --entry accessKey=pg-backup-cleanup --entry secretKey="$CLEANUP_SECRET"
    ```
 
-### Backup retention
+   Set `backup.minio.credentialsSecretName` and `backup.retention.minio.credentialsSecretName` to the
+   two secret names. Do not use the root keys: they can delete every backup.
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+### Bucket versioning (recommended)
 
-The rules below use the default prefix `postgres/backups/`; change it if you changed `backup.<provider>.prefix`.
-
-**AWS S3.** `put-bucket-lifecycle-configuration` **replaces every existing rule on the bucket**, so check for existing rules first and add them to the file:
+The backup credential cannot delete, but S3 and MinIO still let it overwrite a key. Turn on
+versioning so an overwritten or deleted backup stays recoverable as a noncurrent version, and keep a
+noncurrent-version expiry rule ([Backup retention](#backup-retention)) to reclaim the space:
 
 ```bash
-aws s3api get-bucket-lifecycle-configuration --bucket BUCKET_NAME
-cat > lifecycle.json <<'EOF'
-{"Rules":[{"ID":"expire-db-backups","Filter":{"Prefix":"postgres/backups/"},"Status":"Enabled",
+aws s3api put-bucket-versioning --bucket BUCKET_NAME --versioning-configuration Status=Enabled
+gcloud storage buckets update gs://BUCKET_NAME --versioning
+mc version enable ALIAS/BUCKET_NAME
+```
+
+## Upgrading to 3.5.0: tighten the backup credential
+
+Backups keep working on upgrade with the permissions you already have. To make sure the backup job
+can no longer delete your backups, replace its credential:
+
+- **AWS:** replace the JSON of the IAM policy named in `backup.aws.policyName` with the backup policy
+  in [AWS S3](#aws-s3) step 3. The chart cannot change a policy in your AWS account.
+- **MinIO:** create the `pg-backup-writer` user and its secret ([MinIO / S3-compatible](#minio--s3-compatible)
+  step 3), and point `backup.minio.credentialsSecretName` at the new secret.
+- **GCP:** nothing to do. The chart now grants the backup Storage Object Creator and Storage Object
+  Viewer instead of Storage Object Admin.
+
+## Backup retention
+
+Old backups are removed either by the chart's **retention cleanup** (AWS S3 and MinIO) or by a
+**lifecycle rule** on the bucket (any provider). Use one, not both.
+
+### Retention cleanup
+
+Set `backup.retention.enabled: true`. A separate cron job, `{release}-postgres-backup-cleanup`, runs
+on `backup.retention.schedule` with its own identity and credential. It starts in dry run: it logs
+what it would delete and deletes nothing. Read a few runs, then set `backup.retention.dryRun: false`.
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres-backup-cleanup"}' --since 48h
+```
+
+How retention decides:
+
+- **Only verified backups count:** a dump with a manifest from this release, whose size and checksum
+  still match the stored object. Everything else under the prefix is left alone.
+- **It keeps** the newest backup of each of the `keepDaily` most recent days that have one, plus the
+  newest of each of the `keepWeekly` most recent ISO weeks (UTC) that have one. A gap in backups
+  never expires the last good ones, because it counts days and weeks that have a backup.
+- **It deletes** the other verified backups (the dump first, then its manifest), and manifests whose
+  dump is gone. In dry run it logs `WOULD DELETE <key>` instead, and a `RESULT` line either way.
+- **It never deletes** a dump without a manifest: every backup taken before 3.5.0, and any upload
+  that failed its checks. It lists them under `UNVERIFIED (kept)`. Delete those yourself when you no
+  longer need them, with your own credential (`aws s3 rm s3://BUCKET_NAME/PREFIX/OLD_BACKUP_FILE.sql.gz`).
+- **One prefix per release.** Manifests name the release's server, so the cleanup ignores another
+  release's backups, but give each release its own `prefix` anyway.
+- **Fewer verified backups than the policy keeps** (the first `keepDaily` days after you turn it on):
+  it deletes nothing, logs `history shorter than policy, nothing to delete`, and succeeds.
+- **It fails and deletes nothing** when the newest verified backup is older than `maxAgeHours`
+  (`REFUSING: STALE`, your backups have stopped), or on any listing or read error. A failed cleanup
+  run is an alert about your backups.
+
+With the cleanup on, **remove any age-based expiry rule on the prefix** (such as a 30-day rule): it
+deletes backups the policy keeps and ignores every check above. Keep a noncurrent-version rule on a
+versioned bucket, because the cleanup's deletes only add delete markers there:
+
+```bash
+cat > lifecycle.json <<'JSON'
+{"Rules":[{"ID":"db-backups-noncurrent","Filter":{"Prefix":"PREFIX/"},"Status":"Enabled",
+  "NoncurrentVersionExpiration":{"NoncurrentDays":7},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}
+JSON
+aws s3api put-bucket-lifecycle-configuration --bucket BUCKET_NAME --lifecycle-configuration file://lifecycle.json
+mc ilm rule add --noncurrent-expire-days 7 --prefix "PREFIX/" ALIAS/BUCKET_NAME
+```
+
+`put-bucket-lifecycle-configuration` **replaces every existing rule on the bucket**: check with
+`aws s3api get-bucket-lifecycle-configuration --bucket BUCKET_NAME` first and add them to the file.
+
+### Lifecycle rule
+
+Without the cleanup (and on GCS), expire objects under the backup prefix with a lifecycle rule. An
+age rule keeps no minimum: if backups stop running, the last ones expire too. Set the window to at
+least your retention plus one backup interval.
+
+**AWS S3** (replaces every existing rule; check first as above):
+
+```bash
+cat > lifecycle.json <<'JSON'
+{"Rules":[{"ID":"expire-db-backups","Filter":{"Prefix":"PREFIX/"},"Status":"Enabled",
   "Expiration":{"Days":30},"NoncurrentVersionExpiration":{"NoncurrentDays":1}}]}
-EOF
+JSON
 aws s3api put-bucket-lifecycle-configuration --bucket BUCKET_NAME --lifecycle-configuration file://lifecycle.json
 ```
 
-**Google Cloud Storage.** `--lifecycle-file` also **replaces the bucket's existing rules**; check with `gcloud storage buckets describe gs://BUCKET_NAME --format='json(lifecycle_config)'` first:
+**Google Cloud Storage** (`--lifecycle-file` also **replaces the bucket's existing rules**; check with
+`gcloud storage buckets describe gs://BUCKET_NAME --format='json(lifecycle_config)'` first):
 
 ```bash
-cat > lifecycle.json <<'EOF'
+cat > lifecycle.json <<'JSON'
 {"rule":[
-  {"action":{"type":"Delete"},"condition":{"age":30,"matchesPrefix":["postgres/backups/"]}},
-  {"action":{"type":"Delete"},"condition":{"daysSinceNoncurrentTime":1,"isLive":false,"matchesPrefix":["postgres/backups/"]}}]}
-EOF
+  {"action":{"type":"Delete"},"condition":{"age":30,"matchesPrefix":["PREFIX/"]}},
+  {"action":{"type":"Delete"},"condition":{"daysSinceNoncurrentTime":1,"isLive":false,"matchesPrefix":["PREFIX/"]}}]}
+JSON
 gcloud storage buckets update gs://BUCKET_NAME --lifecycle-file=lifecycle.json
 ```
 
-**MinIO** (adds a rule alongside existing ones; the access key needs `s3:PutLifecycleConfiguration`, which the built-in `readwrite` policy grants):
+**MinIO** (adds a rule alongside existing ones; run it as the root user):
 
 ```bash
-mc ilm rule add --expire-days 30 --noncurrent-expire-days 1 --prefix "postgres/backups/" ALIAS/BUCKET_NAME
+mc ilm rule add --expire-days 30 --noncurrent-expire-days 1 --prefix "PREFIX/" ALIAS/BUCKET_NAME
 mc ilm rule ls ALIAS/BUCKET_NAME
 ```
-
-Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
 ## Restoring a backup
 
 Each backup is a gzip-compressed `pg_dumpall` script; replay it against the `postgres` maintenance database as the superuser from your prerequisite secret. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-postgres 5432:5432 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname. `already exists` errors for the role and database the server created at first boot are expected.
 
+Pick a backup that has a `.manifest.json` next to it, and check the download against the manifest
+before replaying it (on macOS use `shasum -a 256` for `sha256sum`). Backups taken before 3.5.0
+have no manifest; skip the check for those.
+
 ```bash
+aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" backup.sql.gz
+aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz.manifest.json" manifest.json
+[ "$(jq -r .sha256 manifest.json)" = "$(sha256sum backup.sql.gz | cut -d' ' -f1)" ] && echo VERIFIED
+
 export PGPASSWORD="PASSWORD"
-
-aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
-  | gunzip \
+gunzip -c backup.sql.gz \
   | psql --host=RELEASE_NAME-postgres.GVC_NAME.cpln.local --port=5432 --username=USERNAME --dbname=postgres
-
 unset PGPASSWORD
 ```
 
-Use `gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" -` for GCS. For MinIO, run
+Use `gsutil cp "gs://BUCKET_NAME/PREFIX/…" .` for GCS. For MinIO, run
 `aws configure set default.s3.addressing_style path`, export `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, and add `--endpoint-url "http://MINIO_ENDPOINT:9000"` to the `aws s3 cp`.
+`AWS_SECRET_ACCESS_KEY`, and add `--endpoint-url "http://MINIO_ENDPOINT:9000"` to each `aws s3 cp`.
 
 ## Connecting
 

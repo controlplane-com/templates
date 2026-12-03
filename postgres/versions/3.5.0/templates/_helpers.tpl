@@ -36,6 +36,29 @@ Postgres Volume Set Name
 {{- end }}
 
 {{/*
+Backup retention cleanup: workload, identity and policy names
+*/}}
+{{- define "postgres.cleanup.name" -}}
+{{- printf "%s-postgres-backup-cleanup" .Release.Name }}
+{{- end }}
+
+{{- define "postgres.cleanup.identity.name" -}}
+{{- printf "%s-pg-cleanup-identity" .Release.Name }}
+{{- end }}
+
+{{- define "postgres.cleanup.policy.name" -}}
+{{- printf "%s-pg-cleanup-policy" .Release.Name }}
+{{- end }}
+
+{{/*
+The address the backup job dumps from. The backup records it in each manifest as `source`,
+and the cleanup counts only manifests with the same source.
+*/}}
+{{- define "postgres.backup.source" -}}
+{{- printf "%s.%s.cpln.local" (include "postgres.name" .) .Values.global.cpln.gvc }}
+{{- end }}
+
+{{/*
 PgBouncer Workload Name
 */}}
 {{- define "postgres.pgbouncer.name" -}}
@@ -51,6 +74,7 @@ Top-level validation - included by every rendered resource
 {{- define "pg.validate" -}}
 {{- include "pg.validateCredentials" . -}}
 {{- include "pg.validateBackupConfig" . -}}
+{{- include "pg.validateRetention" . -}}
 {{- end }}
 
 {{/*
@@ -117,6 +141,63 @@ Validate backup configuration - when backup is enabled, backup.provider must be 
     {{- end -}}
     {{- if not .Values.backup.minio.credentialsSecretName -}}
       {{- fail "backup.minio.credentialsSecretName is required when backup.provider is 'minio' — it names the `dictionary` secret holding the `accessKey` and `secretKey` keys. Create that secret BEFORE installing; see Storage setup in the README." -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Validate the backup retention cleanup - only when backups AND retention are on. The cleanup
+deletes backups, so every value that decides what it deletes is checked here rather than
+trusted: a string "false" must not silently mean "delete", an empty prefix would list the
+whole bucket, and the cleanup must never share the backup job's credential.
+*/}}
+{{- define "pg.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 .) (floor .))) -}}true{{- end -}}
+{{- end }}
+
+{{- define "pg.validateRetention" -}}
+{{- if and .Values.backup.enabled .Values.backup.retention.enabled -}}
+  {{- $r := .Values.backup.retention -}}
+  {{- $provider := .Values.backup.provider -}}
+  {{- if eq $provider "gcp" -}}
+    {{- fail "backup.retention is not available with backup.provider 'gcp' yet: Control Plane cannot grant the cleanup a delete-only GCS role. Set backup.retention.enabled to false, and expire old backups with a bucket lifecycle rule (README, Backup retention)." -}}
+  {{- end -}}
+  {{- if not (and (include "pg.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
+    {{- fail "backup.retention.keepDaily must be a whole number of at least 1." -}}
+  {{- end -}}
+  {{- if not (and (include "pg.isInteger" $r.keepWeekly) (ge (int $r.keepWeekly) 0)) -}}
+    {{- fail "backup.retention.keepWeekly must be a whole number of at least 0." -}}
+  {{- end -}}
+  {{- if not (and (include "pg.isInteger" $r.maxAgeHours) (ge (int $r.maxAgeHours) 1)) -}}
+    {{- fail "backup.retention.maxAgeHours must be a whole number of at least 1." -}}
+  {{- end -}}
+  {{- if not (kindIs "bool" $r.dryRun) -}}
+    {{- fail "backup.retention.dryRun must be true or false (unquoted): a quoted \"false\" is refused so that a typo can never turn deleting on." -}}
+  {{- end -}}
+  {{- if not (regexMatch "^[^ ]+( +[^ ]+){4}$" (trim (toString ($r.schedule | default "")))) -}}
+    {{- fail "backup.retention.schedule must be a 5-field cron expression in UTC, e.g. \"0 8 * * *\"." -}}
+  {{- end -}}
+  {{- $prefix := "" -}}
+  {{- if eq $provider "aws" -}}{{- $prefix = .Values.backup.aws.prefix -}}{{- end -}}
+  {{- if eq $provider "minio" -}}{{- $prefix = .Values.backup.minio.prefix -}}{{- end -}}
+  {{- if not (trimAll "/" (trim (toString ($prefix | default "")))) -}}
+    {{- fail (printf "backup.%s.prefix must name a folder when backup.retention is on: an empty prefix would make the cleanup list the whole bucket." $provider) -}}
+  {{- end -}}
+  {{- if eq $provider "aws" -}}
+    {{- if not $r.aws.policyName -}}
+      {{- fail "backup.retention.aws.policyName is required when backup.retention is on with provider 'aws' - the IAM policy that lets the cleanup list, read and delete under the prefix (README, Storage setup)." -}}
+    {{- end -}}
+    {{- if eq $r.aws.policyName .Values.backup.aws.policyName -}}
+      {{- fail "backup.retention.aws.policyName must differ from backup.aws.policyName: the cleanup must not share the backup's policy, so the backup job never gets delete." -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if eq $provider "minio" -}}
+    {{- if not $r.minio.credentialsSecretName -}}
+      {{- fail "backup.retention.minio.credentialsSecretName is required when backup.retention is on with provider 'minio' - a dictionary secret with the accessKey and secretKey of a list/read/delete user (README, Storage setup)." -}}
+    {{- end -}}
+    {{- if eq $r.minio.credentialsSecretName .Values.backup.minio.credentialsSecretName -}}
+      {{- fail "backup.retention.minio.credentialsSecretName must differ from backup.minio.credentialsSecretName: the cleanup and the backup job use separate MinIO users, so the backup job never gets delete." -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

@@ -70,7 +70,7 @@ imports:
 steps:
   - id: nocodb
     title: NocoDB
-    description: The NocoDB server, its prerequisite root-keys secret, and an optional bootstrapped super admin.
+    description: The NocoDB server, its prerequisite root-keys secret, and the super admin it creates at boot.
     sections:
       - title: Server
         docs: "#nocodb-server"
@@ -201,15 +201,25 @@ steps:
       - title: Super admin
         docs: "#super-admin-bootstrap"
         fields:
+          - type: note
+            severity: warning
+            when: oldSelf != null && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0 && (!has(oldSelf.admin.secretName) || oldSelf.admin.secretName == '')
+            text: >-
+              This release has no super-admin secret yet. Put the email of your **current** super admin in
+              `NC_ADMIN_EMAIL`: NocoDB applies the secret at every start, and a different email renames your
+              existing super admin to it. The password in the secret replaces the current one.
           - path: admin.secretName
             type: ref
             label: Super-admin secret
+            required: true
             description: >-
-              Optional. A dictionary secret with the keys `NC_ADMIN_EMAIL` and `NC_ADMIN_PASSWORD`. Leave empty
-              and the first browser signup becomes super admin.
+              A dictionary secret with the keys `NC_ADMIN_EMAIL` and `NC_ADMIN_PASSWORD`. NocoDB creates this
+              super admin before it serves its first request, so nobody can claim the instance from the signup
+              page.
             help: >-
-              Applied on every start, so a password changed in the UI reverts at the next restart. The password
-              needs 8 or more characters with an uppercase letter, a digit and a special character.
+              Applied on every start: a password changed in the UI reverts at the next restart, and a different
+              email renames the existing super admin. The password needs at least 8 characters, or NocoDB exits
+              at boot.
             ref:
               kind: secret
               format: name
@@ -219,6 +229,17 @@ steps:
               requiredKeys: [NC_ADMIN_EMAIL, NC_ADMIN_PASSWORD]
               create:
                 suggestName: "context.releaseName + '-nocodb-admin'"
+          - path: signup.inviteOnly
+            type: boolean
+            label: Invite-only signup
+            description: >-
+              On, only invited users can create an account: at every start the chart turns on NocoDB's invite-only
+              setting. Off, the setting is left to Account settings, where it starts off for a new install.
+        rules:
+          - rule: self.admin.secretName != null && self.admin.secretName != ''
+            mirrors: nocodb.validateAdminSecret
+            paths: [admin.secretName]
+            message: The super-admin secret is required.
 
   - id: database
     title: Database

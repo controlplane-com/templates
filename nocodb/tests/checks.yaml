@@ -89,6 +89,29 @@ checks:
       stdout: "^REFUSED "
       notStdout: "^TOKEN"
 
+  - id: signup-invite-only
+    description: >-
+      A visitor with no invitation cannot create an account (#5618): the chart turns on NocoDB's invite-only
+      setting at boot, so the signup API answers with its invite-only refusal instead of a token. An open
+      signup returns a token, so this fails whenever the setting is off. The control is admin-signin-and-base:
+      the super admin from the prerequisite secret signs in.
+    issue: "#5618"
+    since: 3.0.0
+    exec:
+      workload: "{release}-nocodb"
+      container: nocodb
+      script: |
+        curl -s -m 15 -H 'Content-Type: application/json' \
+          -d '{"email":"e2e-stranger@example.com","password":"Stranger-pw-1"}' \
+          http://127.0.0.1:8080/api/v1/auth/user/signup |
+          node -e 'try { const b = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(b.token ? "TOKEN" : "REFUSED " + (b.msg || b.message)) } catch (e) { console.log("ERR " + e.message) }'
+    expect:
+      stdout: "^REFUSED Not allowed to signup, contact super admin\\.$"
+      notStdout: "^TOKEN"
+    # The setting is applied a few seconds after the health endpoint answers, and again after each restart.
+    retries: 10
+    retryDelaySeconds: 15
+
   - id: data-survives-upgrade
     description: >-
       The base created on the version this scenario installed first is still there. On a fresh install

@@ -36,14 +36,25 @@ nocodb:
 secrets:
   name: my-nocodb-secrets
 
-# ─── Super-admin bootstrap (optional) ─────────────────────────────
-# Empty = off: the FIRST browser signup becomes super admin. Set to an OPTIONAL
-# prerequisite dictionary secret with NC_ADMIN_EMAIL + NC_ADMIN_PASSWORD
-# (e.g. my-nocodb-admin) to bootstrap it instead. NocoDB re-applies these on
-# EVERY boot, so a password changed in the UI is reverted on the next restart.
-# Password rules: 8+ chars with an uppercase letter, a digit and a special char.
+# ─── Super admin (USER-CREATED PREREQUISITE SECRET — REQUIRED) ────
+# Dictionary secret with NC_ADMIN_EMAIL + NC_ADMIN_PASSWORD. NocoDB creates this
+# super admin before it serves its first request, so nobody can claim the
+# instance through the signup page. Create it BEFORE install: the deployment
+# WEDGES on a missing secret. Password: at least 8 characters.
+# NocoDB applies it on EVERY boot: a password changed in the UI reverts at the
+# next restart, and a different email RENAMES the existing super admin (README,
+# "Super admin"). Upgrading a release that had no admin secret: use the email
+# of your current super admin.
 admin:
-  secretName: ""
+  secretName: my-nocodb-admin
+
+# ─── Signup ───────────────────────────────────────────────────────
+signup:
+  # true = only invited users can sign up: at every boot the chart signs in as
+  # the super admin above and turns on NocoDB's invite-only setting (an in-app
+  # setting with no environment variable). false = the chart leaves the setting
+  # alone and it is managed in the UI (Account settings → Settings).
+  inviteOnly: true
 
 # ─── Attachment storage ───────────────────────────────────────────
 storage:

@@ -15,6 +15,14 @@ spec:
       image: {{ .Values.nocodb.image }}
       # Single image (UI + API + realtime); runs meta-database migrations
       # automatically on boot.
+      {{- if .Values.signup.inviteOnly }}
+      # The image's entrypoint (dumb-init + start.sh), plus a background step that
+      # turns on invite-only signup through the API (nocodb.script.start).
+      command: /bin/sh
+      args:
+        - "-c"
+        - {{- include "nocodb.inlineScript" (include "nocodb.script.start" .) | nindent 10 }}
+      {{- end }}
       inheritEnv: false
       minCpu: {{ .Values.nocodb.resources.minCpu | quote }}
       cpu: {{ .Values.nocodb.resources.maxCpu | quote }}
@@ -85,14 +93,14 @@ spec:
         - name: NC_ALLOW_LOCAL_HOOKS
           value: "true"
         {{- end }}
-        {{- if .Values.admin.secretName }}
-        # ── Super-admin bootstrap (optional prerequisite dictionary secret).
-        #    Re-applied on EVERY boot: a password changed in the UI is reverted. ──
+        # ── Super admin (required prerequisite dictionary secret). NocoDB creates
+        #    it before serving, so the signup page cannot claim the instance.
+        #    Applied on EVERY boot: a password changed in the UI reverts, and a
+        #    different email renames the existing super admin. ──
         - name: NC_ADMIN_EMAIL
           value: cpln://secret/{{ .Values.admin.secretName }}.NC_ADMIN_EMAIL
         - name: NC_ADMIN_PASSWORD
           value: cpln://secret/{{ .Values.admin.secretName }}.NC_ADMIN_PASSWORD
-        {{- end }}
         {{- if eq .Values.storage.type "s3" }}
         # ── S3 attachment storage — the plugin activates on bucket + (region OR endpoint) ──
         - name: NC_S3_BUCKET_NAME

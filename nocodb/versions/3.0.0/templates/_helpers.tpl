@@ -134,6 +134,61 @@ README states the URL-safe constraint the render can no longer check.
 
 {{/* Labeling */}}
 
+{{/*
+Super admin (required from 3.0.0). Without NC_ADMIN_EMAIL/NC_ADMIN_PASSWORD the
+first browser signup becomes super admin, so whoever reaches a fresh public
+endpoint first owns the instance. A 2.x values file that kept the old empty
+default fails here with the steps to keep its existing super admin.
+*/}}
+{{- define "nocodb.validateAdminSecret" -}}
+{{- if not .Values.admin.secretName -}}
+{{- fail "nocodb: admin.secretName is required from 3.0.0 — the name of your pre-created `dictionary` secret holding NC_ADMIN_EMAIL and NC_ADMIN_PASSWORD (at least 8 characters). NocoDB creates that super admin at boot, so nobody can claim the instance through the signup page. Upgrading a release that had no admin secret: put the email of your CURRENT super admin in NC_ADMIN_EMAIL (a different email renames that account) — see \"Upgrading from 2.x\" in the README." -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Container args expand $(VAR) and collapse $$, so an inline shell script has
+every $ doubled; the stored arg reduces back to the script byte for byte.
+*/}}
+{{- define "nocodb.inlineScript" -}}
+|-
+{{ . | replace "$" "$$" | indent 2 }}
+{{- end -}}
+
+{{/*
+signup.inviteOnly: NocoDB 2026.07.0 has no environment variable for invite-only
+signup; it is the invite_only_signup app setting in the metadata database,
+written by POST /api/v1/app-settings (super admin only). This start script runs
+the image's own entrypoint and, in the background, waits for the health
+endpoint, signs in as the bootstrapped super admin and turns the setting on.
+Idempotent, so it runs on every boot and on every replica.
+*/}}
+{{- define "nocodb.script.start" -}}
+(
+  U=http://127.0.0.1:8080
+  i=0
+  while [ "$i" -lt 120 ]; do
+    i=$((i + 1))
+    sleep 5
+    curl -fs -m 5 -o /dev/null "$U/api/v1/health" || continue
+    body=$(node -e 'process.stdout.write(JSON.stringify({ email: process.env.NC_ADMIN_EMAIL, password: process.env.NC_ADMIN_PASSWORD }))')
+    tok=$(curl -s -m 15 -H 'Content-Type: application/json' -d "$body" "$U/api/v1/auth/user/signin" |
+      node -e 'try { process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).token || "") } catch (e) {}')
+    if [ -z "$tok" ]; then
+      echo "nocodb-chart: super-admin sign-in failed (attempt $i); retrying" >&2
+      continue
+    fi
+    if curl -fs -m 15 -o /dev/null -H "xc-auth: $tok" -H 'Content-Type: application/json' \
+      -d '{"invite_only_signup":true}' "$U/api/v1/app-settings"; then
+      echo "nocodb-chart: invite-only signup is on"
+      exit 0
+    fi
+  done
+  echo "nocodb-chart: could not turn on invite-only signup after 10 minutes; turn it on in Account settings" >&2
+) &
+exec /usr/bin/dumb-init -- /usr/src/appEntry/start.sh
+{{- end -}}
+
 {{- define "nocodb.tags" -}}
 {{- include "cpln-common.tags" . }}
 {{- end }}
@@ -145,6 +200,7 @@ README states the URL-safe constraint the render can no longer check.
 {{- include "nocodb.validatePostgresHAImage" . -}}
 {{- include "nocodb.validateDatabaseSecret" . -}}
 {{- include "nocodb.validateRedisSecret" . -}}
+{{- include "nocodb.validateAdminSecret" . -}}
 {{- if not .Values.secrets.name -}}
 {{- fail "nocodb: secrets.name is required — the name of the prerequisite dictionary secret holding NC_AUTH_JWT_SECRET and NC_CONNECTION_ENCRYPT_KEY (must exist BEFORE install; both keys are write-once — rotating NC_AUTH_JWT_SECRET logs out every user, and changing NC_CONNECTION_ENCRYPT_KEY makes stored external-database credentials undecryptable)" -}}
 {{- end -}}

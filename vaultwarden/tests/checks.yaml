@@ -40,9 +40,11 @@ checks:
 
   - id: admin-invite-registers
     description: >-
-      The first-user path works without SMTP: the admin logs in to /admin with the token from the
-      prerequisite secret, invites an address, and that address then registers while registration is
-      closed (the control for registration-closed).
+      The first-user path works without SMTP, with ONE /admin login per run (the admin login is rate-limited
+      to a burst of 3): the admin invites an address; send-verification-email (the web vault's path) then
+      returns 200 with a registration token for it, and the address registers while registration is closed.
+      The control for registration-closed and verification-email-refused. A retry reuses the saved admin
+      session cookie instead of logging in again, and invites a fresh address.
     issue: "#5618"
     since: 2.0.0
     exec:
@@ -51,21 +53,33 @@ checks:
       script: |
         B=http://localhost:80
         E="e2e-invited-$(date +%s)@example.com"
-        C=$(curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
-          | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p')
+        J=/tmp/e2e-vw-admin-cookie
+        if [ -s "$J" ]; then
+          echo ADMIN_SESSION_REUSED
+        else
+          curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
+            | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p' > "$J"
+        fi
+        C=$(cat "$J")
         [ -n "$C" ] && echo ADMIN_LOGIN_OK || echo ADMIN_LOGIN_FAILED
         echo INVITE
-        curl -s -i -m 15 -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" \
-          $B/admin/invite 2>&1
+        I=$(curl -s -i -m 15 -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" \
+          $B/admin/invite 2>&1)
+        echo "$I"
+        # an expired session (or a failed login) is dropped, so only then does a retry log in again
+        echo "$I" | head -1 | grep -q ' 200' || rm -f "$J"
+        echo; echo VERIFY
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
+          $B/identity/accounts/register/send-verification-email 2>&1
         echo; echo REGISTER
         curl -s -i -m 15 -H 'Content-Type: application/json' \
           -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
           $B/identity/accounts/register 2>&1
     expect:
-      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
+      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\..*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
       notStdout: 'Registration not allowed'
-    retries: 2
-    retryDelaySeconds: 120
+    retries: 3
+    retryDelaySeconds: 20
 
   - id: verification-email-refused
     description: >-
@@ -83,32 +97,6 @@ checks:
     expect:
       stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
       notStdout: '^HTTP/\S+ 20[04]\b'
-
-  - id: verification-email-invited
-    description: >-
-      The web vault's registration path works for an invited address: after an /admin invite (no SMTP),
-      send-verification-email returns 200 with a registration token (the control for
-      verification-email-refused).
-    issue: "#5618"
-    since: 2.0.0
-    exec:
-      workload: "{release}-vaultwarden"
-      container: vaultwarden
-      script: |
-        B=http://localhost:80
-        E="e2e-invited2-$(date +%s)@example.com"
-        C=$(curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
-          | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p')
-        [ -n "$C" ] && echo ADMIN_LOGIN_OK || echo ADMIN_LOGIN_FAILED
-        curl -s -m 15 -o /dev/null -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" $B/admin/invite
-        echo VERIFY
-        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
-          $B/identity/accounts/register/send-verification-email 2>&1
-    expect:
-      stdout: '(?s)^ADMIN_LOGIN_OK$.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\.'
-      notStdout: 'Registration not allowed'
-    retries: 2
-    retryDelaySeconds: 120
 
   - id: account-survives-upgrade
     description: >-

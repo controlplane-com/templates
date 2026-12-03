@@ -9,8 +9,10 @@
 > - set `signups.domainsWhitelist` to your email domains;
 > - set `signups.allowed: true` to keep the 1.x behaviour (anyone who reaches the endpoint can register).
 >
-> If you upgrade with the new default `admin.tokenSecretName` and that secret does not exist, the
-> deployment waits silently (see Important Notes). If you ever saved settings in `/admin`, they are in
+> If the admin token secret does not exist, the upgraded replica cannot start, so the vault is unavailable
+> until you create the secret (see Important Notes). Even when the secret exists, the new permission to
+> read it can take up to about 10 minutes to apply, stalling the upgraded replica: if it is not ready
+> after 5 minutes, run `cpln workload force-redeployment {release}-vaultwarden --gvc {gvc}`. If you ever saved settings in `/admin`, they are in
 > `/data/config.json` and still win over these values: check the registration settings there after the
 > upgrade. From 1.0.0, also rename `resources.cpu`/`resources.memory` to `resources.maxCpu`/`resources.maxMemory`.
 
@@ -136,6 +138,7 @@ With SMTP configured, step 2 emails the user a link that opens the registration 
 ## Important Notes
 
 - **Registration is closed by default.** With `signups.allowed: true`, anyone who reaches the public endpoint can create an account, so prefer invitations from `/admin` or `signups.domainsWhitelist` (a non-empty list overrides `signups.allowed`: only those email domains can register or be invited to an organization).
+- **Keep `invitations.allowed` on without SMTP.** With registration closed, no SMTP and invitations off, the web vault hides its **Create account** link, so an address invited from `/admin` has no visible way to register.
 - **A missing admin token secret makes the deployment wait silently:** `cpln logs` shows nothing, and `cpln workload get-deployments {release}-vaultwarden --gvc {gvc} -o yaml` shows why under `status.versions[].message`. It recovers on its own within about 10 minutes of creating the secret, or at once with `cpln workload force-redeployment {release}-vaultwarden --gvc {gvc}`. After changing the token secret, run the same `force-redeployment`; until then the old token keeps working.
 - **Vault contents are end-to-end encrypted** with each user's master password — but master passwords are unrecoverable: without SMTP (password hint emails are off) a forgotten master password means a lost vault.
 - **Admin panel settings override Helm values.** Saving settings in `/admin` writes `/data/config.json`, which silently wins over env vars from then on, including `signups.allowed` and `signups.domainsWhitelist`. If a values change does not take effect, change it in `/admin`, or delete that file (`cpln workload exec {release}-vaultwarden --gvc {gvc} --container vaultwarden -- rm /data/config.json`) and run `cpln workload force-redeployment {release}-vaultwarden --gvc {gvc}`.

@@ -66,3 +66,44 @@ checks:
       notStdout: 'Registration not allowed'
     retries: 2
     retryDelaySeconds: 120
+
+  - id: verification-email-refused
+    description: >-
+      The newer registration flow (send-verification-email, which the current web vault uses) refuses an
+      address nobody invited too, instead of handing back a registration token.
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        E="e2e-stranger2-$(date +%s)@example.com"
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
+          http://localhost:80/identity/accounts/register/send-verification-email 2>&1
+    expect:
+      stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
+      notStdout: '^HTTP/\S+ 20[04]\b'
+
+  - id: account-survives-upgrade
+    description: >-
+      An account registered on the installed version (registration was open on 1.x) still exists after the
+      upgrade: prelogin returns the account's own KDF iterations (654321), not the server default (600000)
+      that an unknown address gets. Runs only in upgrade scenarios, where the starting version registers it.
+    issue: "#5618"
+    scenarios: "^upgrade "
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        B=http://localhost:80
+        E="e2e-keep-{installed_version}@example.com"
+        pre() { curl -s -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$1\"}" $B/identity/accounts/prelogin; }
+        if [ "{version}" = "{installed_version}" ]; then
+          curl -s -m 15 -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":654321,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+            $B/identity/accounts/register >/dev/null 2>&1
+        fi
+        echo "ACCOUNT $(pre "$E")"
+        echo "CONTROL $(pre "e2e-never-registered@example.com")"
+    expect:
+      stdout: '(?s)^ACCOUNT .*"kdfIterations"\s*:\s*654321.*^CONTROL .*"kdfIterations"\s*:\s*600000'

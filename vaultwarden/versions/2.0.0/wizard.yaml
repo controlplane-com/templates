@@ -316,8 +316,9 @@ steps:
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '2.0.0') < 0
             text: >-
-              From 2.0.0 open registration is off by default. Existing accounts keep working. To keep
-              registration open, turn it on below; otherwise choose an admin token secret so you can
+              From 2.0.0 open registration is off by default, and this upgrade turns it off even if you had
+              set it on explicitly. Existing accounts keep working. To keep registration open, turn it on
+              below; otherwise choose an admin token secret so you can
               invite new users from /admin. Settings saved in /admin (`/data/config.json`) still win over
               these values.
           - type: note
@@ -372,6 +373,15 @@ steps:
               With open registration off and no allowed email domains, nobody could create an account.
               Choose an admin token secret, so you can invite the first user from /admin, or set the
               email domains allowed to register.
+          - rule: >-
+              self.signups.allowed || size(self.signups.domainsWhitelist) > 0 ||
+              self.invitations.allowed || self.smtp.host != ''
+            severity: warning
+            paths: [invitations.allowed]
+            message: >-
+              With registration closed, no SMTP server and invitations off, the web vault hides its Create
+              account link, so users you invite from /admin have no visible way to register. Keep
+              invitations on.
       - title: Admin panel
         docs: "#admin-panel"
         description: >-

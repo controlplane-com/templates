@@ -212,6 +212,7 @@ In HA mode run the same `psql` in `{release}-postgres-ha`, container `patroni-po
 
 ## Important Notes
 
+- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Close sign-up as soon as your account exists**: set `signup.disabled: true` or `signup.allowedDomains`.
 - **Check the certificate after installing**: `/api/certificate-status` must return `{"isAvailable":true}`. The boot line `Certificate not found or not readable` refers to a certificate file and can be ignored.
 - **Rotating a secret does not restart Documenso**: run `cpln workload force-redeployment {release}-documenso --gvc {gvc}` afterwards. Never replace `encryptionKey`; it protects two-factor secrets and API tokens.

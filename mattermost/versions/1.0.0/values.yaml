@@ -109,7 +109,7 @@ postgres:
       cloudAccountName: my-mattermost-backup-cloudaccount
       prefix: mattermost/backups
     minio:
-      endpoint: http://my-minio-workload:9000
+      endpoint: http://my-minio.my-gvc.cpln.local:9000
       bucket: my-mattermost-backup-bucket
       credentialsSecretName: my-mattermost-minio-credentials   # provider minio only: dictionary with accessKey + secretKey
       prefix: mattermost/backups
@@ -153,7 +153,7 @@ postgresHA:
       cloudAccountName: my-mattermost-backup-cloudaccount
       prefix: mattermost/backups
     minio:
-      endpoint: http://my-minio-workload:9000
+      endpoint: http://my-minio.my-gvc.cpln.local:9000
       bucket: my-mattermost-backup-bucket
       credentialsSecretName: my-mattermost-minio-credentials   # provider minio only: dictionary with accessKey + secretKey
       prefix: mattermost/backups

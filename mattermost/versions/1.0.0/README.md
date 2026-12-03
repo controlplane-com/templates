@@ -49,6 +49,8 @@ mattermost:
   image: mattermost/mattermost-team-edition:12.1.1
   siteUrl: ""                  # empty = canonical endpoint (http://localhost:8065 when private); custom domain with scheme, no path, e.g. https://chat.example.com
   resources: { minCpu: 250m, maxCpu: 1000m, minMemory: 1Gi, maxMemory: 2Gi }
+bootstrap:
+  image: curlimages/curl:8.23.0   # sidecar that creates the first admin and keeps the replica unready until then
 admin:
   secretName: my-mattermost-admin   # Prerequisites 1
 storage:
@@ -57,9 +59,13 @@ storage:
     volumeset:
       capacity: 20             # GiB (minimum 10)
       snapshots: { schedule: "0 3 * * *", retentionDuration: 7d }   # at most hourly; "" turns them off
+  s3:                          # see Storage setup; endpoint, ssl and auth.secretName are for S3-compatible servers only
+    { bucket: my-mattermost-bucket, region: us-east-1, endpoint: "", ssl: true, pathPrefix: "",
+      cloudAccountName: my-mattermost-cloud-account, policyName: my-mattermost-s3-policy, auth: { secretName: "" } }
 email:
   enabled: false               # off = configure SMTP in the System Console instead (or not at all)
   fromAddress: no-reply@example.com
+  fromName: Mattermost
   host: smtp.example.com
   port: 587
   security: starttls           # none | starttls | tls
@@ -147,11 +153,11 @@ cpln workload exec {release}-mattermost --gvc {gvc} --container mattermost -- \
 
 ## Important Notes
 
-- **Push notifications** to the mobile apps go through Mattermost's free test push service with the message text, without an uptime guarantee. For privacy set System Console → Site Configuration → Notifications → **Push Notification Contents** to a generic description; to stop them, turn off push notifications in System Console → Environment → Push Notification Server.
+- **Push notifications** to the mobile apps go through Mattermost's free test push service with the message text, without an uptime guarantee. For privacy set System Console → Site Configuration → Notifications → **Push Notification Contents** to a generic description; to stop them, turn off push notifications in System Console → Environment → Push Notification Server. Usage diagnostics are sent to Mattermost by default; turn them off in System Console → Environment → Reporting → **Enable Diagnostics and Error Reporting**.
 - **Calls is off and cannot work here**: it needs UDP from every client. Re-enabling the plugin shows a call button that never connects.
-- **Restarts and upgrades cost about a minute of downtime**: there is one replica, and clients reconnect on their own. `postgresHA` keeps the database up through its own restarts, not Mattermost's.
+- **Restarts and upgrades briefly take Mattermost offline**: there is one replica, and clients reconnect on their own. `postgresHA` keeps the database up through its own restarts, not Mattermost's.
 - **Switching `storage.type` later does not move existing files.** The local volume is deleted on uninstall; its snapshots are kept for `retentionDuration`.
-- **Rotating the database or SMTP secret needs `cpln workload force-redeployment {release}-mattermost --gvc {gvc}`**; changing the admin secret after the first boot does nothing.
+- **Rotating a secret:** PostgreSQL reads the database secret only on its first initialization, so change the password in the database first (`ALTER ROLE ... PASSWORD` on the bundled PostgreSQL, or the postgres-highly-available template's rotation steps), then update the secret and run `cpln workload force-redeployment {release}-mattermost --gvc {gvc}`. For SMTP, update the secret and force a redeployment. Changing the admin secret after the first boot does nothing.
 - **"Can't add more users"** is the Team Edition cap of 250 active users, or the per-team default of 50 members (System Console → Users and Teams → Max Users Per Team).
 - **Install into a GVC with one location** and set `location` to it (the default is `aws-us-east-1`): if the GVC lacks that location, Mattermost runs nothing and its deployments report `deactivated because maxScale is set to 0`. The bundled PostgreSQL starts in every GVC location.
 

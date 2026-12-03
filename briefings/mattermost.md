@@ -22,7 +22,7 @@
 
 - **First-admin gate:** upstream makes the first account that signs up the system admin. The `bootstrap` container creates it from the admin secret before its readiness marker exists; a replica is ready only when every container is, and a not-ready replica receives no traffic, so nobody can sign up first. Its watchdog removes the marker when Mattermost stops answering or reports no accounts, and re-creates the admin before going ready again.
 - Pinned to one GVC location (`location`): `defaultOptions` min/max 0, one `localOptions` entry. The wizard requires a 1-location GVC.
-- Availability: one replica always (clustering is Enterprise-only), so restarts and upgrades are about a minute of downtime; clients reconnect on their own. Database HA is one flag (`postgresHA.enabled`); default single (ruling 2026-08-06: chat is not a cascade dependency).
+- Availability: one replica always (clustering is Enterprise-only), so restarts and upgrades briefly take it offline; clients reconnect on their own. Database HA is one flag (`postgresHA.enabled`); default single (ruling 2026-08-06: chat is not a cascade dependency).
 - Settings the chart sets (database, site URL, file storage, SMTP when enabled, plugin uploads) are greyed out in the System Console; everything else is edited there and stored in the database.
 
 ## Key knobs
@@ -32,7 +32,7 @@
 - Deployment stuck with no logs → a prerequisite secret is missing; `cpln workload get-deployments` → `status.versions[].message` names it; recovers within ~10 min of creating it.
 - Replica never ready while the `mattermost` container is fine → the `bootstrap` container could not create the admin (bad username/email/password in the secret); its log prints Mattermost's error and the force-redeployment command.
 - "Can't add more users" → the 250-user cap, or the per-team default of 50 members (System Console → Users and Teams).
-- Forgot the admin password, no SMTP → `cpln workload exec {rel}-mattermost --container mattermost -- mmctl --local user change-password USER --password NEW` (no shell in the image; the image enables local mode). Proven against the pinned image locally.
+- Forgot the admin password, no SMTP → `cpln workload exec {rel}-mattermost --container mattermost -- mmctl --local user change-password USER --password NEW` (no shell in the image; the image enables local mode). Proven live (cpln workload exec).
 - DB password must be URL-safe (hex): it is placed inside a connection URL at container start.
 - Push notifications go through Mattermost's free test push service with message text (upstream defaults, kept); switch contents to generic for privacy. No uptime guarantee.
 - Calls is disabled on purpose (needs UDP from every client; the platform's internal network carries no UDP). Follow-up idea: rtcd on a direct load balancer + custom domain.

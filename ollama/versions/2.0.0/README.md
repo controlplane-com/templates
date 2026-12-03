@@ -126,6 +126,10 @@ Earlier versions started Open WebUI with no account, so the first person to reac
 4. **Every user is signed out once.** Earlier versions generated a new signing key on every container start; from 2.0.0 the key comes from your secret, so sessions also survive restarts.
 5. **The upgrade can wait up to ~10 minutes** while the platform grants access to the new secrets. If `RELEASE_NAME-ollama` has not moved to the new version after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-ollama --gvc GVC_NAME`.
 
+### Upgrading from 1.2.0 or earlier
+
+Version 1.3.0 turned on daily volume snapshots; earlier versions kept snapshots for 7 days but never scheduled any. Set `volumeset.snapshots.schedule: ""` to keep them off.
+
 ### Upgrading from 1.1.2
 
 Version 1.2.0 moves Open WebUI from `v0.11.0` to `v0.12.4`, whose image fixes Critical CVEs. The chart refuses an official Open WebUI tag older than `v0.12.4`, so a `workload.containers.ui.image` in your values that pins one must be changed or removed.
@@ -153,7 +157,6 @@ Take a volume set snapshot first: `cpln volumeset snapshot create RELEASE_NAME-o
 - **Create both secrets before installing.** A missing secret leaves the deployment waiting with empty `cpln logs`; the only signal is a `secret-does-not-exist` message in `cpln workload get-deployments RELEASE_NAME-ollama --gvc GVC_NAME`. It recovers on its own within about 10 minutes of the secret being created.
 - **The admin secret is read on first boot only.** Change the admin password in Open WebUI (Settings → Account); editing the secret afterwards changes no login.
 - **Never replace the signing-key secret's value**: every user is signed out.
-- **Upgrading from 1.2.0 or earlier turns on daily volume snapshots.** Set `volumeset.snapshots.schedule: ""` to keep them off.
 - **Pull `defaultModel` once after the first start — the template does not download it.** Run `cpln workload exec RELEASE_NAME-ollama --gvc GVC_NAME --container ollama -- ollama pull llama3` (or use Open WebUI's model settings); it lands on the volume set and survives restarts.
 - **Never expose port `11434`.** The Ollama API has no authentication; Open WebUI on `8080` is the intended interface.
 - **Uninstalling deletes the volume set**, so every pulled model is downloaded again, and Open WebUI starts without its accounts and chats, on the next install.

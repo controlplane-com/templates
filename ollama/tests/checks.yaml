@@ -6,6 +6,9 @@
 # The checks are Python (standard library only) run in the Open WebUI container (ollama-ui) against its own
 # port on 127.0.0.1:8080. The runner reads any {word} as a placeholder, so the scripts build JSON with
 # dict(...) and % formatting, never braces. The baselines need a built-in NVIDIA T4 in the CI location.
+# Open WebUI rate-limits sign-in to 15 attempts per email per 3 minutes. Each check signs in at most twice per
+# email per attempt, and 4 attempts 45 s apart stay under the limit even when every attempt fails; a 429 prints
+# RATE_LIMITED so it is never mistaken for the behaviour under test.
 checks:
   - id: existing-admin
     description: >-
@@ -30,12 +33,13 @@ checks:
         s, out = post('signup', dict(name='Existing', **cred))
         if s != 200:
             s, out = post('signin', cred)
+        if s == 429: print('RATE_LIMITED signin'); raise SystemExit
         print('EXISTING_ADMIN' if s == 200 and out.get('role') == 'admin' else 'EXISTING_BAD %s %s' % (s, out.get('role')))
         PY
     expect:
       stdout: "^EXISTING_ADMIN$"
-    retries: 6
-    retryDelaySeconds: 20
+    retries: 4
+    retryDelaySeconds: 45
 
   - id: signup-refused
     description: >-
@@ -60,12 +64,13 @@ checks:
         cred = dict(email='e2e-stranger@example.com', password='E2e-stranger-pw-1')
         s1 = post('signup', dict(name='Stranger', **cred))
         s2 = post('signin', cred)
+        if 429 in (s1, s2): print('RATE_LIMITED signup=%s signin=%s' % (s1, s2)); raise SystemExit
         print('SIGNUP_REFUSED' if (s1, s2) == (403, 400) else 'SIGNUP_OPEN signup=%s signin=%s' % (s1, s2))
         PY
     expect:
       stdout: "^SIGNUP_REFUSED$"
-    retries: 6
-    retryDelaySeconds: 20
+    retries: 4
+    retryDelaySeconds: 45
 
   - id: seeded-admin
     description: >-
@@ -90,13 +95,14 @@ checks:
                 return e.code, dict()
         s1, out = post('signin', dict(email='{admin_email}', password='{admin_password}'))
         s2, _ = post('signin', dict(email='{admin_email}', password='wrong-password'))
+        if 429 in (s1, s2): print('RATE_LIMITED signin=%s wrong=%s' % (s1, s2)); raise SystemExit
         ok = s1 == 200 and len(out.get('token') or '') > 20 and out.get('role') == 'admin' and s2 == 400
         print('ADMIN_OK' if ok else 'ADMIN_BAD signin=%s role=%s token=%s wrong=%s' % (s1, out.get('role'), bool(out.get('token')), s2))
         PY
     expect:
       stdout: "^ADMIN_OK$"
-    retries: 6
-    retryDelaySeconds: 20
+    retries: 4
+    retryDelaySeconds: 45
 
   - id: upgrade-keeps-admin
     description: >-
@@ -122,10 +128,11 @@ checks:
                 return e.code, dict()
         s1, out = post('signin', dict(email='e2e-existing@example.com', password='E2e-existing-admin-1'))
         s2, _ = post('signin', dict(email='{admin_email}', password='{admin_password}'))
+        if 429 in (s1, s2): print('RATE_LIMITED existing=%s seeded=%s' % (s1, s2)); raise SystemExit
         ok = s1 == 200 and out.get('role') == 'admin' and bool(out.get('token')) and s2 == 400
         print('KEPT_OK' if ok else 'KEPT_BAD existing=%s role=%s seeded=%s' % (s1, out.get('role'), s2))
         PY
     expect:
       stdout: "^KEPT_OK$"
-    retries: 6
-    retryDelaySeconds: 20
+    retries: 4
+    retryDelaySeconds: 45

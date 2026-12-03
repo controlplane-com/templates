@@ -1,7 +1,13 @@
 # ollama 1.3.0 — the default shape: one stateful replica with Open WebUI v0.12.4 and Ollama 0.32.15 on one
-# built-in NVIDIA T4 (6 CPU / 8Gi), public endpoint. 1.3.0 has no prerequisite secrets and starts Open WebUI
+# built-in NVIDIA T4, Ollama at the smallest T4 size (2 CPU / 7Gi; no check touches Ollama), public endpoint. 1.3.0 has no prerequisite secrets and starts Open WebUI
 # with no account. Used only as the starting point of the 1.3.0 → 2.0.0 upgrade.
 locations: [aws-us-east-1]
 timeoutSeconds: 1500                # GPU node and two large image pulls (no model is downloaded)
 
-values: {}
+values:
+  workload:
+    containers:
+      api:
+        resources:
+          cpu: 2
+          memory: 7Gi

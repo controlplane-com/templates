@@ -1,13 +1,13 @@
 # PostgreSQL
 
-A single PostgreSQL server on a persistent, snapshotted volume, with an optional PgBouncer
+A single PostgreSQL server on a persistent volume, with an optional PgBouncer
 connection pooler and optional scheduled backups to object storage. For an automatically
 failing-over cluster use `postgres-highly-available`, or `postgres-multi-location` to span regions.
 
 ## Architecture
 
 - **Postgres workload** (`{release}-postgres`, stateful) — one replica, PostgreSQL 18, port 5432.
-- **Volume set** (`{release}-pg-vs`) — `PGDATA` on `ext4`, general-purpose SSD, daily snapshots with 7-day retention.
+- **Volume set** (`{release}-pg-vs`) — `PGDATA` on `ext4`, general-purpose SSD. Deleting it (uninstall) takes a final snapshot, kept 7 days.
 - **PgBouncer workload** (`{release}-pgbouncer`, serverless) — connection pooler in front of Postgres. Optional (`pgbouncer.enabled`).
 - **Backup workload** (`{release}-postgres-backup`, cron) — scheduled, verified `pg_dumpall` to S3, GCS or MinIO. Optional (`backup.enabled`).
 - **Backup cleanup workload** (`{release}-postgres-backup-cleanup`, cron) — deletes old verified backups on a daily/weekly policy, with its own identity and credential. Optional (`backup.retention.enabled`, S3 and MinIO).
@@ -33,15 +33,16 @@ No secret is created by this chart: the database credentials are a secret you cr
    **If the secret does not exist at install time the deployment wedges silently.** `cpln logs`
    returns zero lines — the container never starts, so there is nothing to log. The only diagnostic
    is `status.versions[].message` in `cpln workload get-deployments {release}-postgres -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the
-   secret and it recovers on its own in about 6 minutes, or clear it immediately with
-   `cpln workload force-redeployment {release}-postgres` (~90 s).
+   secret and the workload recovers on its own after a few minutes; to start it right away, run
+   `cpln workload force-redeployment {release}-postgres`.
 
 2. **For backups only** — a bucket and, for AWS or GCP, a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account):
    - **AWS S3** — bucket + cloud account + a prefix-scoped IAM policy for the backup job, and a second
      one for the cleanup when retention is on.
    - **Google Cloud Storage** — bucket + cloud account with the Storage Admin role. No retention cleanup.
-   - **MinIO / S3-compatible** — bucket + endpoint + a credentials secret for a write-only user, and a
+   - **MinIO / S3-compatible** — bucket + endpoint + a credentials secret for a user that can write and
+     read but not list or delete, and a
      second secret for a cleanup user when retention is on. No cloud account.
 
    See [Storage setup](#storage-setup) for the steps per provider.
@@ -127,7 +128,7 @@ is not a verified backup.
 ```yaml
 backup: # compatible with Postgres 17+
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.3.0 # tag 18.x = Postgres 18, 17.1.0 = Postgres 17
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.3.0 # tag 18.x = Postgres 18; 17.1.0 = Postgres 17, without verified backups or cleanup
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
@@ -152,7 +153,8 @@ backup: # compatible with Postgres 17+
     endpoint: http://my-minio-workload:9000 # e.g. http://WORKLOAD_NAME:9000 for an internal MinIO template deployment
     bucket: my-postgres-bucket
     # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
-    # secret holding `accessKey` and `secretKey` of a write-only user. See Storage setup in the README.
+    # secret holding `accessKey` and `secretKey` of a user that can write and read, with no list or
+    # delete. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
 
@@ -166,7 +168,7 @@ backup: # compatible with Postgres 17+
     schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
     keepDaily: 7           # newest backup of each of the 7 most recent days that have one
     keepWeekly: 4          # newest backup of each of the 4 most recent ISO weeks that have one
-    maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+    maxAgeHours: 36        # delete nothing (and fail) if no verified backup exists or the newest is older than this
 
     resources:
       cpu: 100m
@@ -304,8 +306,17 @@ can no longer delete your backups, replace its credential:
 
 - **AWS:** replace the JSON of the IAM policy named in `backup.aws.policyName` with the backup policy
   in [AWS S3](#aws-s3) step 3. The chart cannot change a policy in your AWS account.
-- **MinIO:** create the `pg-backup-writer` user and its secret ([MinIO / S3-compatible](#minio--s3-compatible)
-  step 3), and point `backup.minio.credentialsSecretName` at the new secret.
+- **MinIO:** create the `pg-backup-writer` user as in [MinIO / S3-compatible](#minio--s3-compatible)
+  step 3, but store its keys in a NEW secret, because your release's current secret already holds the
+  old keys:
+
+  ```bash
+  cpln secret create-dictionary --name my-postgres-minio-writer \
+    --entry accessKey=pg-backup-writer --entry secretKey="$WRITER_SECRET"
+  ```
+
+  Then upgrade with `backup.minio.credentialsSecretName: my-postgres-minio-writer`. Once a backup has
+  run with it, remove the old keys' access if they are not used elsewhere.
 - **GCP:** nothing to do. The chart now grants the backup Storage Object Creator and Storage Object
   Viewer instead of Storage Object Admin.
 
@@ -339,9 +350,11 @@ How retention decides:
 - **One prefix per release.** Manifests name the release's server, so the cleanup ignores another
   release's backups, but give each release its own `prefix` anyway.
 - **Fewer verified backups than the policy keeps** (the first `keepDaily` days after you turn it on):
-  it deletes nothing, logs `history shorter than policy, nothing to delete`, and succeeds.
-- **It fails and deletes nothing** when the newest verified backup is older than `maxAgeHours`
-  (`REFUSING: STALE`, your backups have stopped), or on any listing or read error. A failed cleanup
+  it deletes nothing, logs `history shorter than policy, nothing to delete`, and succeeds. With **no**
+  verified backup at all it fails like a stale history (below), so turn retention on after the first
+  backup with this version has run, or expect one failed cleanup run.
+- **It fails and deletes nothing** when there is no verified backup, or the newest one is older
+  than `maxAgeHours` (`REFUSING: STALE`, your backups have stopped), or on any listing or read error. A failed cleanup
   run is an alert about your backups.
 
 With the cleanup on, **remove any age-based expiry rule on the prefix** (such as a 30-day rule): it

@@ -9,7 +9,7 @@ topology: single
 summary: >-
   A single PostgreSQL server on a persistent volume, with an optional PgBouncer
   connection pooler and optional scheduled, verified pg_dump backups to S3, GCS or an
-  S3-compatible endpoint such as MinIO, plus an optional daily/weekly retention cleanup that
+  S3-compatible endpoint such as MinIO, plus an optional daily/weekly retention cleanup (S3 and MinIO only) that
   deletes old verified backups with its own credential. It is reachable only from inside the
   org, with no public endpoint.
   The default relational database for an app in one location.

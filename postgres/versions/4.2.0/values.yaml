@@ -71,7 +71,8 @@ backup: # compatible with Postgres 17+
     endpoint: http://my-minio-workload:9000 # e.g. http://WORKLOAD_NAME:9000 for an internal MinIO template deployment
     bucket: my-postgres-bucket
     # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
-    # secret holding `accessKey` and `secretKey` of a write-only user. See Storage setup in the README.
+    # secret holding `accessKey` and `secretKey` of a user that can write and read, with no list or
+    # delete. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
 
@@ -85,7 +86,7 @@ backup: # compatible with Postgres 17+
     schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
     keepDaily: 7           # newest backup of each of the 7 most recent days that have one
     keepWeekly: 4          # newest backup of each of the 4 most recent ISO weeks that have one
-    maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+    maxAgeHours: 36        # delete nothing (and fail) if no verified backup exists or the newest is older than this
 
     resources:
       cpu: 100m

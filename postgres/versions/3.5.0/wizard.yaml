@@ -427,9 +427,10 @@ steps:
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '3.5.0') < 0
             text: >-
-              The backup job no longer needs delete or list. Create a write-only MinIO user as in the
-              README (Upgrading to 3.5.0) and choose a secret with its keys below, so the job can no
-              longer delete your backups. Root keys can delete everything.
+              The backup job no longer needs list or delete. Create a MinIO user that can write and
+              read but not list or delete, as in the README (Upgrading to 3.5.0), and choose its NEW
+              secret below, so the job can no longer delete your backups. Root keys can delete
+              everything.
           - path: backup.minio.endpoint
             type: string
             format: url
@@ -520,8 +521,9 @@ steps:
             required: true
             suggestions: [36, 60]
             description: >-
-              When the newest verified backup is older than this, the job deletes nothing and fails, so
-              stopped backups never cost you the last good ones.
+              When there is no verified backup, or the newest is older than this, the job deletes nothing
+              and fails, so stopped backups never cost you the last good ones. Turn retention on after
+              the first backup has run.
           - path: backup.retention.aws.policyName
             type: string
             label: Cleanup IAM policy name

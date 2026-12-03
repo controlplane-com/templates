@@ -361,6 +361,9 @@ etcd:
     quotaBackendBytes: 0 # backend size limit in bytes; 0 = etcd's own default of 2 GiB
   volumeset:
     capacity: 10
+    snapshots:
+      schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d    # how long each snapshot is kept
   internalAccess:
     type: same-gvc
     # etcd adds its OWN workload automatically, but not this chart's Patroni
@@ -371,6 +374,9 @@ etcd:
     # EMERGENCY ONLY — see "Recovering from a lost location" in the README.
     forceNewClusterInLocation: ""
 ```
+
+The etcd volumes are snapshotted on the schedule above (a 5-field cron in UTC with a single fixed minute; `""`
+turns it off). Uninstalling takes a final snapshot whatever the schedule.
 
 **Leave compaction on.** etcd keeps every historical revision until something compacts it, and Patroni
 renews its leader lease every ~10 seconds — so the backend grows with time alone, whether or not anyone
@@ -628,6 +634,7 @@ this is never needed — losing one location is an automatic failover.
 
 ## Important Notes
 
+- **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never run a plain `helm upgrade` from 1.x onto 2.x.** The chart refuses to render if the 1.x `global.gvc` key is still in your values, because the upgrade would delete the GVC and everything in it. See [Upgrading in place from 1.1.0](#upgrading-in-place-from-110) or [Migrating from 1.x](#migrating-from-1x).
 - **Create the credentials secret before installing.** `postgres.credentialsSecretName` names a secret the chart does not create; without it the deployment waits forever on a secret that does not exist.
 - **`global.locations` must match the GVC you install into.** A GVC location this release does not list runs nothing; a listed location the GVC lacks makes the members refuse to bootstrap, naming it. See [Migrating from 1.x](#migrating-from-1x) if you are coming from a 1.x release.

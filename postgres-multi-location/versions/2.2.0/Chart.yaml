@@ -2,12 +2,12 @@ apiVersion: v2
 name: postgres-multi-location
 description: One PostgreSQL Patroni cluster stretched across locations, with automatic promotion in a surviving location
 type: application
-version: 2.1.0
+version: 2.2.0
 appVersion: "17"
 
 annotations:
   created: "2026-08-10"
-  lastModified: "2026-11-25"
+  lastModified: "2026-12-03"
   createsGvc: false
 
 dependencies:
@@ -16,5 +16,5 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: etcd-multi-location
     alias: etcd
-    version: 2.0.0
+    version: 2.1.0
     repository: "oci://ghcr.io/controlplane-com/templates"

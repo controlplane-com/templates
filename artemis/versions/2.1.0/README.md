@@ -86,7 +86,7 @@ internalAccess: {type: same-gvc, workloads: []}   # same-gvc, same-org or worklo
 publicAccess: {enabled: false}  # publishes the web console only; not with replication
 ```
 
-Application user patterns are words separated by dots: `*` matches one word and `#` any number. An application user may create the queues it uses and is refused everything else, including the web console.
+Application user patterns are words separated by dots: `*` matches one word and `#` any number. An application user may create the queues it uses (with `consume`, also durable topic subscriptions) and is refused everything else, including the web console.
 
 ## Connecting
 
@@ -97,13 +97,34 @@ Log in with an application user's secret, or the admin's. `RELEASE`, `GVC` and `
 | Single broker, all protocols | `RELEASE-artemis.GVC.cpln.local:61616` (AMQP also `:5672`, STOMP `:61613`, MQTT `:1883`) |
 | Replication, AMQP (qpid-jms) | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION.GVC.cpln.local:61616,amqp://replica-1.…:61616,…)?failover.maxReconnectAttempts=-1` listing every broker |
 | Replication, Core | `tcp://replica-N.RELEASE-artemis.LOCATION.GVC.cpln.local:61616`, the serving broker only; Core clients do not fail over across a pair, so use the AMQP URL above for failover |
-| Two locations | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION_A.GVC.cpln.local:61616,amqp://replica-0.RELEASE-artemis.LOCATION_B.GVC.cpln.local:61616)?failover.maxReconnectAttempts=-1`, primary first |
+| Two locations | `failover:(amqp://replica-0.RELEASE-artemis.LOCATION_A.GVC.cpln.local:61616,amqp://replica-0.RELEASE-artemis.LOCATION_B.GVC.cpln.local:61616)?failover.maxReconnectAttempts=-1`, primary first (active-active: the client's own location first) |
 | Two locations with replication | the same, listing `replica-0` and `replica-1` of both locations (primary's first), with `&failover.amqpOpenServerListAction=IGNORE` added, which keeps the client on the URLs you gave it |
 | External access | `amqps://RELEASE-artemis-N-LOCATION.PUBLIC_ADDRESS:61616` (one hostname per broker; `PUBLIC_ADDRESS` itself serves no TLS) |
 | Web console (private) | `cpln port-forward RELEASE-artemis 8161:8161 --gvc GVC`, then `http://localhost:8161/console`; with replication add `--replica RELEASE-artemis-N` for the serving broker |
 | Web console (public) | `status.canonicalEndpoint` from `cpln workload get RELEASE-artemis --gvc GVC -o yaml` |
 
 With replication, **do not connect to `RELEASE-artemis.GVC.cpln.local`**: it also reaches the backups, which refuse clients. Port 61617 carries the mirror; do not point clients at it.
+
+Clients do not fail back: one that connected to the other location (for example because it started before its own brokers were ready) stays there until it reconnects. Other AMQP 1.0 libraries (rhea, qpid-proton) take the same list as their reconnect hosts, own location's brokers first. List queues on a serving broker (a backup refuses the connection); delete one with `queue delete --name QUEUE --removeConsumers` and the same options:
+
+```bash
+cpln workload exec RELEASE-artemis --gvc GVC --location LOCATION --replica RELEASE-artemis-0 --container artemis -- \
+  bash -c '/opt/artemis/bin/artemis queue stat --url tcp://127.0.0.1:61616 --user "$ARTEMIS_USER" --password "$ARTEMIS_PASSWORD" --silent'
+```
+
+### Topics across two locations
+
+The mirror copies durable queues only. A non-durable topic subscription is not copied, so each location's subscribers see only that location's messages, with no error. For publish-subscribe across locations (rhea example below):
+
+- Send to the address with the AMQP `topic` capability (without it the address is anycast).
+- Subscribe **durably** under a stable name that includes the location, such as container id `app-LOCATION-REPLICA` from a `stateful` workload (its replica names are stable). The subscription queue is `CONTAINER_ID.LINK_NAME`; the location keeps each one consumed in one location only.
+- A random container id leaves a subscription queue behind at every restart, collecting every message. Find them in the web console (Queues) or with `queue stat` above, and delete them in one location: the mirror deletes them in the other.
+
+```js
+const c = rhea.create_container({ id: `app-${LOCATION}-${REPLICA}` }).connect({ host, port: 61616, username, password });
+c.open_sender({ target: { address: 'chat', capabilities: ['topic'] } });
+c.open_receiver({ name: 'sub', source: { address: 'chat', capabilities: ['topic'], durable: 2, expiry_policy: 'never' } });
+```
 
 ### External access
 
@@ -141,9 +162,9 @@ Stored messages are kept.
 
 ## Important Notes
 
-- **Fixed at install, or one-way:** `replication.enabled` cannot be turned on or off (a broker started on the other layout stops with a `FATAL` naming the volume; set the value back); `replication.pairs` only grows (see "Removing a pair"); never turn `multiZone` or `zookeeper.multiZone` off once on (the wizard refuses it: the servers would move away from the zones that hold their volumes). Check the location supports zones before turning them on.
+- **Fixed at install, or one-way:** `replication.enabled` cannot be turned on or off (a broker started on the other layout stops with a `FATAL` naming the volume; set the value back); `replication.pairs` only grows (see "Removing a pair"); never turn `multiZone` or `zookeeper.multiZone` off once on (the wizard refuses it: the servers would move away from the zones that hold their volumes). Control Plane offers no command that lists which locations support zones: ask support before turning them on. In a location without them the deployment does not start and reports `Workload is misconfigured (multizone enabled in an incompatible cluster)`; on a first install, uninstall and install again with them off.
 - **Upgrades:** single and mirrored brokers restart at the same time, so clients are refused until they are back. With replication the brokers restart one at a time and each serving broker hands its clients to its backup, waiting up to 45 s first for a backup still copying its journal. Changing `replication.pairs` restarts every broker in turn (and the ZooKeeper servers), so clients are briefly interrupted. A two-location 1.x release needs the mirror secret created and `mirror.credentialsSecretName` set in the same upgrade.
-- **ZooKeeper:** a broker waits for the ensemble at start and stops after 300 s without it. A serving broker that loses the ZooKeeper majority stops serving rather than risk two brokers of a pair serving, and its pair resumes when the majority is back. A change that restarts the ZooKeeper servers (a `zookeeper` setting, rotating `quorumPassword`, a ZooKeeper upgrade) makes each pair's serving broker hand over to its backup; acknowledged messages are kept and clients on the AMQP `failover:` URL reconnect on their own. Each broker also keeps up to two copies of an older journal after it re-syncs; size `volumeset.capacity` for them.
+- **ZooKeeper:** a broker waits for the ensemble at start (logging `waiting for ZooKeeper quorum`, normal on a first install) and stops after 300 s without it. A serving broker that loses the ZooKeeper majority stops serving rather than risk two brokers of a pair serving, and its pair resumes when the majority is back. A change that restarts the ZooKeeper servers (a `zookeeper` setting, rotating `quorumPassword`, a ZooKeeper upgrade) makes each pair's serving broker hand over to its backup; acknowledged messages are kept and clients on the AMQP `failover:` URL reconnect on their own. Each broker also keeps up to two copies of an older journal after it re-syncs; size `volumeset.capacity` for them.
 - **A message sent to an address with no queue is dropped.** List queues under `queues`, or let clients create them. Removing a name from `queues` leaves the queue and its messages in place.
 - **Secrets and volumes:** the brokers apply secrets on every start, so after rotating one run `cpln workload force-redeployment RELEASE-artemis --gvc GVC` (with replication, follow "Rotating the admin password" below); rotate the admin password and keep the username (a new username adds a second admin). Changing `volumeset.capacity` does not resize an existing volume: set `volumeset.autoscaling.enabled: true` to grow volumes as they fill, or grow one with `cpln volumeset expand RELEASE-artemis-vs --gvc GVC --location LOCATION --volume-index 0 --new-size 20`.
 - **Two locations:** a broker (with replication, a pair) that starts cold refuses clients until it has caught up from the other location, or until `mirror.catchUpTimeoutSeconds`; with replication a backup taking over within its pair opens at once. The mirror is asynchronous and delivery is at least once, so consumers must tolerate a redelivered message; while one location is down, the other broker's volume grows with the messages it keeps for it. Adding a second location later does not copy existing messages: make the installed location the primary. If a location is lost for good, upgrade with only the survivor; before adding one back, delete its old volume (`cpln volumeset volume delete RELEASE-artemis-vs --location LOCATION --volume-index 0 --gvc GVC`) and set `mirror.primary` to the survivor. With replication, the removed location's pair and ZooKeeper servers stop; before adding it back, delete its broker volumes (`--volume-index 0` and `1`) and its `RELEASE-zookeeper-vs` volumes.

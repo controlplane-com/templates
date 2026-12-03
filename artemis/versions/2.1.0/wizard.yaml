@@ -189,8 +189,10 @@ steps:
             newItem: { name: "" }
             itemLabel: item.name
             description: >-
-              One location runs one broker, or the replication pairs below; two run one broker each,
-              mirrored. A location not in this GVC runs nothing.
+              A location is a region; spread its brokers across zones with "Spread across zones". One
+              location runs one broker, or 1 to 4 replication pairs (more pairs share the load). Two locations
+              run one broker, or one pair, in each, mirrored. At most two locations; a location not in this
+              GVC runs nothing.
             help: >-
               With two locations, the brokers copy every message, acknowledgement and queue change to each
               other. Choose below whether one location serves clients (active-passive) or both do
@@ -223,8 +225,9 @@ steps:
             type: boolean
             label: Spread across zones
             description: >-
-              Places the brokers and their volumes in different availability zones of the location. Check
-              that the location supports zones first; once on, never turn it off.
+              Places the brokers and their volumes in different availability zones of the location. Ask
+              Control Plane support whether the location supports zones first (in one without them the
+              deployment reports "multizone enabled in an incompatible cluster"); once on, never turn it off.
       - id: replication
         title: Replication pairs
         toggle: replication.enabled
@@ -233,7 +236,7 @@ steps:
           Runs the brokers in pairs in each listed location: each write is copied to the pair's backup
           before it is confirmed, and a bundled ZooKeeper ensemble decides which broker serves. When a serving
           broker stops, its backup takes over without losing confirmed messages. Choose at install: it
-          cannot be turned on or off later. Off, one broker runs.
+          cannot be turned on or off later. Off, one broker runs in each location.
         fields:
           - path: replication.pairs
             type: integer
@@ -413,11 +416,11 @@ steps:
       - rule: size(self.locations) >= 1
         mirrors: artemis.validateLocations
         paths: [locations]
-        message: List the GVC location the broker runs in.
+        message: List the GVC location the brokers run in.
       - rule: size(self.locations) <= 2
         mirrors: artemis.validateLocations
         paths: [locations]
-        message: Mirroring more than two brokers duplicates messages; list one or two locations.
+        message: The mirror joins at most two locations; list one or two.
       - rule: isUnique(self.locations.filter(l, l.name != null && l.name != '').map(l, l.name))
         mirrors: artemis.validateLocations
         paths: [locations]
@@ -513,7 +516,7 @@ steps:
         severity: info
         paths: [locations]
         message: >-
-          With one location, losing that location stops the broker. Surviving a location loss needs two
+          With one location, losing that location stops its brokers. Surviving a location loss needs two
           locations, with failover clients or your application in both.
       - rule: >-
           oldSelf == null || self.locations.all(l, l.name == null || l.name == '' ||
@@ -521,8 +524,8 @@ steps:
         severity: info
         paths: [locations]
         message: >-
-          Messages already on the existing broker are not copied to the new one; only messages sent after
-          the upgrade are mirrored. The existing broker restarts.
+          Messages already in the installed location are not copied to the new one; only messages sent
+          after the upgrade are mirrored. The installed location's brokers restart.
       - rule: >-
           oldSelf == null || size(oldSelf.locations) != 1 || size(self.locations) != 2 ||
           self.mirror.mode != 'active-passive' ||
@@ -541,7 +544,7 @@ steps:
         severity: warning
         paths: [locations]
         message: >-
-          The broker moves to a new, empty volume; messages on the old location's broker are left behind.
+          The brokers move to new, empty volumes; messages in the old location are left behind.
           Keep at least one of the installed locations.
       - rule: >-
           oldSelf == null || !oldSelf.replication.enabled || size(oldSelf.locations) != 1 ||

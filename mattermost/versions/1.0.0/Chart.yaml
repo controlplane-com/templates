@@ -1,0 +1,25 @@
+apiVersion: v2
+name: mattermost
+description: Mattermost Team Edition, self-hosted team chat with channels, threads and integrations
+type: application
+version: 1.0.0
+appVersion: "12.1.1"
+
+annotations:
+  created: "2026-12-03"
+  lastModified: "2026-12-03"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+  - name: postgres
+    version: 4.1.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+    condition: postgres.enabled
+  - name: postgres-highly-available
+    alias: postgresHA
+    version: 3.2.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+    condition: postgresHA.enabled

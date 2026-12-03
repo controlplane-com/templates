@@ -1,0 +1,851 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: Mattermost
+
+# Mattermost pins itself to the single `location` value, and the bundled PostgreSQL is a single-location
+# stateful workload with no location handling: one location.
+gvc:
+  minLocations: 1
+  maxLocations: 1
+
+imports:
+  - template: postgres
+    version: 4.1.0
+    when: self.postgres.enabled
+    title: Single-instance PostgreSQL
+    # Right after the Database settings step, which holds the server, storage and network of the same database.
+    after: database
+    steps:
+      - id: backup
+        title: Database backups
+        description: >-
+          Optional scheduled backups to object storage. Create the bucket and the Control Plane cloud account
+          first (for AWS also the IAM policy); the steps are in the postgres template docs.
+    exclude:
+      # Chosen in the Mattermost step's prerequisite secrets, next to the HA mode's secret, so both modes ask in one place.
+      - config.credentialsSecretName
+      # Mattermost connects to <release>-postgres directly: a pooler in front of it would sit unused (yamlOnly below).
+      - pgbouncer
+      # Bound in the Database settings step below, so the defaults a first install keeps fill one step instead
+      # of three (server, storage, network). The postgres chart's checks on them are restated there.
+      - image
+      - resources
+      - volumeset
+      - internalAccess
+  - template: postgres-highly-available
+    version: 3.2.0
+    alias: postgresHA
+    when: self.postgresHA.enabled
+    title: Highly available PostgreSQL
+    after: database
+    steps:
+      - { id: cluster, title: Database cluster, description: The Patroni-managed PostgreSQL members Mattermost stores its data in. }
+      - { id: storage, title: Database storage }
+      - { id: etcd, title: Database consensus }
+      - { id: network, title: Database network }
+      - id: backup
+        title: Database backups
+        description: >-
+          Optional scheduled backups to object storage. Create the bucket and the Control Plane cloud account
+          first (for AWS also the IAM policy); the steps are in the postgres-highly-available template docs.
+    exclude:
+      - config.credentialsSecretName
+      # Mattermost connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
+      - pgbouncer
+    override:
+      volumeset.capacity:
+        description: >-
+          Per member. A quarter of it caps the WAL that replication slots may hold back.
+      internal_access.type:
+        description: >-
+          Mattermost connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the
+          Mattermost workload under Allowed workloads.
+
+steps:
+  - id: mattermost
+    title: Mattermost
+    description: The prerequisite secrets, where Mattermost runs, its server, and its database.
+    sections:
+      - title: Prerequisite secrets
+        docs: "#prerequisites"
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Both secrets must exist **before** you install. If one is missing, the deployment waits and
+              `cpln logs` shows nothing at all.
+          - path: admin.secretName
+            type: ref
+            label: First administrator secret
+            required: true
+            description: >-
+              A dictionary secret with `username` (3-22 characters, lowercase, starting with a letter), `email` and
+              `password` (at least 8 characters, such as `openssl rand -hex 16`).
+            help: >-
+              Created before Mattermost takes any traffic, and read on the first boot only: change the password later
+              in the web app. Until the account exists the server receives no requests.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, email, password]
+              create:
+                suggestName: "context.releaseName + '-mattermost-admin'"
+          - type: note
+            when: >-
+              self.postgres.enabled &&
+              (self.postgres.config.credentialsSecretName == null || self.postgres.config.credentialsSecretName == '') &&
+              self.postgresHA.config.credentialsSecretName != null && self.postgresHA.config.credentialsSecretName != ''
+            text: Each database type keeps its own secret setting; pick the secret you chose for the highly available database again.
+            textExpression: >-
+              'Each database type keeps its own secret setting. To use the one you chose for the highly available database,
+              pick ' + self.postgresHA.config.credentialsSecretName + ' again.'
+          - path: postgres.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            when: self.postgres.enabled
+            description: >-
+              A dictionary secret with the keys `username`, `password` and `database`, for the single-instance
+              PostgreSQL chosen under Database below. The password goes inside a connection URL: keep it URL-safe,
+              such as `openssl rand -hex 24`.
+            help: >-
+              PostgreSQL reads these values only when its data directory is first initialized, and Mattermost connects
+              with them. To change the password later, run `ALTER ROLE ... PASSWORD` first, then update the secret
+              and force a redeployment of Mattermost.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-mattermost-db-credentials'"
+          - type: note
+            when: >-
+              self.postgresHA.enabled &&
+              (self.postgresHA.config.credentialsSecretName == null || self.postgresHA.config.credentialsSecretName == '') &&
+              self.postgres.config.credentialsSecretName != null && self.postgres.config.credentialsSecretName != ''
+            text: Each database type keeps its own secret setting; pick the secret you chose for the single-instance database again.
+            textExpression: >-
+              'Each database type keeps its own secret setting. To use the one you chose for the single-instance database,
+              pick ' + self.postgres.config.credentialsSecretName + ' again.'
+          - path: postgresHA.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            when: self.postgresHA.enabled
+            description: >-
+              A dictionary secret with the keys `username`, `password` and `database`, for the highly available
+              PostgreSQL chosen under Database below. Keep the password URL-safe, such as `openssl rand -hex 24`.
+            help: >-
+              PostgreSQL reads these values only when its data is first initialized, and Mattermost connects with
+              them. Changing it later is a database operation: follow the postgres-highly-available template's
+              password rotation steps, then update the secret and force a redeployment of Mattermost.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-mattermost-db-credentials'"
+        rules:
+          - rule: self.admin.secretName != null && self.admin.secretName != ''
+            mirrors: mattermost.validate
+            paths: [admin.secretName]
+            message: The first administrator secret is required.
+          - rule: oldSelf == null || self.admin.secretName == oldSelf.admin.secretName
+            severity: info
+            paths: [admin.secretName]
+            message: The administrator secret is read on the first boot only; another secret changes no existing account.
+          # Restated from the postgres and postgres-highly-available descriptors: excluding their credentials
+          # field dropped these checks, which the subcharts still perform.
+          - when: self.postgres.enabled
+            rule: "!has(self.postgres.config.username) && !has(self.postgres.config.password) && !has(self.postgres.config.database)"
+            paths: [postgres.config.credentialsSecretName]
+            message: >-
+              postgres.config.username, postgres.config.password and postgres.config.database are not supported.
+              Put them in the database credentials secret and remove them from the values.
+          - when: self.postgresHA.enabled
+            rule: "!has(self.postgresHA.postgres)"
+            paths: [postgresHA.config.credentialsSecretName]
+            message: >-
+              The postgresHA.postgres block is not supported. Put the username, password and database in the
+              database credentials secret and remove the block from the values.
+      - title: Location
+        fields:
+          - path: location
+            type: ref
+            label: Location
+            required: true
+            description: >-
+              The one location of the GVC that Mattermost runs in. A location the GVC does not have runs nothing.
+            ref: { kind: location, scope: gvc, format: name, mustExist: error }
+        rules:
+          - rule: self.location != '' && self.location.matches('^[a-z0-9]+(-[a-z0-9]+)*$') && !has(self.locations)
+            mirrors: mattermost.validateLocation
+            paths: [location]
+            message: >-
+              Mattermost runs in exactly one location: set the single `location` to a bare location name such as
+              aws-us-east-1, and remove `locations` from the values.
+          - rule: context.gvcLocations == null || self.location == '' || self.location in context.gvcLocations
+            paths: [location]
+            message: This location is not enabled on the target GVC; nothing would run.
+      - title: Server
+        docs: "#configuration"
+        fields:
+          - type: note
+            text: >-
+              Team Edition is the free build: up to 250 active users, one replica (clustering is an Enterprise
+              feature), no SSO. Calls and Playbooks are turned off on the first boot: Calls needs UDP, Playbooks a
+              paid license.
+          - path: mattermost.image
+            type: string
+            format: image
+            label: Mattermost image
+            required: true
+            help: A Team Edition image (`mattermost/mattermost-team-edition`). Upgrades move forward only; the database schema is migrated on start.
+          - path: mattermost.siteUrl
+            type: string
+            format: url
+            label: Site URL
+            placeholder: https://chat.example.com
+            description: >-
+              Only for a custom domain, with the scheme and no path or trailing slash. Empty uses the canonical
+              endpoint, or `http://localhost:8065` (for `cpln port-forward`) when the public endpoint is off.
+            help: Links in email and notifications, and the address the mobile apps use, are built from it.
+          - path: mattermost.resources
+            type: resources
+            label: Resources
+            required: true
+            maxRatio: 4
+            description: 1 CPU and 2 GiB cover the 250 users Team Edition allows.
+            cpu: { min: 100m }
+            memory: { min: 512Mi }
+        rules:
+          - rule: self.mattermost.siteUrl == '' || self.mattermost.siteUrl.matches('^https?://[^/]+$')
+            mirrors: mattermost.validate
+            paths: [mattermost.siteUrl]
+            message: Use a scheme and host with no path or trailing slash, such as https://chat.example.com.
+
+      - title: Database
+        docs: "#database"
+        description: >-
+          Which PostgreSQL holds Mattermost's messages, users and settings. Its settings and backups follow in the
+          next steps; their defaults fit a first install.
+        fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: >-
+              Switching the database type on a running release deploys a new, empty database: the messages, users
+              and settings in the current one are not moved.
+          - id: dbMode
+            virtual: true
+            type: enum
+            label: Database
+            widget: cards
+            required: true
+            init: "self.postgresHA.enabled && !self.postgres.enabled ? 'ha' : 'single'"
+            options:
+              - value: single
+                label: Single-instance PostgreSQL
+                description: One PostgreSQL replica; its upgrades and restarts briefly interrupt Mattermost.
+                set: { postgresHA.enabled: false, postgres.enabled: true }
+              - value: ha
+                label: Highly available PostgreSQL
+                description: Three Patroni replicas with automatic failover, etcd and an HAProxy leader endpoint.
+                set: { postgresHA.enabled: true, postgres.enabled: false }
+          # Declared so the imports' conditions are fields; the chooser above writes them, so they are never shown.
+          - path: postgres.enabled
+            type: boolean
+            label: Single-instance PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgres.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - path: postgresHA.enabled
+            type: boolean
+            label: Highly available PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgresHA.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - type: note
+            text: Uninstalling deletes the database volume, and with it every message, user and setting.
+    rules:
+      - rule: >-
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) != null &&
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) != ''
+        mirrors: mattermost.validateDatabase
+        paths: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
+        message: The database credentials secret is required.
+      - rule: >-
+          oldSelf == null ||
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) ==
+          (oldSelf.postgresHA.enabled ? oldSelf.postgresHA.config.credentialsSecretName : oldSelf.postgres.config.credentialsSecretName)
+        severity: info
+        paths: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
+        message: >-
+          PostgreSQL reads the credentials only when its data is first initialized; pointing at another secret
+          does not change the existing user or password.
+      - rule: oldSelf == null || self.postgresHA.enabled == oldSelf.postgresHA.enabled
+        severity: warning
+        paths: [postgres.config.credentialsSecretName, postgresHA.config.credentialsSecretName]
+        message: >-
+          Switching the database type deploys a new, empty database; the messages, users and settings in the
+          current one are not moved.
+
+  # The single-instance PostgreSQL's server, storage and network, bound here instead of in three imported steps
+  # (the postgres import excludes these paths); the checks of the postgres descriptor are restated below.
+  - id: database
+    title: Database settings
+    description: The bundled single-instance PostgreSQL's image, compute, volume and firewall.
+    when: self.postgres.enabled
+    sections:
+      - title: Server
+        fields:
+          - path: postgres.image
+            type: string
+            format: image
+            label: Postgres image
+            required: true
+            help: >-
+              New installs run `postgres:19`; Mattermost needs PostgreSQL 15 or newer. The data directory is
+              specific to a major version: on an existing volume, an image of another major does not start, and
+              the database logs the image to set instead.
+          - path: postgres.resources
+            type: resources
+            label: Postgres resources
+            required: true
+            maxRatio: 4
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+        rules:
+          - rule: >-
+              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
+            severity: warning
+            paths: [postgres.image]
+            messageExpression: >-
+              'This release\'s data directory is PostgreSQL ' + string(imageMajor(oldSelf.postgres.image)) +
+              '; a PostgreSQL ' + string(imageMajor(self.postgres.image)) + ' image refuses to start on it. Keep the image at ' +
+              oldSelf.postgres.image + '.'
+            message: >-
+              The data directory belongs to the installed Postgres major version; an image of a different major
+              refuses to start on it. Keep the installed image.
+      - title: Storage
+        docs: "/reference/volumeset#capacity-and-billing"
+        fields:
+          - path: postgres.volumeset.capacity
+            type: integer
+            label: Database capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [10, 20, 50, 100, 250, 500, 1000]
+            help: >-
+              Holds every message, user and setting (files are stored separately). Uninstalling the release deletes
+              the volume set, so the data does not survive a reinstall.
+          - path: postgres.volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Database snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+            docs: "/reference/volumeset#snapshots"
+          - path: postgres.volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep database snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          # Restated from the postgres descriptor (postgres.validateSnapshots): excluding its volumeset dropped the
+          # check, which the subchart still performs.
+          - rule: >-
+              self.postgres.volumeset.snapshots.schedule != null &&
+              (self.postgres.volumeset.snapshots.schedule == '' ||
+              self.postgres.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            paths: [postgres.volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
+          - rule: oldSelf == null || self.postgres.volumeset.capacity >= oldSelf.postgres.volumeset.capacity
+            paths: [postgres.volumeset.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+      - id: autoscaling
+        title: Grow database storage automatically
+        toggle: postgres.volumeset.autoscaling.enabled
+        docs: "/reference/volumeset#autoscaling"
+        fields:
+          - path: postgres.volumeset.autoscaling.maxCapacity
+            type: integer
+            label: Maximum capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [50, 100, 250, 500, 1000, 2000]
+          - path: postgres.volumeset.autoscaling.minFreePercentage
+            type: integer
+            label: Scale up below this free space
+            unit: "%"
+            min: 1
+            max: 100
+            required: true
+            suggestions: [10, 20, 30]
+          - path: postgres.volumeset.autoscaling.scalingFactor
+            type: number
+            label: Scaling factor
+            min: 1.1
+            step: 0.1
+            required: true
+            suggestions:
+              - { value: 1.1, label: "1.1×" }
+              - { value: 1.2, label: "1.2× (default)" }
+              - { value: 1.5, label: "1.5×" }
+              - { value: 2, label: "2×" }
+        rules:
+          - rule: self.postgres.volumeset.autoscaling.maxCapacity >= self.postgres.volumeset.capacity
+            paths: [postgres.volumeset.autoscaling.maxCapacity]
+            message: The maximum capacity must be at least the initial capacity.
+      - title: Network access
+        docs: /reference/workload/firewall
+        fields:
+          - path: postgres.internalAccess.type
+            type: enum
+            label: Who can connect to the database
+            widget: cards
+            required: true
+            description: >-
+              Mattermost connects to its database like any other workload: keep Same GVC, or add the Mattermost
+              workload under Allowed workloads. Firewall changes take 30 to 150 seconds to take effect.
+            options:
+              - value: none
+                label: None
+                description: No workload can connect.
+              - value: same-gvc
+                label: Same GVC
+                description: Any workload in this GVC.
+              - value: same-org
+                label: Same org
+                description: Any workload in this org.
+              - value: workload-list
+                label: Specific workloads
+                description: Only the workloads listed below.
+          - path: postgres.internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            description: Extra workloads allowed to connect, for example from another GVC.
+            when: self.postgres.internalAccess.type in ['same-gvc', 'workload-list']
+            widget: tags
+            item:
+              type: ref
+              ref:
+                kind: workload
+                gvc: any
+                format: relativeLink
+                mustExist: warning
+                excludeTargetGvcWhen: self.postgres.internalAccess.type == 'same-gvc'
+        rules:
+          - when: self.postgres.internalAccess.type == 'same-gvc' && context.gvc != null
+            rule: "!self.postgres.internalAccess.workloads.exists(w, w.startsWith('//gvc/' + context.gvc + '/workload/'))"
+            severity: info
+            paths: [postgres.internalAccess.workloads]
+            messageExpression: >-
+              'Same GVC already allows every workload in this GVC: ' +
+              self.postgres.internalAccess.workloads.filter(w, w.startsWith('//gvc/' + context.gvc + '/workload/')).map(w, context.gvc + '/' + w.substring(size('//gvc/' + context.gvc + '/workload/'))).join(', ') +
+              ' can be removed from the list.'
+            message: Same GVC already allows every workload in this GVC, so those entries can be removed from the list.
+          - when: self.postgres.internalAccess.type == 'workload-list' && self.postgres.backup.enabled && context.gvc != null
+            rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup') in self.postgres.internalAccess.workloads
+            severity: warning
+            paths: [postgres.internalAccess.workloads]
+            messageExpression: >-
+              'The chart does not add its own workloads to the list. Add //gvc/' + context.gvc + '/workload/' +
+              context.releaseName + '-postgres-backup, or the backup job cannot connect.'
+            fix:
+              path: postgres.internalAccess.workloads
+              items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup']"
+            message: The chart does not add its own workloads to the list; add the backup workload, or it cannot connect.
+
+  - id: storage
+    title: File storage
+    description: Where uploaded files, images and plugin bundles are stored.
+    sections:
+      - fields:
+          - path: storage.type
+            type: enum
+            label: File storage
+            widget: cards
+            required: true
+            docs: "#storage-setup"
+            options:
+              - value: local
+                label: Volume
+                description: A volume snapshotted on a schedule. Deleted on uninstall; the snapshots are kept for their retention.
+              - value: s3
+                label: S3 bucket
+                description: AWS S3 or an S3-compatible server such as MinIO; the files outlive the release.
+        rules:
+          - rule: self.storage.type in ['local', 's3']
+            mirrors: mattermost.validate
+            paths: [storage.type]
+            message: Choose where files are stored.
+          - rule: oldSelf == null || self.storage.type == oldSelf.storage.type
+            severity: warning
+            paths: [storage.type]
+            message: Switching file storage does not move existing files; files uploaded before the switch stop loading.
+      - title: Volume
+        when: self.storage.type == 'local'
+        fields:
+          - path: storage.local.volumeset.capacity
+            type: integer
+            label: Capacity
+            unit: GiB
+            required: true
+            min: 10
+            suggestions: [20, 50, 100, 250]
+            description: Can be expanded later, not shrunk.
+          - path: storage.local.volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`; macros such as `@daily` are not
+              accepted. Snapshots cannot run more often than hourly.
+            docs: "/reference/volumeset#snapshots"
+          - path: storage.local.volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          - rule: self.storage.type != 'local' || self.storage.local.volumeset.capacity >= 10
+            mirrors: mattermost.validate
+            paths: [storage.local.volumeset.capacity]
+            message: Use at least 10 GiB.
+          - rule: >-
+              self.storage.type != 'local' || (self.storage.local.volumeset.snapshots.schedule != null &&
+              (self.storage.local.volumeset.snapshots.schedule == '' ||
+              self.storage.local.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$')))
+            mirrors: mattermost.validateSnapshots
+            paths: [storage.local.volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
+          - rule: >-
+              oldSelf == null || self.storage.type != 'local' || oldSelf.storage.type != 'local' ||
+              self.storage.local.volumeset.capacity >= oldSelf.storage.local.volumeset.capacity
+            paths: [storage.local.volumeset.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+      - title: S3 bucket
+        when: self.storage.type == 's3'
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Create the bucket **before** you install. For AWS S3 also create the Control Plane cloud account and
+              the bucket-scoped IAM policy (the policy JSON is under Storage setup); for an S3-compatible server,
+              the access keys secret.
+          - id: s3Flavour
+            virtual: true
+            type: enum
+            label: S3 provider
+            widget: segmented
+            required: true
+            init: "self.storage.s3.endpoint == null || self.storage.s3.endpoint == '' ? 'aws' : 'compatible'"
+            options:
+              - value: aws
+                label: AWS S3
+                description: Keyless access through a Control Plane cloud account; static keys are not accepted.
+                set: { storage.s3.endpoint: "", storage.s3.auth.secretName: "", storage.s3.ssl: true }
+              - value: compatible
+                label: S3-compatible
+                description: MinIO or another S3 server, with static keys in a secret.
+          - path: storage.s3.bucket
+            type: string
+            label: Bucket
+            required: true
+            example: true
+          - path: storage.s3.region
+            type: string
+            label: Bucket region
+            required: true
+            placeholder: us-east-1
+            description: Any value for most S3-compatible servers.
+          - path: storage.s3.endpoint
+            type: string
+            label: S3 endpoint
+            required: true
+            when: ui.s3Flavour == 'compatible'
+            placeholder: my-minio.my-gvc.cpln.local:9000
+            description: The S3 API host and port, fully qualified, without `http://` or `https://`.
+          - path: storage.s3.ssl
+            type: boolean
+            label: Use HTTPS
+            when: ui.s3Flavour == 'compatible'
+            description: Off for a plain-HTTP endpoint, such as MinIO inside the GVC.
+          - path: storage.s3.auth.secretName
+            type: ref
+            label: Access keys secret
+            required: true
+            when: ui.s3Flavour == 'compatible'
+            description: A dictionary secret with the keys `accessKeyId` and `secretAccessKey`.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [accessKeyId, secretAccessKey]
+          - path: storage.s3.cloudAccountName
+            type: ref
+            label: Cloud account
+            required: true
+            when: ui.s3Flavour == 'aws'
+            help: "An AWS [cloud account](/guides/create-cloud-account) that can reach the bucket."
+            ref:
+              kind: cloudaccount
+              format: name
+              filter: { provider: [aws] }
+              mustExist: error
+          - path: storage.s3.policyName
+            type: string
+            label: IAM policy name
+            required: true
+            example: true
+            when: ui.s3Flavour == 'aws'
+            description: An AWS IAM policy scoped to the bucket (an AWS object, not a Control Plane policy).
+        rules:
+          - rule: self.storage.type != 's3' || self.storage.s3.bucket != ''
+            mirrors: mattermost.validate
+            paths: [storage.s3.bucket]
+            message: The bucket is required.
+          - rule: self.storage.type != 's3' || !self.storage.s3.endpoint.contains('://')
+            mirrors: mattermost.validate
+            paths: [storage.s3.endpoint]
+            message: Enter the host and port only, without http:// or https://; use the HTTPS switch for the scheme.
+          - rule: >-
+              self.storage.type != 's3' || self.storage.s3.auth.secretName == '' ||
+              self.storage.s3.endpoint != ''
+            mirrors: mattermost.validate
+            paths: [storage.s3.auth.secretName, storage.s3.bucket]
+            message: >-
+              Static keys are only for S3-compatible servers. For AWS S3, choose AWS S3 above and use a cloud
+              account.
+          - rule: >-
+              self.storage.type != 's3' || self.storage.s3.auth.secretName != '' ||
+              (self.storage.s3.cloudAccountName != '' && self.storage.s3.policyName != '')
+            mirrors: mattermost.validate
+            paths: [storage.s3.cloudAccountName, storage.s3.policyName]
+            message: AWS S3 needs a cloud account and an IAM policy name.
+
+  - id: email
+    title: Email
+    description: Outgoing mail for invitations, notifications and password resets.
+    sections:
+      - title: SMTP relay
+        toggle: email.enabled
+        docs: "#configuration"
+        description: >-
+          Off, no relay is set here and you can configure one in the System Console instead (or none: then
+          there are no email invitations, notifications or password-reset mail).
+        fields:
+          - path: email.fromAddress
+            type: string
+            label: From address
+            required: true
+            example: true
+          - path: email.fromName
+            type: string
+            label: From name
+            required: true
+          - path: email.host
+            type: string
+            label: SMTP host
+            required: true
+            example: true
+          - path: email.port
+            type: integer
+            label: SMTP port
+            required: true
+            min: 1
+            max: 65535
+            suggestions: [587, 465, 25]
+          - path: email.security
+            type: enum
+            label: Connection security
+            widget: segmented
+            required: true
+            options:
+              - { value: starttls, label: STARTTLS, description: Usually port 587. }
+              - { value: tls, label: TLS, description: "Implicit TLS, usually port 465." }
+              - { value: none, label: None, description: "Unencrypted, for a relay inside your network." }
+          - path: email.auth.secretName
+            type: ref
+            label: SMTP login secret
+            description: A dictionary secret with the keys `username` and `password`. Empty for an unauthenticated relay.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password]
+        rules:
+          - rule: "!self.email.enabled || (self.email.host != '' && self.email.fromAddress != '')"
+            mirrors: mattermost.validate
+            paths: [email.host, email.fromAddress]
+            message: The SMTP host and from address are required.
+          - rule: "!self.email.enabled || self.email.security in ['none', 'starttls', 'tls']"
+            mirrors: mattermost.validate
+            paths: [email.security]
+            message: Choose STARTTLS, TLS or None.
+          - rule: "!self.email.enabled || (self.email.port >= 1 && self.email.port <= 65535)"
+            mirrors: mattermost.validate
+            paths: [email.port]
+            message: Use a port between 1 and 65535.
+
+  - id: access
+    title: Access
+    description: The public endpoint and which workloads can reach Mattermost inside Control Plane.
+    sections:
+      - title: Public endpoint
+        docs: "#connecting"
+        fields:
+          - path: publicAccess.enabled
+            type: boolean
+            label: Serve on the public HTTPS endpoint
+            description: >-
+              The web app, API and websockets on a public `*.cpln.app` URL; sign-up is invite-only. Off, reach
+              Mattermost only through `cpln port-forward`. Firewall changes take 30 seconds to a few minutes to take
+              effect.
+      - title: Internal access
+        fields:
+          - path: internalAccess.type
+            type: enum
+            label: Who can connect internally
+            widget: cards
+            required: true
+            description: Firewall changes take 30 seconds to a few minutes to take effect.
+            options:
+              - value: none
+                label: None
+                description: No workload can connect.
+              - value: same-gvc
+                label: Same GVC
+                description: Any workload in this GVC.
+              - value: same-org
+                label: Same org
+                description: Any workload in this org.
+              - value: workload-list
+                label: Specific workloads
+                description: Only the workloads listed below.
+          - path: internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            when: self.internalAccess.type == 'workload-list'
+            widget: tags
+            item:
+              type: ref
+              ref:
+                kind: workload
+                gvc: any
+                format: relativeLink
+                mustExist: warning
+        rules:
+          - rule: self.internalAccess.type in ['none', 'same-gvc', 'same-org', 'workload-list']
+            mirrors: mattermost.validate
+            paths: [internalAccess.type]
+            message: Choose None, Same GVC, Same org or Specific workloads.
+
+  - id: advanced
+    title: Advanced
+    description: Plugin uploads and the image of the container that creates the first administrator.
+    sections:
+      - title: Plugins
+        fields:
+          - path: plugins.enableUploads
+            type: boolean
+            label: Allow plugin uploads
+            description: >-
+              Lets system admins upload plugin bundles, which run as server-side code with full access to
+              Mattermost's data. The Marketplace works either way.
+      - title: Bootstrap container
+        fields:
+          - path: bootstrap.image
+            type: string
+            format: image
+            label: Bootstrap image
+            required: true
+            advanced: true
+            help: Needs `sh` and `curl`; it creates the first administrator and keeps the server unready until one exists.
+
+# Rules over the imported values and YAML-only settings: their issues show on the fields' steps, or on Review
+# when they have no paths.
+rules:
+  # A `gvc` values key only arrives through YAML edits, so this root rule has no paths: it blocks Install
+  # and shows on Review.
+  - rule: "!has(self.gvc)"
+    mirrors: mattermost.validate
+    message: >-
+      Remove the `gvc` key from the values: Mattermost deploys into the GVC you install it into and never creates
+      one.
+  # Root rules without paths: the Database choice writes postgres.enabled / postgresHA.enabled (hidden
+  # fields), so these only trip on YAML edits; they block Install and show on Review.
+  - rule: self.postgresHA.enabled != self.postgres.enabled
+    mirrors: mattermost.validateDatabase
+    message: Enable exactly one database, either the single-instance or the highly available PostgreSQL.
+  - rule: >-
+      !self.postgresHA.enabled || !has(self.postgresHA.proxy) || !has(self.postgresHA.proxy.enabled) ||
+      dyn(self.postgresHA)['proxy']['enabled'] == true
+    mirrors: mattermost.validateDatabase
+    message: postgresHA.proxy.enabled must stay true; the HAProxy leader endpoint is Mattermost's database endpoint.
+  - when: self.postgres.enabled
+    rule: self.postgres.internalAccess.type != 'none'
+    mirrors: mattermost.validateDatabase
+    paths: [postgres.internalAccess.type]
+    message: '"None" also blocks Mattermost, which connects to its database like any other workload.'
+  - when: self.postgres.enabled && self.postgres.internalAccess.type == 'workload-list' && context.gvc != null
+    rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-mattermost') in self.postgres.internalAccess.workloads
+    mirrors: mattermost.validateDatabase
+    paths: [postgres.internalAccess.workloads]
+    messageExpression: "'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-mattermost, or Mattermost cannot reach its database.'"
+    message: Add the Mattermost workload to the list, or Mattermost cannot reach its database.
+  - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
+    rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-mattermost') in self.postgresHA.internal_access.workloads
+    severity: warning
+    paths: [postgresHA.internal_access.workloads]
+    messageExpression: "'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-mattermost, or Mattermost cannot reach its database.'"
+    message: Add the Mattermost workload to the list, or Mattermost cannot reach its database.
+
+yamlOnly:
+  - path: postgres.pgbouncer
+    reason: Mattermost connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.pgbouncer
+    reason: Mattermost connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+
+# No Mattermost release precedes 1.0.0. This claims the postgres import's own image migration (written for
+# postgres 3.x releases; the import excludes `image` and binds it in Database settings), so it never runs here.
+migrations:
+  - fromVersions: "<1.0.0"
+    to: postgres.image
+    valueExpr: self.postgres.image
+    note: No Mattermost release precedes 1.0.0; the installed Postgres image is kept (Database settings, Postgres image).

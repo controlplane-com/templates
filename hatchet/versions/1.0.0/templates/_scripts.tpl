@@ -79,14 +79,25 @@ fi
 EOF
 #    The lock is polled with pg_try_advisory_lock: a session blocked in pg_advisory_lock is an
 #    open transaction, which the migrations' CREATE INDEX CONCURRENTLY would wait on forever.
-rm -f /tmp/lock.fifo /tmp/lock.held; mkfifo /tmp/lock.fifo
-psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 < /tmp/lock.fifo >/dev/null &
-lockpid=$!
-exec 3>/tmp/lock.fifo
+#    While the database settles after a first start, the proxy can drop a new session: it is
+#    reopened until the lock is held (540 s cap).
+trap '' PIPE
+open_lock_session() {
+  exec 3>&-
+  rm -f /tmp/lock.fifo /tmp/lock.held; mkfifo /tmp/lock.fifo
+  psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 < /tmp/lock.fifo >/dev/null &
+  lockpid=$!
+  exec 3>/tmp/lock.fifo
+}
+open_lock_session
 echo "waiting for the migration lock"
 waited=0
 until [ -f /tmp/lock.held ]; do
-  kill -0 $lockpid 2>/dev/null || fatal "the PostgreSQL session for the migration lock ended"
+  if ! kill -0 $lockpid 2>/dev/null; then
+    [ $waited -ge 540 ] && fatal "no PostgreSQL session for the migration lock stayed open within 540 s"
+    echo "the PostgreSQL session for the migration lock ended; reopening"
+    sleep 5; waited=$(( waited + 5 )); open_lock_session
+  fi
   printf '%s\n' 'SELECT pg_try_advisory_lock(4912001) AS got \gset' '\if :got' '\! touch /tmp/lock.held' '\endif' >&3
   sleep 2; waited=$(( waited + 2 ))
   [ $(( waited % 60 )) -eq 0 ] && echo "another replica holds the migration lock; waiting"

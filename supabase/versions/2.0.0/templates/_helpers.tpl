@@ -126,6 +126,11 @@ http://{{ include "supabase.kong.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.l
 {{- if and (not .Values.auth.disableSignup) (not .Values.auth.smtp.enabled) (not .Values.auth.allowSignupWithoutEmailVerification) -}}
   {{- fail "supabase: auth.disableSignup is false while auth.smtp.enabled is false — without SMTP every sign-up is confirmed automatically, so anyone who can reach the API could create an account with no email verification. Either keep auth.disableSignup: true (create users in Studio or with the admin API), enable auth.smtp so sign-ups verify their email, or set auth.allowSignupWithoutEmailVerification: true to accept open, unverified sign-up. See Users and sign-up in the README." -}}
 {{- end -}}
+{{- range .Values.auth.additionalRedirectUrls -}}
+  {{- if or (regexMatch "^\\*+$" (toString .)) (regexMatch "^[^/]*://\\*\\*" (toString .)) -}}
+    {{- fail (printf "supabase: auth.additionalRedirectUrls entry %q is refused: a pattern that matches any host lets a login or email link send tokens to any site, and a bare * matches no URL at all (it stops at . and /). List the exact URLs, or a single-label host pattern such as https://*.example.com/**." (toString .)) -}}
+  {{- end -}}
+{{- end -}}
 {{- if and .Values.kong.publicAccess.enabled (not .Values.kong.publicAccess.siteUrl) -}}
   {{- fail "supabase: kong.publicAccess.siteUrl is required when kong.publicAccess.enabled is true" -}}
 {{- end -}}

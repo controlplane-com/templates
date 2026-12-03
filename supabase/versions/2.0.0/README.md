@@ -162,6 +162,7 @@ auth:
   maxReplicas: 3
   disableSignup: true  # sign-up off: create users in Studio or with the admin API (see First Run)
   allowSignupWithoutEmailVerification: false  # read only with disableSignup: false and SMTP off
+  additionalRedirectUrls: []  # redirect targets besides the site URL's host, e.g. https://*.example.com/**
 
 realtime:
   enabled: true
@@ -192,6 +193,24 @@ auth:
     senderName: Supabase
     senderEmail: noreply@example.com
 ```
+
+#### Redirect URLs
+
+After sign-in, OAuth or an email link, Auth sends the user to the `redirect_to` (`emailRedirectTo`
+in supabase-js) the app asked for, but only when it is allowed; otherwise it falls back to the site
+URL. Any URL whose host is the site URL's host (`kong.publicAccess.siteUrl`, or the internal Kong
+hostname) is always allowed. List every other target as a glob:
+
+```yaml
+auth:
+  additionalRedirectUrls:
+    - http://localhost:3000/**       # local development
+    - https://*.example.com/**      # * stays within one host label: app.example.com, not a.b.example.com
+    - myapp://callback              # mobile deep link
+```
+
+`*` matches within one host label or path segment (it stops at `.` and `/`); `**` matches across them.
+A pattern that matches any host (`**`, `https://**`) and a bare `*` are refused at render.
 
 #### OAuth providers
 
@@ -349,13 +368,6 @@ backup:
 Storage buckets and backup buckets are independent — each needs its own bucket, cloud account, and policy. Never share one bucket between them.
 
 ### AWS S3 (storage backend and backups)
-
-<b>Upgrading from 1.1.0:</b> this version removes <code>aws::ReadOnlyAccess</code> from the backup identity.
-That managed policy granted read access to every bucket in your AWS account and contained no write actions,
-so it was never carrying the backup itself — but it <i>was</i> silently supplying any read action your
-bucket-scoped policy happened to omit. <b>Update your IAM policy to the full action list in this section before
-upgrading</b>; if it already matches, no action is needed. Nothing else changes.
-
 
 1. Create your bucket, and set the matching `bucket` and `region` values.
 2. If you do not already have one, [create a Cloud Account](https://docs.controlplane.com/guides/create-cloud-account) and set the matching `cloudAccountName`.
@@ -555,7 +567,9 @@ cpln workload exec {release-name}-postgres --gvc {gvc} --container wal-g-backup 
 
 A restore means `wal-g backup-fetch` into an **empty** data directory plus WAL replay, and the chart provides no built-in path for that — treat it as a manual recovery following the [WAL-G PostgreSQL docs](https://github.com/wal-g/wal-g/blob/master/docs/PostgreSQL.md), never against the live volume set. If you restore into a new cluster, give it a new `backup.aws.prefix` (or `backup.gcp.prefix`) before re-enabling backups so it does not collide with the original's WAL stream.
 
-## Upgrading from 1.x
+## Upgrading
+
+### Upgrading from 1.x
 
 2.0.0 turns sign-up off by default (`auth.disableSignup: true`). 1.x defaulted to open sign-up with
 every account confirmed automatically when SMTP was off, so anyone who could reach the API could
@@ -568,8 +582,25 @@ create a confirmed account. Existing users, their sessions and their OAuth login
   `disableSignup: false`, SMTP off and no opt-in, the upgrade fails at render with a message naming
   these options, and the running release is left unchanged.
 
+- **Redirects:** 2.0.0 allows redirects only to the site URL's host plus `auth.additionalRedirectUrls`.
+  If your app passes a `redirect_to` or `emailRedirectTo` on another host (a separate frontend
+  domain, `localhost`, a mobile deep link), list it there, or users land on the site URL instead.
+
 `cpln helm upgrade` does not reuse the installed values, so put these keys in the values file you
 upgrade with.
+
+### Upgrading from 1.1.1 or earlier
+
+The cloud identity no longer attaches the `cpln-connector` AWS policy. Only your own bucket-scoped
+policy is attached; it is all the workload needs. No action is needed.
+
+### Upgrading from 1.1.0 or earlier
+
+1.1.1 removed `aws::ReadOnlyAccess` from the backup identity. That managed policy granted read access
+to every bucket in your AWS account and contained no write actions, so it never carried the backup
+itself, but it did silently supply any read action your bucket-scoped policy omitted. **Update your
+IAM policy to the full action list in [AWS S3](#aws-s3-storage-backend-and-backups) before
+upgrading**; if it already matches, no action is needed.
 
 ## Important Notes
 
@@ -587,7 +618,6 @@ upgrade with.
 - **Upgrading from 1.1.1 or earlier turns on daily volume snapshots** of the Postgres volume and, with `backend: local`, the Storage volume. Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `postgres.volumeset.snapshots.schedule: ""` (and `storage.volumeset.snapshots.schedule: ""`) to keep them off.
 - **Switching `backup.mode` restarts Postgres.** `logical` and `walg` need different `archive_mode`/`wal_level` flags, so the change is not hot.
 - **Firewall changes take up to a couple of minutes** to propagate, so `studio.allowedCidrs` and `kong.publicAccess` edits are not visible immediately.
-- **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 
 ## Links
 

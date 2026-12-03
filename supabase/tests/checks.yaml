@@ -81,3 +81,33 @@ checks:
       stdout: "(?s)^SIGNUP_REFUSED$.*^STRANGER_ABSENT$"
     retries: 8
     retryDelaySeconds: 15
+
+  - id: redirect-allow-list
+    issue: "#5618"
+    since: 2.0.0
+    description: >-
+      Auth redirects only to the site URL's host (plus auth.additionalRedirectUrls, empty by default). A
+      GET /auth/v1/verify with a bogus token takes the error redirect to the validated redirect_to: an
+      attacker URL falls back to the site URL, while a URL on the site URL's host is kept (the control).
+      Needs no SMTP or OAuth, and /auth/v1/verify is open in Kong (no API key).
+    exec:
+      workload: "{release}-studio"
+      container: studio
+      script: |
+        node - <<'JS'
+        (async () => {
+          const site = 'http://{release}-kong.{gvc}.cpln.local:8000';
+          const go = async (target) => {
+            const r = await fetch(site + '/auth/v1/verify?type=signup&token=e2e-bogus-token&redirect_to=' + encodeURIComponent(target), { redirect: 'manual' });
+            return [r.status, r.headers.get('location') || ''];
+          };
+          const [s1, l1] = await go('https://evil.example/steal');
+          console.log(s1 === 303 && l1.startsWith(site) && !l1.includes('evil.example') ? 'EVIL_REFUSED' : 'EVIL_NOT_REFUSED ' + s1 + ' ' + l1.slice(0, 160));
+          const [s2, l2] = await go(site + '/welcome');
+          console.log(s2 === 303 && l2.startsWith(site + '/welcome') ? 'SITE_ACCEPTED' : 'SITE_BAD ' + s2 + ' ' + l2.slice(0, 160));
+        })().catch((e) => console.log('ERROR ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^EVIL_REFUSED$.*^SITE_ACCEPTED$"
+    retries: 8
+    retryDelaySeconds: 15

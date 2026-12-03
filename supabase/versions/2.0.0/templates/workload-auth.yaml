@@ -34,8 +34,10 @@ spec:
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@{{ include "supabase.postgresHost" . }}:5432/$(DB_NAME)?search_path=auth,public&connect_timeout=10
         - name: GOTRUE_SITE_URL
           value: {{ include "supabase.siteUrl" . }}
+        {{- with .Values.auth.additionalRedirectUrls }}
         - name: GOTRUE_URI_ALLOW_LIST
-          value: "*"
+          value: {{ join "," . | quote }}
+        {{- end }}
         - name: GOTRUE_DISABLE_SIGNUP
           value: {{ .Values.auth.disableSignup | quote }}
         - name: GOTRUE_JWT_ADMIN_ROLES

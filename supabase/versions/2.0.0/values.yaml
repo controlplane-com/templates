@@ -90,6 +90,12 @@ auth:
   # account. The chart refuses that combination unless this is true.
   allowSignupWithoutEmailVerification: false
 
+  # Where Auth may send users back to (redirect_to / emailRedirectTo / OAuth).
+  # Any URL on the site URL's host is always allowed; list every other target
+  # here as a glob: `*` matches within one host label or path segment, `**`
+  # across them. e.g. https://*.example.com/** or myapp://callback
+  additionalRedirectUrls: []
+
   # SMTP — required for magic link (passwordless login), signup email
   # confirmation, and password reset. Disable to skip email-based flows entirely.
   # Can use any SMTP provider: Gmail, SendGrid, Mailgun, Postmark, etc.

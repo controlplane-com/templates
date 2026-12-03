@@ -4,6 +4,11 @@ Infisical is deploying as {{ include "infisical.name" . }} in GVC {{ .Values.glo
   Endpoint: cpln workload get {{ include "infisical.name" . }} --gvc {{ .Values.global.cpln.gvc }} -o yaml (status.canonicalEndpoint)
   Database: {{ include "infisical.postgres.host" . }}:5432
 
+ADMIN ACCOUNT: open the endpoint; a new instance shows the admin sign-up page (/admin/signup), which asks
+for the setup token: INSTANCE_SETUP_TOKEN in secret {{ .Values.secrets.name }} (cpln secret reveal {{ .Values.secrets.name }} -o yaml).
+UPGRADING FROM 2.0.0 OR OLDER? Add INSTANCE_SETUP_TOKEN (6-32 characters) to that secret first, or the new
+version waits on the missing key (README, "Upgrading from 2.0.0").
+
 UPGRADING A 1.x RELEASE? This chart's PostgreSQL defaults to PostgreSQL 19, and a 1.x release's data
 directory is PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19 server REFUSES to start
 on it, and your data stays untouched.

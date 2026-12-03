@@ -22,6 +22,11 @@ spec:
           value: cpln://secret/{{ .Values.secrets.name }}.ENCRYPTION_KEY
         - name: AUTH_SECRET
           value: cpln://secret/{{ .Values.secrets.name }}.AUTH_SECRET
+        # ── Setup token: admin sign-up (/admin/signup, POST /api/v1/admin/signup) and
+        #    POST /api/v1/admin/bootstrap refuse a request without it (403) until the first
+        #    admin exists; ignored after that ──
+        - name: INSTANCE_SETUP_TOKEN
+          value: cpln://secret/{{ .Values.secrets.name }}.INSTANCE_SETUP_TOKEN
         # ── Public base URL — empty siteUrl derives from the platform canonical endpoint ──
         - name: SITE_URL
           value: {{ if .Values.infisical.siteUrl }}{{ .Values.infisical.siteUrl | quote }}{{ else }}"$(CPLN_GLOBAL_ENDPOINT)"{{ end }}

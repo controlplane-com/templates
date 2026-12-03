@@ -82,7 +82,7 @@ true
 {{- define "infisical.validate" -}}
 {{- include "infisical.validateRemovedKeys" . -}}
 {{- if not .Values.secrets.name -}}
-{{- fail "infisical: secrets.name is required — the name of the prerequisite dictionary secret holding ENCRYPTION_KEY and AUTH_SECRET (must exist BEFORE install; both keys are write-once, never rotate)" -}}
+{{- fail "infisical: secrets.name is required — the name of the prerequisite dictionary secret holding ENCRYPTION_KEY, AUTH_SECRET and INSTANCE_SETUP_TOKEN (must exist BEFORE install; ENCRYPTION_KEY and AUTH_SECRET are write-once, never rotate)" -}}
 {{- end -}}
 {{- if lt (int .Values.infisical.replicas) 1 -}}
 {{- fail (printf "infisical: infisical.replicas must be at least 1, got '%v'" .Values.infisical.replicas) -}}

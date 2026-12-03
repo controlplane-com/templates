@@ -4,7 +4,8 @@
 #
 # The app checks run one Node script in the Infisical container against 127.0.0.1:8080 (the image is
 # Node-based; fetch is built in). The script bootstraps the admin account on first run (later runs get a
-# refusal and go on), signs in with email and password, writes the secret E2E_<version> into the project
+# refusal and go on; from 3.0.0 a fresh install's admin is created earlier by admin-setup-token, since
+# bootstrap without the setup token is refused), signs in with email and password, writes the secret E2E_<version> into the project
 # "e2e" and reads it back, reads E2E_<installed version> (written before any upgrade), and tries a wrong
 # password and an anonymous read. Each check runs the same script and asserts on its own line. Stored
 # secrets are encrypted with ENCRYPTION_KEY from the keys secret, so a read-back proves the key works.
@@ -23,6 +24,57 @@ checks:
     retries: 8
     retryDelaySeconds: 15
 
+  - id: admin-setup-token
+    description: >-
+      On a fresh install, admin sign-up (POST /api/v1/admin/signup) without the setup token and with a wrong one
+      is refused with 403 SUPER_ADMIN_INVALID_SETUP_TOKEN and creates nothing; with the token from the keys
+      secret it succeeds (200), the instance is then initialized, and a second sign-up is refused.
+    issue: "#5618"
+    since: 3.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: |
+        E2E_PW='{admin_password}' E2E_TOKEN='{setup_token}' node - <<'JS'
+        const B = 'http://127.0.0.1:8080';
+        const E = 'e2e-admin@example.com';
+        const P = 'E2e-' + process.env.E2E_PW.split('').join('-');
+        async function call(m, p, body) {
+          const h = new Headers();
+          h.set('content-type', 'application/json');
+          h.set('user-agent', 'templates-e2e');
+          const r = await fetch(B + p, { method: m, headers: h, body: body ? JSON.stringify(body) : undefined });
+          let d = null;
+          try { d = await r.json(); } catch (e) { d = null; }
+          return { s: r.status, d: d || {} };
+        }
+        const cfg = async () => (await call('GET', '/api/v1/admin/config')).d.config || {};
+        const signup = (extra) => call('POST', '/api/v1/admin/signup', Object.assign({ email: E, password: P, firstName: 'E2E', organizationName: 'e2e' }, extra));
+        async function main() {
+          const c0 = await cfg();
+          console.log('BEFORE initialized=' + c0.initialized + ' tokenRequired=' + c0.isInstanceSetupTokenRequired);
+          const none = await signup({});
+          console.log('NOTOKEN ' + none.s + ' ' + none.d.error);
+          const wrong = await signup({ setupToken: 'wrong-' + process.env.E2E_TOKEN.slice(0, 20) });
+          console.log('WRONGTOKEN ' + wrong.s + ' ' + wrong.d.error);
+          const c1 = await cfg();
+          console.log('STILL initialized=' + c1.initialized);
+          const ok = await signup({ setupToken: process.env.E2E_TOKEN });
+          console.log('WITHTOKEN ' + ok.s + ' user=' + (ok.d.user ? ok.d.user.email : 'none'));
+          const c2 = await cfg();
+          console.log('AFTER initialized=' + c2.initialized + ' tokenRequired=' + c2.isInstanceSetupTokenRequired + ' allowSignUp=' + c2.allowSignUp);
+          const again = await signup({ setupToken: process.env.E2E_TOKEN });
+          console.log('AGAIN ' + again.s + ' ' + again.d.error);
+        }
+        main().catch((e) => console.log('FAILED ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^BEFORE initialized=false tokenRequired=true$.*^NOTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^WRONGTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^STILL initialized=false$.*^WITHTOKEN 200 user=e2e-admin@example\\.com$.*^AFTER initialized=true tokenRequired=false allowSignUp=false$.*^AGAIN 400 SUPER_ADMIN_INSTANCE_ALREADY_SET_UP$"
+    # One attempt only: a second run finds the admin created and cannot prove the refusal again. app-serving
+    # (above) has already waited for the server.
+    retries: 1
+
   - id: secret-roundtrip
     description: >-
       The admin signs in through the API and a secret written to a project is read back with the same value
@@ -34,7 +86,9 @@ checks:
         E2E_PW='{admin_password}' E2E_V='{version}' E2E_IV='{installed_version}' node - <<'JS'
         const B = 'http://127.0.0.1:8080';
         const E = 'e2e-admin@example.com';
-        const P = 'E2e-' + process.env.E2E_PW;
+        // Dashes between the hex characters keep the default password policy (from v0.167: no character
+        // more than 3 times in a row) satisfied; admin-setup-token signs up with the same password.
+        const P = 'E2e-' + process.env.E2E_PW.split('').join('-');
         const key = (v) => 'E2E_' + v.replace(/[^0-9]/g, '_');
         async function call(m, p, body, t) {
           const h = new Headers();
@@ -150,3 +204,39 @@ checks:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
     retries: 8
     retryDelaySeconds: 15
+
+  - id: signup-closed
+    description: >-
+      Once the admin exists (created on this version or carried over from an older one), a stranger's email
+      sign-up (POST /api/v3/signup/email/signup) is refused with 403 "Signup's are disabled", and the instance
+      reports sign-up closed. A malformed email gets 400, which proves the route answers.
+    issue: "#5618"
+    since: 3.0.0
+    exec:
+      workload: "{release}-infisical"
+      container: infisical
+      script: |
+        node - <<'JS'
+        const B = 'http://127.0.0.1:8080';
+        async function call(m, p, body) {
+          const h = new Headers();
+          h.set('content-type', 'application/json');
+          h.set('user-agent', 'templates-e2e');
+          const r = await fetch(B + p, { method: m, headers: h, body: body ? JSON.stringify(body) : undefined });
+          let d = null;
+          try { d = await r.json(); } catch (e) { d = null; }
+          return { s: r.status, d: d || {} };
+        }
+        async function main() {
+          const c = (await call('GET', '/api/v1/admin/config')).d.config || {};
+          console.log('CONFIG initialized=' + c.initialized + ' allowSignUp=' + c.allowSignUp);
+          const bad = await call('POST', '/api/v3/signup/email/signup', { email: 'not-an-email' });
+          console.log('MALFORMED ' + bad.s);
+          const r = await call('POST', '/api/v3/signup/email/signup', { email: 'e2e-stranger@example.com' });
+          console.log('STRANGER ' + r.s + ' ' + r.d.message);
+        }
+        main().catch((e) => console.log('FAILED ' + e.message));
+        JS
+    expect:
+      stdout: "(?s)^CONFIG initialized=true allowSignUp=false$.*^MALFORMED 400$.*^STRANGER 403 Signup's are disabled$"
+    retries: 3

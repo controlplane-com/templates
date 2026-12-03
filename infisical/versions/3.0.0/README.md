@@ -1,8 +1,9 @@
 # Infisical
 
-> **Upgrading from 1.x:** the bundled database needs `postgres.image: postgres:18` in your values — see
-> [Upgrading from 1.x](#upgrading-from-1x). From 1.1.0, also create the database (and Redis) secrets first —
-> see [Upgrading from 1.1.0](#upgrading-from-110).
+> **Upgrading from 2.0.0 or older:** add `INSTANCE_SETUP_TOKEN` to your keys secret **before** you upgrade —
+> see [Upgrading from 2.0.0](#upgrading-from-200). From 1.x, the bundled database also needs
+> `postgres.image: postgres:18` in your values — see [Upgrading from 1.x](#upgrading-from-1x). From 1.1.0, also
+> create the database (and Redis) secrets first — see [Upgrading from 1.1.0](#upgrading-from-110).
 
 Infisical is an open-source (MIT core) secrets-management platform: store, version, scope, and serve application secrets through a web UI and REST API. This template deploys a stateless Infisical server tier backed by Postgres (durable secret store) and Redis (cache + background-job queues).
 
@@ -11,7 +12,7 @@ Infisical is an open-source (MIT core) secrets-management platform: store, versi
 - **Infisical server** — a `standard` HTTP workload (`RELEASE_NAME-infisical`, port 8080) serving the UI + API; scale with `infisical.replicas`. Runs DB migrations automatically on boot.
 - **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — durable store for all secrets, versions, projects, and users, encrypted with `ENCRYPTION_KEY`. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, HA) — cache and BullMQ job queues; connected Sentinel-aware (master `mymaster`). Required — Infisical will not boot without Redis.
-- **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds Infisical's root-of-trust keys.
+- **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds Infisical's root-of-trust keys and the setup token that guards admin sign-up.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and Infisical connects with it.
 - **Redis password secret** (dictionary, optional) — only when Redis auth is turned on; *not created by this template*. Redis, Sentinel and Infisical all read it.
 - **Identity + policy** — grants the server `reveal` on exactly the secrets it reads.
@@ -31,12 +32,13 @@ cpln secret create-dictionary --name my-infisical-db-credentials \
 
 Set `postgres.config.credentialsSecretName` to that name. Keep the password and database name URL-safe (letters, digits, `-`, `_`) — Infisical places them in a connection URL as-is. Postgres reads the secret only when its data directory is first initialized; see Important Notes for how to change the password later.
 
-**2. Root-of-trust keys** — referenced by `secrets.name` (default `my-infisical-secrets`). Both keys are **write-once, never rotate** (rotating `ENCRYPTION_KEY` corrupts every stored secret; rotating `AUTH_SECRET` invalidates all sessions):
+**2. Root-of-trust keys and setup token** — referenced by `secrets.name` (default `my-infisical-secrets`). `ENCRYPTION_KEY` and `AUTH_SECRET` are **write-once, never rotate** (rotating `ENCRYPTION_KEY` corrupts every stored secret; rotating `AUTH_SECRET` invalidates all sessions). `INSTANCE_SETUP_TOKEN` (6-32 characters) is what you enter on the admin sign-up page: until the first admin exists, Infisical refuses admin sign-up without it, so nobody who finds the endpoint before you can take the instance.
 
 ```bash
 cpln secret create-dictionary --name my-infisical-secrets \
   --entry ENCRYPTION_KEY=$(openssl rand -hex 16) \
-  --entry AUTH_SECRET=$(openssl rand -base64 32)
+  --entry AUTH_SECRET=$(openssl rand -base64 32) \
+  --entry INSTANCE_SETUP_TOKEN=$(openssl rand -hex 16)
 ```
 
 **(Optional, only for authenticated SMTP)** a dictionary secret with `SMTP_USERNAME` + `SMTP_PASSWORD`, referenced via `smtp.auth.secretName`. Leave `smtp.auth.secretName` empty for unauthenticated relays / mail catchers.
@@ -61,7 +63,7 @@ cpln secret create-dictionary --name my-infisical-redis \
 
 ```yaml
 infisical:
-  image: infisical/infisical:v0.162.14
+  image: infisical/infisical:v0.167.21
   replicas: 1                 # proven single-replica shape; set >=2 for the HA tier
   siteUrl: ""                 # empty = derive from the canonical *.cpln.app endpoint; set (with https://) for a custom domain
   resources:
@@ -75,7 +77,7 @@ infisical:
 
 ```yaml
 secrets:
-  name: my-infisical-secrets   # dictionary secret with ENCRYPTION_KEY + AUTH_SECRET — MUST exist before install
+  name: my-infisical-secrets   # dictionary secret with ENCRYPTION_KEY, AUTH_SECRET + INSTANCE_SETUP_TOKEN — MUST exist before install
 ```
 
 ### SMTP / email (optional)
@@ -139,12 +141,51 @@ redis:
 
 | Target | Address | Credentials |
 |---|---|---|
-| Public UI + API | the canonical endpoint — read `status.canonicalEndpoint` (below) | first sign-up becomes super-admin |
+| Public UI + API | the canonical endpoint — read `status.canonicalEndpoint` (below) | admin account: see below |
 | Internal (same GVC) | `http://RELEASE_NAME-infisical.GVC_NAME.cpln.local:8080` | account login / API token |
 | Health | `GET /api/status` | none |
 | PostgreSQL (internal) | `RELEASE_NAME-postgres.GVC_NAME.cpln.local:5432` | from your `postgres.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 
 The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`cpln workload get RELEASE_NAME-infisical --gvc GVC_NAME -o yaml`).
+
+**Create the admin account.** Open the endpoint; a new instance shows the admin sign-up page (`/admin/signup`). Read the setup token from your keys secret and enter it with your name, email and password:
+
+```bash
+cpln secret reveal my-infisical-secrets -o yaml   # data.INSTANCE_SETUP_TOKEN
+```
+
+Without the right token the page shows "The setup token is missing or incorrect." and nothing is created. Once the admin exists, Infisical ignores the token and closes open sign-up: other people join by invitation, unless the admin re-opens sign-up in the admin panel (General). Automation can create the admin with `POST /api/v1/admin/bootstrap` instead, sending the token as `setupToken` with `email`, `password` and `organization`.
+
+## Upgrading from 2.0.0
+
+3.0.0 makes the setup token required and moves Infisical from v0.162.14 to v0.167.21.
+
+1. **Add `INSTANCE_SETUP_TOKEN` to your keys secret before you upgrade.** Without it the new Infisical waits on the missing key while the previous version keeps serving. Your admin already exists, so the token is never asked for; it only has to be present (6-32 characters). In the editor, add one line under `data:` next to `ENCRYPTION_KEY` and `AUTH_SECRET` and leave those two untouched:
+
+   ```bash
+   openssl rand -hex 16                              # the value to add
+   cpln secret edit my-infisical-secrets             # add the line  INSTANCE_SETUP_TOKEN: <value>
+   cpln secret reveal my-infisical-secrets -o yaml   # three keys; ENCRYPTION_KEY and AUTH_SECRET unchanged
+   ```
+
+2. **Back up the database first.** Infisical runs its schema migrations on the first boot of the new version, and Infisical has no supported way back to v0.162.14 on the migrated database. Take a snapshot of the database volume or a `postgres.backup` run right before the upgrade; going back means restoring it with 2.0.0.
+3. **Upgrade** with your usual values. With `infisical.replicas` of 2 or more, old and new replicas serve side by side for a moment and requests that land on an old one can fail until the rollout finishes.
+
+What changes in Infisical between v0.162.14 and v0.167.21, from Infisical's release notes:
+
+- **API calls that now fail:** creating a native integration (`POST /api/v1/integration`, 400: use Secret Syncs); creating a proxied service (400: use Agent Vault); reading audit logs through the API without a license that includes them (400; logs are still recorded); `selectedMfaMethod` on the organization API (use `allowedMfaMethods`); duplicate secret imports and a second active SSO method (409); deleting the LDAP config by emptying it (use its `DELETE` endpoint); HPE iLO app connections, now under `/api/v1/app-connections/redfish`.
+- **SSO enforcement** moved to `PATCH /api/v1/organization/sso-settings`; the old route returns 200 without applying it. A new SAML, OIDC or LDAP config needs a verified email domain.
+- **New limits:** a secret value holds at most 100 references, a comment 10,000 characters and metadata 50 entries; project access requests need a justification.
+- **Access approval policies** move to a new model during the upgrade. Afterwards, look for policies it could not move and recreate them:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-infisical"} |= "policy not migrated"' --since 1h
+   ```
+
+- **Secret scanning** emails go to project admins only, not to commit authors who are plain members. TLS certificate auth rejects some certificate chains it accepted before.
+- **Encryption key rotation** appears under Admin > Encryption. Leave it alone: this template keeps one `ENCRYPTION_KEY` in the keys secret, and older versions cannot read a rotated key.
+
+The full per-release notes are in Infisical's [upgrade impact data](https://github.com/Infisical/infisical/tree/main/upgrade-impact/data/releases).
 
 ## Upgrading from 1.x
 
@@ -164,7 +205,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Move to PostgreSQL 19, side by side** (Infisical gets a new endpoint; secret reads and writes pause during the copy):
 
-1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and the same `postgres.config.credentialsSecretName` (plus your `smtp` and Redis password settings). The keys secret is what matters: every stored secret is encrypted with its `ENCRYPTION_KEY`, so a new release with new keys reads none of the copied data. Infisical initializes an empty database in the new release; do not sign up there.
+1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and the same `postgres.config.credentialsSecretName` (plus your `smtp` and Redis password settings); add `INSTANCE_SETUP_TOKEN` to the keys secret first, as in [Upgrading from 2.0.0](#upgrading-from-200). The keys secret is what matters: every stored secret is encrypted with its `ENCRYPTION_KEY`, so a new release with new keys reads none of the copied data. Infisical initializes an empty database in the new release; do not sign up there.
 2. Stop both Infisical workloads, so nothing writes to either database (the databases keep running): `cpln workload stop OLD_RELEASE-infisical --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-infisical --gvc GVC_NAME`.
 3. Replace the new release's database with the old one, from inside the new PostgreSQL container. The PostgreSQL 19 `pg_dump` reads the old server, `--clean --if-exists` first drops the objects both databases have (objects only the new database has stay), and `ON_ERROR_STOP` stops the copy at the first error instead of loading duplicate rows. If it stops on `cannot drop ... because other objects depend on it`, drop those objects in the new database and run it again. Everything Infisical keeps is in this one database:
 
@@ -270,11 +311,11 @@ Check the object size before restoring from one.
 
 ## Important Notes
 
-- **Both prerequisite secrets must exist before install** — the keys secret (`secrets.name`) and the database credentials secret (`postgres.config.credentialsSecretName`) — and so must the Redis password secret when Redis auth is on. A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
+- **Both prerequisite secrets must exist before install** — the keys secret (`secrets.name`, with all three keys) and the database credentials secret (`postgres.config.credentialsSecretName`) — and so must the Redis password secret when Redis auth is on. A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
 - **`ENCRYPTION_KEY` and `AUTH_SECRET` are write-once — never rotate them.** `ENCRYPTION_KEY` encrypts every stored secret; `AUTH_SECRET` signs all sessions. A database copied into another release is readable only with the same keys secret.
 - **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release with the same keys secret. See [Upgrading from 1.x](#upgrading-from-1x).
 - **Changing the database password is a database change first.** Editing the secret alone does nothing to the database, and a running workload keeps the values it started with. Run `ALTER ROLE <username> PASSWORD '...'` in PostgreSQL, then `cpln secret edit SECRET_NAME`, then right away `cpln workload force-redeployment RELEASE_NAME-infisical --gvc GVC_NAME`, and wait until `get-deployments` shows a higher version number, alone and ready (right after the command the status may not show the restart yet, and `ready: true` alone can still describe the old replica). Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
-- **The first account to sign up becomes super-admin.** There are no admin env vars — create your admin account immediately after install, then disable open sign-ups in the admin panel.
+- **Admin sign-up needs the setup token** (`INSTANCE_SETUP_TOKEN` in the keys secret) until the first admin exists; after that Infisical closes open sign-up by itself. Re-opening it in the admin panel (General) lets anyone who reaches the endpoint create an account.
 - **Redis is required, not optional** — Infisical will not boot without it; the template hard-wires the Sentinel dependency (authless behind the same-GVC firewall by default).
 - **Stored secrets live in Postgres and survive an app restart/reinstall** — to wipe all data you must also reinstall the Postgres dependency (its volumeset).
 - **Set `smtp.requireTls: false` for a plaintext mail catcher** (e.g. Mailpit); real providers on port 587 need it left `true`.

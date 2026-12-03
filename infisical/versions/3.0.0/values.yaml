@@ -2,7 +2,7 @@
 infisical:
   # Standalone image: bundles the API + web UI on :8080 and runs DB migrations
   # automatically on boot. Pin a concrete released tag; never latest.
-  image: infisical/infisical:v0.162.14
+  image: infisical/infisical:v0.167.21
   replicas: 1                 # proven single-replica shape; set >=2 for the HA tier (stateless app over shared pg+redis)
   # Public base URL Infisical advertises (links, cookies, callbacks). Empty =
   # derive from the platform canonical endpoint (CPLN_GLOBAL_ENDPOINT). Set to a
@@ -15,18 +15,20 @@ infisical:
     maxMemory: 2Gi   # 2Gi headroom: a Node app under boot migrations OOMs at 1Gi during a cold replicas>=2 boot
 
 # ─── Prerequisite secret (USER-CREATED — MUST EXIST BEFORE INSTALL) ─
-# Dictionary secret holding Infisical's root-of-trust keys. Create it FIRST — the
-# deployment WEDGES on a missing secret and looks broken. Both keys are WRITE-ONCE:
-# never rotate them. Rotating ENCRYPTION_KEY corrupts every stored secret; rotating
-# AUTH_SECRET invalidates all sessions. Required keys:
-#   ENCRYPTION_KEY  — openssl rand -hex 16     (16-byte hex)
-#   AUTH_SECRET     — openssl rand -base64 32   (32-byte base64)
+# Dictionary secret holding Infisical's root-of-trust keys and the setup token. Create
+# it FIRST — the deployment WEDGES on a missing secret or key and looks broken. The two
+# keys are WRITE-ONCE: never rotate them. Rotating ENCRYPTION_KEY corrupts every stored
+# secret; rotating AUTH_SECRET invalidates all sessions. Required keys:
+#   ENCRYPTION_KEY        — openssl rand -hex 16     (16-byte hex)
+#   AUTH_SECRET           — openssl rand -base64 32   (32-byte base64)
+#   INSTANCE_SETUP_TOKEN  — openssl rand -hex 16     (6-32 characters; entered on the
+#                           admin sign-up page, so only its holder creates the admin)
 secrets:
   name: my-infisical-secrets
 
 # ─── SMTP / email (optional) ──────────────────────────────────────
-# Off by default → zero-config install works via the no-email admin-signup
-# bootstrap. Turn on to enable email invites, verification, and password reset.
+# Off by default: the admin account needs no email (admin sign-up with the setup token).
+# Turn on to enable email invites, verification, and password reset.
 smtp:
   enabled: false
   host: smtp.example.com       # SMTP server host

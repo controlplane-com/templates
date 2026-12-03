@@ -56,6 +56,9 @@ steps:
             label: Infisical image
             required: true
             description: The standalone image; it runs database migrations on every boot.
+            help: >-
+              Keep v0.167.16 or later: older images ignore `INSTANCE_SETUP_TOKEN`, so anyone who reaches a new
+              instance first can create its admin.
           - path: infisical.replicas
             type: integer
             label: Replicas
@@ -86,32 +89,46 @@ steps:
             text: >-
               The secret must exist **before** you install. If it is missing, the deployment waits and
               `cpln logs` shows nothing at all.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              This version also reads `INSTANCE_SETUP_TOKEN` (6-32 characters) from the keys secret. Add it to
+              the existing secret before you upgrade, next to the two keys you keep unchanged
+              (`cpln secret edit SECRET_NAME`); without it the new version waits and the old one keeps serving.
+              Back up the database first: Infisical migrates it on the first boot (README, Upgrading from 2.0.0).
           - path: secrets.name
             type: ref
             label: Keys secret
             required: true
-            description: A dictionary secret with the keys `ENCRYPTION_KEY` and `AUTH_SECRET`.
+            description: >-
+              A dictionary secret with the keys `ENCRYPTION_KEY`, `AUTH_SECRET` and `INSTANCE_SETUP_TOKEN`.
             help: >-
-              Both are write-once. A new `ENCRYPTION_KEY` makes every stored secret unreadable; a new
-              `AUTH_SECRET` logs everyone out.
+              `ENCRYPTION_KEY` and `AUTH_SECRET` are write-once. A new `ENCRYPTION_KEY` makes every stored secret
+              unreadable; a new `AUTH_SECRET` logs everyone out. `INSTANCE_SETUP_TOKEN` (6-32 characters) is
+              entered on the admin sign-up page; until the first admin exists, sign-up without it is refused.
             ref:
               kind: secret
               format: name
               filter: { secretType: [dictionary] }
               mustExist: error
               allowCreate: true
-              requiredKeys: [ENCRYPTION_KEY, AUTH_SECRET]
+              requiredKeys: [ENCRYPTION_KEY, AUTH_SECRET, INSTANCE_SETUP_TOKEN]
               create:
                 secretType: dictionary
                 suggestName: "context.releaseName + '-infisical-secrets'"
-                hint: "ENCRYPTION_KEY: openssl rand -hex 16. AUTH_SECRET: openssl rand -base64 32"
+                hint: >-
+                  ENCRYPTION_KEY: openssl rand -hex 16. AUTH_SECRET: openssl rand -base64 32.
+                  INSTANCE_SETUP_TOKEN: openssl rand -hex 16
         rules:
           - rule: oldSelf == null || self.secrets.name == oldSelf.secrets.name
             severity: info
             paths: [secrets.name]
             message: >-
               The new secret must hold the same ENCRYPTION_KEY and AUTH_SECRET as the installed one, or stored
-              secrets become unreadable.
+              secrets become unreadable, plus an INSTANCE_SETUP_TOKEN.
       - title: Database credentials
         docs: "#prerequisites"
         fields:
@@ -162,7 +179,9 @@ steps:
         title: Outbound email
         toggle: smtp.enabled
         docs: "#email"
-        description: Invites, email verification and password reset. Off, the first sign-up becomes the admin.
+        description: >-
+          Invites, email verification and password reset. Off, the admin signs up with the setup token and no
+          email is sent.
         fields:
           - path: smtp.host
             type: string
@@ -216,6 +235,14 @@ steps:
         message: >-
           Name the keys secret, keep at least one replica, and with email on set the SMTP host and from
           address; the chart does not render otherwise.
+      # INSTANCE_SETUP_TOKEN exists from Infisical v0.167.16 (env.ts); older images ignore it.
+      - rule: >-
+          !self.infisical.image.matches('^(docker\\.io/)?infisical/infisical:v?0\\.([0-9]|[1-9][0-9]|1[0-5][0-9]|16[0-6]|167\\.([0-9]|1[0-5]))(\\.|$)')
+        severity: warning
+        paths: [infisical.image]
+        message: >-
+          This image is older than Infisical v0.167.16 and ignores INSTANCE_SETUP_TOKEN: on a new instance,
+          anyone who reaches it first can create the admin. Use v0.167.16 or later.
 
   - id: access
     title: Access
@@ -226,8 +253,8 @@ steps:
             type: boolean
             label: Public HTTPS endpoint
             description: >-
-              The UI and API on the workload's `*.cpln.app` endpoint. The first account to sign up becomes the
-              admin, so sign up right after install.
+              The UI and API on the workload's `*.cpln.app` endpoint. Admin sign-up there needs the setup token
+              from the keys secret until the first admin exists.
           - path: internalAccess.type
             type: enum
             label: Who can connect internally

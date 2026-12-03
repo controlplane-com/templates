@@ -243,6 +243,7 @@ If an upgrade ran without the pin, run the same upgrade again with `--set pgvect
 
 ## Important Notes
 
+- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `pgvector.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **One API key opens every bank.** Give each agent its own bank id, but anyone holding the key (or the web UI access key) can read and change all of them. Updating a secret restarts nothing: run `cpln workload force-redeployment` on the API, the workers and the web UI. The database password is read only when PostgreSQL first initializes; run `ALTER ROLE` before updating its secret.
 - **Changing the embedding model.** Stored vectors belong to the model that wrote them, so changing `embeddings.*` after data exists breaks recall until every memory is re-embedded. With the release still on the old model, run the re-embed with the new model's settings, then upgrade, then finish:
   ```bash

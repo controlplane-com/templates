@@ -1,0 +1,251 @@
+{{- /* Validate first: this file uses the locations before identity.yaml runs the validation. */}}
+{{- include "artemis.validate" . }}
+{{- $repl := .Values.replication.enabled }}
+{{- $n := 1 }}{{ if $repl }}{{ $n = mul 2 (int .Values.replication.pairs) }}{{ end }}
+---
+kind: workload
+name: {{ include "artemis.name" . }}
+description: Apache Artemis message broker
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "artemis.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: artemis
+      image: {{ .Values.image | quote }}
+      command: /bin/bash
+      args:
+        - "-c"
+        {{- if $repl }}
+        - {{- include "artemis.inlineScript" (include "artemis.script.replication" .) | nindent 10 }}
+        {{- else }}
+        - {{- include "artemis.inlineScript" (include "artemis.script.start" .) | nindent 10 }}
+        {{- end }}
+      cpu: {{ .Values.resources.cpu | quote }}
+      memory: {{ .Values.resources.memory | quote }}
+      inheritEnv: false
+      {{- /*
+        Rendered sorted by name: the API stores env sorted, so any other order
+        is drift.
+      */}}
+      {{- $env := dict -}}
+      {{- $_ := set $env "ARTEMIS_USER" (printf "cpln://secret/%s.username" .Values.credentialsSecretName) -}}
+      {{- $_ := set $env "ARTEMIS_PASSWORD" (printf "cpln://secret/%s.password" .Values.credentialsSecretName) -}}
+      {{- range $i, $a := .Values.applicationUsers | default list -}}
+      {{- $_ := set $env (printf "ARTEMIS_APP_%d_USER" $i) (printf "cpln://secret/%s.username" $a.secretName) -}}
+      {{- $_ := set $env (printf "ARTEMIS_APP_%d_PASSWORD" $i) (printf "cpln://secret/%s.password" $a.secretName) -}}
+      {{- end -}}
+      {{- $_ := set $env "ARTEMIS_APP_COUNT" (len (.Values.applicationUsers | default list) | toString) -}}
+      {{- with include "artemis.brokerProperties" . | trim -}}
+      {{- $_ := set $env "ARTEMIS_BROKER_PROPERTIES" . -}}
+      {{- end -}}
+      {{- $_ := set $env "ARTEMIS_HEAP_MB" (include "artemis.heapMb" .) -}}
+      {{- $names := list }}{{ range .Values.locations }}{{ $names = append $names .name }}{{ end -}}
+      {{- $_ := set $env "ARTEMIS_LOCATIONS" (join " " $names) -}}
+      {{- if .Values.externalAccess.enabled -}}
+      {{- $_ := set $env "ARTEMIS_EXTERNAL" "true" -}}
+      {{- end -}}
+      {{- if $repl -}}
+      {{- $_ := set $env "ARTEMIS_PAIRS" (.Values.replication.pairs | int | toString) -}}
+      {{- $_ := set $env "ARTEMIS_ZK_USER" (printf "cpln://secret/%s.username" .Values.zookeeper.credentialsSecretName) -}}
+      {{- $_ := set $env "ARTEMIS_ZK_PASSWORD" (printf "cpln://secret/%s.password" .Values.zookeeper.credentialsSecretName) -}}
+      {{- end -}}
+      {{- if or (not $repl) (eq (len .Values.locations) 2) -}}
+      {{- $_ := set $env "ARTEMIS_CATCHUP_TIMEOUT" (.Values.mirror.catchUpTimeoutSeconds | int | toString) -}}
+      {{- $_ := set $env "ARTEMIS_MIRROR_MODE" (toString .Values.mirror.mode) -}}
+      {{- $_ := set $env "ARTEMIS_PRIMARY" (include "artemis.primary" .) -}}
+      {{- $_ := set $env "ARTEMIS_TAKEOVER" (.Values.mirror.takeoverSeconds | int | toString) -}}
+      {{- if eq (len .Values.locations) 2 -}}
+      {{- $_ := set $env "ARTEMIS_MIRROR_USER" (printf "cpln://secret/%s.username" .Values.mirror.credentialsSecretName) -}}
+      {{- $_ := set $env "ARTEMIS_MIRROR_PASSWORD" (printf "cpln://secret/%s.password" .Values.mirror.credentialsSecretName) -}}
+      {{- end -}}
+      {{- end }}
+      env:
+        {{- range $k := keys $env | sortAlpha }}
+        - name: {{ $k }}
+          value: {{ get $env $k | quote }}
+        {{- end }}
+      {{- /*
+        8161 is listed FIRST: with publicAccess on, the canonical endpoint serves
+        the first port, which must be the web console. 5445 (legacy HornetQ) is
+        never started and not declared.
+      */}}
+      ports:
+        - number: 8161
+          protocol: http
+        - number: 61616
+          protocol: tcp
+        - number: 5672
+          protocol: tcp
+        - number: 61613
+          protocol: tcp
+        - number: 1883
+          protocol: tcp
+        - number: 61617
+          protocol: tcp
+      {{- if $repl }}
+      {{- /*
+        Replication: ready while this broker serves or is a backup (synced or
+        still syncing), read from its own Jolokia by /tmp/artemis/ready.sh,
+        which the start script writes. A port probe would fail on every backup
+        (no client ports), and "ready only when serving" stalls every rollout.
+        The startup window (10 + 30 x 15 s) covers the journal load and the
+        ZooKeeper wait (at most 300 s).
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - /tmp/artemis/ready.sh
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        timeoutSeconds: 5
+        successThreshold: 1
+        failureThreshold: 3
+      {{- else }}
+      {{- /*
+        Readiness is on the MIRROR port, which opens as soon as the broker has
+        activated. A probe on a client port deadlocks the catch-up gate: a
+        not-ready replica is unreachable at its replica address, so the peer's
+        mirror could never connect to it.
+      */}}
+      readinessProbe:
+        tcpSocket:
+          port: 61617
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        timeoutSeconds: 3
+        successThreshold: 1
+        failureThreshold: 3
+      {{- end }}
+      {{- /*
+        No liveness probe: the broker runs as a child of the start script, which
+        exits (and the platform restarts the container) when the broker stops.
+      */}}
+      volumes:
+        {{- /* replication: only the data dirs are on the volume; each broker rebuilds its instance (etc/) every boot */}}
+        - path: {{ if $repl }}/var/lib/artemis-data{{ else }}/var/lib/artemis-instance{{ end }}
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "artemis.volume.name" . }}
+    {{- if and $repl (eq (len .Values.locations) 2) }}
+    {{- /*
+      Two locations with replication: the mirror connects to 127.0.0.1:61620,
+      this sidecar, which forwards to whichever broker of the other location's
+      pair serves. It reads no secret.
+    */}}
+    - name: mirror-proxy
+      image: {{ .Values.mirror.proxyImage | quote }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "artemis.inlineScript" (include "artemis.script.mirrorProxy" .) | nindent 10 }}
+      cpu: "100m"
+      memory: "128Mi"
+      inheritEnv: false
+      env:
+        - name: ARTEMIS_LOCATIONS
+          value: {{ $names := list }}{{ range .Values.locations }}{{ $names = append $names .name }}{{ end }}{{ join " " $names | quote }}
+        - name: ARTEMIS_PAIRS
+          value: {{ .Values.replication.pairs | int | toString | quote }}
+    {{- end }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "artemis.identity.name" . }}
+  defaultOptions:
+    {{- /*
+      minScale/maxScale 0: a GVC location this release does not list runs
+      NOTHING. localOptions below runs one broker in each listed location, or
+      with replication 2 x pairs brokers in the one location.
+    */}}
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 0
+      metric: disabled
+      minScale: 0
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  localOptions:
+    {{- range .Values.locations }}
+    - location: //location/{{ .name }}
+      autoscaling:
+        maxConcurrency: 0
+        maxScale: {{ $n }}
+        metric: disabled
+        minScale: {{ $n }}
+        scaleToZeroDelay: 300
+        target: 100
+      capacityAI: false
+      debug: false
+      multiZone:
+        enabled: {{ $.Values.multiZone }}
+      suspend: false
+      timeoutSeconds: 5
+    {{- end }}
+  rolloutOptions:
+    {{- /*
+      maxUnavailableReplicas is not sent: the API drops it on stateful workloads.
+      terminationGracePeriodSeconds is declared because the API backfills 90;
+      with replication a stop may wait up to 45 s for a syncing backup.
+      Replication: no surplus broker during a rollout (0%), one at a time.
+    */}}
+    maxSurgeReplicas: {{ if $repl }}0%{{ else }}25%{{ end }}
+    minReadySeconds: 0
+    scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
+  firewallConfig:
+    {{- /* the empty lists are API backfills, declared so rendered == stored */}}
+    external:
+      {{- if .Values.publicAccess.enabled }}
+      inboundAllowCIDR:
+        - 0.0.0.0/0   # the canonical endpoint serves the web console (port 8161)
+      {{- else if .Values.externalAccess.enabled }}
+      {{- /*
+        externalAccess: the brokers' TLS hostnames (61616) through the domain.
+        The firewall is workload-wide, so these ranges also reach the web
+        console at the canonical endpoint (login required).
+      */}}
+      inboundAllowCIDR: {{- .Values.externalAccess.inboundAllowCIDR | toYaml | nindent 8 }}
+      {{- else }}
+      inboundAllowCIDR: []
+      {{- end }}
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type | quote }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      {{- /*
+        This list governs ALL inbound internal traffic, INCLUDING the mirror
+        between this workload's own replicas in the two locations and the
+        replication and cluster links between the pairs. A list naming
+        only clients silently breaks the mirror, so the chart adds its own
+        workload rather than requiring the user to know.
+      */}}
+      {{- $self := printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "artemis.name" .) }}
+      inboundAllowWorkload:
+        - {{ $self }}
+        {{- range .Values.internalAccess.workloads }}
+        {{- if ne . $self }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+      {{- else if .Values.internalAccess.workloads }}
+      inboundAllowWorkload: {{ .Values.internalAccess.workloads | toYaml | nindent 8 }}
+      {{- else }}
+      inboundAllowWorkload: []   # API backfill, declared so rendered == stored
+      {{- end }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true  # stable per-replica addresses (replica-0...) for the mirror and the pairs
+  securityOptions:
+    filesystemGroupId: 1001  # the image runs as uid/gid 1001; the volume mounts root-owned
+  supportDynamicTags: false

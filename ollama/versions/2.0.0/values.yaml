@@ -1,6 +1,20 @@
 # Alternatives: llava, gemma, mistral, etc.
 defaultModel: llama3
 
+# ─── Open WebUI sign-in ───────────────────────────────────────────────────────
+# REQUIRED dictionary secret with keys `email` and `password`: the Open WebUI admin account,
+# created at first boot before the UI serves anything (sign-up stays off). It must EXIST BEFORE INSTALL.
+# Read on first boot only; change the password in the UI.
+# Create it with: cpln secret create-dictionary --name my-ollama-admin --entry email=you@example.com --entry 'password=...'
+admin:
+  secretName: my-ollama-admin
+
+auth:
+  # REQUIRED opaque secret (encoding: plain) holding Open WebUI's session/JWT signing key. It must EXIST
+  # BEFORE INSTALL and stay the same forever: replacing it logs every user out.
+  # Create it with: printf '%s' "$(openssl rand -base64 32)" | cpln secret create-opaque --name my-ollama-secret-key --encoding plain -f -
+  secretKeyName: my-ollama-secret-key
+
 workload:
   containers:
     ui:

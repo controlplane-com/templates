@@ -9,6 +9,87 @@ gvc:
   minLocations: 1
 
 steps:
+  - id: sign-in
+    title: Open WebUI sign-in
+    description: The prerequisite secrets that hold the Open WebUI admin account and the session signing key.
+    fields:
+      - type: note
+        severity: warning
+        text: >-
+          Both secrets must exist **before** you install or upgrade. If one is missing, the deployment waits and
+          `cpln logs` shows nothing at all.
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          2.0.0 reads the Open WebUI admin account and the session signing key from two secrets, which must exist
+          before you upgrade or the upgrade waits for them. An install that already has accounts keeps them and
+          ignores the admin secret, and its sign-up setting stays as it is. Every user is signed out once. See
+          [Upgrading from 1.3.0](/template-catalog/templates/ollama#upgrading-from-1-3-0).
+      - path: admin.secretName
+        type: ref
+        label: Admin account secret
+        required: true
+        description: >-
+          A dictionary secret with the keys `email` and `password`. Open WebUI creates this administrator
+          on first boot, before it serves anything, and sign-up stays off.
+        help: >-
+          Read on first boot only, while the database has no accounts. To change the password later, use
+          Settings → Account in the UI; changing the secret changes nothing.
+        docs: "#open-webui-sign-in"
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [dictionary] }
+          mustExist: error
+          allowCreate: true
+          requiredKeys: [email, password]
+          create:
+            suggestName: "context.releaseName + '-ollama-admin'"
+      - path: auth.secretKeyName
+        type: ref
+        label: Session signing key secret
+        required: true
+        description: >-
+          An opaque secret (encoding plain) holding the key that signs every Open WebUI session. Keep it
+          forever: replacing it logs every user out.
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [opaque] }
+          mustExist: error
+          allowCreate: true
+          create:
+            encoding: plain
+            suggestName: "context.releaseName + '-ollama-secret-key'"
+            hint: "Generate the content with: openssl rand -base64 32"
+    rules:
+      - rule: self.admin.secretName != null && self.admin.secretName != ''
+        mirrors: ollama.validateAuth
+        paths: [admin.secretName]
+        message: The admin account secret is required.
+      - rule: self.auth.secretKeyName != null && self.auth.secretKeyName != ''
+        mirrors: ollama.validateAuth
+        paths: [auth.secretKeyName]
+        message: The session signing key secret is required.
+      - rule: >-
+          oldSelf == null || !has(oldSelf.admin) || oldSelf.admin.secretName == null || oldSelf.admin.secretName == '' ||
+          self.admin.secretName == oldSelf.admin.secretName
+        severity: info
+        paths: [admin.secretName]
+        message: >-
+          The admin account secret is read on first boot only, so another secret changes no login.
+          Change the admin password in the UI instead.
+      - rule: >-
+          oldSelf == null || !has(oldSelf.auth) || oldSelf.auth.secretKeyName == null || oldSelf.auth.secretKeyName == '' ||
+          self.auth.secretKeyName == oldSelf.auth.secretKeyName
+        severity: info
+        paths: [auth.secretKeyName]
+        message: >-
+          A different signing key logs every user out. Another secret holding the same key does not.
+
   - id: compute
     title: Model and compute
     description: The model Open WebUI preselects, the GPU, and the CPU and memory of Ollama and the Open WebUI sidecar.
@@ -375,12 +456,11 @@ steps:
         docs: "#firewall"
         fields:
           - type: note
-            severity: warning
             when: size(self.firewall.external.inboundAllowCIDR) > 0
             text: >-
-              Open WebUI has no preset account: the first person to register becomes its administrator. With
-              inbound open, register your admin account right after the workload is ready. See
-              [First Run](/template-catalog/templates/ollama#first-run).
+              Open WebUI starts with the admin account from the admin secret and self-service sign-up off, so
+              nobody else can create an account on the public endpoint. An admin adds users in Settings → Admin →
+              Users, or opens sign-up in Settings → Admin → Authentication (New Sign Ups).
           - path: firewall.external.inboundAllowCIDR
             type: list
             label: Inbound CIDRs

@@ -52,6 +52,21 @@ Validate values - included once from workload.yaml.
 */}}
 {{- define "ollama.validate" -}}
 {{- include "ollama.validateImage" . -}}
+{{- include "ollama.validateAuth" . -}}
+{{- end }}
+
+{{/*
+Validate the Open WebUI sign-in secrets - both are prerequisite secrets the user
+creates before install. Without the admin secret Open WebUI starts with no account
+and the first visitor to sign up becomes its administrator.
+*/}}
+{{- define "ollama.validateAuth" -}}
+{{- if not (.Values.admin).secretName -}}
+{{- fail "ollama: admin.secretName is required - it names the prerequisite dictionary secret (keys: email, password) holding the Open WebUI admin account, which must exist BEFORE install" -}}
+{{- end -}}
+{{- if not (.Values.auth).secretKeyName -}}
+{{- fail "ollama: auth.secretKeyName is required - it names the prerequisite opaque secret (encoding: plain) holding the Open WebUI session/JWT signing key, which must exist BEFORE install and stay the same forever" -}}
+{{- end -}}
 {{- end }}
 
 {{/*

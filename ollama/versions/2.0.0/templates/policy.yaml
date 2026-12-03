@@ -10,3 +10,5 @@ bindings:
 targetKind: secret
 targetLinks:
   - //secret/{{ include "ollama.secret.name" . }}
+  - //secret/{{ .Values.admin.secretName }}
+  - //secret/{{ .Values.auth.secretKeyName }}

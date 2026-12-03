@@ -1,0 +1,33 @@
+# ollama 2.0.0 — the default shape: one stateful replica with Open WebUI v0.12.4 and Ollama 0.32.15 on one
+# built-in NVIDIA T4 (6 CPU / 8Gi), public endpoint. The Open WebUI admin account (dictionary: email, password)
+# and the session signing key (opaque) are prerequisite secrets CI creates.
+locations: [aws-us-east-1]
+timeoutSeconds: 1500                # GPU node, two large image pulls, and on upgrade the new secrets' reveal grant
+
+generated:
+  secretkey: hex
+
+secrets:
+  admin:
+    type: dictionary
+    keys: [password]
+    entries: {email: e2e-admin@example.com}
+  secretkey:
+    type: opaque
+    payload: "{gen.secretkey}"
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "{secrets.admin.password}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  auth:
+    secretKeyName: "{secrets.secretkey.name}"
+
+# 1.3.0 is the previous version. Its values have no admin or signing-key secret, so the upgrade switches to
+# this baseline's values, as a user following "Upgrading from 1.3.0" would.
+upgradeFrom:
+  - version: 1.3.0
+    values: new

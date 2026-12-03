@@ -95,7 +95,7 @@ The full `backup` blocks in `values.yaml` pass straight through to the `postgres
 
 ## Storage setup
 
-Only for `storage.type: s3`. Both paths set `storage.s3.bucket` and `storage.s3.region`.
+Only for `storage.type: s3`. Both paths set `storage.s3.bucket` and `storage.s3.region`, and optionally `storage.s3.pathPrefix` to keep Mattermost's files under one folder of a shared bucket.
 
 **AWS S3 (keyless)** — create the bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for the AWS account, and set `storage.s3.cloudAccountName`. Create this IAM policy (replace `YOUR_BUCKET_NAME`), set `storage.s3.policyName` to its name, and leave `storage.s3.auth.secretName` empty.
 

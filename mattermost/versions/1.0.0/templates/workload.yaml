@@ -69,6 +69,10 @@ spec:
           value: {{ include "mattermost.s3.endpoint" . | quote }}
         - name: MM_FILESETTINGS_AMAZONS3SSL
           value: {{ .Values.storage.s3.ssl | quote }}
+        {{- if .Values.storage.s3.pathPrefix }}
+        - name: MM_FILESETTINGS_AMAZONS3PATHPREFIX
+          value: {{ .Values.storage.s3.pathPrefix | quote }}
+        {{- end }}
         {{- if .Values.storage.s3.auth.secretName }}
         # Static keys (S3-compatible servers only). Without them Mattermost's
         # S3 client falls back to the IAM credential chain, which the AWS

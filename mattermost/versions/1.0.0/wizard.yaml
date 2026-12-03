@@ -590,6 +590,13 @@ steps:
             required: true
             placeholder: us-east-1
             description: Any value for most S3-compatible servers.
+          - path: storage.s3.pathPrefix
+            type: string
+            label: Folder in the bucket
+            placeholder: mattermost
+            description: Optional. Keeps Mattermost's files under this folder, for a bucket shared with other data.
+            pattern: '^([A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$'
+            patternMessage: Use a folder path without a leading or trailing slash, such as mattermost or chat/files.
           - path: storage.s3.endpoint
             type: string
             label: S3 endpoint

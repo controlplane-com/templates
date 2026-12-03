@@ -37,6 +37,7 @@ storage:
     region: us-east-1
     endpoint: ""         # S3-compatible servers only: host:port without scheme, e.g. my-minio.GVC.cpln.local:9000
     ssl: true            # false for a plain-HTTP S3-compatible endpoint
+    pathPrefix: ""       # optional folder inside the bucket, e.g. mattermost (no leading or trailing slash)
     cloudAccountName: my-mattermost-cloud-account   # AWS keyless auth (used when auth.secretName is empty)
     policyName: my-mattermost-s3-policy             # your bucket-scoped IAM policy (README Storage setup)
     auth:

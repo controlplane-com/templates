@@ -32,7 +32,7 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
-# The highly available database (postgres-highly-available 3.0.0): a fresh HA install, whose new cluster runs
+# The highly available database (postgres-highly-available 3.2.0): a fresh HA install, whose new cluster runs
 # PostgreSQL 18 behind the HAProxy leader endpoint.
 variants:
   - name: ha
@@ -45,12 +45,7 @@ variants:
           credentialsSecretName: "{secrets.db.name}"
     timeoutSeconds: 1200
 
-# 1.5.0 is the previous version (same values shape). Its baseline runs the HA database, so this upgrade moves
-# postgres-highly-available 2.5.0 → 3.0.0, whose existing cluster keeps PostgreSQL 17: a plain upgrade, named
-# [ha] so the HA checks select it. A refused single-instance upgrade from 1.5.0 is not expressible: the
-# starting install always uses 1.5.0's own (HA) baseline.
+# 2.0.0 is the previous version (same values shape). Its baseline is the single-instance database, and an
+# upgrade always starts from that baseline, so the HA path is covered by the [ha] variant's fresh install.
 upgradeFrom:
   - version: 2.0.0
-  - version: 2.0.0
-    name: ha
-    timeoutSeconds: 1200

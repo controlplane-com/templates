@@ -15,14 +15,6 @@ spec:
       image: {{ .Values.nocodb.image }}
       # Single image (UI + API + realtime); runs meta-database migrations
       # automatically on boot.
-      {{- if .Values.signup.inviteOnly }}
-      # The image's entrypoint (dumb-init + start.sh), plus a background step that
-      # turns on invite-only signup through the API (nocodb.script.start).
-      command: /bin/sh
-      args:
-        - "-c"
-        - {{- include "nocodb.inlineScript" (include "nocodb.script.start" .) | nindent 10 }}
-      {{- end }}
       inheritEnv: false
       minCpu: {{ .Values.nocodb.resources.minCpu | quote }}
       cpu: {{ .Values.nocodb.resources.maxCpu | quote }}

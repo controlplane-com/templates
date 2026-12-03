@@ -1,6 +1,6 @@
 # nocodb 3.0.0 default install: single-instance PostgreSQL 19, one NocoDB replica, the bundled Redis, local
-# attachment storage, one location, invite-only signup, and every prerequisite secret created by CI, the
-# required super-admin one included (the checks sign in with it).
+# attachment storage, one location, and every prerequisite secret created by CI, the required super-admin one
+# included (the checks sign in with it).
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 
@@ -67,7 +67,7 @@ variants:
     timeoutSeconds: 1200
 
 # 2.1.0 is the previous version; its baseline already sets the super-admin secret, so this upgrade keeps the
-# same super admin and adds invite-only signup. Upgrading a 2.x release that had NO admin secret (its first
+# same super admin. Upgrading a 2.x release that had NO admin secret (its first
 # signup claimed the super admin) is a live test row: the starting install always uses 2.1.0's own baseline.
 upgradeFrom:
   - version: 2.1.0

@@ -48,14 +48,6 @@ secrets:
 admin:
   secretName: my-nocodb-admin
 
-# ─── Signup ───────────────────────────────────────────────────────
-signup:
-  # true = only invited users can sign up: at every boot the chart signs in as
-  # the super admin above and turns on NocoDB's invite-only setting (an in-app
-  # setting with no environment variable). false = the chart leaves the setting
-  # alone and it is managed in the UI (Account settings → Settings).
-  inviteOnly: true
-
 # ─── Attachment storage ───────────────────────────────────────────
 storage:
   type: local                 # local | s3  (s3 required for nocodb.replicas > 1)

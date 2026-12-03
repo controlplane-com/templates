@@ -11,8 +11,8 @@ summary: >-
   calendar and form views over tables, with a REST API and webhooks, backed by a single-instance
   or highly available PostgreSQL for its metadata and a bundled Redis. Attachments live on a
   local volume or in AWS S3 or an S3-compatible bucket, which also allows more replicas. A
-  super admin from a prerequisite secret is created at boot and signup is invite-only; SMTP and
-  database backups are optional. Pick it as a self-hosted
+  super admin from a prerequisite secret is created at boot, so the signup page cannot claim the
+  instance; SMTP and database backups are optional. Pick it as a self-hosted
   spreadsheet database for team data and simple apps.
 
 keywords:

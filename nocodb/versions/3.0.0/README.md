@@ -102,8 +102,6 @@ secrets:
 ```yaml
 admin:
   secretName: my-nocodb-admin # dictionary secret with NC_ADMIN_EMAIL + NC_ADMIN_PASSWORD — MUST exist before install
-signup:
-  inviteOnly: true            # only invited users can create an account; false leaves the setting to the UI
 ```
 
 NocoDB reads `NC_ADMIN_EMAIL` and `NC_ADMIN_PASSWORD` at every start, not only the first:
@@ -111,7 +109,7 @@ NocoDB reads `NC_ADMIN_EMAIL` and `NC_ADMIN_PASSWORD` at every start, not only t
 - **The secret is the source of truth for the super admin.** A password changed in the UI works until the next restart, then the secret's password applies again. To change the password, update the secret and run `cpln workload force-redeployment RELEASE_NAME-nocodb --gvc GVC_NAME`; this also signs the super admin out of existing sessions.
 - **A different email renames the existing super admin** (bases and roles stay with it). If another account already uses the new email, NocoDB moves that account's base access to the super admin and deletes the account.
 
-With `signup.inviteOnly: true` the chart signs in as that super admin at every start and turns on NocoDB's invite-only setting, so a visitor without an invitation gets `Not allowed to signup, contact super admin.` NocoDB has no environment variable for this setting, so the chart sets it through the API; the NocoDB log shows `nocodb-chart: invite-only signup is on` once it is applied. Turning it off in the UI lasts until the next restart. With `false`, the chart leaves the setting alone and you manage it under **Account settings → Settings** (a new install starts with open signup, where anyone who reaches the URL can create an account with no access to existing bases).
+**Recommended after your first sign-in:** turn on **Invite only signup** under **Account settings → Settings**, so only invited users can create accounts. Until you do, a visitor who signs up gets a viewer account with no access to any workspace; the super admin is never up for grabs.
 
 ### Attachment storage
 
@@ -403,7 +401,7 @@ Expect a short interruption: until both have restarted, one side holds the old p
 
 ## Upgrading from 2.x
 
-3.0.0 requires a super-admin secret: a 2.x release with `admin.secretName: ""` let the first person to open the signup page become super admin, and the chart now refuses to render without one (`admin.secretName is required from 3.0.0`). A release that already set `admin.secretName` keeps it and needs no change beyond the new invite-only default.
+3.0.0 requires a super-admin secret: a 2.x release with `admin.secretName: ""` let the first person to open the signup page become super admin, and the chart now refuses to render without one (`admin.secretName is required from 3.0.0`). A release that already set `admin.secretName` keeps it and needs no change.
 
 1. Create the secret with the email of your **current** super admin (Account settings → Users shows it). A different email renames that account to it, and if the new email belongs to another account, that account's base access moves to the super admin and the account is deleted. The password in the secret replaces the current one:
 
@@ -416,7 +414,7 @@ Expect a short interruption: until both have restarted, one side holds the old p
 2. Upgrade with `admin.secretName` set to it (`--set admin.secretName=my-nocodb-admin`, or in your values file).
 3. Sign in with the secret's password (`cpln secret reveal my-nocodb-admin`). Existing users, bases and invitations are unchanged.
 
-What else changes: signup becomes invite-only (`signup.inviteOnly: true`); set it to `false` to keep managing it in the UI. The NocoDB workload now gets access to one more secret, and the new replica can wait for that grant to take effect: if `cpln workload get-deployments RELEASE_NAME-nocodb --gvc GVC_NAME` is not ready after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-nocodb --gvc GVC_NAME`.
+What else changes: the NocoDB workload now gets access to one more secret, and the new replica can wait for that grant to take effect: if `cpln workload get-deployments RELEASE_NAME-nocodb --gvc GVC_NAME` is not ready after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-nocodb --gvc GVC_NAME`.
 
 ## Upgrading from 1.x
 
@@ -533,7 +531,7 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 - **2.0.0 moves new databases to PostgreSQL 19 (single-instance, the default) and 18 (HA).** A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. An existing HA cluster keeps PostgreSQL 17 with no action. See [Upgrading from 1.x](#upgrading-from-1x).
 - **All four prerequisite secrets must exist before install** — a missing `secrets.name`, super-admin, database credentials or Redis secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic. The `secrets.name` keys are write-once: rotating `NC_AUTH_JWT_SECRET` logs out every user, and changing `NC_CONNECTION_ENCRYPT_KEY` makes stored external-data-source credentials undecryptable.
 - **The super-admin secret applies at every start** — a password changed in the UI reverts at the next restart, and a different `NC_ADMIN_EMAIL` renames the existing super admin. Change the password in the secret, then force a redeployment. See [Super admin](#super-admin).
-- **Signup is invite-only by default** (`signup.inviteOnly: true`), re-applied at every start; with `false` it is an in-app setting that starts open on a new install.
+- **Signup stays open until you turn on invite-only** (Account settings → Settings → Invite only signup). Self-signups get a viewer account with no workspace access, never super admin.
 - **`nocodb.replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
 - **The first `helm upgrade` after an install briefly restarts the bundled Redis**, even when nothing about Redis changed; NocoDB exits rather than reconnecting and is restarted. At `replicas: 1` that is a short outage on a routine config change (the endpoint returns `503 no healthy upstream` for roughly a minute); at `replicas: 2` it was not user-visible. Later upgrades of the same release do not restart Redis.
 - **Rolling upgrades are seamless; an abruptly killed replica is not** — measured at `replicas: 2`: a full rolling upgrade served **434 of 434 requests with HTTP 200**, while a hard `kill -9` of one replica produced **6 × HTTP 503 out of 289 requests within an ~11 s window** before traffic settled. Running two replicas is what absorbs both cases.

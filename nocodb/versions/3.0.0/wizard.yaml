@@ -229,12 +229,11 @@ steps:
               requiredKeys: [NC_ADMIN_EMAIL, NC_ADMIN_PASSWORD]
               create:
                 suggestName: "context.releaseName + '-nocodb-admin'"
-          - path: signup.inviteOnly
-            type: boolean
-            label: Invite-only signup
-            description: >-
-              On, only invited users can create an account: at every start the chart turns on NocoDB's invite-only
-              setting. Off, the setting is left to Account settings, where it starts off for a new install.
+          - type: note
+            text: >-
+              After your first sign-in, turn on **Invite only signup** under Account settings → Settings, so only
+              invited users can create accounts. Until then, a visitor who signs up gets a viewer account with no
+              access to any workspace.
         rules:
           - rule: self.admin.secretName != null && self.admin.secretName != ''
             mirrors: nocodb.validateAdminSecret

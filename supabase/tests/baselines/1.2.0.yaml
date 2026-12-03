@@ -1,17 +1,13 @@
 # supabase 1.2.0 — the default shape at the chart's default sizes (sign-up open, as 1.2.0 shipped it).
 # Storage uses the local volume backend: the default AWS S3 backend needs a cloud account and a bucket CI does
 # not have. Postgres, Kong, PostgREST, Auth, Realtime, Storage and Studio all run; PgBouncer and backups stay
-# off as shipped.
-#
-# The JWT secret is FIXED, not generated: anonKey and serviceRoleKey must be HS256 JWTs signed by `secret`,
-# and the harness has no generator that can sign one. These three values are a throwaway CI-only set, minted
-# with the README snippet from the secret below; they are not used by any real install, and the release they
-# sign is private (no public access) and deleted at the end of every run. Every other credential is
-# generated per run.
+# off as shipped. The JWT set (signing secret plus anon and service_role keys signed by it) and every other
+# credential are generated per run.
 locations: [aws-us-east-1]
 timeoutSeconds: 1200
 
 generated:
+  jwt: jwt-set
   pgpw: hex
   studiopw: hex
   skb1: hex
@@ -21,9 +17,9 @@ secrets:
   jwt:
     type: dictionary
     entries:
-      secret: templates-ci-supabase-throwaway-jwt-secret-not-a-real-credential
-      anonKey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzY0NzIwMDAwLCJleHAiOjQxMDI0NDQ4MDB9.87NbKuuwW4CLRte5A7LQffaPijvTf8M4ysbOil2qZz4
-      serviceRoleKey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3NjQ3MjAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.ChoGkFdNH7zYGZPiZwO0qqa6VxZ4MoCsxdiFL-jGrFk
+      secret: "{gen.jwt}"
+      anonKey: "{gen.jwt.anon}"
+      serviceRoleKey: "{gen.jwt.service}"
       secretKeyBase: "{gen.skb1}{gen.skb2}"   # 64 hex characters
   pg:
     type: dictionary
@@ -35,8 +31,8 @@ secrets:
     payload: "{gen.studiopw}"
 
 vars:
-  anon_key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzY0NzIwMDAwLCJleHAiOjQxMDI0NDQ4MDB9.87NbKuuwW4CLRte5A7LQffaPijvTf8M4ysbOil2qZz4
-  service_key: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UiLCJpYXQiOjE3NjQ3MjAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.ChoGkFdNH7zYGZPiZwO0qqa6VxZ4MoCsxdiFL-jGrFk
+  anon_key: "{gen.jwt.anon}"
+  service_key: "{gen.jwt.service}"
 
 values:
   jwt:

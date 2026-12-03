@@ -46,7 +46,7 @@ pgbouncer:
 
 backup: # compatible with Postgres 17+
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
@@ -59,7 +59,7 @@ backup: # compatible with Postgres 17+
     bucket: my-postgres-bucket
     region: us-east-1
     cloudAccountName: my-s3-cloud-account
-    policyName: my-postgres-backup-policy # bucket-scoped IAM policy, see README
+    policyName: my-postgres-backup-policy # IAM policy for the backup job: write + read, no delete (README, Storage setup)
     prefix: postgres/backups # folder name where your backups will be stored
 
   gcp:
@@ -71,9 +71,32 @@ backup: # compatible with Postgres 17+
     endpoint: http://my-minio-workload:9000 # e.g. http://WORKLOAD_NAME:9000 for an internal MinIO template deployment
     bucket: my-postgres-bucket
     # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
-    # secret holding `accessKey` and `secretKey`. See Storage setup in the README.
+    # secret holding `accessKey` and `secretKey` of a write-only user. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
+
+  # ─── Retention cleanup ─────────────────────────────────────────────
+  # A separate job with its own credential deletes old VERIFIED backups (those with a manifest).
+  # Dumps without a manifest, including those from versions before 3.5.0 or 4.0.0-4.1.0, are never deleted.
+  # Not available with provider gcp yet.
+  retention:
+    enabled: false
+    dryRun: true           # true = only log what would be deleted; set false to delete
+    schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
+    keepDaily: 7           # newest backup of each of the 7 most recent days that have one
+    keepWeekly: 4          # newest backup of each of the 4 most recent ISO weeks that have one
+    maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+
+    resources:
+      cpu: 100m
+      memory: 128Mi
+
+    aws:
+      policyName: my-postgres-cleanup-policy # IAM policy for the cleanup: list + read + delete, no write (README)
+    minio:
+      # REQUIRED PREREQUISITE SECRET when retention is on and provider is `minio` — a `dictionary` secret
+      # with `accessKey` and `secretKey` of a list/read/delete user, NOT the backup's. See Storage setup.
+      credentialsSecretName: my-postgres-minio-cleanup-credentials
 
 # How the major-version boot guard names the fix in its log. Leave these alone when you install this
 # template directly. A template that bundles this one as a subchart sets them to its own values path

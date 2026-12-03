@@ -131,3 +131,7 @@ checks:
         rm -f "$F"
     expect:
       stdout: "(?s)^FULL_HAS_MARKER$.*^TRUNCATED_NO_MARKER$"
+
+  - <<: *dump-end-marker
+    since: 4.2.0
+    until: null

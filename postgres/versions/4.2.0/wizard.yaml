@@ -366,7 +366,8 @@ steps:
             advanced: true
             description: >-
               Tag 19.x.x carries the PostgreSQL 19 client, which also backs up a server pinned to
-              17 or 18.
+              17 or 18. Verified backups and the
+              retention cleanup need 19.2.0 or later.
           - path: backup.resources
             type: resources
             label: Backup job resources
@@ -385,6 +386,16 @@ steps:
         when: self.backup.enabled && self.backup.provider == 'aws'
         docs: "#aws-s3"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              (semverCompare(context.fromVersion, '3.5.0') < 0 ||
+              (semverCompare(context.fromVersion, '4.0.0') >= 0 && semverCompare(context.fromVersion, '4.2.0') < 0))
+            text: >-
+              The backup job no longer needs delete or list. Replace the JSON of the IAM policy named
+              below with the writer policy in the README (Upgrading to 4.2.0), so the job can no longer
+              delete your backups. Backups keep working until you do.
           - path: backup.aws.bucket
             type: string
             label: Bucket
@@ -412,7 +423,9 @@ steps:
             label: IAM policy name
             required: true
             example: true
-            description: An AWS IAM policy scoped to the bucket (an AWS object, not a Control Plane policy).
+            description: >-
+              An AWS IAM policy that lets the backup job write and read under the prefix, with no delete
+              (an AWS object, not a Control Plane policy). The README has the JSON.
           - path: backup.aws.prefix
             type: string
             label: Folder prefix
@@ -424,6 +437,14 @@ steps:
         when: self.backup.enabled && self.backup.provider == 'gcp'
         docs: "#gcs"
         fields:
+          - type: note
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              (semverCompare(context.fromVersion, '3.5.0') < 0 ||
+              (semverCompare(context.fromVersion, '4.0.0') >= 0 && semverCompare(context.fromVersion, '4.2.0') < 0))
+            text: >-
+              The chart now grants the backup job Storage Object Creator and Storage Object Viewer on the
+              bucket instead of Storage Object Admin, so it can no longer delete backups. Nothing to do.
           - path: backup.gcp.bucket
             type: string
             label: Bucket
@@ -452,6 +473,16 @@ steps:
         when: self.backup.enabled && self.backup.provider == 'minio'
         docs: "#minio"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              (semverCompare(context.fromVersion, '3.5.0') < 0 ||
+              (semverCompare(context.fromVersion, '4.0.0') >= 0 && semverCompare(context.fromVersion, '4.2.0') < 0))
+            text: >-
+              The backup job no longer needs delete or list. Create a write-only MinIO user as in the
+              README (Upgrading to 4.2.0) and choose a secret with its keys below, so the job can no
+              longer delete your backups. Root keys can delete everything.
           - path: backup.minio.endpoint
             type: string
             format: url
@@ -469,7 +500,9 @@ steps:
             type: ref
             label: MinIO credentials secret
             required: true
-            description: A dictionary secret with the keys `accessKey` and `secretKey`.
+            description: >-
+              A dictionary secret with the `accessKey` and `secretKey` of a MinIO user that can write and
+              read under the prefix, with no delete.
             ref:
               kind: secret
               format: name
@@ -496,6 +529,139 @@ steps:
             severity: warning
             paths: [backup.image]
             message: MinIO needs ghcr.io/controlplane-com/backup-images/postgres-backup; this image has no MinIO support.
+      - id: retention
+        title: Retention cleanup
+        toggle: backup.retention.enabled
+        when: self.backup.enabled
+        docs: "#backup-retention"
+        description: >-
+          A separate job with its own credential deletes old verified backups, keeping the newest of
+          each recent day and week. Backups without a manifest, including every backup taken by a
+          version without verified backups (before 3.5.0, or 4.0.0 to 4.1.0), are never deleted. Not
+          available with Google Cloud Storage yet.
+        fields:
+          - path: backup.retention.dryRun
+            type: boolean
+            label: Dry run (log only)
+            description: Logs what it would delete and deletes nothing.
+            help: >-
+              Read the job's log (`WOULD DELETE` lines and the `RESULT` summary) after a few runs, then
+              turn this off to start deleting.
+          - path: backup.retention.schedule
+            type: string
+            format: cron
+            label: Cleanup schedule (UTC)
+            required: true
+          - path: backup.retention.keepDaily
+            type: integer
+            label: Daily backups to keep
+            min: 1
+            required: true
+            suggestions: [7, 14, 30]
+            description: The newest backup of each of this many most recent days that have one.
+          - path: backup.retention.keepWeekly
+            type: integer
+            label: Weekly backups to keep
+            min: 0
+            required: true
+            suggestions: [0, 4, 8, 12]
+            description: The newest backup of each of this many most recent ISO weeks that have one.
+          - path: backup.retention.maxAgeHours
+            type: integer
+            label: Stop deleting after no backup for
+            unit: hours
+            min: 1
+            required: true
+            suggestions: [36, 60]
+            description: >-
+              When the newest verified backup is older than this, the job deletes nothing and fails, so
+              stopped backups never cost you the last good ones.
+          - path: backup.retention.aws.policyName
+            type: string
+            label: Cleanup IAM policy name
+            required: true
+            example: true
+            when: self.backup.provider == 'aws'
+            description: >-
+              An AWS IAM policy that lets the cleanup list, read and delete under the prefix, with no
+              write. Not the backup job's policy. The README has the JSON.
+          - path: backup.retention.minio.credentialsSecretName
+            type: ref
+            label: Cleanup MinIO credentials secret
+            required: true
+            when: self.backup.provider == 'minio'
+            description: >-
+              A dictionary secret with the `accessKey` and `secretKey` of a MinIO user that can list, read
+              and delete under the prefix. Not the backup job's keys.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [accessKey, secretKey]
+              create: { secretType: dictionary }
+          - path: backup.retention.resources
+            type: resources
+            label: Cleanup job resources
+            required: true
+            advanced: true
+        rules:
+          - rule: self.backup.provider != 'gcp'
+            mirrors: pg.validateRetention
+            paths: [backup.retention.enabled]
+            message: >-
+              Retention cleanup is not available with Google Cloud Storage yet. Turn it off, and expire
+              old backups with a bucket lifecycle rule (README, Backup retention).
+          - rule: >-
+              self.backup.provider == 'gcp' ||
+              ((self.backup.provider == 'aws' ? self.backup.aws.prefix : self.backup.minio.prefix) != null &&
+              (self.backup.provider == 'aws' ? self.backup.aws.prefix : self.backup.minio.prefix).matches('[^/\\s]'))
+            mirrors: pg.validateRetention
+            paths: [backup.aws.prefix, backup.minio.prefix]
+            message: >-
+              With retention on, the folder prefix must name a folder: an empty prefix would make the
+              cleanup list the whole bucket.
+          - rule: >-
+              self.backup.provider != 'aws' || self.backup.retention.aws.policyName == null ||
+              self.backup.retention.aws.policyName == '' ||
+              self.backup.retention.aws.policyName != self.backup.aws.policyName
+            mirrors: pg.validateRetention
+            paths: [backup.retention.aws.policyName]
+            message: >-
+              Use a separate IAM policy for the cleanup, so the backup job never gets delete.
+          - rule: >-
+              self.backup.provider != 'minio' || self.backup.retention.minio.credentialsSecretName == null ||
+              self.backup.retention.minio.credentialsSecretName == '' ||
+              self.backup.retention.minio.credentialsSecretName != self.backup.minio.credentialsSecretName
+            mirrors: pg.validateRetention
+            paths: [backup.retention.minio.credentialsSecretName]
+            message: >-
+              Use a separate MinIO user and secret for the cleanup, so the backup job never gets delete.
+          - rule: self.backup.retention.keepDaily == null || self.backup.retention.keepDaily >= 1
+            mirrors: pg.validateRetention
+            paths: [backup.retention.keepDaily]
+            message: Keep at least one daily backup.
+          - rule: self.backup.retention.schedule != self.backup.schedule
+            severity: warning
+            paths: [backup.retention.schedule]
+            message: Run the cleanup some hours after the backup, so it sees the newest backup.
+          - rule: self.backup.retention.maxAgeHours == null || self.backup.retention.maxAgeHours >= 24
+            severity: warning
+            paths: [backup.retention.maxAgeHours]
+            message: >-
+              Shorter than one day between daily backups: the cleanup would refuse to delete on most
+              days.
+          - rule: >-
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^1[789]\\.[0-9]+\\.[0-9]+$') ||
+              (!self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('17.') &&
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1],
+              self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('19.') ? '19.2.0' : '18.3.0') >= 0)
+            severity: warning
+            paths: [backup.image]
+            message: >-
+              This backup image has no cleanup job and writes no manifests. Retention needs backup image
+              18.3.0 or later (19.2.0 or later for PostgreSQL 19).
     rules:
       # A pgvector tag (0.8.7-pg18) reads as major 0, so a tag naming its PostgreSQL major with -pgNN is not judged here.
       - rule: "!self.backup.enabled || self.image.contains('-pg') || imageMajor(self.image) < 0 || imageMajor(self.image) >= 17"

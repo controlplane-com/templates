@@ -231,8 +231,8 @@ steps:
                 suggestName: "context.releaseName + '-nocodb-admin'"
           - type: note
             text: >-
-              After your first sign-in, turn on **Invite only signup** under Account settings → Settings, so only
-              invited users can create accounts. Until then, a visitor who signs up gets a viewer account with no
+              After your first sign-in, turn on **Allow signup only using invite url** under the user menu → Admin
+              Panel → Settings, so only invited users can create accounts. Until then, a visitor who signs up gets a viewer account with no
               access to any workspace.
         rules:
           - rule: self.admin.secretName != null && self.admin.secretName != ''
@@ -640,8 +640,8 @@ steps:
         type: boolean
         label: Serve on the public HTTPS endpoint
         description: >-
-          The UI, the API and shared views and forms on the canonical endpoint. Anyone who reaches it can sign
-          up until you turn on invite-only in the UI.
+          The UI, the API and shared views and forms on the canonical endpoint. Anyone who reaches it can create a
+          viewer account until you turn on invite-only signup in the Admin Panel.
       - path: internalAccess.type
         type: enum
         label: Who can connect internally

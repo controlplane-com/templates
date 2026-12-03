@@ -2,12 +2,6 @@ NocoDB {{ .Chart.Version }} is deploying as {{ include "nocodb.name" . }} in GVC
 
   Status:   cpln workload get-deployments {{ include "nocodb.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Database: {{ include "nocodb.postgres.host" . }}:5432
-{{- if .Release.IsUpgrade }}
-
-UPGRADING FROM 2.x? NocoDB now reads the super-admin secret {{ .Values.admin.secretName }}. If
-{{ include "nocodb.name" . }} is not ready after 5 minutes, the new secret grant is still taking effect: run
-  cpln workload force-redeployment {{ include "nocodb.name" . }} --gvc {{ .Values.global.cpln.gvc }}
-{{- end }}
 {{- if .Values.postgresHA.enabled }}
 
 UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster

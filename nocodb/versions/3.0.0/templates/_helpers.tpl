@@ -134,6 +134,13 @@ README states the URL-safe constraint the render can no longer check.
 
 {{/* Labeling */}}
 
+{{- define "nocodb.tags" -}}
+{{- include "cpln-common.tags" . }}
+{{- end }}
+
+
+{{/* Validation */}}
+
 {{/*
 Super admin (required from 3.0.0). Without NC_ADMIN_EMAIL/NC_ADMIN_PASSWORD the
 first browser signup becomes super admin, so whoever reaches a fresh public
@@ -145,13 +152,6 @@ default fails here with the steps to keep its existing super admin.
 {{- fail "nocodb: admin.secretName is required from 3.0.0 — the name of your pre-created `dictionary` secret holding NC_ADMIN_EMAIL and NC_ADMIN_PASSWORD (at least 8 characters). NocoDB creates that super admin at boot, so nobody can claim the instance through the signup page. Upgrading a release that had no admin secret: put the email of your CURRENT super admin in NC_ADMIN_EMAIL (a different email renames that account) — see \"Upgrading from 2.x\" in the README." -}}
 {{- end -}}
 {{- end -}}
-
-{{- define "nocodb.tags" -}}
-{{- include "cpln-common.tags" . }}
-{{- end }}
-
-
-{{/* Validation */}}
 
 {{- define "nocodb.validate" -}}
 {{- include "nocodb.validatePostgresHAImage" . -}}

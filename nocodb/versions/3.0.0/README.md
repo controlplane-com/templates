@@ -384,7 +384,7 @@ cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
 ```
 
-Then force-redeploy `RELEASE_NAME-nocodb`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (about 9 minutes measured with one replica), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
+Then force-redeploy `RELEASE_NAME-nocodb`, which keeps the old password until it restarts. The database itself drops connections briefly at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes, so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
 pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
@@ -410,6 +410,8 @@ Expect a short interruption: until both have restarted, one side holds the old p
      --entry NC_ADMIN_EMAIL=CURRENT_SUPER_ADMIN_EMAIL \
      --entry NC_ADMIN_PASSWORD="$(openssl rand -hex 16)"
    ```
+
+   **If the current super admin is not yours** (on 2.x a stranger could have claimed it), put your own email in `NC_ADMIN_EMAIL` instead. NocoDB renames that super admin to your email and sets the secret's password on it, so whoever claimed it can no longer sign in. Afterwards, check **Account settings → Users** for accounts you do not recognize.
 
 2. Upgrade with `admin.secretName` set to it (`--set admin.secretName=my-nocodb-admin`, or in your values file).
 3. Sign in with the secret's password (`cpln secret reveal my-nocodb-admin`). Existing users, bases and invitations are unchanged.
@@ -533,8 +535,8 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 - **The super-admin secret applies at every start** — a password changed in the UI reverts at the next restart, and a different `NC_ADMIN_EMAIL` renames the existing super admin. Change the password in the secret, then force a redeployment. See [Super admin](#super-admin).
 - **Signup stays open until you turn on invite-only** (Account settings → Settings → Invite only signup). Self-signups get a viewer account with no workspace access, never super admin.
 - **`nocodb.replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
-- **The first `helm upgrade` after an install briefly restarts the bundled Redis**, even when nothing about Redis changed; NocoDB exits rather than reconnecting and is restarted. At `replicas: 1` that is a short outage on a routine config change (the endpoint returns `503 no healthy upstream` for roughly a minute); at `replicas: 2` it was not user-visible. Later upgrades of the same release do not restart Redis.
-- **Rolling upgrades are seamless; an abruptly killed replica is not** — measured at `replicas: 2`: a full rolling upgrade served **434 of 434 requests with HTTP 200**, while a hard `kill -9` of one replica produced **6 × HTTP 503 out of 289 requests within an ~11 s window** before traffic settled. Running two replicas is what absorbs both cases.
+- **The first `helm upgrade` after an install briefly restarts the bundled Redis**, even when nothing about Redis changed; NocoDB exits rather than reconnecting and is restarted. At `replicas: 1` that is a short outage on a routine config change (the endpoint returns `503 no healthy upstream` until NocoDB is back); `replicas: 2` keeps serving through it. Later upgrades of the same release do not restart Redis.
+- **Run two replicas for availability** — at `replicas: 2` a rolling upgrade keeps serving every request. A replica that dies abruptly is removed from traffic only at the next readiness check, so requests routed to it in that window get HTTP 503 until it is.
 - **Live updates arrive over HTTP long-poll, not websockets** — `POST /jobs/listen` backed by Redis pub-sub is the real path (socket.io at this version carries telemetry only), so debug a stalled live update at Redis and that endpoint.
 - **Background jobs run inside the web process** — Community Edition ships only an in-process queue, so a long import, export or base duplication dies with the replica running it and must be re-run. Multi-replica buys request availability and rolling upgrades, not job durability.
 - **`nocodb.siteUrl` must match the URL browsers use** — it drives invite/reset links and the auth cookie secure flag; leave it empty unless a custom domain is in play.

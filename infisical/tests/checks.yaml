@@ -26,9 +26,12 @@ checks:
 
   - id: admin-setup-token
     description: >-
-      On a fresh install, admin sign-up (POST /api/v1/admin/signup) without the setup token and with a wrong one
-      is refused with 403 SUPER_ADMIN_INVALID_SETUP_TOKEN and creates nothing; with the token from the keys
-      secret it succeeds (200), the instance is then initialized, and a second sign-up is refused.
+      On a fresh install, admin sign-up (POST /api/v1/admin/signup) without the setup token and with a wrong one,
+      and POST /api/v1/admin/bootstrap without it, are refused with 403 SUPER_ADMIN_INVALID_SETUP_TOKEN and
+      create nothing; with the token from the keys secret sign-up succeeds (200), the instance is then
+      initialized with open sign-up closed, and a second sign-up is refused. A stranger's email sign-up before
+      setup is accepted (200, v0.167.21 opens sign-up until the admin exists; with SMTP off the code only goes
+      to the server log).
     issue: "#5618"
     since: 3.0.0
     scenarios: "^install "
@@ -53,9 +56,13 @@ checks:
         const signup = (extra) => call('POST', '/api/v1/admin/signup', Object.assign({ email: E, password: P, firstName: 'E2E', organizationName: 'e2e' }, extra));
         async function main() {
           const c0 = await cfg();
-          console.log('BEFORE initialized=' + c0.initialized + ' tokenRequired=' + c0.isInstanceSetupTokenRequired);
+          console.log('BEFORE initialized=' + c0.initialized + ' tokenRequired=' + c0.isInstanceSetupTokenRequired + ' allowSignUp=' + c0.allowSignUp);
+          const pre = await call('POST', '/api/v3/signup/email/signup', { email: 'e2e-early-stranger@example.com' });
+          console.log('PRESTRANGER ' + pre.s + ' ' + pre.d.message);
           const none = await signup({});
           console.log('NOTOKEN ' + none.s + ' ' + none.d.error);
+          const boot = await call('POST', '/api/v1/admin/bootstrap', { email: E, password: P, organization: 'e2e' });
+          console.log('BOOTNOTOKEN ' + boot.s + ' ' + boot.d.error);
           const wrong = await signup({ setupToken: 'wrong-' + process.env.E2E_TOKEN.slice(0, 20) });
           console.log('WRONGTOKEN ' + wrong.s + ' ' + wrong.d.error);
           const c1 = await cfg();
@@ -70,7 +77,7 @@ checks:
         main().catch((e) => console.log('FAILED ' + e.message));
         JS
     expect:
-      stdout: "(?s)^BEFORE initialized=false tokenRequired=true$.*^NOTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^WRONGTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^STILL initialized=false$.*^WITHTOKEN 200 user=e2e-admin@example\\.com$.*^AFTER initialized=true tokenRequired=false allowSignUp=false$.*^AGAIN 400 SUPER_ADMIN_INSTANCE_ALREADY_SET_UP$"
+      stdout: "(?s)^BEFORE initialized=false tokenRequired=true allowSignUp=true$.*^PRESTRANGER 200 Sent an email verification code to e2e-early-stranger@example\\.com$.*^NOTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^BOOTNOTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^WRONGTOKEN 403 SUPER_ADMIN_INVALID_SETUP_TOKEN$.*^STILL initialized=false$.*^WITHTOKEN 200 user=e2e-admin@example\\.com$.*^AFTER initialized=true tokenRequired=false allowSignUp=false$.*^AGAIN 400 SUPER_ADMIN_INSTANCE_ALREADY_SET_UP$"
     # One attempt only: a second run finds the admin created and cannot prove the refusal again. app-serving
     # (above) has already waited for the server.
     retries: 1

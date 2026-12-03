@@ -95,10 +95,13 @@ steps:
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '3.0.0') < 0
             text: >-
+              Before upgrading, sign in, open Admin > Resource Overview and confirm that the only Server Admin is
+              your own account; if anyone else is, treat the instance as compromised (rotate what it stores, and
+              restore a backup from before that account or reinstall) instead of upgrading.
               This version also reads `INSTANCE_SETUP_TOKEN` (6-32 characters) from the keys secret. Add it to
               the existing secret before you upgrade, next to the two keys you keep unchanged
               (`cpln secret edit SECRET_NAME`); without it the new version waits and the old one keeps serving.
-              Back up the database first: Infisical migrates it on the first boot (README, Upgrading from 2.0.0).
+              Snapshot the database volume first: Infisical migrates it on the first boot (README, Upgrading from 2.0.0).
           - path: secrets.name
             type: ref
             label: Keys secret

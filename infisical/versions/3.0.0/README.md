@@ -154,13 +154,14 @@ The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`c
 cpln secret reveal my-infisical-secrets -o yaml   # data.INSTANCE_SETUP_TOKEN
 ```
 
-Without the right token the page shows "The setup token is missing or incorrect." and nothing is created. Once the admin exists, Infisical ignores the token and closes open sign-up: other people join by invitation, unless the admin re-opens sign-up in the admin panel (General). Automation can create the admin with `POST /api/v1/admin/bootstrap` instead, sending the token as `setupToken` with `email`, `password` and `organization`.
+Without the right token the page shows "The setup token is missing or incorrect." and nothing is created. Until the admin exists, ordinary email sign-up (`/signup`) is open too: anyone can request a verification code. With `smtp` off the code goes only to the Infisical log, so nobody can finish; with `smtp` on, an outsider can finish and keep a normal account with its own organization. Such an account is never a server admin, but it stays after setup, so with `smtp` on create the admin right after install and check Admin > Resource Overview for users you don't know. Once the admin exists, Infisical ignores the token and closes open sign-up: other people join by invitation, unless the admin re-opens sign-up in the admin panel (General). Automation can create the admin with `POST /api/v1/admin/bootstrap` instead, sending the token as `setupToken` with `email`, `password` and `organization`.
 
 ## Upgrading from 2.0.0
 
 3.0.0 makes the setup token required and moves Infisical from v0.162.14 to v0.167.21.
 
-1. **Add `INSTANCE_SETUP_TOKEN` to your keys secret before you upgrade.** Without it the new Infisical waits on the missing key while the previous version keeps serving. Your admin already exists, so the token is never asked for; it only has to be present (6-32 characters). In the editor, add one line under `data:` next to `ENCRYPTION_KEY` and `AUTH_SECRET` and leave those two untouched:
+1. **Check who is admin.** Through 2.0.0 the first visitor to a new instance became its admin. Sign in, open Admin > Resource Overview and confirm that the only Server Admin is your own account. If anyone else is, treat the instance as compromised: do not upgrade it in place; rotate everything stored in it, and restore from a backup taken before that account appeared, or reinstall from scratch with a new keys secret.
+2. **Add `INSTANCE_SETUP_TOKEN` to your keys secret before you upgrade.** Without it the new Infisical waits on the missing key while the previous version keeps serving. Your admin already exists, so the token is never asked for; it only has to be present (6-32 characters). In the editor, add one line under `data:` next to `ENCRYPTION_KEY` and `AUTH_SECRET` and leave those two untouched:
 
    ```bash
    openssl rand -hex 16                              # the value to add
@@ -168,12 +169,18 @@ Without the right token the page shows "The setup token is missing or incorrect.
    cpln secret reveal my-infisical-secrets -o yaml   # three keys; ENCRYPTION_KEY and AUTH_SECRET unchanged
    ```
 
-2. **Back up the database first.** Infisical runs its schema migrations on the first boot of the new version, and Infisical has no supported way back to v0.162.14 on the migrated database. Take a snapshot of the database volume or a `postgres.backup` run right before the upgrade; going back means restoring it with 2.0.0.
-3. **Upgrade** with your usual values. With `infisical.replicas` of 2 or more, old and new replicas serve side by side for a moment and requests that land on an old one can fail until the rollout finishes.
+3. **Back up the database.** Infisical runs its schema migrations on the first boot of the new version and has no supported way back to v0.162.14 on the migrated database. Snapshot the database volume right before the upgrade (or run a dump as in [Backing up the bundled database](#backing-up-the-bundled-database)); going back means restoring it with 2.0.0:
+
+   ```bash
+   cpln volumeset snapshot create RELEASE_NAME-pg-vs --gvc GVC_NAME --snapshot-name before-infisical-3
+   cpln volumeset snapshot get RELEASE_NAME-pg-vs --gvc GVC_NAME     # the snapshot is listed
+   ```
+
+4. **Upgrade** with your usual values. With `infisical.replicas` of 2 or more, old and new replicas serve side by side for a moment and requests that land on an old one can fail until the rollout finishes.
 
 What changes in Infisical between v0.162.14 and v0.167.21, from Infisical's release notes:
 
-- **API calls that now fail:** creating a native integration (`POST /api/v1/integration`, 400: use Secret Syncs); creating a proxied service (400: use Agent Vault); reading audit logs through the API without a license that includes them (400; logs are still recorded); `selectedMfaMethod` on the organization API (use `allowedMfaMethods`); duplicate secret imports and a second active SSO method (409); deleting the LDAP config by emptying it (use its `DELETE` endpoint); HPE iLO app connections, now under `/api/v1/app-connections/redfish`.
+- **API calls that now fail:** creating a native integration (`POST /api/v1/integration`, 400: use Secret Syncs); reading audit logs through the API without a license that includes them (400; logs are still recorded); `selectedMfaMethod` on the organization API (use `allowedMfaMethods`); duplicate secret imports and a second active SSO method (409). A few narrower API moves (proxied services, LDAP config deletion, HPE iLO connections) are in the upgrade impact notes linked below.
 - **SSO enforcement** moved to `PATCH /api/v1/organization/sso-settings`; the old route returns 200 without applying it. A new SAML, OIDC or LDAP config needs a verified email domain.
 - **New limits:** a secret value holds at most 100 references, a comment 10,000 characters and metadata 50 entries; project access requests need a justification.
 - **Access approval policies** move to a new model during the upgrade. Afterwards, look for policies it could not move and recreate them:
@@ -183,7 +190,6 @@ What changes in Infisical between v0.162.14 and v0.167.21, from Infisical's rele
    ```
 
 - **Secret scanning** emails go to project admins only, not to commit authors who are plain members. TLS certificate auth rejects some certificate chains it accepted before.
-- **Encryption key rotation** appears under Admin > Encryption. Leave it alone: this template keeps one `ENCRYPTION_KEY` in the keys secret, and older versions cannot read a rotated key.
 
 The full per-release notes are in Infisical's [upgrade impact data](https://github.com/Infisical/infisical/tree/main/upgrade-impact/data/releases).
 
@@ -312,7 +318,7 @@ Check the object size before restoring from one.
 ## Important Notes
 
 - **Both prerequisite secrets must exist before install** — the keys secret (`secrets.name`, with all three keys) and the database credentials secret (`postgres.config.credentialsSecretName`) — and so must the Redis password secret when Redis auth is on. A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
-- **`ENCRYPTION_KEY` and `AUTH_SECRET` are write-once — never rotate them.** `ENCRYPTION_KEY` encrypts every stored secret; `AUTH_SECRET` signs all sessions. A database copied into another release is readable only with the same keys secret.
+- **`ENCRYPTION_KEY` and `AUTH_SECRET` are write-once — never rotate them.** `ENCRYPTION_KEY` encrypts every stored secret; `AUTH_SECRET` signs all sessions. A database copied into another release is readable only with the same keys secret. Leave the key rotation under Admin > Encryption alone too: this template keeps one `ENCRYPTION_KEY` in the keys secret, and older versions cannot read a rotated key.
 - **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release with the same keys secret. See [Upgrading from 1.x](#upgrading-from-1x).
 - **Changing the database password is a database change first.** Editing the secret alone does nothing to the database, and a running workload keeps the values it started with. Run `ALTER ROLE <username> PASSWORD '...'` in PostgreSQL, then `cpln secret edit SECRET_NAME`, then right away `cpln workload force-redeployment RELEASE_NAME-infisical --gvc GVC_NAME`, and wait until `get-deployments` shows a higher version number, alone and ready (right after the command the status may not show the restart yet, and `ready: true` alone can still describe the old replica). Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
 - **Admin sign-up needs the setup token** (`INSTANCE_SETUP_TOKEN` in the keys secret) until the first admin exists; after that Infisical closes open sign-up by itself. Re-opening it in the admin panel (General) lets anyone who reaches the endpoint create an account.

@@ -9,8 +9,8 @@
   nothing to buy or register, nothing enterprise-gated.
 - Deliberately **not** a Patroni "standby cluster" (a separate consensus store per region): a
   standby leader is read-only and promoting it is a manual operation.
-- Ships with `etcd-multi-location` as a subchart (alias `etcd`), pinned to **2.0.0** since this
-  chart's 2.0.0. The two were designed, tested and merged together, and are converted together.
+- Ships with `etcd-multi-location` as a subchart (alias `etcd`), pinned to **2.1.0** (2.0.0 from this
+  chart's 2.0.0 to 2.1.0). The two were designed, tested and merged together, and are converted together.
 - **2.0.0 is the GVC-removal conversion.** 1.x created its own GVC; 2.0.0 does not, and refuses to
   render if the 1.x `global.gvc` key is still present. It sits third in the grafana stack's forced
   order — `etcd-multi-location` -> **`postgres-multi-location`** -> `redis-multi-location` ->
@@ -397,3 +397,5 @@ The bundled etcd subchart must be pinned to **1.0.1 or later** (2.0.0 as of this
 - Side finding: switching `backup.provider` leaves **both** cloud blocks on the stored identity (`usable: true` for each) even though the render contains only the new one.
 - Still not run: a volumeset growth event (needs ~80-90 min of sustained load).
 - **2.1.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+- **etcd volume snapshots (2.2.0, work item 5219):** the etcd-multi-location subchart moves 2.0.0 → 2.1.0, whose volume set renders `snapshots` with a daily `0 3 * * *` schedule, 7d retention and a final snapshot (through 2.0.0 none was ever taken). Exposed as `etcd.volumeset.snapshots.schedule` (`""` = off) + `retentionDuration` in values, README and the wizard (advanced; the subchart enforces at most hourly at render).

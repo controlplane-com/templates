@@ -335,11 +335,31 @@ def generate_pkcs12(passphrase):
             return base64.b64encode(f.read()).decode()
 
 
+HATCHET_ADMIN_IMAGE = "ghcr.io/hatchet-dev/hatchet/hatchet-admin:v0.120.24"
+
+
+def generate_hatchet_keyset():
+    """Hatchet's encryption keys: Tink keysets only its own CLI can make, so the pinned hatchet-admin
+    image writes them (docker on the runner). Returns {master, private, public, cookies}."""
+    with tempfile.TemporaryDirectory() as d:
+        os.chmod(d, 0o777)  # the image runs as root, the runner's user reads the files back
+        subprocess.run(["docker", "run", "--rm", "-v", f"{d}:/k", HATCHET_ADMIN_IMAGE, "/hatchet/hatchet-admin",
+                        "keyset", "create-local-keys", "--key-dir", "/k"], check=True, capture_output=True)
+        subprocess.run(["docker", "run", "--rm", "-v", f"{d}:/k", HATCHET_ADMIN_IMAGE, "chmod", "644",
+                        "/k/master.key", "/k/private_ec256.key", "/k/public_ec256.key"], check=True, capture_output=True)
+        read = lambda n: open(os.path.join(d, n)).read().strip()
+        return {"master": read("master.key"), "private": read("private_ec256.key"),
+                "public": read("public_ec256.key"),
+                "cookies": f"{pysecrets.token_hex(16)} {pysecrets.token_hex(16)}"}
+
+
 def generate(kind):
     if kind == "kraft-cluster-id":  # a KRaft cluster id is a base64url UUID without padding
         return base64.urlsafe_b64encode(pysecrets.token_bytes(16)).decode().rstrip("=")
     if kind == "fernet":  # a Fernet key is 32 random bytes, base64url WITH padding (44 characters)
         return base64.urlsafe_b64encode(pysecrets.token_bytes(32)).decode()
+    if kind == "password":  # upper, lower and a digit for password policies; still URL-safe
+        return "Aa1" + pysecrets.token_hex(13)
     return pysecrets.token_hex(16)
 
 
@@ -354,6 +374,11 @@ def prepare(t, base, ctx, version):
                 ctx[f"gen.{key}.passphrase"] = generate("hex")
                 mask(ctx[f"gen.{key}.passphrase"])
                 ctx[f"gen.{key}"] = generate_pkcs12(ctx[f"gen.{key}.passphrase"])
+            elif kind == "hatchet-keyset":  # {gen.KEY.master|private|public|cookies}
+                for part, v in generate_hatchet_keyset().items():
+                    ctx[f"gen.{key}.{part}"] = v
+                    mask(v)
+                ctx[f"gen.{key}"] = ctx[f"gen.{key}.master"]
             else:
                 ctx[f"gen.{key}"] = generate(kind)
             mask(ctx[f"gen.{key}"])

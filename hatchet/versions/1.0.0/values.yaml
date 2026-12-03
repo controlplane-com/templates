@@ -1,0 +1,162 @@
+# ─── Hatchet release ──────────────────────────────────────────────────────────
+# One tag for every Hatchet image this chart runs (engine, dashboard and the
+# hatchet-lite tooling image that applies database migrations). Upgrade forward
+# only: migrations are one-way, so never set an older tag on an existing install.
+images:
+  repository: ghcr.io/hatchet-dev/hatchet
+  tag: v0.120.24
+
+# ─── Engine (gRPC; workers connect here) ─────────────────────────────────────
+engine:
+  replicas: 1 # 1-3. 2+ keeps tasks dispatching while a replica restarts (README "High availability")
+  resources:
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1000m
+    maxMemory: 1Gi
+  # Workers inside this GVC (or this org, with internalAccess.type: same-org) reach the
+  # engine at {release}-hatchet-engine.{gvc}.cpln.local:7070 without this.
+  publicAccess:
+    enabled: false # true: workers anywhere connect to the engine's canonical endpoint on :443 over TLS (README "Workers outside Control Plane")
+    allowedCIDRs: # IP ranges allowed to reach the public engine; every call still needs an API token
+      - 0.0.0.0/0
+
+# ─── Dashboard and REST API ──────────────────────────────────────────────────
+dashboard:
+  replicas: 1 # 1-2
+  resources:
+    minCpu: 100m
+    minMemory: 256Mi
+    maxCpu: 500m
+    maxMemory: 512Mi
+  publicAccess:
+    enabled: true # signup is off: only accounts you create can log in. false = API reachable internally only, no browser login
+    allowedCIDRs: # IP ranges allowed to open the dashboard
+      - 0.0.0.0/0
+
+# ─── Prerequisite secrets ────────────────────────────────────────────────────
+admin:
+  # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL. A `dictionary`
+  # secret with keys `email` and `password` (8-64 characters with an upper-case
+  # letter, a lower-case letter and a digit). Read on the FIRST boot only; later
+  # changes do nothing (README "Admin password"). If it does not exist the
+  # deployment WEDGES silently.
+  secretName: my-hatchet-admin
+
+keys:
+  # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL. A `dictionary`
+  # secret with keys `masterKeyset`, `jwtPrivateKeyset`, `jwtPublicKeyset` and
+  # `cookieSecrets`, generated with the commands in README Prerequisites. Keep a
+  # copy: losing or changing it invalidates every API token and encrypted value.
+  secretName: my-hatchet-keys
+
+# ─── Email (optional) ────────────────────────────────────────────────────────
+# Sends member invites and failure alerts.
+smtp:
+  enabled: false
+  serverAddress: change-me-smtp.example.com:587 # host:port; STARTTLS is used when the server offers it
+  fromEmail: change-me@example.com
+  fromName: Hatchet
+  supportEmail: change-me@example.com
+  # Optional `dictionary` secret with keys `username` and `password` (PLAIN auth),
+  # e.g. my-hatchet-smtp. Empty = the server accepts mail without authentication.
+  credentialsSecretName: ""
+
+# ─── Example worker (optional) ───────────────────────────────────────────────
+# Runs Hatchet's load-test worker so you can watch runs end to end in the
+# dashboard; it creates its own API token at boot. Your real workers are your code.
+exampleWorker:
+  enabled: false
+
+# ─── Access ──────────────────────────────────────────────────────────────────
+internalAccess: # internal firewall for the engine (gRPC :7070) and dashboard (:80)
+  type: same-gvc # options: none, same-gvc, same-org, workload-list; this chart's own workloads are always allowed
+  workloads: [] # used with workload-list
+  # workloads:
+  #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+# ─── Database: Highly Available PostgreSQL (default) ─────────────────────────
+# Deploys the postgres-highly-available template: 3 Patroni replicas, 3 etcd
+# replicas and an HAProxy leader endpoint Hatchet connects to.
+# set postgresHA.enabled: false and postgres.enabled: true for a lighter single instance
+postgresHA:
+  enabled: true
+  image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters
+  config:
+    # REQUIRED PREREQUISITE SECRET (HA mode) — CREATE IT BEFORE YOU INSTALL. A
+    # `dictionary` secret with keys `username`, `password` and `database` (e.g.
+    # hatchet). If it does not exist the deployment WEDGES silently. Hatchet
+    # connects with the same keys. See README Prerequisites.
+    credentialsSecretName: my-hatchet-db-credentials
+  replicas: 3
+  volumeset:
+    capacity: 10 # initial capacity in GiB per replica (minimum is 10)
+  backup: # optional database backups (postgres-highly-available template docs)
+    enabled: false
+    mode: logical # logical or wal-g
+    resources:
+      cpu: 100m
+      memory: 512Mi # 128Mi OOM-kills wal-g mid-backup
+    logical:
+      image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.2.0
+      schedule: "0 2 * * *" # daily at 2am UTC
+    walg:
+      intervalSeconds: 21600 # every 6 hours
+    provider: aws # options: aws, gcp, minio
+    aws:
+      bucket: my-hatchet-pg-backup-bucket
+      region: us-east-1
+      cloudAccountName: my-s3-cloud-account
+      policyName: my-hatchet-pg-backup-policy
+      prefix: postgres/backups
+    gcp:
+      bucket: my-hatchet-pg-backup-bucket
+      cloudAccountName: my-gcs-cloud-account
+      prefix: postgres/backups
+    minio:
+      endpoint: http://my-minio-workload:9000
+      bucket: my-hatchet-pg-backup-bucket
+      # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
+      # secret with keys `accessKey` and `secretKey`.
+      credentialsSecretName: my-hatchet-minio-credentials
+      prefix: postgres/backups
+
+# ─── Database: Single-instance PostgreSQL ────────────────────────────────────
+postgres:
+  enabled: false
+  image: postgres:19
+  upgradeHint: # how the PostgreSQL boot guard names the fix in its log; leave as is
+    imageKey: postgres.image
+    consoleField: "Upgrade > Database server > Postgres image"
+    readme: 'README, "Database"'
+  config:
+    # REQUIRED PREREQUISITE SECRET (single-instance mode) — the same kind of
+    # `dictionary` secret as postgresHA.config.credentialsSecretName.
+    credentialsSecretName: my-hatchet-db-credentials
+  volumeset:
+    capacity: 10 # initial capacity in GiB (minimum is 10)
+  backup: # optional database backups (postgres template docs)
+    enabled: false
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0
+    schedule: "0 2 * * *" # daily at 2am UTC
+    resources:
+      cpu: 100m
+      memory: 128Mi
+    provider: aws # options: aws, gcp, minio
+    aws:
+      bucket: my-hatchet-pg-backup-bucket
+      region: us-east-1
+      cloudAccountName: my-s3-cloud-account
+      policyName: my-hatchet-pg-backup-policy
+      prefix: postgres/backups
+    gcp:
+      bucket: my-hatchet-pg-backup-bucket
+      cloudAccountName: my-gcs-cloud-account
+      prefix: postgres/backups
+    minio:
+      endpoint: http://my-minio-workload:9000
+      bucket: my-hatchet-pg-backup-bucket
+      # REQUIRED PREREQUISITE SECRET when provider is `minio` — a `dictionary`
+      # secret with keys `accessKey` and `secretKey`.
+      credentialsSecretName: my-hatchet-minio-credentials
+      prefix: postgres/backups

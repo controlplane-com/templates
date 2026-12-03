@@ -1,0 +1,68 @@
+{{- if .Values.exampleWorker.enabled }}
+kind: workload
+name: {{ include "hatchet.exampleWorker.name" . }}
+description: Hatchet example worker (Hatchet's load-test worker) with a self-minted API token
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "hatchet.tags" . | nindent 4 }}
+spec:
+  type: standard
+  identityLink: //identity/{{ include "hatchet.identity.name" . }}
+  containers:
+    # Mints an API token for the default tenant at boot (a new token per start) and hands it to
+    # the worker over the shared scratch volume.
+    - name: token
+      image: {{ include "hatchet.image" (dict "root" . "name" "hatchet-lite") }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "hatchet.inlineScript" (include "hatchet.script.token" .) | nindent 10 }}
+      inheritEnv: false
+      minCpu: 25m
+      minMemory: 32Mi
+      cpu: 250m
+      memory: 256Mi
+      env:
+        {{- include "hatchet.env.server" (dict "root" . "pool" "2" "internalGrpc" (printf "%s:7070" (include "hatchet.engine.fqdn" .))) | nindent 8 }}
+        - name: HATCHET_ENGINE_READY_URL
+          value: http://{{ include "hatchet.engine.fqdn" . }}:8733/ready
+        - name: HATCHET_TENANT_ID
+          value: {{ include "hatchet.tenantId" . }}
+      volumes:
+        - path: /hatchet-worker
+          recoveryPolicy: retain
+          uri: scratch://hatchet-worker
+    - name: worker
+      image: {{ include "hatchet.image" (dict "root" . "name" "hatchet-loadtest") }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "hatchet.inlineScript" (include "hatchet.script.worker" .) | nindent 10 }}
+      inheritEnv: false
+      minCpu: 50m
+      minMemory: 64Mi
+      cpu: 250m
+      memory: 256Mi
+      env:
+        # Inside the GVC: plaintext to the engine's service address (the mesh encrypts the hop),
+        # and the REST API through the dashboard's internal address.
+        - name: HATCHET_CLIENT_HOST_PORT
+          value: {{ include "hatchet.engine.fqdn" . }}:7070
+        - name: HATCHET_CLIENT_TLS_STRATEGY
+          value: none
+        - name: HATCHET_CLIENT_SERVER_URL
+          value: http://{{ include "hatchet.dashboard.fqdn" . }}
+        - name: HATCHET_CLIENT_LOG_LEVEL
+          value: info
+      volumes:
+        - path: /hatchet-worker
+          recoveryPolicy: retain
+          uri: scratch://hatchet-worker
+  {{- include "hatchet.defaultOptions" (dict "replicas" 1 "timeout" 60) | nindent 2 }}
+  firewallConfig:
+    external:
+      {{- include "hatchet.firewall.external" (dict "enabled" false "cidrs" list) | nindent 6 }}
+    internal:
+      inboundAllowType: none
+      inboundAllowWorkload: []
+  {{- include "hatchet.rolloutOptions" . | nindent 2 }}
+{{- end }}

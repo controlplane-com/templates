@@ -1,0 +1,130 @@
+# Feature checks for the hatchet template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
+# admin_password, tenant_id).
+#
+# Most checks run in the engine's `bootstrap` container (the hatchet-lite image: bash, curl, psql and the
+# hatchet-admin CLI, whose wrapper reads the derived settings from /tmp/hatchet.env). They call the
+# dashboard's internal address, as a service in the GVC would. The runner reads any {word} as a
+# placeholder, so the scripts write $var, never the braced form.
+checks:
+  - id: seeded-once
+    description: The first boot created exactly one account (the admin secret's) and the default tenant.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        . /tmp/hatchet.env
+        psql "$DATABASE_URL" -XAt <<'SQL'
+        SELECT 'users=' || count(*) FROM "User";
+        SELECT 'admin=' || count(*) FROM "User" WHERE email = '{admin_email}';
+        SELECT 'tenants=' || count(*) FROM "Tenant" WHERE id = '{tenant_id}' AND slug = 'default';
+        SQL
+    expect:
+      stdout: "(?s)^users=1$.*^admin=1$.*^tenants=1$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: login-and-refusals
+    description: The admin logs in; a wrong password and a self-signup are refused.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        D=http://{release}-hatchet.{gvc}.cpln.local
+        post() { curl -s -m 20 -o /tmp/body -D /tmp/hdr -H 'content-type: application/json' -d "$2" "$D$1"; awk 'NR==1{print $2}' /tmp/hdr; }
+        echo "LOGIN=$(post /api/v1/users/login "$(printf '{"email":"%s","password":"%s"}' '{admin_email}' '{admin_password}')")"
+        echo "BAD=$(post /api/v1/users/login "$(printf '{"email":"%s","password":"%s"}' '{admin_email}' 'Wrong-Passw0rd9')")"
+        echo "SIGNUP=$(post /api/v1/users/register '{"name":"x","email":"intruder@example.com","password":"Intruder-Passw0rd1"}') $(cat /tmp/body)"
+    expect:
+      stdout: "(?s)^LOGIN=200$.*^BAD=40[01]$.*^SIGNUP=400 .*user signups are disabled"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: token-auth
+    description: An API token from hatchet-admin is accepted by the REST API; no token is refused.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        D=http://{release}-hatchet.{gvc}.cpln.local
+        T=$(hatchet-admin token create --tenant-id {tenant_id} --name e2e-auth --expiresIn 1h 2>/dev/null | tail -n 1)
+        get() { curl -s -m 20 -o /tmp/body -D /tmp/hdr "$@"; awk 'NR==1{print $2}' /tmp/hdr; }
+        echo "AUTH=$(get -H "Authorization: Bearer $T" $D/api/v1/tenants/{tenant_id}/workflows)"
+        echo "NOAUTH=$(get $D/api/v1/tenants/{tenant_id}/workflows)"
+    expect:
+      stdout: "(?s)^AUTH=200$.*^NOAUTH=403$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: grpc-handshake
+    description: The engine's service address answers gRPC (an unauthenticated Listen gets a grpc-status, not a bare TCP accept).
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        curl -s -m 10 -o /dev/null -D /tmp/g --http2-prior-knowledge -H 'content-type: application/grpc' -H 'te: trailers' \
+          --data-binary '' http://{release}-hatchet-engine.{gvc}.cpln.local:7070/Dispatcher/Listen
+        tr -d '\r' < /tmp/g | grep -i '^grpc-'
+    expect:
+      stdout: "(?i)^grpc-status: 16$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: dispatch-roundtrip
+    description: The example worker receives and completes every task of a short load test, each exactly once.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-example-worker"
+      container: worker
+      shell: bash
+      script: |
+        HATCHET_CLIENT_TOKEN=$(cat /hatchet-worker/token) timeout 150 /hatchet/hatchet-load-test loadtest \
+          --externalWorker --events 5 --duration 10s --wait 30s --averageDurationThreshold 30s 2>&1 | grep -v '"level":"debug"' | tail -n 8
+    expect:
+      stdout: "✅ success"
+      notStdout: "❌"
+    retries: 4
+    retryDelaySeconds: 30
+    timeoutSeconds: 180
+
+  - id: dashboard-public
+    description: The dashboard's public canonical endpoint serves the Hatchet app.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet"
+      container: dashboard
+      script: |
+        wget -q -T 20 -O - "$CPLN_GLOBAL_ENDPOINT/" | grep -o '<title>[^<]*</title>' | head -n 1
+    expect:
+      stdout: "^<title>Hatchet</title>$"
+    retries: 10
+    retryDelaySeconds: 20
+
+  - id: data-survives-upgrade
+    description: An API token created in this version is listed, and so is the one created by the version first installed.
+    since: 1.0.0
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        D=http://{release}-hatchet.{gvc}.cpln.local
+        echo 'WANT="name":"e2e-{installed_version}"'
+        hatchet-admin token create --tenant-id {tenant_id} --name e2e-{version} >/dev/null 2>&1
+        C=$(curl -s -m 20 -o /dev/null -D - -H 'content-type: application/json' \
+          -d "$(printf '{"email":"%s","password":"%s"}' '{admin_email}' '{admin_password}')" "$D/api/v1/users/login" |
+          tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | head -n 1)
+        curl -s -m 20 -H "Cookie: $C" "$D/api/v1/tenants/{tenant_id}/api-tokens" | grep -o '"name":"e2e-[0-9.]*"' | sort -u
+    expect:
+      stdout: '(?s)^WANT=(\S+)$.*^\1$'
+    retries: 8
+    retryDelaySeconds: 15

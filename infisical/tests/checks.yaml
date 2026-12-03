@@ -216,7 +216,7 @@ checks:
     description: >-
       Once the admin exists (created on this version or carried over from an older one), a stranger's email
       sign-up (POST /api/v3/signup/email/signup) is refused with 403 "Signup's are disabled", and the instance
-      reports sign-up closed. A malformed email gets 400, which proves the route answers.
+      reports sign-up closed. A malformed email gets 422 (zod validation), which proves the route answers.
     issue: "#5618"
     since: 3.0.0
     exec:
@@ -245,5 +245,5 @@ checks:
         main().catch((e) => console.log('FAILED ' + e.message));
         JS
     expect:
-      stdout: "(?s)^CONFIG initialized=true allowSignUp=false$.*^MALFORMED 400$.*^STRANGER 403 Signup's are disabled$"
+      stdout: "(?s)^CONFIG initialized=true allowSignUp=false$.*^MALFORMED 422$.*^STRANGER 403 Signup's are disabled$"
     retries: 3

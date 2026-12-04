@@ -50,7 +50,11 @@ spec:
       metric: disabled
       minScale: 1
       maxScale: 1
+      maxConcurrency: 0
+      scaleToZeroDelay: 300
+      target: 95
     capacityAI: false
+    timeoutSeconds: 5
     debug: false
     suspend: false
   firewallConfig:

@@ -418,6 +418,8 @@ Expect a short interruption: until both have restarted, one side holds the old p
 
 What else changes: the NocoDB workload now gets access to one more secret, and the new replica can wait for that grant to take effect: if `cpln workload get-deployments RELEASE_NAME-nocodb --gvc GVC_NAME` is not ready after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-nocodb --gvc GVC_NAME`.
 
+In highly available mode (`postgresHA.enabled: true`), the upgrade also turns on daily snapshots of the highly available database's etcd volumes, kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
+
 ## Upgrading from 1.x
 
 **Highly available database (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:

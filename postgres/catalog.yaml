@@ -8,8 +8,10 @@ topology: single
 
 summary: >-
   A single PostgreSQL server on a persistent volume, with an optional PgBouncer
-  connection pooler and optional scheduled pg_dump backups to S3, GCS or an S3-compatible
-  endpoint such as MinIO. It is reachable only from inside the org, with no public endpoint.
+  connection pooler and optional scheduled, verified pg_dump backups to S3, GCS or an
+  S3-compatible endpoint such as MinIO, plus an optional daily/weekly retention cleanup (S3 and MinIO only) that
+  deletes old verified backups with its own credential. It is reachable only from inside the
+  org, with no public endpoint.
   The default relational database for an app in one location.
 
 keywords:
@@ -23,12 +25,15 @@ keywords:
   - pg_dump
   - database backups
   - s3 backups
+  - backup retention
+  - verified backups
 
 useCases:
   - Relational database for a web app or API
   - Transactional SQL datastore for a service in one location
   - Development or staging database that mirrors a production Postgres
   - Postgres with nightly backups to an S3, GCS or MinIO bucket
+  - Nightly verified backups with automatic daily/weekly retention
 
 alternativeTo:
   - Amazon RDS for PostgreSQL
@@ -91,11 +96,23 @@ prerequisites:
     valuesPath: backup.aws.policyName
     required: false
     when: backup.enabled with backup.provider aws
-    description: AWS IAM policy scoped to the backup bucket (object read, write, delete and list actions); the README has the JSON.
+    description: AWS IAM policy that lets the backup job write and read under the backup prefix, with no delete; the README has the JSON.
+  - kind: other
+    valuesPath: backup.retention.aws.policyName
+    required: false
+    when: backup.retention.enabled with backup.provider aws
+    description: A second AWS IAM policy that lets the retention cleanup list, read and delete under the backup prefix, with no write; the README has the JSON.
   - kind: secret
     secretType: dictionary
     keys: [accessKey, secretKey]
     valuesPath: backup.minio.credentialsSecretName
     required: false
     when: backup.enabled with backup.provider minio
-    description: Access keys for the MinIO or S3-compatible backup endpoint.
+    description: Access keys of a MinIO user that can write and read under the backup prefix, with no delete.
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKey, secretKey]
+    valuesPath: backup.retention.minio.credentialsSecretName
+    required: false
+    when: backup.retention.enabled with backup.provider minio
+    description: Access keys of a second MinIO user that can list, read and delete under the backup prefix, for the retention cleanup.

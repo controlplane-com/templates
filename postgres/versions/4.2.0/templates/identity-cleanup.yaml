@@ -1,0 +1,17 @@
+{{- include "pg.validate" . -}}
+{{- if and .Values.backup.enabled .Values.backup.retention.enabled }}
+kind: identity
+name: {{ include "postgres.cleanup.identity.name" . }}
+description: Postgres backup retention cleanup identity
+gvc: {{ .Values.global.cpln.gvc }}
+tags:
+  {{- include "pg.tags" . | nindent 4 }}
+{{- if eq .Values.backup.provider "aws" }}
+aws:
+  cloudAccountLink: //cloudaccount/{{ .Values.backup.aws.cloudAccountName }}
+  policyRefs:
+    # List, read and delete under the backup prefix, never write (README, Storage setup).
+    # Separate from the backup job's policy, which can write but never delete.
+    - {{ .Values.backup.retention.aws.policyName | quote }}
+{{- end }}
+{{- end }}

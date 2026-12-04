@@ -1,0 +1,81 @@
+# postgres 3.5.0 — the recommended install: credentials in a prerequisite secret.
+# Prod shape for this template (one instance on a volumeset, one location) at its default size.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  pgpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.pgpw}"
+      database: e2e
+  # Backup and cleanup credentials for the `retention` variant: two separate users, as the README says.
+  writer:
+    type: dictionary
+    keys: [accessKey, secretKey]
+  cleaner:
+    type: dictionary
+    keys: [accessKey, secretKey]
+
+vars:
+  pg_user: e2e
+  pg_password: "{gen.pgpw}"
+  pg_db: e2e
+
+values:
+  config:
+    credentialsSecretName: "{secrets.creds.name}"
+
+# Backups to MinIO with the retention cleanup on (dry run). Both crons are scheduled once a year, so
+# they never fire during a run: the variant proves the backup and cleanup workloads, identities and the
+# cleanup's reveal policy install drift-free, survive two no-op upgrades and uninstall cleanly. Running
+# the jobs needs an S3 endpoint the harness cannot stand up yet (test-runner rows M1-M12).
+variants:
+  - name: retention
+    values:
+      backup:
+        enabled: true
+        schedule: "0 0 1 1 *"
+        provider: minio
+        minio:
+          endpoint: "http://{release}-s3.{gvc}.cpln.local:9000"
+          bucket: e2e-backups
+          prefix: "pg/{release}"
+          credentialsSecretName: "{secrets.writer.name}"
+        retention:
+          enabled: true
+          dryRun: true
+          schedule: "0 0 1 1 *"
+          minio:
+            credentialsSecretName: "{secrets.cleaner.name}"
+
+# 3.2.0 is the version customers run most. Its plaintext config.* keys are refused from 3.4.0 on, so the
+# upgrade switches to this baseline's values, with a secret holding the same password, as the README says.
+# The named entry turns backups and the retention cleanup on in an existing 3.4.3 release.
+upgradeFrom:
+  - version: 3.4.3
+  - version: 3.2.0
+    values: new
+  - version: 3.4.3
+    values: new
+    name: retention
+    set:
+      backup:
+        enabled: true
+        schedule: "0 0 1 1 *"
+        provider: minio
+        minio:
+          endpoint: "http://{release}-s3.{gvc}.cpln.local:9000"
+          bucket: e2e-backups
+          prefix: "pg/{release}"
+          credentialsSecretName: "{secrets.writer.name}"
+        retention:
+          enabled: true
+          dryRun: true
+          schedule: "0 0 1 1 *"
+          minio:
+            credentialsSecretName: "{secrets.cleaner.name}"

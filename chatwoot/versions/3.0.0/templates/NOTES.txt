@@ -1,4 +1,7 @@
 Chatwoot is deploying as {{ include "chatwoot.name" . }} and {{ include "chatwoot.worker.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+
+  Sign in with the email and password in the admin secret {{ .Values.admin.secretName }}; the worker
+  creates that super admin before Chatwoot serves (an install that already has users keeps them).
 {{- if .Values.postgresHA.enabled }}
 
   Database: highly available PostgreSQL (postgres-highly-available 3.0.0, {{ .Values.postgresHA.image }}).

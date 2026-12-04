@@ -39,6 +39,18 @@ worker:
 secrets:
   name: my-chatwoot-secrets
 
+# ─── First super admin (USER-CREATED SECRET — MUST EXIST BEFORE INSTALL) ─
+# Dictionary secret with two keys, `email` and `password` (6+ characters with an
+# upper-case letter, a lower-case letter, a digit and a symbol). On a fresh
+# database the worker creates this super admin and its account before the web
+# tier serves, so the public onboarding page is never offered. Used only while
+# Chatwoot has no users: an existing install ignores it. Keep the secret — the
+# worker reads it on every start.
+admin:
+  secretName: my-chatwoot-admin
+  name: Administrator         # the super admin's display name
+  accountName: My Company     # the first account's name (rename it later in the dashboard)
+
 # ─── Attachment storage ───────────────────────────────────────────
 storage:
   # local | s3 | s3-compatible   (object storage required for replicas > 1)

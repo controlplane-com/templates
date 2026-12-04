@@ -1,7 +1,7 @@
 ---
 kind: workload
 name: {{ include "chatwoot.worker.name" . }}
-description: Chatwoot Sidekiq worker — background jobs; also runs database migrations and the first-run bootstrap
+description: Chatwoot Sidekiq worker — background jobs; also runs database migrations and seeds the first super admin
 gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "chatwoot.tags" . | nindent 4 }}
 spec:
@@ -23,6 +23,16 @@ spec:
         # ── Sidekiq ── also sets this process's Postgres connection-pool size
         - name: SIDEKIQ_CONCURRENCY
           value: {{ .Values.worker.concurrency | quote }}
+        # ── First super admin (prerequisite secret) — used only while the users
+        # table is empty; see the start script. Only the worker gets them.
+        - name: CHATWOOT_ADMIN_EMAIL
+          value: cpln://secret/{{ .Values.admin.secretName }}.email
+        - name: CHATWOOT_ADMIN_PASSWORD
+          value: cpln://secret/{{ .Values.admin.secretName }}.password
+        - name: CHATWOOT_ADMIN_NAME
+          value: {{ .Values.admin.name | quote }}
+        - name: CHATWOOT_ADMIN_ACCOUNT_NAME
+          value: {{ .Values.admin.accountName | quote }}
       volumes:
         - path: /cpln/start.sh
           recoveryPolicy: retain

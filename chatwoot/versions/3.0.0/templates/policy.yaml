@@ -14,6 +14,7 @@ targetLinks:
   - //secret/{{ include "chatwoot.secret.workerStart.name" . }}
   # Prerequisite secrets the user creates — granted by name, nothing broader.
   - //secret/{{ .Values.secrets.name }}
+  - //secret/{{ .Values.admin.secretName }}
   - //secret/{{ include "chatwoot.postgres.secret.name" . }}
   - //secret/{{ include "chatwoot.secret.redis.name" . }}
   {{- if eq .Values.storage.type "s3-compatible" }}

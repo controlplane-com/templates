@@ -9,15 +9,15 @@
 - Shared team inbox for support email, with assignment, labels and canned responses.
 - A support desk alongside other catalog templates — listmonk for outbound campaigns, docmost for internal knowledge, minio for attachments.
 
-## Architecture on cpln (2.0.0)
+## Architecture on cpln (3.0.0)
 | Resource | Purpose |
 |---|---|
 | `{release}-chatwoot` (stateful, :3000, `chatwoot.replicas`) | Puma — dashboard, API, widget, ActionCable `/cable`; readiness `/api` (Postgres + Redis), liveness `/health` |
-| `{release}-chatwoot-worker` (standard, fixed 1) | Sidekiq; **also runs `db:chatwoot_prepare` + the first-run onboarding bootstrap on every boot**. No probes |
+| `{release}-chatwoot-worker` (standard, fixed 1) | Sidekiq; **also runs `db:chatwoot_prepare` on every boot, then seeds the first super admin from `admin.secretName` while `users` is empty (3.0.0)**. No probes |
 | `{release}-chatwoot-redis` (stateful, fixed 1, :6379) | `redis:8`, AOF + `noeviction` + `requirepass` — queues, ActionCable pub/sub, cache, the install-onboarding flag (`alfred:CHATWOOT_INSTALLATION_ONBOARDING`) |
 | `{release}-postgres-ha` + etcd + `-postgres-ha-proxy` (postgres-highly-available **3.1.0, default**) | `patroni-postgres:0.9`: **new clusters PostgreSQL 18**, a 1.x cluster keeps 17 in place (image bundles 14-18); pgvector 0.8.7 native |
 | `{release}-postgres` (postgres **4.1.0**, opt-in) | single-instance on **`pgvector/pgvector:0.8.7-pg19`** with the major-version boot guard (`upgradeHint.pinImage: pgvector/pgvector:0.8.7-pg{major}`) |
-| Prerequisite secrets (user-created) | root keys (`secrets.name`), DB credentials (`postgresHA`/`postgres` `.config.credentialsSecretName`), Redis password (`redis.credentialsSecretName`) |
+| Prerequisite secrets (user-created) | root keys (`secrets.name`), first super admin (`admin.secretName`: `email`, `password`; 3.0.0), DB credentials (`postgresHA`/`postgres` `.config.credentialsSecretName`), Redis password (`redis.credentialsSecretName`) |
 | Volumesets ×2, start-script secrets, identity, policy | Redis AOF + `/app/storage` (local mode only); `reveal` on exactly the mounted secrets; keyless S3 identity carries only the user's bucket policy (**`cpln-connector` dropped in 2.0.0**) |
 
 ## Key knobs
@@ -25,6 +25,7 @@
 |---|---|---|
 | `chatwoot.image` / `replicas` / `frontendUrl` | `v4.16.2-ce` / `1` / `""` | `replicas > 1` requires `storage.type` `s3`/`s3-compatible` (render-validated) |
 | `worker.concurrency` | `10` | Sidekiq threads and Postgres pool |
+| `admin.secretName` / `name` / `accountName` | `my-chatwoot-admin` / `Administrator` / `My Company` | REQUIRED prerequisite dictionary + display names; all three render-validated (`chatwoot.validateAdmin`), mirrored in the wizard (3.0.0) |
 | `storage.type` | `local` | `local` \| `s3` (keyless only) \| `s3-compatible` (static keys + endpoint) |
 | `smtp.enabled` (+ `address`, …) | `false` | knob is `smtp.address` (`SMTP_ADDRESS`) |
 | `postgresHA.enabled` / `postgres.enabled` | `true` / `false` | exactly one; install-time only |
@@ -33,10 +34,16 @@
 | `postgres.image` | `pgvector/pgvector:0.8.7-pg19` | must carry pgvector (`postgres:` prefix render-rejected); a 1.x release pins `pgvector/pgvector:0.8.7-pg18` |
 | `postgres.backup.image` | `postgres-backup:19.1.0` | PG 19 client; also backs up a server pinned to 18 |
 
+## Seeded super admin (3.0.0, ticket 5618)
+- **What was wrong:** through 2.1.0, `db:seed` set the Redis flag `alfred:CHATWOOT_INSTALLATION_ONBOARDING` and `/installation/onboarding` on the PUBLIC endpoint handed the super admin to whoever submitted it first (and 2.x re-asserted the flag whenever `users` was empty).
+- **Fix (verified against v4.16.2 source):** the worker start script checks `select count(*) from users` with psql; at 0 it runs `rails runner` that deletes the flag, then `AccountBuilder.new(account_name:, user_full_name:, email:, user_password:, super_admin: true, confirmed: true).perform` (kwargs from `app/builders/account_builder.rb`), then deletes the flag again. With users it skips the seed and deletes the flag with a plain `redis` client (`bundle exec ruby`, raw key `alfred:…`). The web start script now waits for `select 1 from users` instead of the `accounts` table, and the flag is deleted before the user commits, so **Puma never boots while the flag is set: no claim window** on a fresh install.
+- **Password rules** (devise-secure_password, `config/initializers/secure_password.rb`): 6-128 chars, ≥1 upper, lower, digit, symbol. A bad password stops the worker with `admin seed FAILED: <class>: <validation message>` (never the value); the web tier stays down until it is fixed (force-redeploy the worker).
+- **Upgrade 2.x → 3.0.0:** create the admin secret first (the worker waits on it silently; web keeps serving; Sidekiq jobs stop meanwhile). An install with users skips the seed; an install never claimed gets its admin during the upgrade (its old 2.x web replica serves onboarding until replaced — the pre-existing exposure). The policy gains a reveal target, so the worker can stall ~10 min on the authorization edge cache.
+
 ## Upgrading 1.x → 2.0.0 (MAJOR)
 - **HA (default) is a plain upgrade:** members restart onto 0.9 one by one and the cluster stays on PostgreSQL 17. Moving to 18 = copy into a new release (pgha 3.0.0 README). AWS backups: the backup identity lost `aws::ReadOnlyAccess`, so the bucket policy needs pgha 3.0.0's full action list (README Database backups; wizard warns on upgrade).
 - **Single-instance is refused unpinned:** a 1.x data dir is PostgreSQL 18 (1.x ran the floating `pgvector/pgvector:pg18`); the guard holds the replica not-ready, data untouched, and logs `--set postgres.image=pgvector/pgvector:0.8.7-pg18`. The wizard migration keeps the installed image (the floating `pg18` stays as is, same major); a cross-major choice raises a warning that parses the `-pgNN`/`pgNN` suffix.
-- **Move to 19 side by side** (README): same three prerequisite secrets and storage settings → copy `/app/storage` (local mode) via tar|base64 while both run → stop both apps → DROP/CREATE + `pg_dump | psql` in the new postgres container → **delete the onboarding flag in the new Redis** (else the dashboard redirects everyone to onboarding) → start worker, then web → move the widget script, webhooks and callbacks.
+- **Move to 19 side by side** (README): same three prerequisite secrets and storage settings → copy `/app/storage` (local mode) via tar|base64 while both run → stop both apps → DROP/CREATE + `pg_dump | psql` in the new postgres container → (3.0.0: the flag is already cleared by the seed; the copy replaces the seeded admin with the old users) → start worker, then web → move the widget script, webhooks and callbacks.
 - Wizard: imports postgres 4.1.0 (image + resources excluded, owned by a parent **Database server** step) and pgha 3.1.0 (replaces the old parent HA/backup fields). The Redis password field moved next to the root keys on the Chatwoot step (lint PREREQUISITES_SPLIT).
 
 ## Availability posture
@@ -45,7 +52,7 @@
 
 ## Troubleshooting / considerations
 - **After ANY Redis restart, restart `{release}-chatwoot`** or live updates stay dead silently (ActionCable subscriber never reconnects; `/api` stays green).
-- **Database mode is install-time only** — flipping it points Chatwoot at an empty database of another major (18 HA vs 19 single); onboarding re-runs.
+- **Database mode is install-time only** — flipping it points Chatwoot at an empty database of another major (18 HA vs 19 single); 3.0.0 seeds a new super admin from the secret there.
 - **pgvector is mandatory** (`CREATE EXTENSION "vector"`). Known gap: `docker.io/library/postgres:19` slips past the prefix check.
 - **First HA install takes ~8 min** and the worker crash-loops on `PG::ConnectionBad` until Patroni elects a leader; the web readiness budget (510 s) is the platform max on `failureThreshold`, so widen with `periodSeconds` only.
 - **The worker reports ready while crash-looping** (no probes); a failed migration shows as "web never ready". Read the worker logs.
@@ -54,6 +61,6 @@
 - **Rotating any root key is destructive** (`SECRET_KEY_BASE` logs everyone out; encryption keys break stored 2FA). SMTP off = mail raises (no sendmail).
 - **HA password rotation order matters** — switch the leader to `-0`, `ALTER` the user and `repl`, edit the secret, redeploy (README section); a plain redeploy can promote a member on the old password and fork the timeline.
 - **Upgrading from 1.2.x deletes the chart-created DB and Redis secrets** — the user creates NEW-name secrets with the current values (wizard enforces the new name).
-- E2E (`chatwoot/tests/`): baseline 2.0.0 = HA default + `[single]` variant (PG 19, guard passes, schema + vector, app `/api` from its own container); upgrade from 1.3.1 is plain (HA). A refused single-instance upgrade is not expressible (the old baseline is HA) and stays a manual test row.
+- E2E (`chatwoot/tests/`): 3.0.0 adds `onboarding-closed` (GET 302 + a POSTed intruder cannot sign in), `seeded-admin-signs-in` (install scenarios; wrong-password control), and an upgrade from 2.1.0 whose starting install claims onboarding (`claim-onboarding-before-upgrade`) then `existing-admin-kept` (owner still signs in, the secret's admin was never created). Earlier: baseline 2.0.0 = HA default + `[single]` variant (PG 19, guard passes, schema + vector, app `/api` from its own container); upgrade from 1.3.1 is plain (HA). A refused single-instance upgrade is not expressible (the old baseline is HA) and stays a manual test row.
 
 - **Volume snapshots (2.1.0, work item 5219):** the local attachment volume (`{release}-chatwoot-storage`, ext4) gets `storage.local.volumeset.snapshots.schedule` (default `0 3 * * *`, `""` = off) + `retentionDuration` 7d and `createFinalSnapshot: true`; through 2.0.0 it rendered no `snapshots` block, so no snapshot was ever taken. Guard `chatwoot.validateSnapshots` (at most hourly) is mirrored by a wizard rule on the local-volume step. The database subcharts move to postgres 4.1.0 / postgres-highly-available 3.1.0, which snapshot their volumes daily by default. The Redis AOF volume gets none (cache/queue volumes stay unsnapshotted, ruling 2026-11-25).

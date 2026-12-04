@@ -266,3 +266,121 @@ checks:
       notStdout: '"queue_services"\s*:\s*"failing"'
     retries: 12
     retryDelaySeconds: 15
+
+  # ── First super admin from a secret, onboarding closed (3.0.0, #5618) ──
+  # These run in the Chatwoot web container (every scenario has it) with Ruby's standard library against Puma on
+  # 127.0.0.1:3000, which Chatwoot's rate limiter safelists, so repeated sign-ins are never throttled. The Ruby
+  # avoids "#{...}" interpolation: the runner reads {word} as a placeholder.
+  - id: onboarding-closed
+    description: >-
+      The public install-onboarding page no longer hands out the super admin: GET /installation/onboarding
+      redirects to / (2.1.0 served the form on a fresh install), and a POST of the form creates nobody, so the
+      would-be owner cannot sign in (on 2.1.0 the POST created a super admin that signs in with 200).
+    issue: "#5618"
+    since: 3.0.0
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        ruby -rnet/http -rjson -ruri -e '
+        h = Net::HTTP.new("127.0.0.1", 3000); h.read_timeout = 20
+        g = h.get("/installation/onboarding")
+        puts "GET " + g.code + " " + g["location"].to_s
+        form = URI.encode_www_form("user[name]" => "Intruder", "user[company]" => "Intruder Co",
+          "user[email]" => "e2e-intruder@example.com", "user[password]" => "Intruder-Passw0rd")
+        po = h.post("/installation/onboarding", form, "Content-Type" => "application/x-www-form-urlencoded")
+        puts "POST " + po.code
+        r = h.post("/auth/sign_in", JSON.generate("email" => "e2e-intruder@example.com", "password" => "Intruder-Passw0rd"),
+          "Content-Type" => "application/json")
+        puts "INTRUDER " + r.code' 2>&1
+    expect:
+      stdout: "(?s)^GET 302 \\S*/$.*^INTRUDER 401$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: seeded-admin-signs-in
+    description: >-
+      The worker created the super admin from the admin secret before the web tier served: it signs in through
+      the API as a SuperAdmin owning the account named by admin.accountName, and the same email with a wrong
+      password is refused (the control).
+    issue: "#5618"
+    since: 3.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        EM='{admin_email}' PW='{admin_password}' ruby -rnet/http -rjson -e '
+        h = Net::HTTP.new("127.0.0.1", 3000); h.read_timeout = 20
+        signin = lambda do |em, pw|
+          r = h.post("/auth/sign_in", JSON.generate("email" => em, "password" => pw), "Content-Type" => "application/json")
+          d = (JSON.parse(r.body)["data"] rescue nil) || Hash.new
+          [r.code, d]
+        end
+        c, d = signin.call(ENV["EM"], ENV["PW"])
+        names = (d["accounts"] || []).map { |a| a["name"] }.join(",")
+        puts "ADMIN " + c + " " + d["email"].to_s + " " + d["type"].to_s + " " + names
+        c2, _d = signin.call(ENV["EM"], ENV["PW"] + "-wrong")
+        puts "WRONG " + c2' 2>&1
+    expect:
+      stdout: "(?s)^ADMIN 200 e2e-admin@example\\.com SuperAdmin E2E Account$.*^WRONG 401$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: claim-onboarding-before-upgrade
+    description: >-
+      Sets up the upgrade scenario: on the 2.1.0 install, whose onboarding page is still open, a stand-in owner
+      claims the super admin, the way every real 2.x install already has. existing-admin-kept then proves the
+      upgrade keeps that owner and seeds nobody.
+    issue: "#5618"
+    until: 2.1.0
+    scenarios: "^upgrade 2\\.1\\.0 .*\\[before, on 2\\.1\\.0\\]$"
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        ruby -rnet/http -rjson -ruri -e '
+        h = Net::HTTP.new("127.0.0.1", 3000); h.read_timeout = 20
+        form = URI.encode_www_form("user[name]" => "E2E Owner", "user[company]" => "E2E Owner Co",
+          "user[email]" => "e2e-owner@example.com", "user[password]" => "Owner-Passw0rd-e2e")
+        h.post("/installation/onboarding", form, "Content-Type" => "application/x-www-form-urlencoded")
+        r = h.post("/auth/sign_in", JSON.generate("email" => "e2e-owner@example.com", "password" => "Owner-Passw0rd-e2e"),
+          "Content-Type" => "application/json")
+        d = (JSON.parse(r.body)["data"] rescue nil) || Hash.new
+        puts "CLAIMED " + r.code + " " + d["type"].to_s' 2>&1
+    expect:
+      stdout: "^CLAIMED 200 SuperAdmin$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: existing-admin-kept
+    description: >-
+      An install that already has users keeps them across the upgrade to 3.0.0: the owner claimed on 2.1.0 still
+      signs in as a SuperAdmin, and the admin secret's account was never created (its sign-in is refused), so the
+      seed was skipped.
+    issue: "#5618"
+    since: 3.0.0
+    scenarios: "^upgrade 2\\.1\\.0 "
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        EM='{admin_email}' PW='{admin_password}' ruby -rnet/http -rjson -e '
+        h = Net::HTTP.new("127.0.0.1", 3000); h.read_timeout = 20
+        signin = lambda do |em, pw|
+          r = h.post("/auth/sign_in", JSON.generate("email" => em, "password" => pw), "Content-Type" => "application/json")
+          d = (JSON.parse(r.body)["data"] rescue nil) || Hash.new
+          [r.code, d]
+        end
+        c, d = signin.call("e2e-owner@example.com", "Owner-Passw0rd-e2e")
+        puts "OWNER " + c + " " + d["type"].to_s
+        c2, _d = signin.call(ENV["EM"], ENV["PW"])
+        puts "SEEDED " + c2' 2>&1
+    expect:
+      stdout: "(?s)^OWNER 200 SuperAdmin$.*^SEEDED 401$"
+    retries: 8
+    retryDelaySeconds: 15

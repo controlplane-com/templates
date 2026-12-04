@@ -1,5 +1,8 @@
 # Chatwoot
 
+> **Upgrading from 2.x:** 3.0.0 creates the first super admin from a new prerequisite secret instead of offering the
+> public onboarding page. Create that secret before you upgrade — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x:** the default HA database upgrades in place and keeps PostgreSQL 17; a single-instance
 > database needs `postgres.image: pgvector/pgvector:0.8.7-pg18` in your values — see [Upgrading from 1.x](#upgrading-from-1x).
 > From 1.2.x, also create the database and Redis secrets first — see [Upgrading from 1.2.x](#upgrading-from-12x).
@@ -9,9 +12,9 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
 ## Architecture
 
 - **Chatwoot web** — a `stateful` HTTP workload (`{release}-chatwoot`, port 3000) serving the dashboard, API, chat widget, and ActionCable WebSockets; scale with `chatwoot.replicas` (requires object storage).
-- **Chatwoot worker** — a `standard` workload (`{release}-chatwoot-worker`) running Sidekiq; it also runs the database migrations and the first-run onboarding bootstrap, so it stays at one replica.
+- **Chatwoot worker** — a `standard` workload (`{release}-chatwoot-worker`) running Sidekiq; it also runs the database migrations and creates the first super admin from the admin secret before the web tier serves, so it stays at one replica.
 - **PostgreSQL** — highly available by default (`postgres-highly-available` subchart: 3 Patroni replicas, PostgreSQL 18 for new clusters, 3 etcd replicas, an HAProxy leader endpoint). Its image ships **pgvector**, which Chatwoot's schema requires. A single-instance `postgres` alternative (PostgreSQL 19 with pgvector) is available for dev; a boot guard refuses to start its server on a data directory of another PostgreSQL major and leaves it untouched.
-- **Redis** — a single-node `stateful` workload (`{release}-chatwoot-redis`, port 6379) with AOF persistence and password auth; Sidekiq queues, ActionCable pub/sub, cache, and the one-time install-onboarding flag.
+- **Redis** — a single-node `stateful` workload (`{release}-chatwoot-redis`, port 6379) with AOF persistence and password auth; Sidekiq queues, ActionCable pub/sub and cache.
 - **Attachment volumeset** — local attachment storage at `/app/storage`; rendered only when `storage.type: local`.
 - **Redis volumeset** — AOF persistence at `/data`.
 - **Start-script secrets** — the Chatwoot image declares no entrypoint, so the web and worker containers each mount their own start script.
@@ -21,7 +24,7 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
 
 ## Prerequisites
 
-**Three dictionary secrets must exist BEFORE you install.** They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
+**Four dictionary secrets must exist BEFORE you install.** They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
 
 - **Database credentials** — the bundled PostgreSQL initializes with these and Chatwoot connects with them:
 
@@ -52,6 +55,17 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
     --entry ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY="$(openssl rand -hex 16)" \
     --entry ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT="$(openssl rand -hex 16)"
   ```
+
+- **First super admin** — keys `email` and `password`. On a fresh install the worker creates this super admin and its account before the web tier serves, so the public onboarding page (`/installation/onboarding`) is never offered and nobody else can claim the installation. The password needs 6 or more characters with an upper-case letter, a lower-case letter, a digit and a symbol:
+
+  ```bash
+  cpln secret create-dictionary --name my-chatwoot-admin \
+    --entry email=admin@example.com \
+    --entry password="Cw-$(openssl rand -hex 16)-A1"
+  cpln secret reveal my-chatwoot-admin -o yaml   # your sign-in password
+  ```
+
+  Set its name in `admin.secretName`. It is read only while Chatwoot has no users: change the password later in the dashboard (Profile settings); changing the secret changes nothing. Keep the secret, because the worker references it on every start.
 
 - **(Only for `storage.type: s3`)** an AWS S3 bucket, a Control Plane cloud account, and a bucket-scoped IAM policy — keyless; static keys are not accepted for AWS. See Storage setup.
 - **(Only for `storage.type: s3-compatible`)** a bucket on a MinIO / SeaweedFS / Spaces server plus a dictionary secret holding its static keys. See Storage setup.
@@ -99,6 +113,17 @@ worker:
 secrets:
   name: my-chatwoot-secrets   # dictionary secret with the four root-of-trust keys — MUST exist before install
 ```
+
+### First super admin
+
+```yaml
+admin:
+  secretName: my-chatwoot-admin   # dictionary secret with email + password — MUST exist before install
+  name: Administrator         # the super admin's display name
+  accountName: My Company     # the first account's name (rename it later in the dashboard)
+```
+
+If the password breaks Chatwoot's rules, the worker stops and its logs say `admin seed FAILED` with the reason (never the password). Fix the secret, then run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`. The web tier stays down until the super admin exists.
 
 ### Attachment storage
 
@@ -318,7 +343,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 | Target | Address | Credentials |
 |---|---|---|
-| Public UI / widget | the canonical endpoint — read `status.canonicalEndpoint` (below) | first visit runs `/installation/onboarding` and creates the super admin |
+| Public UI / widget | the canonical endpoint — read `status.canonicalEndpoint` (below) | the super admin's `email` and `password` from the admin secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 | Internal (same GVC) | `http://{release}-chatwoot.{gvc}.cpln.local:3000` | account login |
 | Health | `GET /api` (readiness — checks Postgres + Redis), `GET /health` (liveness) | none |
 | Database | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432` (HA) or `{release}-postgres.{gvc}.cpln.local:5432` | your database credentials secret (`postgresHA.config.credentialsSecretName` or `postgres.config.credentialsSecretName`) — `cpln secret reveal SECRET_NAME -o yaml` |
@@ -370,6 +395,16 @@ Redis keeps no password on disk: it takes the password from the secret each time
 3. Then redeploy `RELEASE_NAME-chatwoot-worker`, then `RELEASE_NAME-chatwoot`, the same way. The web workload must restart after Redis in any case (see Important Notes).
 
 Chatwoot cannot reach Redis from step 2 until its own redeploys finish, so expect a few minutes of interruption and rotate in a quiet window.
+
+## Upgrading from 2.x
+
+Up to 2.1.0 a fresh install served `/installation/onboarding` on its public endpoint, and the first visitor to submit it became the super admin. 3.0.0 closes that page: on a database with no users the worker creates the super admin from a prerequisite secret before the web tier serves, and it clears the onboarding flag on every start.
+
+1. **Create the admin secret before upgrading** (see [Prerequisites](#prerequisites)) and set `admin.secretName` to its name (also `admin.name` and `admin.accountName` if you want other names). Without the secret the upgraded worker waits for it with no logs, and background jobs (email, webhooks) stop until it exists; the web tier keeps serving.
+2. **An install that already has users keeps them.** The worker sees existing users and skips the seed: nobody is added, no password changes, and the secret is never used. Sign in as before.
+3. **An install whose onboarding was never completed** gets its super admin from the secret during the upgrade, and the onboarding page is gone.
+
+The worker can take up to about 10 minutes to start after the upgrade while access to the new secret is granted; it recovers on its own, or run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
 
 ## Upgrading from 1.x
 
@@ -434,13 +469,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
         psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
-5. The new release's first boot left the "create the first admin" flag in its Redis. Clear it, or the dashboard sends every visitor to the onboarding page (prints `1`):
-
-   ```bash
-   cpln workload exec NEW_RELEASE-chatwoot-redis --gvc GVC_NAME --container redis -- \
-     sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning DEL alfred:CHATWOOT_INSTALLATION_ONBOARDING'
-   ```
-
+5. The copy replaces the super admin the new release created from its admin secret: sign in with the accounts of the old release.
 6. Start the new worker, then the web tier (`cpln workload start NEW_RELEASE-chatwoot-worker --gvc GVC_NAME`, then `cpln workload start NEW_RELEASE-chatwoot --gvc GVC_NAME`), log in, and check your inboxes, conversations and attachments.
 7. Move what points at the old endpoint: the website widget script, channel webhooks and callback URLs (or set `chatwoot.frontendUrl` and move your custom domain). Then uninstall the old release (this deletes its volumes).
 
@@ -493,17 +522,17 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - **Restart the web workload after any Redis restart.** If the bundled Redis restarts (a redeploy, a reschedule, or an upgrade), background jobs and the cache reconnect on their own, but the web tier's real-time subscriber does **not** — live updates stop silently. Nothing is logged and the health endpoint stays green, so the only symptom is that agents and visitors stop seeing new messages until they refresh. Force-redeploy the `{release}-chatwoot` workload to restore it (about 3–4 minutes).
 - **Expect a few minutes of 503s during `helm upgrade`.** The upgrade restarts the bundled Redis, and the web readiness endpoint reports unhealthy without Redis, so every replica leaves the load balancer until Redis is back — measured at roughly 32% failed requests over a ~3 minute window. Upgrade during a quiet period.
 
-- **Choose the database mode before installing — it cannot be switched later.** Flipping `postgresHA.enabled` / `postgres.enabled` on a live release points Chatwoot at a different, empty database (separate volume set, and a different PostgreSQL major: 18 for a new HA cluster, 19 for single-instance), so the app re-runs onboarding and your existing data is orphaned rather than migrated.
+- **Choose the database mode before installing — it cannot be switched later.** Flipping `postgresHA.enabled` / `postgres.enabled` on a live release points Chatwoot at a different, empty database (separate volume set, and a different PostgreSQL major: 18 for a new HA cluster, 19 for single-instance), so Chatwoot starts over with a new super admin from the admin secret and your existing data is orphaned rather than migrated.
 
-- **All three prerequisite secrets must exist before install** — a missing `secrets.name`, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
+- **All four prerequisite secrets must exist before install** — a missing `secrets.name`, admin, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of Chatwoot** (not the database) — see [Rotating the database password](#rotating-the-database-password). Rotating the Redis password needs a forced redeployment of Redis, then the worker and web — see [Rotating the Redis password](#rotating-the-redis-password).
-- **Complete the onboarding wizard promptly** — the first browser session to reach the endpoint creates the super admin account with no email confirmation.
+- **The admin secret is read only while Chatwoot has no users** — change the super admin's password in the dashboard; editing the secret afterwards changes nothing. Keep the secret: the worker references it on every start.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: pgvector/pgvector:0.8.7-pg18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).
 - **The bundled database image must carry pgvector** — Chatwoot's schema runs `CREATE EXTENSION "vector"`. The HA path has it natively; in single-instance mode keep `postgres.image` on a pgvector build (the chart refuses to render against a stock `postgres:` image).
 - **`chatwoot.replicas > 1` requires `storage.type` `s3` or `s3-compatible`** — local attachments live on a per-replica volumeset; the chart refuses to render otherwise.
 - **In `local` storage mode the Sidekiq worker cannot read attachments** — the volumeset is attached to the web workload only, so attachment emails and ActiveStorage analyze/purge jobs fail. Use object storage for production.
 - **With SMTP off, no mail is delivered** — agent invites, password resets, and email-channel replies fail. Configure `smtp.*` before inviting agents.
-- **The worker stays at one replica** — it also runs migrations and the first-run bootstrap. Scale background throughput with `worker.concurrency` instead.
+- **The worker stays at one replica** — it also runs migrations and creates the first super admin. Scale background throughput with `worker.concurrency` instead.
 - **Redis is a single node and cannot be scaled** — Chatwoot's ActionCable adapter reads `REDIS_URL` directly (no Sentinel support), and Redis does not propagate pub/sub between replicas, so a second node would silently drop live updates.
 - **Self-serve signup is toggled after install, not in values** — Chatwoot stores the flag in its database, so sign in as the super admin at `/super_admin`, open **Settings**, and set `ENABLE_ACCOUNT_SIGNUP`. It is disabled on a fresh install.
 - **Enterprise features are not included** — the `-ce` image omits SSO/SAML, audit logs, agent capacity management, custom branding, SLA policies, and Captain AI.

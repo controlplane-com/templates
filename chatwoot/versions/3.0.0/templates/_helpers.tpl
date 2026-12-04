@@ -252,6 +252,7 @@ configured entirely through env vars — there is no config file to mount.
 {{- include "chatwoot.validatePostgresHAImage" . -}}
 {{- include "chatwoot.validateDatabaseSecret" . -}}
 {{- include "chatwoot.validateRedisSecret" . -}}
+{{- include "chatwoot.validateAdmin" . -}}
 {{- if not .Values.secrets.name -}}
 {{- fail "chatwoot: secrets.name is required — the name of the prerequisite dictionary secret holding SECRET_KEY_BASE and the three ACTIVE_RECORD_ENCRYPTION_* keys (must exist BEFORE install)" -}}
 {{- end -}}
@@ -314,6 +315,25 @@ configured entirely through env vars — there is no config file to mount.
 {{- end -}}
 {{- if and .Values.postgres.enabled (hasPrefix "postgres:" .Values.postgres.image) -}}
 {{- fail (printf "chatwoot: postgres.image '%s' is the stock PostgreSQL image, which does not ship pgvector — Chatwoot's schema load runs CREATE EXTENSION \"vector\" and would fail. Use a pgvector-carrying image (default: pgvector/pgvector:0.8.7-pg19) or switch to postgresHA.enabled" .Values.postgres.image) -}}
+{{- end -}}
+{{- end }}
+
+
+{{/*
+3.0.0 seeds the first super admin from a prerequisite secret instead of leaving
+/installation/onboarding open to whoever reaches the public endpoint first (5618).
+The name and account name are plain values; an empty one would fail the seed at
+boot (Chatwoot requires a user name), so both are refused at render instead.
+*/}}
+{{- define "chatwoot.validateAdmin" -}}
+{{- if not .Values.admin.secretName -}}
+{{- fail "chatwoot: admin.secretName is required — the name of the prerequisite dictionary secret holding the first super admin's email and password (keys: email, password). It must exist BEFORE install; see Prerequisites in the README." -}}
+{{- end -}}
+{{- if not (trim (toString (.Values.admin.name | default ""))) -}}
+{{- fail "chatwoot: admin.name is required — the first super admin's display name (Chatwoot refuses a user without a name)." -}}
+{{- end -}}
+{{- if not (trim (toString (.Values.admin.accountName | default ""))) -}}
+{{- fail "chatwoot: admin.accountName is required — the name of the first Chatwoot account the super admin owns." -}}
 {{- end -}}
 {{- end }}
 

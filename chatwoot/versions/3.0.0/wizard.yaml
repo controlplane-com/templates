@@ -75,8 +75,78 @@ imports:
 steps:
   - id: chatwoot
     title: Chatwoot
-    description: The web tier, the Sidekiq worker, and the prerequisite secrets with Chatwoot's root keys and the Redis password.
+    description: >-
+      The first super admin, the web tier, the Sidekiq worker, and the prerequisite secrets with Chatwoot's root keys
+      and the Redis password.
     sections:
+      - title: First super admin
+        docs: "#first-super-admin"
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              The admin secret must exist **before** you install or upgrade. If it is missing, the deployment waits
+              and `cpln logs` shows nothing at all.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              3.0.0 creates the first super admin from a secret instead of offering the public onboarding page.
+              Create the secret before you upgrade, or the worker waits for it. An install that already has users
+              keeps them and ignores the secret. See [Upgrading from 2.x](#upgrading-from-2x).
+          - path: admin.secretName
+            type: ref
+            label: Admin account secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `email` and `password`. On a fresh install the worker creates this
+              super admin before Chatwoot serves anything, so nobody else can claim the installation.
+            help: >-
+              The password needs 6 or more characters with an upper-case letter, a lower-case letter, a digit and
+              a symbol, or the worker stops with the reason in its logs. Read only while Chatwoot has no users:
+              change the password later in the dashboard (Profile settings); changing the secret changes nothing.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [email, password]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-chatwoot-admin'"
+          - path: admin.name
+            type: string
+            label: Admin display name
+            required: true
+          - path: admin.accountName
+            type: string
+            label: First account name
+            required: true
+            help: The workspace the super admin owns. Rename it later in the dashboard.
+        rules:
+          - rule: self.admin.secretName != null && self.admin.secretName != ''
+            mirrors: chatwoot.validateAdmin
+            paths: [admin.secretName]
+            message: The admin account secret is required.
+          - rule: self.admin.name != null && self.admin.name.trim() != ''
+            mirrors: chatwoot.validateAdmin
+            paths: [admin.name]
+            message: The admin display name is required.
+          - rule: self.admin.accountName != null && self.admin.accountName.trim() != ''
+            mirrors: chatwoot.validateAdmin
+            paths: [admin.accountName]
+            message: The first account name is required.
+          - rule: >-
+              oldSelf == null || !has(oldSelf.admin) || oldSelf.admin.secretName == null ||
+              oldSelf.admin.secretName == '' || self.admin.secretName == oldSelf.admin.secretName
+            severity: info
+            paths: [admin.secretName]
+            message: >-
+              The admin secret is read only while Chatwoot has no users, so another secret changes no login. Change
+              the password in the dashboard instead.
       - title: Web
         docs: "#chatwoot-web"
         fields:
@@ -532,7 +602,7 @@ steps:
             when: oldSelf != null
             text: >-
               The database cannot be switched on a running release: the other choice is a separate, empty
-              database, and Chatwoot would start over with onboarding.
+              database, and Chatwoot would start over with a new super admin from the admin secret.
       - id: ha
         title: Highly available PostgreSQL
         when: self.postgresHA.enabled

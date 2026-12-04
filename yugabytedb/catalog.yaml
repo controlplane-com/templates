@@ -7,12 +7,13 @@ category: database
 topology: multi-location
 
 summary: >-
-  A YugabyteDB distributed SQL cluster in the locations of an existing GVC: yb-master servers
-  holding the cluster metadata and yb-tserver data nodes on their own volumes, serving a
-  PostgreSQL-compatible API (YSQL) on port 5433 and a Cassandra-compatible API (YCQL) on 9042.
+  A YugabyteDB distributed SQL cluster in the locations of an existing GVC: masters
+  holding cluster metadata and tserver data nodes on their own volumes, serving a
+  PostgreSQL-compatible API (YSQL) on 5433 and a Cassandra-compatible API (YCQL) on 9042.
   Passwords come from a prerequisite secret; an optional cron streams ysql_dumpall backups to S3
-  or GCS. Three nodes tolerate a node loss; with three locations each holds a copy of every tablet and the cluster keeps serving when one location goes down. Pick it for PostgreSQL- and Cassandra-compatible data that scales out across
-  nodes or regions.
+  or GCS. Three nodes tolerate a node loss; across three locations each holds a copy of every
+  tablet and the cluster keeps serving when one location goes down. Pick it for PostgreSQL- and
+  Cassandra-compatible data that scales out across nodes or regions.
 
 keywords:
   - distributed sql

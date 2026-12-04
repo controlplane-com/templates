@@ -47,7 +47,8 @@ steps:
             severity: warning
             text: >-
               Both secrets must exist **before** you install or upgrade. If one is missing, the deployment waits
-              and `cpln logs` shows nothing at all.
+              and `cpln logs` shows nothing at all; creating the secret afterwards is not enough, also run
+              `cpln workload force-redeployment RELEASE_NAME-fusionauth --gvc GVC_NAME`.
       - title: Administrator
         fields:
           - type: note

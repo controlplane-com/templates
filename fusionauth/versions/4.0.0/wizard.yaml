@@ -70,8 +70,8 @@ steps:
               creates this administrator and an API key with global authority before the endpoint serves anything,
               so the setup wizard is never offered.
             help: >-
-              Read on first boot only, while the database is empty. The password needs at least 8 characters and the
-              API key 12 to 191; avoid `"` and `\` in both. Change the password later in the admin UI, and delete or
+              Read on first boot only, while the database is empty. The password needs 8 to 256 characters and the
+              API key 12 to 191, with no `"` or `\` in either; FusionAuth does not start until they do. Change the password later in the admin UI, and delete or
               narrow the API key once you have your own (changing the secret changes nothing).
             ref:
               kind: secret

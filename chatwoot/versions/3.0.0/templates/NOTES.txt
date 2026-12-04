@@ -4,7 +4,7 @@ Chatwoot is deploying as {{ include "chatwoot.name" . }} and {{ include "chatwoo
   creates that super admin before Chatwoot serves (an install that already has users keeps them).
 {{- if .Values.postgresHA.enabled }}
 
-  Database: highly available PostgreSQL (postgres-highly-available 3.0.0, {{ .Values.postgresHA.image }}).
+  Database: highly available PostgreSQL (postgres-highly-available 3.1.0, {{ .Values.postgresHA.image }}).
 
 UPGRADING FROM Chatwoot 1.x? New HA clusters run PostgreSQL 18; an existing cluster keeps
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members

@@ -215,7 +215,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The root-keys secret must exist **before** you install. If it is missing, the deployment waits and
+              The root-keys secret must exist **before** you install or upgrade. If it is missing, the deployment waits and
               `cpln logs` shows nothing at all.
           - path: secrets.name
             type: ref
@@ -251,7 +251,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The Redis password secret must exist **before** you install. If it is missing, the deployment waits and
+              The Redis password secret must exist **before** you install or upgrade. If it is missing, the deployment waits and
               `cpln logs` shows nothing at all.
           - path: redis.credentialsSecretName
             type: ref
@@ -595,7 +595,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The database credentials secret must exist **before** you install; if it is missing, the
+              The database credentials secret must exist **before** you install or upgrade; if it is missing, the
               deployment waits and `cpln logs` shows nothing at all.
           - type: note
             severity: info

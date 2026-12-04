@@ -77,7 +77,7 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
     --entry SMTP_USERNAME=apikey --entry SMTP_PASSWORD=...
   ```
 
-**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-chatwoot --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then force-redeploy the workload that waits for it with `cpln workload force-redeployment`. For the admin secret that is the worker, which does not pick the secret up by itself: `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`; the web tier serves once the worker has created the super admin.
+**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-chatwoot --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then force-redeploy the workload that waits for it with `cpln workload force-redeployment`. For the admin secret that is the worker: `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`; the web tier serves once the worker has created the super admin.
 
 ## Configuration
 

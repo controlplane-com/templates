@@ -82,3 +82,5 @@
 - Snapshots never run on the bundled DB (no schedule, work item 5219). Use `backup.*`.
 - **pg-ha's local `max_connections: 100` is dead config** (Patroni takes it from the DCS only); flagged to the pg-ha owner. Raising the DB limit for throughput is the documented follow-up (D6 B), not built.
 - **2.1.1 (work item 5376):** set `postgresHA.image` to `patroni-postgres:0.8` (pgvector 0.8.7, CVE-2026-103484) over pg-ha 2.7.0's 0.7 default; `temporal.validatePostgresHAImage` refuses 0.1-0.7 and an empty value (kept in 3.0.0 for the Temporal-named error). The member restart cost ~6 s of writes and ~29 s of API 503s; workflows and schedules continued.
+
+- **Volume snapshots (3.1.0, work item 5219):** subcharts move postgres-highly-available 3.0.0 → 3.2.0, postgres 4.0.2 → 4.1.0, which snapshot the database volumes (and, in highly available mode, its etcd volumes) daily at 03:00 UTC with 7d retention (none was ever scheduled before). Turn off with `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.

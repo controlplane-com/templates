@@ -52,6 +52,10 @@ spec:
           value: ":8065"
         - name: MM_SERVICESETTINGS_SITEURL
           value: {{ include "mattermost.siteUrl" . | quote }}
+        # Upstream logs DEBUG to the console by default (about 40 lines a
+        # minute on an idle server). The console format stays JSON.
+        - name: MM_LOGSETTINGS_CONSOLELEVEL
+          value: INFO
         # ── File storage ──
         {{- if eq .Values.storage.type "local" }}
         - name: MM_FILESETTINGS_DRIVERNAME

@@ -1,7 +1,7 @@
 # Feature checks for the mattermost template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (admin_user, admin_password, mm_version, pg_user, pg_password, pg_db).
+# (admin_user, admin_email, admin_password, email_from, mm_version, pg_user, pg_password, pg_db).
 #
 # The Mattermost image has no shell, so the API checks run in the workload's `bootstrap` container
 # (busybox sh + curl) against Mattermost on 127.0.0.1:8065 — the containers share one network namespace.
@@ -123,6 +123,89 @@ checks:
         if [ -n "$ID" ] && curl -sS -m 10 -H "$H" "$B/api/v4/posts/$ID" | grep -q "\"message\":\"$MSG\""; then echo "WRITTEN $ID"; else echo "WRITE_BAD ch=$CH id=$ID"; fi
     expect:
       stdout: "^WRITTEN [a-z0-9]{26}$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: incoming-webhook
+    description: >-
+      An incoming webhook created on the e2e team's town-square channel accepts a POST with a unique marker,
+      and the channel then holds a post with that text flagged from_webhook.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        H="Authorization: Bearer $T"
+        if [ "$(curl -sS -m 10 -o /dev/null -w "$WC" -H "$H" "$B/api/v4/teams/name/e2e")" != 200 ]; then
+          printf '%s' '{ "name": "e2e", "display_name": "E2E", "type": "I" }' | curl -sS -m 15 -o /dev/null -H "$H" \
+            -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/teams"
+        fi
+        CH=$(curl -sS -m 10 -H "$H" "$B/api/v4/teams/name/e2e/channels/name/town-square" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        HK=$(printf '{ "channel_id": "%s", "display_name": "e2e" }' "$CH" | curl -sS -m 15 -H "$H" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/hooks/incoming" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        MARK="e2e-hook-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        C=$(printf '{ "text": "%s" }' "$MARK" | curl -sS -m 15 -o /dev/null -w "$WC" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/hooks/$HK")
+        # One post object per line: its message and its props come before the first closing brace.
+        P=$(curl -sS -m 15 -H "$H" "$B/api/v4/channels/$CH/posts?per_page=100" | tr '}' '\n' | grep "\"message\":\"$MARK\"")
+        if [ "$C" = 200 ] && echo "$P" | grep -q '"from_webhook":"true"'; then echo HOOK_POSTED; else echo "HOOK_BAD ch=$CH hook=$HK http=$C"; fi
+    expect:
+      stdout: "^HOOK_POSTED$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: email-delivered
+    description: >-
+      With email.* pointed at a throwaway SMTP listener on the replica's loopback (127.0.0.1:2525, started
+      by this check in the bootstrap container, which shares Mattermost's network namespace), a password
+      reset request for the admin delivers a "[Mattermost] Reset your password" message to the admin's
+      address from email.fromAddress.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        M=/tmp/e2e-smtp.log
+        rm -f "$M"
+        cat > /tmp/e2e-smtp.sh <<'SINK'
+        #!/bin/sh
+        # A minimal SMTP receiver: records the envelope and the message, accepts everything.
+        M=/tmp/e2e-smtp.log
+        D=
+        printf '220 e2e-sink\r\n'
+        while IFS= read -r L; do
+          L=$(printf '%s' "$L" | tr -d '\r')
+          if [ -n "$D" ]; then
+            if [ "$L" = . ]; then D=; printf '250 queued\r\n'; else printf '%s\n' "$L" >> "$M"; fi
+            continue
+          fi
+          case "$L" in
+            EHLO*|HELO*) printf '250 e2e-sink\r\n' ;;
+            MAIL*|RCPT*) printf '%s\n' "$L" >> "$M"; printf '250 ok\r\n' ;;
+            DATA) D=1; printf '354 go ahead\r\n' ;;
+            QUIT) printf '221 bye\r\n'; exit 0 ;;
+            *) printf '250 ok\r\n' ;;
+          esac
+        done
+        SINK
+        chmod +x /tmp/e2e-smtp.sh
+        nc -lk -p 2525 -e /tmp/e2e-smtp.sh 2>/dev/null &
+        NC=$!
+        sleep 1
+        printf '%s' '{ "email": "{admin_email}" }' | curl -sS -m 15 -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/password/reset/send"
+        i=0
+        while [ $i -lt 20 ] && ! grep -q '^Subject:' "$M" 2>/dev/null; do sleep 2; i=$((i+1)); done
+        kill $NC 2>/dev/null
+        echo "WANT <{email_from}> <{admin_email}>"
+        # Only the envelope and the subject: the body carries a live reset token.
+        grep -E '^(MAIL FROM|RCPT TO|Subject):' "$M" 2>/dev/null || echo NO_MAIL
+        rm -f "$M" /tmp/e2e-smtp.sh
+    expect:
+      stdout: "(?s)^WANT (<[^>]+>) (<[^>]+>)$.*^MAIL FROM:\\1$.*^RCPT TO:\\2$.*^Subject: \\[Mattermost\\] Reset your password$"
     retries: 3
     retryDelaySeconds: 15
 

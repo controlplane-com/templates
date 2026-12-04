@@ -23,7 +23,7 @@
 - **First-admin gate:** upstream makes the first account that signs up the system admin. The `bootstrap` container creates it from the admin secret before its readiness marker exists; a replica is ready only when every container is, and a not-ready replica receives no traffic, so nobody can sign up first. Its watchdog removes the marker when Mattermost stops answering or reports no accounts, and re-creates the admin before going ready again.
 - Pinned to one GVC location (`location`): `defaultOptions` min/max 0, one `localOptions` entry. The wizard requires a 1-location GVC.
 - Availability: one replica always (clustering is Enterprise-only), so restarts and upgrades briefly take it offline; clients reconnect on their own. Database HA is one flag (`postgresHA.enabled`); default single (ruling 2026-08-06: chat is not a cascade dependency).
-- Settings the chart sets (database, site URL, file storage, SMTP when enabled, plugin uploads) are greyed out in the System Console; everything else is edited there and stored in the database.
+- Settings the chart sets (database, site URL, file storage, SMTP when enabled, plugin uploads, console log level INFO instead of upstream's DEBUG) are greyed out in the System Console; everything else is edited there and stored in the database.
 
 ## Key knobs
 `location` · `admin.secretName` · `postgres.config.credentialsSecretName` · `mattermost.siteUrl` · `storage.type` local|s3 (`storage.s3.pathPrefix` for a shared bucket) · `email.enabled` · `plugins.enableUploads` · `publicAccess.enabled` · `postgresHA.enabled`
@@ -37,4 +37,5 @@
 - Push notifications go through Mattermost's free test push service with message text (upstream defaults, kept); switch contents to generic for privacy. No uptime guarantee.
 - Calls is disabled on purpose (needs UDP from every client; the platform's internal network carries no UDP). Follow-up idea: rtcd on a direct load balancer + custom domain.
 - The prepackaged Agents (AI) plugin starts active on Team Edition; it needs an LLM endpoint (e.g. the `ollama` template) to do anything.
+- Outgoing webhooks, slash commands and message actions to a `*.cpln.local` host are refused by Mattermost until the host is in System Console → Environment → Developer → Allow untrusted internal connections (`MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS`); public URLs work as-is. Proven live with an echo workload.
 - Switching `storage.type` later does not move files; the local volume is deleted on uninstall (snapshots kept per retention).

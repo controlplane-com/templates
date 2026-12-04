@@ -237,11 +237,14 @@ unset PGPASSWORD
 4.0.0 requires the admin secret. Create it (all three keys, see [Prerequisites](#prerequisites)) and set `admin.secretName` before you upgrade; without it the new version waits for the secret and the previous one keeps serving.
 
 - **A release whose setup wizard was finished** keeps its administrator, users and API keys. Kickstart sees them and does nothing, so the secret's values are not used; put your administrator's email in it and a fresh password and key anyway.
-- **A release whose setup wizard was never finished** is open to whoever reaches it first. Finish the wizard yourself first and then upgrade, or uninstall it and install 4.0.0 as a new release (this deletes its database volume, which holds nothing yet). Upgraded in place while unclaimed, the new version waits for the old one to run Kickstart, which it never does, and never becomes ready.
+- **A 3.0.0 release that was ever public:** before upgrading, check **Users** for accounts with the admin role and **Settings → API Keys** for keys you did not create. If you find any, someone else claimed or used the install: reinstall rather than upgrade.
+- **A release whose setup wizard was never finished** is open to whoever reaches it first. Before you finish the wizard, restrict `firewall.external.inboundAllowCIDR` to your own address (a `cpln helm upgrade` of the same 3.0.0 chart), or uninstall it and install 4.0.0 as a new release (this deletes its database volume, which holds nothing yet). Upgraded in place while unclaimed, the new version waits for the old one to run Kickstart, which it never does, and never becomes ready.
 - The upgrade adds two secrets to the workload's access policy. The new version can wait about 10 minutes with `is not allowed to reveal the secret` in `cpln workload get-deployments RELEASE_NAME-fusionauth --gvc GVC_NAME -o yaml` while access propagates; it clears by itself, or run `cpln workload force-redeployment RELEASE_NAME-fusionauth --gvc GVC_NAME` after about 5 minutes. The previous version keeps serving meanwhile.
-- FusionAuth now has a readiness check: a replica takes traffic only once its database answers and the setup wizard is closed.
+- FusionAuth now has a readiness check: a replica takes traffic only once its database answers and the admin UI leads to the sign-in page.
 
 ## Upgrading from 2.x
+
+A 2.x release upgraded to 4.0.0 needs the admin secret too, and everything in [Upgrading from 3.0.0](#upgrading-from-3-0-0) applies to it. The rest of this section covers the database.
 
 New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
@@ -257,7 +260,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Move to PostgreSQL 19, side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
 
-1. Install this version as a NEW release in the same GVC with the **same** `postgres.config.credentialsSecretName` (the copied database role keeps the old password) and, if you set it, the same `image` as the old release. FusionAuth creates an empty schema in it; do not complete the setup wizard there.
+1. Install this version as a NEW release in the same GVC with the **same** `postgres.config.credentialsSecretName` (the copied database role keeps the old password) and, if you set it, the same `image` as the old release. It needs its own admin secret (it can be the same one): Kickstart creates an administrator and API key in the new database, and the copy in step 3 replaces them with the old release's.
 2. Once `NEW_RELEASE-fusionauth` is ready, stop both FusionAuth workloads, so nothing writes to either database (the databases keep running):
 
    ```bash

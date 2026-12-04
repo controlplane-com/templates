@@ -53,8 +53,8 @@ spec:
         Not ready while FusionAuth offers its setup wizard. Kickstart runs in the background once the HTTP
         server is up, so the wizard can show for a moment on first boot; and if Kickstart fails (a key or
         password FusionAuth rejects, an unreadable file), the replica never takes traffic instead of serving
-        an unclaimed admin UI. Ready = /api/status answers 200 (database pool healthy) and /admin/ does not
-        lead to the setup-wizard form. No `$` in the command: the platform expands $(VAR) here.
+        an unclaimed admin UI. Ready = /api/status answers 200 (database pool healthy) and /admin/ leads to
+        the hosted login form (fails closed: a timeout, an error or the setup wizard is not ready). No `$` in the command: the platform expands $(VAR) here.
         Startup window (the platform's implied startup probe) = 30 + 30 x 20 = 630 s, which covers the start
         script's 300 s wait for PostgreSQL plus FusionAuth's first-boot schema setup.
       */}}
@@ -63,7 +63,7 @@ spec:
           command:
             - /bin/bash
             - '-c'
-            - 'curl -fs -o /dev/null -m 5 http://127.0.0.1:9011/api/status && ! curl -s -L -m 5 http://127.0.0.1:9011/admin/ | grep -q "action=\"/admin/setup-wizard\""'
+            - 'curl -fs -o /dev/null -m 5 http://127.0.0.1:9011/api/status && curl -fs -L -m 5 http://127.0.0.1:9011/admin/ | grep -q "action=\"/oauth2/authorize\""'
         failureThreshold: 3
         initialDelaySeconds: 30
         periodSeconds: 20

@@ -6,9 +6,11 @@
 # The FusionAuth image has bash, curl and psql (no python or jq). The app checks run in the FusionAuth
 # container against 127.0.0.1:9011, so every request of one check reaches the same replica. From 4.0.0,
 # FusionAuth Kickstart creates the administrator and the API key from the admin secret at first boot. Before
-# 4.0.0 a fresh FusionAuth has no administrator and no API key: the first check finishes the setup wizard (the
-# form a user fills in on first visit) and creates an API key in the admin UI, exactly as a user would; the
-# same check then signs in to the admin UI through the hosted login page. Later checks and runs reuse them. The database checks run psql in the bundled
+# 4.0.0 a fresh FusionAuth has no administrator and no API key: setup-wizard-pre-4 (until 3.0.0) finishes the
+# setup wizard (the form a user fills in on first visit), and admin-login-and-api signs in through the hosted
+# login page and creates the API key in the admin UI. From 4.0.0 no check submits the wizard, so claim-refused
+# (run right after app-status) fails on an install that still offers it. Later checks and runs reuse the
+# administrator and key. The database checks run psql in the bundled
 # postgres container (local socket, as the POSTGRES_USER the credentials secret sets).
 # The runner reads any {word} as a placeholder, so the scripts avoid that shape; status codes come from
 # header dumps because curl's write-out variables have it.
@@ -24,67 +26,6 @@ checks:
     expect:
       stdout: '^STATUS \{"status":"Ok"\}$'
     retries: 10
-    retryDelaySeconds: 15
-
-  - id: admin-login-and-api
-    description: >-
-      Before 4.0.0 the setup wizard creates the administrator (first run only; 4.0.0 seeds it with Kickstart),
-      the administrator signs in to the admin UI
-      through the hosted login page while a wrong password is refused, an API key created in the admin UI
-      authenticates while a wrong key is refused, and a user tagged with the running version is created through
-      the API and read back.
-    exec:
-      workload: "{release}-fusionauth"
-      container: fusionauth
-      shell: bash
-      script: |
-        U=http://127.0.0.1:9011
-        J=$(mktemp)
-        code() { awk 'NR==1 {print $2}'; }
-        # First run only: /admin/ redirects to the setup wizard until an administrator exists.
-        if curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | grep -q 'action="/admin/setup-wizard"'; then
-          echo "SETUP $(curl -s -m 30 -c "$J" -b "$J" -D - -o /dev/null \
-            --data-urlencode 'user.email={admin_email}' --data-urlencode 'user.firstName=E2E' \
-            --data-urlencode 'user.lastName=Admin' --data-urlencode 'user.password={admin_password}' \
-            --data-urlencode 'passwordConfirm={admin_password}' --data-urlencode 'acceptLicense=true' \
-            --data-urlencode 'adminUserInputEntered=true' --data-urlencode 'timezone=UTC' \
-            --data-urlencode 'acquisition.channel=Other' --data-urlencode 'acquisition.other=e2e' \
-            "$U/admin/setup-wizard" | code)"
-        fi
-        # The hosted login page: post its form (hidden OAuth fields plus the login), then open the admin UI.
-        login() {
-          rm -f "$J"
-          P=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/")
-          args=()
-          while IFS= read -r inp; do
-            n=$(printf '%s' "$inp" | sed -n 's/.*name="\([^"]*\)".*/\1/p')
-            v=$(printf '%s' "$inp" | sed -n 's/.*value="\([^"]*\)".*/\1/p')
-            case "$n" in ''|loginId|password) ;; *) args+=(--data-urlencode "$n=$v") ;; esac
-          done < <(printf '%s' "$P" | sed -n '/<form action="\/oauth2\/authorize"/,/<\/form>/p' | grep -o '<input[^>]*>')
-          curl -s -m 30 -L -c "$J" -b "$J" -o /dev/null "${args[@]}" \
-            --data-urlencode 'loginId={admin_email}' --data-urlencode "password=$1" "$U/oauth2/authorize"
-          curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | sed -n 's/.*<title>\([^|<]*\).*/\1/p' | head -1 | tr -d ' '
-        }
-        echo "BAD_LOGIN $(login wrong-password-e2e)"
-        echo "LOGIN $(login '{admin_password}')"
-        # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards. From
-        # 4.0.0 Kickstart created it from the admin secret, so it already answers 200.
-        if [ "$(curl -s -m 15 -D - -o /dev/null -H 'Authorization: {api_key}' "$U/api/key" | code)" != 200 ]; then
-          T=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
-          echo "KEY_CREATE $(curl -s -m 20 -c "$J" -b "$J" -D - -o /dev/null -H "Origin: $U" -H "Referer: $U/admin/api-key/add" \
-            --data-urlencode "csrfToken=$T" --data-urlencode 'apiKey.name=e2e' --data-urlencode 'apiKey.key={api_key}' \
-            --data-urlencode 'apiKey.retrievable=true' "$U/admin/api-key/add" | code)"
-        fi
-        echo "BAD_KEY $(curl -s -m 15 -D - -o /dev/null -H 'Authorization: wrong-key-e2e' "$U/api/key" | code)"
-        E="e2e-user-$(echo '{version}' | tr . -)@example.com"
-        # 200 on the first run of this version, 400 (duplicate email) on a re-run or after a no-op upgrade.
-        echo "CREATE $(curl -s -m 20 -D - -o /dev/null -H 'Authorization: {api_key}' -H 'Content-Type: application/json' \
-          -d "{\"user\":{\"email\":\"$E\",\"password\":\"Aa1-e2e-user-pass\",\"firstName\":\"E2E\"}}" "$U/api/user" | code)"
-        curl -s -m 20 -H 'Authorization: {api_key}' "$U/api/user?email=$E" | grep -o "\"email\":\"$E\"" | sed 's/^/READ /'
-        rm -f "$J"
-    expect:
-      stdout: '(?s)^BAD_LOGIN Login$.*^LOGIN Dashboard$.*^BAD_KEY 401$.*^READ "email":"e2e-user-[0-9-]+@example\.com"$'
-    retries: 6
     retryDelaySeconds: 15
 
   - id: claim-refused
@@ -127,6 +68,88 @@ checks:
     expect:
       stdout: '(?s)^WIZARD_GONE$.*^STRANGER_LOGIN 404$.*^ADMIN_LOGIN 200$'
     retries: 4
+    retryDelaySeconds: 15
+
+  - id: setup-wizard-pre-4
+    description: >-
+      Before 4.0.0 a fresh FusionAuth has no administrator: the first run finishes the setup wizard, exactly
+      as a user would. From 4.0.0 nothing in this suite submits the wizard, so claim-refused fails on an
+      install that offers it.
+    until: 3.0.0
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        U=http://127.0.0.1:9011
+        J=$(mktemp)
+        code() { awk 'NR==1 {print $2}'; }
+        # First run only: /admin/ redirects to the setup wizard until an administrator exists.
+        if curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | grep -q 'action="/admin/setup-wizard"'; then
+          echo "SETUP $(curl -s -m 30 -c "$J" -b "$J" -D - -o /dev/null \
+            --data-urlencode 'user.email={admin_email}' --data-urlencode 'user.firstName=E2E' \
+            --data-urlencode 'user.lastName=Admin' --data-urlencode 'user.password={admin_password}' \
+            --data-urlencode 'passwordConfirm={admin_password}' --data-urlencode 'acceptLicense=true' \
+            --data-urlencode 'adminUserInputEntered=true' --data-urlencode 'timezone=UTC' \
+            --data-urlencode 'acquisition.channel=Other' --data-urlencode 'acquisition.other=e2e' \
+            "$U/admin/setup-wizard" | code)"
+        fi
+        # Done when /admin/ leads to the hosted login page (an administrator exists).
+        curl -s -m 20 -L "$U/admin/" | grep -q 'action="/oauth2/authorize"' && echo ADMIN_EXISTS
+        rm -f "$J"
+    expect:
+      stdout: '^ADMIN_EXISTS$'
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: admin-login-and-api
+    description: >-
+      The administrator (from 4.0.0 seeded by Kickstart, before it created by setup-wizard-pre-4) signs in to the admin UI
+      through the hosted login page while a wrong password is refused, an API key created in the admin UI
+      authenticates while a wrong key is refused, and a user tagged with the running version is created through
+      the API and read back.
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        U=http://127.0.0.1:9011
+        J=$(mktemp)
+        code() { awk 'NR==1 {print $2}'; }
+        # The hosted login page: post its form (hidden OAuth fields plus the login), then open the admin UI.
+        login() {
+          rm -f "$J"
+          P=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/")
+          args=()
+          while IFS= read -r inp; do
+            n=$(printf '%s' "$inp" | sed -n 's/.*name="\([^"]*\)".*/\1/p')
+            v=$(printf '%s' "$inp" | sed -n 's/.*value="\([^"]*\)".*/\1/p')
+            case "$n" in ''|loginId|password) ;; *) args+=(--data-urlencode "$n=$v") ;; esac
+          done < <(printf '%s' "$P" | sed -n '/<form action="\/oauth2\/authorize"/,/<\/form>/p' | grep -o '<input[^>]*>')
+          curl -s -m 30 -L -c "$J" -b "$J" -o /dev/null "${args[@]}" \
+            --data-urlencode 'loginId={admin_email}' --data-urlencode "password=$1" "$U/oauth2/authorize"
+          curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | sed -n 's/.*<title>\([^|<]*\).*/\1/p' | head -1 | tr -d ' '
+        }
+        echo "BAD_LOGIN $(login wrong-password-e2e)"
+        echo "LOGIN $(login '{admin_password}')"
+        # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards. From
+        # 4.0.0 Kickstart created it from the admin secret, so it already answers 200.
+        if [ "$(curl -s -m 15 -D - -o /dev/null -H 'Authorization: {api_key}' "$U/api/key" | code)" != 200 ]; then
+          T=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
+          echo "KEY_CREATE $(curl -s -m 20 -c "$J" -b "$J" -D - -o /dev/null -H "Origin: $U" -H "Referer: $U/admin/api-key/add" \
+            --data-urlencode "csrfToken=$T" --data-urlencode 'apiKey.name=e2e' --data-urlencode 'apiKey.key={api_key}' \
+            --data-urlencode 'apiKey.retrievable=true' "$U/admin/api-key/add" | code)"
+        fi
+        echo "BAD_KEY $(curl -s -m 15 -D - -o /dev/null -H 'Authorization: wrong-key-e2e' "$U/api/key" | code)"
+        E="e2e-user-$(echo '{version}' | tr . -)@example.com"
+        # 200 on the first run of this version, 400 (duplicate email) on a re-run or after a no-op upgrade.
+        echo "CREATE $(curl -s -m 20 -D - -o /dev/null -H 'Authorization: {api_key}' -H 'Content-Type: application/json' \
+          -d "{\"user\":{\"email\":\"$E\",\"password\":\"Aa1-e2e-user-pass\",\"firstName\":\"E2E\"}}" "$U/api/user" | code)"
+        curl -s -m 20 -H 'Authorization: {api_key}' "$U/api/user?email=$E" | grep -o "\"email\":\"$E\"" | sed 's/^/READ /'
+        rm -f "$J"
+    expect:
+      stdout: '(?s)^BAD_LOGIN Login$.*^LOGIN Dashboard$.*^BAD_KEY 401$.*^READ "email":"e2e-user-[0-9-]+@example\.com"$'
+    retries: 6
     retryDelaySeconds: 15
 
   - id: data-survives-upgrade

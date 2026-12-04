@@ -39,16 +39,6 @@ steps:
           requiredKeys: [superuserPassword, username, password, database]
           create:
             suggestName: "context.releaseName + '-yugabytedb-credentials'"
-      - path: ycql.enabled
-        type: boolean
-        label: Cassandra-compatible API (YCQL)
-        description: >-
-          Serves YCQL on port 9042 next to YSQL on 5433, with password authentication. Off, only the
-          PostgreSQL-compatible API runs.
-        rules:
-          - rule: oldSelf == null || self.ycql.enabled == oldSelf.ycql.enabled
-            severity: info
-            message: Turning YCQL on or off restarts every tserver.
     rules:
       - rule: self.credentialsSecretName != ''
         mirrors: yugabytedb.validateCredentials
@@ -59,6 +49,12 @@ steps:
     title: Locations
     description: Where the servers run, how many data nodes run in each location, and how many copies of the data are kept.
     fields:
+      - type: note
+        severity: warning
+        when: context.mode == 'install'
+        text: >-
+          The set of locations and the replication factor are permanent: neither can change after install.
+          Later you can only change the number of tservers in each location.
       - type: note
         when: context.mode == 'upgrade'
         text: >-
@@ -137,7 +133,8 @@ steps:
         label: Spread servers across zones
         description: >-
           Spreads the servers across the availability zones of each location. Confirm that every location
-          of the GVC supports it first. Once on, never turn it off.
+          of the GVC supports it first: in `aws-us-west-2` a stateful workload with block volumes and this
+          on has wedged with no error. Once on, never turn it off.
         docs: "/reference/workload/general#multi-zone"
     rules:
       - rule: size(self.locations) > 0
@@ -186,7 +183,7 @@ steps:
 
   - id: servers
     title: Servers
-    description: The YugabyteDB image and the compute of each server.
+    description: The YugabyteDB image, the APIs the tservers serve, and the compute of each server.
     fields:
       - path: image
         type: string
@@ -198,6 +195,16 @@ steps:
           - rule: oldSelf == null || self.image == oldSelf.image
             severity: info
             message: Changing the image restarts every master and tserver, one at a time within each location.
+      - path: ycql.enabled
+        type: boolean
+        label: Cassandra-compatible API (YCQL)
+        description: >-
+          Serves YCQL on port 9042 next to YSQL on 5433, with password authentication. Off, only the
+          PostgreSQL-compatible API runs.
+        rules:
+          - rule: oldSelf == null || self.ycql.enabled == oldSelf.ycql.enabled
+            severity: info
+            message: Turning YCQL on or off restarts every tserver.
       - path: resources.master
         type: resources
         label: Master resources
@@ -227,8 +234,8 @@ steps:
         message: Give each tserver at least 2Gi of memory.
 
   - id: storage
-    title: Storage
-    description: The volume each master and each tserver keeps its data on.
+    title: Storage and backups
+    description: The volume each master and each tserver keeps its data on, and optional scheduled backups.
     sections:
       - id: master-volume
         title: Master volumes
@@ -333,91 +340,6 @@ steps:
           - rule: self.volumeset.tserver.autoscaling.maxCapacity >= self.volumeset.tserver.capacity
             paths: [volumeset.tserver.autoscaling.maxCapacity]
             message: The maximum capacity must be at least the initial capacity.
-    rules:
-      - rule: >-
-          self.volumeset.master.snapshots.schedule != null &&
-          (self.volumeset.master.snapshots.schedule == '' ||
-          self.volumeset.master.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$')) &&
-          self.volumeset.tserver.snapshots.schedule != null &&
-          (self.volumeset.tserver.snapshots.schedule == '' ||
-          self.volumeset.tserver.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
-        mirrors: yugabytedb.validateVolumes
-        paths: [volumeset.tserver.snapshots.schedule]
-        message: >-
-          Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an empty
-          string ("") to turn them off.
-      - rule: self.volumeset.master.capacity >= 10 && self.volumeset.tserver.capacity >= 10
-        mirrors: yugabytedb.validateVolumes
-        paths: [volumeset.tserver.capacity]
-        message: Each volume needs at least 10 GiB.
-
-  - id: access
-    title: Access
-    description: Who can connect to YSQL and YCQL, and where the servers may connect out to.
-    sections:
-      - id: internal
-        title: Client access
-        docs: "#internal-access"
-        fields:
-          - type: note
-            text: Clients connect to `RELEASE_NAME-yugabytedb-tserver.GVC_NAME.cpln.local` on port 5433 (YSQL) and 9042 (YCQL).
-            textExpression: >-
-              'Clients connect to `' + context.releaseName + '-yugabytedb-tserver.' +
-              (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 5433 (YSQL)' +
-              (self.ycql.enabled ? ' and 9042 (YCQL).' : '.')
-          - path: internal_access.type
-            type: enum
-            label: Who can connect
-            widget: cards
-            required: true
-            description: >-
-              This release's own workloads can always connect. The masters accept this release only. A
-              firewall change can take a few minutes to take effect.
-            options:
-              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
-              - { value: same-org, label: Same org, description: Any workload in this org. }
-              - { value: workload-list, label: Specific workloads, description: "The workloads listed below, plus this release's own." }
-          - path: internal_access.workloads
-            type: list
-            label: Allowed workloads
-            widget: tags
-            when: self.internal_access.type == 'workload-list'
-            item:
-              type: ref
-              ref: { kind: workload, gvc: any, format: relativeLink, mustExist: warning }
-        rules:
-          - rule: >-
-              self.internal_access.type != 'workload-list' ||
-              (self.internal_access.workloads != null && size(self.internal_access.workloads) > 0)
-            severity: warning
-            paths: [internal_access.workloads]
-            message: With "Specific workloads" and an empty list, only this release's own workloads can connect.
-      - id: outbound
-        title: Outbound access
-        description: >-
-          Internet addresses the servers may connect to, for example the targets of `postgres_fdw`. Empty
-          blocks all outbound internet traffic.
-        fields:
-          - path: external_access.tserver_outboundAllowCIDR
-            type: list
-            label: Tserver outbound CIDRs
-            widget: tags
-            item:
-              type: string
-              format: cidr
-          - path: external_access.master_outboundAllowCIDR
-            type: list
-            label: Master outbound CIDRs
-            widget: tags
-            advanced: true
-            item:
-              type: string
-              format: cidr
-
-  - id: backup
-    title: Backups
-    description: Optional scheduled logical backups of the YSQL data to S3 or GCS.
-    sections:
       - id: backup
         title: Scheduled backups
         toggle: backup.enabled
@@ -451,27 +373,6 @@ steps:
             description: >-
               The one location the job runs in; it is suspended everywhere else. Pick the location nearest
               your bucket.
-          - path: backup.activeDeadlineSeconds
-            type: integer
-            label: Stop a backup run after
-            required: true
-            advanced: true
-            unit: seconds
-            min: 1
-            max: 86400
-            suggestions: [3600, 7200, 14400, 28800]
-          - path: backup.image
-            type: string
-            format: image
-            label: Backup image
-            required: true
-            advanced: true
-            description: Its `ysql_dumpall` must come from the same YugabyteDB release as the servers.
-          - path: backup.resources
-            type: resources
-            label: Backup job resources
-            required: true
-            advanced: true
         rules:
           - rule: self.backup.location in self.locations.map(l, l.name)
             mirrors: yugabytedb.validateBackup
@@ -574,6 +475,110 @@ steps:
             mirrors: yugabytedb.validateBackup
             paths: [backup.gcp.bucket]
             message: The bucket and cloud account are required for GCS backups.
+      - id: backup-job
+        title: Backup job
+        advanced: true
+        when: self.backup.enabled
+        fields:
+          - path: backup.activeDeadlineSeconds
+            type: integer
+            label: Stop a backup run after
+            required: true
+            unit: seconds
+            min: 1
+            max: 86400
+            suggestions: [3600, 7200, 14400, 28800]
+          - path: backup.image
+            type: string
+            format: image
+            label: Backup image
+            required: true
+            description: Its `ysql_dumpall` must come from the same YugabyteDB release as the servers.
+          - path: backup.resources
+            type: resources
+            label: Backup job resources
+            required: true
+    rules:
+      - rule: >-
+          self.volumeset.master.snapshots.schedule != null &&
+          (self.volumeset.master.snapshots.schedule == '' ||
+          self.volumeset.master.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$')) &&
+          self.volumeset.tserver.snapshots.schedule != null &&
+          (self.volumeset.tserver.snapshots.schedule == '' ||
+          self.volumeset.tserver.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+        mirrors: yugabytedb.validateVolumes
+        paths: [volumeset.tserver.snapshots.schedule]
+        message: >-
+          Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an empty
+          string ("") to turn them off.
+      - rule: self.volumeset.master.capacity >= 10 && self.volumeset.tserver.capacity >= 10
+        mirrors: yugabytedb.validateVolumes
+        paths: [volumeset.tserver.capacity]
+        message: Each volume needs at least 10 GiB.
+
+  - id: access
+    title: Access
+    description: Who can connect to YSQL and YCQL, and where the servers may connect out to.
+    sections:
+      - id: internal
+        title: Client access
+        docs: "#internal-access"
+        fields:
+          - type: note
+            text: Clients connect to `RELEASE_NAME-yugabytedb-tserver.GVC_NAME.cpln.local` on port 5433 (YSQL) and 9042 (YCQL).
+            textExpression: >-
+              'Clients connect to `' + context.releaseName + '-yugabytedb-tserver.' +
+              (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 5433 (YSQL)' +
+              (self.ycql.enabled ? ' and 9042 (YCQL).' : '.')
+          - path: internal_access.type
+            type: enum
+            label: Who can connect
+            widget: cards
+            required: true
+            description: >-
+              To YSQL, YCQL and the tserver web UI on port 9000, which has no authentication. This release's own
+              workloads can always connect, and the masters accept this release only. A firewall change can take a
+              few minutes to take effect.
+            options:
+              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
+              - { value: same-org, label: Same org, description: Any workload in this org. }
+              - { value: workload-list, label: Specific workloads, description: "The workloads listed below, plus this release's own." }
+          - path: internal_access.workloads
+            type: list
+            label: Allowed workloads
+            widget: tags
+            when: self.internal_access.type == 'workload-list'
+            item:
+              type: ref
+              ref: { kind: workload, gvc: any, format: relativeLink, mustExist: warning }
+        rules:
+          - rule: >-
+              self.internal_access.type != 'workload-list' ||
+              (self.internal_access.workloads != null && size(self.internal_access.workloads) > 0)
+            severity: info
+            paths: [internal_access.workloads]
+            message: With "Specific workloads" and an empty list, only this release's own workloads can connect.
+      - id: outbound
+        title: Outbound access
+        description: >-
+          Internet addresses the servers may connect to, for example the targets of `postgres_fdw`. Empty
+          blocks all outbound internet traffic.
+        fields:
+          - path: external_access.tserver_outboundAllowCIDR
+            type: list
+            label: Tserver outbound CIDRs
+            widget: tags
+            item:
+              type: string
+              format: cidr
+          - path: external_access.master_outboundAllowCIDR
+            type: list
+            label: Master outbound CIDRs
+            widget: tags
+            advanced: true
+            item:
+              type: string
+              format: cidr
 
 rules:
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone

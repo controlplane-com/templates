@@ -10,8 +10,7 @@ This app deploys [Hatchet](https://hatchet.run/), the open-source (MIT) task que
 - **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint. Hatchet also uses it as its message queue.
 - **PostgreSQL (single instance, optional)**: the `postgres` template (PostgreSQL 19) for development or lighter installs.
 - **Identity + policy**: `reveal` on exactly the prerequisite secrets.
-
-Every task, run, event and account lives in PostgreSQL; the Hatchet workloads are stateless.
+- Every task, run, event and account lives in PostgreSQL; the Hatchet workloads are stateless.
 
 ## Prerequisites
 
@@ -33,17 +32,12 @@ cpln secret create-dictionary --name my-hatchet-keys \
 
 Keep `hatchet-keys/` somewhere safe. **Never change this secret after install**: a new keyset invalidates every API token and every value Hatchet has encrypted.
 
-**2. Admin account.** Hatchet creates the dashboard login from it on first boot. The password needs 8-64 characters with an upper-case letter, a lower-case letter and a digit:
+**2. Admin account and 3. database credentials.** Hatchet creates the dashboard login from the admin secret on first boot (the password needs 8-64 characters with an upper-case letter, a lower-case letter and a digit). The bundled PostgreSQL initializes with the database credentials and Hatchet connects with them:
 
 ```bash
 cpln secret create-dictionary --name my-hatchet-admin \
   --entry email=admin@example.com \
   --entry password="Hx7$(openssl rand -hex 16)"
-```
-
-**3. Database credentials.** The bundled PostgreSQL initializes with them and Hatchet connects with them:
-
-```bash
 cpln secret create-dictionary --name my-hatchet-db-credentials \
   --entry username=hatchet \
   --entry password="$(openssl rand -hex 32)" \
@@ -60,36 +54,21 @@ cpln secret create-dictionary --name my-hatchet-db-credentials \
 
 ```yaml
 images:
-  repository: ghcr.io/hatchet-dev/hatchet
   tag: v0.120.24
-
 engine:
   replicas: 1 # 1-3. 2+ keeps tasks dispatching while a replica restarts (README Important Notes)
-  resources:
-    minCpu: 250m
-    minMemory: 512Mi
-    maxCpu: 1000m
-    maxMemory: 1Gi
+  resources: {minCpu: 250m, minMemory: 512Mi, maxCpu: 1000m, maxMemory: 1Gi}
   publicAccess:
     enabled: false # true: workers anywhere connect to the engine's canonical endpoint on :443 over TLS (README Connecting)
-    allowedCIDRs: # IP ranges allowed to reach the public engine; every call still needs an API token
-      - 0.0.0.0/0
-
+    allowedCIDRs: [0.0.0.0/0] # IP ranges allowed to reach the public engine; every call still needs an API token
 dashboard:
   replicas: 1 # 1-2
-  resources:
-    minCpu: 100m
-    minMemory: 256Mi
-    maxCpu: 500m
-    maxMemory: 512Mi
+  resources: {minCpu: 100m, minMemory: 256Mi, maxCpu: 500m, maxMemory: 512Mi}
   publicAccess:
     enabled: true # signup is off: only accounts you create can log in. false = API reachable internally only, no browser login
-    allowedCIDRs: # IP ranges allowed to open the dashboard
-      - 0.0.0.0/0
-
+    allowedCIDRs: [0.0.0.0/0] # IP ranges allowed to open the dashboard
 exampleWorker:
   enabled: false
-
 internalAccess: # internal firewall for the engine (gRPC :7070) and dashboard (:80)
   type: same-gvc # options: none, same-gvc, same-org, workload-list; this chart's own workloads are always allowed
   workloads: [] # used with workload-list
@@ -99,20 +78,14 @@ Upgrade `images.tag` forward only: Hatchet's database migrations are one-way.
 
 ### Secrets
 
-The three prerequisite secrets from Prerequisites, by name:
-
 ```yaml
 admin:
   secretName: my-hatchet-admin # email + password, read on first boot only
 keys:
   secretName: my-hatchet-keys # never change after install
-postgresHA:
-  config:
-    credentialsSecretName: my-hatchet-db-credentials
-postgres:
-  config:
-    credentialsSecretName: my-hatchet-db-credentials # used when postgres.enabled: true
 ```
+
+The database credentials secret is named under `postgresHA.config` / `postgres.config` (Database below).
 
 ### Email
 
@@ -134,22 +107,22 @@ Highly available PostgreSQL is the default. Set `postgresHA.enabled: false` and 
 postgresHA:
   enabled: true
   image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters
+  config:
+    credentialsSecretName: my-hatchet-db-credentials
   replicas: 3
   volumeset:
     capacity: 10 # initial capacity in GiB per replica (minimum is 10)
-
 postgres:
   enabled: false
   image: postgres:19
-  resources:
-    minCpu: 250m
-    minMemory: 512Mi
-    maxCpu: 1
-    maxMemory: 1Gi
+  resources: {minCpu: 250m, minMemory: 512Mi, maxCpu: 1, maxMemory: 1Gi}
+  config:
+    credentialsSecretName: my-hatchet-db-credentials
   volumeset:
     capacity: 10 # initial capacity in GiB (minimum is 10)
 ```
- Every other key under `postgresHA` and `postgres`, including `backup`, passes through to the [postgres-highly-available](https://docs.controlplane.com/template-catalog/templates/postgres-highly-available) and [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) templates. PgBouncer must stay off (Hatchet's queue relies on LISTEN/NOTIFY), and the chart refuses to render with it on.
+
+Every other key under `postgresHA` and `postgres`, including `backup`, passes through to the [postgres-highly-available](https://docs.controlplane.com/template-catalog/templates/postgres-highly-available) and [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) templates. PgBouncer must stay off (Hatchet's queue relies on LISTEN/NOTIFY), and the chart refuses to render with it on.
 
 ## Connecting
 
@@ -169,16 +142,11 @@ cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootst
 
 A token carries the engine address workers dial. After changing `engine.publicAccess.enabled`, create new tokens, or set `HATCHET_CLIENT_HOST_PORT` on the worker.
 
-**Team members.** Signup is off. To add a member, create their account with a temporary password, then invite them from Settings → Members; they log in, accept the invite and change their password under account settings:
+**Team members and the admin password.** Signup is off. To add a member, create their account with a temporary password (first command), then invite them from Settings → Members; they log in, accept the invite and change their password under account settings. The admin secret is read on first boot only; reset any password with the second command (it also signs out every session of that user):
 
 ```bash
 cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootstrap -- \
   bash -c 'ADMIN_EMAIL=member@example.com ADMIN_PASSWORD=Temp0rary-Passw0rd hatchet-admin seed'
-```
-
-**Admin password.** The admin secret is read on first boot only. To reset a password (this also signs out every session of that user):
-
-```bash
 cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootstrap -- \
   bash -c "printf '%s' 'NEW_PASSWORD' | hatchet-admin user set-password --email admin@example.com --password-stdin"
 ```

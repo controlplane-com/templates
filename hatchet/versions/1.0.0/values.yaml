@@ -39,7 +39,7 @@ admin:
   # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL. A `dictionary`
   # secret with keys `email` and `password` (8-64 characters with an upper-case
   # letter, a lower-case letter and a digit). Read on the FIRST boot only; later
-  # changes do nothing (README Connecting, "Admin password"). If it does not exist the
+  # changes do nothing (README Connecting, "Team members and the admin password"). If it does not exist the
   # deployment WEDGES silently.
   secretName: my-hatchet-admin
 

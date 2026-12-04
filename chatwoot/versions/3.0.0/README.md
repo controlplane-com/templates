@@ -77,7 +77,7 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
     --entry SMTP_USERNAME=apikey --entry SMTP_PASSWORD=...
   ```
 
-**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-chatwoot --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own, but Chatwoot can take up to about 12 minutes to serve again — poll rather than giving up — or skip the wait with `cpln workload force-redeployment`.
+**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-chatwoot --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then force-redeploy the workload that waits for it with `cpln workload force-redeployment`. For the admin secret that is the worker, which does not pick the secret up by itself: `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`; the web tier serves once the worker has created the super admin.
 
 ## Configuration
 
@@ -123,7 +123,7 @@ admin:
   accountName: My Company     # the first account's name (rename it later in the dashboard)
 ```
 
-If the password breaks Chatwoot's rules, the worker stops and its logs say `admin seed FAILED` with the reason (never the password). Fix the secret, then run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`. The web tier stays down until the super admin exists.
+If the password breaks Chatwoot's rules, the worker stops and its logs say `admin seed FAILED` with the reason (never the password). Change `password` with `cpln secret edit SECRET_NAME` (it opens the secret as YAML in your editor), then run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`. The web tier stays down until the super admin exists.
 
 ### Attachment storage
 
@@ -400,12 +400,12 @@ Chatwoot cannot reach Redis from step 2 until its own redeploys finish, so expec
 
 Up to 2.1.0 a fresh install served `/installation/onboarding` on its public endpoint, and the first visitor to submit it became the super admin. 3.0.0 closes that page: on a database with no users the worker creates the super admin from a prerequisite secret before the web tier serves, and it clears the onboarding flag on every start.
 
-1. **Create the admin secret before upgrading** (see [Prerequisites](#prerequisites)) and set `admin.secretName` to its name (also `admin.name` and `admin.accountName` if you want other names). Without the secret the upgraded worker waits until it exists, with no logs.
+1. **Create the admin secret before upgrading** (see [Prerequisites](#prerequisites)) and set `admin.secretName` to its name (also `admin.name` and `admin.accountName` if you want other names). Without the secret the upgraded worker waits, with no logs; after you create it, run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
 2. **An install that already has users keeps them.** The worker sees existing users and skips the seed: nobody is added, no password changes, and the secret is never used. Sign in as before.
 3. **If onboarding was never completed, close it before upgrading.** The 2.x web replica keeps serving `/installation/onboarding` until the upgraded one replaces it, and a stranger who claims it in that time keeps the super admin (the worker then sees a user and skips the seed). Turn `publicAccess.enabled` off for the upgrade, or complete onboarding yourself first. With no users left, the worker creates the super admin from the secret.
 4. **Check who owns your install.** Sign in at `/super_admin` and review the super admin list: 3.0.0 does not remove an owner a stranger already claimed on 2.x.
 
-The worker moves to its own identity and policy (only it can reveal the admin secret), so it can take up to about 10 minutes to start after the upgrade while access to its secrets is granted; it recovers on its own, or run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
+The worker moves to its own identity and policy (only it can reveal the admin secret). The upgraded worker usually starts within a minute; if it has not started after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
 
 ## Upgrading from 1.x
 

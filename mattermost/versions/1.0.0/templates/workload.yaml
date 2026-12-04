@@ -101,6 +101,8 @@ spec:
           value: {{ .Values.email.fromAddress | quote }}
         - name: MM_EMAILSETTINGS_FEEDBACKNAME
           value: {{ .Values.email.fromName | quote }}
+        - name: MM_EMAILSETTINGS_REPLYTOADDRESS
+          value: {{ .Values.email.fromAddress | quote }}
         {{- if .Values.email.auth.secretName }}
         - name: MM_EMAILSETTINGS_ENABLESMTPAUTH
           value: "true"

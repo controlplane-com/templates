@@ -49,4 +49,5 @@
   no startup-script substitution is needed. AWS and GCP were already keyless via cloud identity and are
   unchanged.
 - **`cpln-connector` removed from the workload identity in 1.2.1** (work item 5619): it let a workload attach any policy to its own org-tagged AWS role. With `storage.type: aws` the identity carries only the user's bucket-scoped policy; an upgrade drops it from the existing identity with no action needed.
+- **Volume snapshots (1.3.0, work item 5219):** both volume sets only hold data already in the bucket, so they ship `createFinalSnapshot: false` and a schedule knob that is off (`storeGateway.volumeset.snapshots` / `compactor.volumeset.snapshots`: `schedule: ""`, `retentionDuration: 1d`). Through 1.2.1 they rendered a 7-day retention with no schedule, so no snapshot was ever taken. A schedule more frequent than hourly fails at render (`thanos.validateSnapshots`, mirrored in the wizard).
 - **E2E:** `thanos/tests/` from 1.2.1 (Query only: PromQL evaluates, a malformed query is refused; upgrade from 1.2.0); `driftBlocks: true`. The storage tier needs a bucket and is proven in test rounds.

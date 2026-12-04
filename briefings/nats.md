@@ -45,6 +45,7 @@ durable streams via JetStream where a full Kafka deployment is more than the wor
 | `allowCIDR` | `[]` | Closed by default — no public WebSocket exposure until ranges are added. See the security note below |
 | `jetstream.enabled` | `false` | Off means in-flight only; an unsubscribed message is gone |
 | `volumeset.capacity` | `10` GiB per replica | Only used when JetStream is on |
+| `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | From 3.2.0; `""` = no scheduled snapshots; more often than hourly fails at render (`nats.validateSnapshots`, mirrored in the wizard). Final snapshot on delete either way |
 | `auth.credentialsSecretName` | `""` | Off. A dictionary secret with `username`, `password`; prerequisite, created by the user |
 | `nats_extra_config` | `""` | Injected verbatim; stored in the release, so never credentials |
 | `internalAccess.type` | `same-gvc` | Also governs how servers reach each other |
@@ -117,3 +118,5 @@ durable streams via JetStream where a full Kafka deployment is more than the wor
 message bus. 3.0.0 ships `allowCIDR: []` (the shipped `values.yaml`); the README and the `values.yaml`
 comment tell users to add ranges only with authentication on — since 3.1.0 via `auth.credentialsSecretName`
 (earlier versions pointed at an `authorization` block in `nats_extra_config`, which put the password in the release).
+
+**Volume snapshots (3.2.0, work item 5219):** through 3.1.0 the JetStream volume set had no `snapshots` block, so no snapshot was ever taken, not even on uninstall. 3.2.0 renders a whole block: `createFinalSnapshot: true`, a daily schedule and 7-day retention. Upgrading turns them on.

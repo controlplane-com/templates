@@ -1,0 +1,96 @@
+# postgres 4.2.0 — the recommended install: credentials in a prerequisite secret.
+# Prod shape for this template (one instance on a volumeset, one location) at its default size.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  pgpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.pgpw}"
+      database: e2e
+  # Backup and cleanup credentials for the `retention` variant: two separate users, as the README says.
+  writer:
+    type: dictionary
+    keys: [accessKey, secretKey]
+  cleaner:
+    type: dictionary
+    keys: [accessKey, secretKey]
+
+vars:
+  pg_user: e2e
+  pg_password: "{gen.pgpw}"
+  pg_db: e2e
+
+values:
+  config:
+    credentialsSecretName: "{secrets.creds.name}"
+
+# Backups to MinIO with the retention cleanup on (dry run). Both crons are scheduled once a year, so
+# they never fire during a run: the variant proves the backup and cleanup workloads, identities and the
+# cleanup's reveal policy install drift-free, survive two no-op upgrades and uninstall cleanly. Running
+# the jobs needs an S3 endpoint the harness cannot stand up yet (test-runner rows M1-M12).
+variants:
+  - name: retention
+    values:
+      backup:
+        enabled: true
+        schedule: "0 0 1 1 *"
+        provider: minio
+        minio:
+          endpoint: "http://{release}-s3.{gvc}.cpln.local:9000"
+          bucket: e2e-backups
+          prefix: "pg/{release}"
+          credentialsSecretName: "{secrets.writer.name}"
+        retention:
+          enabled: true
+          dryRun: true
+          schedule: "0 0 1 1 *"
+          minio:
+            credentialsSecretName: "{secrets.cleaner.name}"
+
+# 4.0.0 defaults to PostgreSQL 19, so a plain upgrade of a 3.x release (data on PostgreSQL 18) must be
+# REFUSED by the boot guard with the data untouched; the upgrade pinned to postgres:18, as the guard's
+# message says, then succeeds and the data survives. 3.2.0 is the version customers run most. Its plaintext
+# config.* keys are refused from 3.4.0 on, so that upgrade switches to this baseline's values.
+upgradeFrom:
+  - version: 4.1.0
+  - version: 4.0.2
+  - version: 3.4.3
+    refused: {timeoutSeconds: 420}
+    then: {set: {image: "postgres:18"}}
+  - version: 3.2.0
+    values: new
+    refused: {timeoutSeconds: 420}
+    then: {set: {image: "postgres:18"}}
+    knownIssue:
+      note: >-
+        Moving onto the credential secrets can leave the workload paused on "not allowed to reveal"
+        when the reveal policy is granted in the same apply, before the boot guard runs; force-redeployment
+        resumes it. The same platform race as mariadb/mongodb (ruled 2026-11-25); the 3.4.3 row still
+        proves the refusal. Ruled 2026-11-30: warn here.
+  # Turns backups and the retention cleanup on in an existing 4.1.0 release. `values: new` so CI creates
+  # the writer and cleaner secrets this baseline adds.
+  - version: 4.1.0
+    values: new
+    name: retention
+    set:
+      backup:
+        enabled: true
+        schedule: "0 0 1 1 *"
+        provider: minio
+        minio:
+          endpoint: "http://{release}-s3.{gvc}.cpln.local:9000"
+          bucket: e2e-backups
+          prefix: "pg/{release}"
+          credentialsSecretName: "{secrets.writer.name}"
+        retention:
+          enabled: true
+          dryRun: true
+          schedule: "0 0 1 1 *"
+          minio:
+            credentialsSecretName: "{secrets.cleaner.name}"

@@ -13,8 +13,8 @@
 | `{r}-plane-worker` (standard) | Celery workers: notifications, activity, imports, exports, invites |
 | `{r}-plane-beat` (standard, always 1) | Celery scheduler AND the migration runner (`python manage.py migrate` on every start) |
 | `{r}-plane-redis` / `-mq` / `-minio` (stateful + volumeset) | Valkey 8.1.11, RabbitMQ 4.3.7, Silo (`pgsty/silo`, the MinIO fork; absent with `storage.type: s3`) |
-| `{r}-postgres` (postgres 4.0.2 subchart, default) | All Plane data, `postgres:19` (boot guard refuses another major's data); optional `postgres.backup` (pg_dumpall cron) |
-| `{r}-postgres-ha*` (postgres-highly-available 3.0.0, alias `postgresHA`, opt-in) | Instead of `{r}-postgres`: 3 Patroni (PG 18, `patroni-postgres:0.9`) + 3 etcd + HAProxy `{r}-postgres-ha-proxy` (Plane's DB host in HA mode); optional logical or WAL-G backups |
+| `{r}-postgres` (postgres 4.1.0 subchart, default) | All Plane data, `postgres:19` (boot guard refuses another major's data); optional `postgres.backup` (pg_dumpall cron) |
+| `{r}-postgres-ha*` (postgres-highly-available 3.1.0, alias `postgresHA`, opt-in) | Instead of `{r}-postgres`: 3 Patroni (PG 18, `patroni-postgres:0.9`) + 3 etcd + HAProxy `{r}-postgres-ha-proxy` (Plane's DB host in HA mode); optional logical or WAL-G backups |
 | identity + 2 policies | `reveal` on exactly the secrets read (3 chart config files + the prerequisites); `view` on the install GVC; AWS keyless S3 = `cloudAccountLink` + `policyRefs [storage.s3.policyName]` only (`cpln-connector` dropped in 2.0.0) |
 
 - The six HTTP services share one workload because Plane's frontends are built with relative URLs: `/api`, `/live`, `/spaces`, `/god-mode` must answer on one origin.
@@ -68,3 +68,5 @@
 - **S3-compatible `storage.s3.endpoint` must be browser-reachable** (public HTTPS): presigned URLs are built from it verbatim.
 - **Silo is started as `silo`** explicitly (`command -v silo || command -v minio`), not through the image entrypoint's argv translation.
 - **Telemetry** goes to `telemetry.plane.so` from the worker; off only in God Mode (database flag, no env var).
+
+- **Volume snapshots (2.1.0, work item 5219):** the bundled object store volume (`{r}-minio` volume set, ext4; uploads/attachments) gets `storage.minio.volumeset.snapshots.schedule` (default `0 3 * * *`, `""` = off) + `retentionDuration` 7d and `createFinalSnapshot: true`; through 2.0.0 it rendered no `snapshots` block. Guard `plane.validateSnapshots` (at most hourly, minio mode only) is mirrored by a wizard rule on the Bundled object store step. Subcharts move to postgres 4.1.0 / postgres-highly-available 3.1.0, which snapshot the database volumes daily by default. Redis and RabbitMQ volumes get none (cache/queue volumes stay unsnapshotted, ruling 2026-11-25).

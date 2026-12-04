@@ -16,6 +16,8 @@ import argparse
 import base64
 import contextlib
 import datetime as dt
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -335,6 +337,20 @@ def generate_pkcs12(passphrase):
             return base64.b64encode(f.read()).decode()
 
 
+def generate_jwt_set(secret):
+    """Supabase-style keys: {gen.KEY} is a random HS256 signing secret, {gen.KEY.anon} and
+    {gen.KEY.service} are JWTs signed with it for the `anon` and `service_role` roles (valid 30 days)."""
+    b64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+    now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+    def sign(role):
+        head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+        body = b64(json.dumps({"role": role, "iss": "supabase", "iat": now, "exp": now + 30 * 86400},
+                              separators=(",", ":")).encode())
+        sig = hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+        return f"{head}.{body}.{b64(sig)}"
+    return {"anon": sign("anon"), "service": sign("service_role")}
+
+
 def generate(kind):
     if kind == "kraft-cluster-id":  # a KRaft cluster id is a base64url UUID without padding
         return base64.urlsafe_b64encode(pysecrets.token_bytes(16)).decode().rstrip("=")
@@ -354,6 +370,11 @@ def prepare(t, base, ctx, version):
                 ctx[f"gen.{key}.passphrase"] = generate("hex")
                 mask(ctx[f"gen.{key}.passphrase"])
                 ctx[f"gen.{key}"] = generate_pkcs12(ctx[f"gen.{key}.passphrase"])
+            elif kind == "jwt-set":  # {gen.KEY} = HS256 secret, {gen.KEY.anon} / {gen.KEY.service} = signed JWTs
+                ctx[f"gen.{key}"] = pysecrets.token_hex(32)
+                for role, token in generate_jwt_set(ctx[f"gen.{key}"]).items():
+                    ctx[f"gen.{key}.{role}"] = token
+                    mask(token)
             else:
                 ctx[f"gen.{key}"] = generate(kind)
             mask(ctx[f"gen.{key}"])

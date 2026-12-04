@@ -1,0 +1,25 @@
+kind: policy
+name: {{ include "artemis.policy.name" . }}
+description: Apache Artemis policy
+tags: {{- include "artemis.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "artemis.identity.name" . }}
+targetKind: secret
+targetLinks:
+  {{- /* the user's prerequisite credentials secret */}}
+  - //secret/{{ .Values.credentialsSecretName }}
+  {{- /* each application user's prerequisite secret */}}
+  {{- range .Values.applicationUsers | default list }}
+  - //secret/{{ .secretName }}
+  {{- end }}
+  {{- /* two locations: the mirror's prerequisite secret */}}
+  {{- if eq (len .Values.locations) 2 }}
+  - //secret/{{ .Values.mirror.credentialsSecretName }}
+  {{- end }}
+  {{- /* replication: the ZooKeeper secret, whose username/password the brokers log in with */}}
+  {{- if .Values.replication.enabled }}
+  - //secret/{{ .Values.zookeeper.credentialsSecretName }}
+  {{- end }}

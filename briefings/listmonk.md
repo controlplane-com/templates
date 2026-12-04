@@ -83,3 +83,5 @@
 - Covers uploaded media only. Lists, subscribers and campaigns live in the database subchart, whose own volumeset is out of scope here.
 - Wizard: also dropped two step-level `docs` links and three duplicate `#backing-up` links that the current `tw lint` rejects (wizard-only, no render change).
 - E2E: `baselines/1.7.0.yaml` (HA path, as 1.6.1) upgrades from 1.6.1.
+
+- **Volume snapshots (2.1.0, work item 5219):** subcharts move postgres 4.0.2 → 4.1.0, postgres-highly-available 3.0.0 → 3.2.0, which snapshot the database volumes (and, in highly available mode, its etcd volumes) daily at 03:00 UTC with 7d retention (none was ever scheduled before). Turn off with `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.

@@ -20,8 +20,9 @@
 | `{release}-postgres` (stateful, 1) | PostgreSQL, port 5432; a major-version boot guard runs before the server |
 | `{release}-pg-vs` | `PGDATA` on ext4 SSD; daily snapshots from 4.1.0 (03:00 UTC, kept 7 d) and a final snapshot on delete; **no scheduled snapshots through 4.0.2** (work item 5219) |
 | `{release}-pgbouncer` (serverless, optional) | Connection pooler, same secret and identity |
-| `{release}-postgres-backup` (cron, optional) | `pg_dumpall` (19 client) gzip to S3/GCS/MinIO |
-| identity + policy | `reveal` on the credentials (+ MinIO) secret; AWS bucket policy only (`cpln-connector` removed in 3.4.3), GCP bucket `objectAdmin` |
+| `{release}-postgres-backup` (cron, optional) | `pg_dumpall` (19 client) gzip to S3/GCS/MinIO; from 4.2.0 verified while streaming (sha256, `gzip -t`, end-of-cluster marker), stored object compared (AWS CRC64NVME, GCS md5, MinIO size), `<dump>.manifest.json` written last |
+| `{release}-postgres-backup-cleanup` (cron, optional, 4.2.0) | Retention: GFS over verified backups only; own identity `{release}-pg-cleanup-identity` + policy; S3/MinIO only |
+| identity + policy | `reveal` on the credentials (+ MinIO) secret; from 4.2.0 the backup is write + read only (AWS Put/Get/AbortMultipartUpload on the prefix; GCP `objectCreator` + `objectViewer`, was `objectAdmin`); MinIO reveal also in its own policy `{release}-pg-backup-reveal` |
 
 - Readiness: fails while the guard holds, else `pg_isready -h 127.0.0.1` (TCP, so the socket-only
   first-boot server never counts). 15 / 10 / 6 → startup window ≈ 315 s.
@@ -34,7 +35,12 @@
 | `config.credentialsSecretName` | `my-postgres-credentials` | REQUIRED dictionary secret: `username`, `password`, `database` |
 | `volumeset.capacity` | `10` GiB | `autoscaling.*` off |
 | `internalAccess.type` | `same-gvc` | `none` also blocks PgBouncer and the backup job |
-| `backup.image` | `postgres-backup:19.1.0` | The 19 client also dumps a server pinned to 17 or 18 |
+| `backup.image` | `postgres-backup:19.2.0` (4.2.0) | The 19 client also dumps a server pinned to 17 or 18; 19.1.0 has no verification or cleanup |
+| `backup.retention.enabled` | `false` | Cleanup cron; refused with `gcp` (chart `fail` + wizard rule) |
+| `backup.retention.dryRun` | `true` | Logs `KEEP` / `WOULD DELETE` only; set `false` to delete |
+| `backup.retention.keepDaily` / `keepWeekly` | `7` / `4` | Newest per UTC day / ISO week; union kept |
+| `backup.retention.maxAgeHours` | `36` | Newest verified backup older than this (or none) = delete nothing, exit 1; wizard requires ≥ 24 |
+| `backup.retention.aws.policyName` / `.minio.credentialsSecretName` | `""` | Cleaner's own AWS policy / MinIO secret (list, read, delete; no write) |
 
 ## Troubleshooting
 
@@ -52,6 +58,9 @@
 - **A missing credentials secret wedges silently** (no logs); read `status.versions[].message` via
   `get-deployments`. Rotating the secret after first boot changes nothing: use `ALTER ROLE`.
 - Every `helm upgrade` restarts the server (nothing limits a stateful rollout): a planned write outage.
+- **Cleanup refused, exit 1:** `REFUSING: STALE` (backups stopped or failing: fix the backup first), `CONFIG`, `INTERNAL` or `UNEXPECTED` (listing error). Nothing is deleted. A short history logs `history shorter than policy, nothing to delete` and exits 0.
+- Cleanup only ever deletes objects with a manifest (dump first, then its manifest) plus orphan manifests; manifest-less objects are never touched. It runs one aws CLI call per object, so a first real run over a long history is slow.
+- **MinIO: turning backups on in an existing release** used to stall the new cron for ~10 min (an updated policy's `reveal` propagates slowly); 4.2.0 grants it through a separately created policy that applies at once.
 - 1.x and 2.x used other
   workload names, so no wizard carry-over is offered from them.
 
@@ -63,3 +72,4 @@ README "Upgrading from 3.x". CI: `fresh-is-19`, `guard-passes`, refused-then-pin
 4.0.1: `upgradeHint` (`imageKey`, `consoleField`, `moveHow`, `readme`; yamlOnly) lets a parent chart make the guard's log name its own values path (`postgres.image`), console field and README section; defaults render byte-identical to 4.0.0.
 4.0.2: `upgradeHint.pinImage` (default `postgres:{major}`, `{major}` = the data directory's major) is the image the guard tells the user to pin; a parent that runs a pgvector image on this chart sets `pgvector/pgvector:0.8.7-pg{major}`. Defaults render byte-identical to 4.0.1.
 4.1.0: volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Earlier versions rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`postgres.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply. Parents pick it up when they bump to 4.1.0.
+4.2.0 (and 3.5.0 for the 18 line, backup image `18.3.0`): verified backups with a manifest, narrowed backup credential, optional GFS retention cleanup (S3/MinIO; dry run by default), wizard Retention step with mirrored rules (work item 5829). CI: `dump-end-marker` + a `retention` variant (install, drift, upgrades, uninstall); the job behaviour (backup, short history, over-threshold delete, stale refusal, credential separation on MinIO/AWS/GCP) was proven live, not in CI yet (harness has no S3 endpoint).

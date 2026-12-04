@@ -101,7 +101,7 @@ spec:
     internal:
       inboundAllowType: workload-list
       inboundAllowWorkload:
-        {{- include "yugabytedb.ownWorkloadLinks" . | nindent 8 }}
+        {{- include "yugabytedb.serverWorkloadLinks" . | nindent 8 }}
   loadBalancer:
     replicaDirect: true
   supportDynamicTags: false

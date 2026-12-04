@@ -107,13 +107,17 @@ spec:
     internal:
       inboundAllowType: {{ .Values.internal_access.type }}
       {{- if eq .Values.internal_access.type "workload-list" }}
-      {{- $own := splitList "\n" (trim (include "yugabytedb.ownWorkloadLinks" .)) }}
+      {{- /* sorted and de-duplicated: the API stores this list alphabetically */}}
+      {{- $links := list }}
+      {{- range splitList "\n" (trim (include "yugabytedb.ownWorkloadLinks" .)) }}
+      {{- $links = append $links (trimPrefix "- " .) }}
+      {{- end }}
+      {{- range .Values.internal_access.workloads }}
+      {{- $links = append $links . }}
+      {{- end }}
       inboundAllowWorkload:
-        {{- include "yugabytedb.ownWorkloadLinks" . | nindent 8 }}
-        {{- range .Values.internal_access.workloads }}
-        {{- if not (has (printf "- %s" .) $own) }}
+        {{- range ($links | uniq | sortAlpha) }}
         - {{ . }}
-        {{- end }}
         {{- end }}
       {{- else }}
       inboundAllowWorkload: []   # API backfill, declared so rendered == stored

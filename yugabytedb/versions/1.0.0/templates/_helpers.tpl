@@ -28,8 +28,13 @@
 {{- printf "%s-yugabytedb-identity" .Release.Name }}
 {{- end }}
 
+{{/*
+The provider is part of the name: switching backup.provider replaces the
+identity instead of patching it, because an upgrade does not remove an omitted
+cloud block (an aws -> gcp switch left the aws grant in place, seen live).
+*/}}
 {{- define "yugabytedb.backupIdentity.name" -}}
-{{- printf "%s-yugabytedb-backup-identity" .Release.Name }}
+{{- printf "%s-yugabytedb-backup-%s-identity" .Release.Name .Values.backup.provider }}
 {{- end }}
 
 {{- define "yugabytedb.policy.name" -}}
@@ -126,10 +131,17 @@ Every workload in THIS release, as firewall links. Masters and tservers talk to
 each other, and the backup cron reaches the tservers, so a workload-list that
 named only clients would cut the release off from itself.
 */}}
-{{- define "yugabytedb.ownWorkloadLinks" -}}
+{{/* The masters and tservers: the only callers a master accepts. */}}
+{{- define "yugabytedb.serverWorkloadLinks" -}}
 {{- $gvc := .Values.global.cpln.gvc -}}
 - //gvc/{{ $gvc }}/workload/{{ include "yugabytedb.master.name" . }}
 - //gvc/{{ $gvc }}/workload/{{ include "yugabytedb.tserver.name" . }}
+{{- end -}}
+
+{{/* Every workload of this release, for the tserver allow-list (the backup reads YSQL). */}}
+{{- define "yugabytedb.ownWorkloadLinks" -}}
+{{- $gvc := .Values.global.cpln.gvc -}}
+{{ include "yugabytedb.serverWorkloadLinks" . }}
 {{- if .Values.backup.enabled }}
 - //gvc/{{ $gvc }}/workload/{{ include "yugabytedb.backup.name" . }}
 {{- end }}

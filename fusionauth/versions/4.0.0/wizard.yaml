@@ -271,7 +271,7 @@ rules:
       semverCompare(context.fromVersion, '2.2.0') >= 0
     message: >-
       2.2.0 renamed the database workload, and the new one cannot take over the existing volume set while the
-      old workload still holds it, so the upgrade fails (from the platform and CLI source; not measured live).
+      old workload still holds it, so the upgrade fails.
       Install a new release of this version and move the data with a dump and restore.
   - rule: "!has(self.postgres.credentials)"
     mirrors: fusionauth.validateRemovedKeys

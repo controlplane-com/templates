@@ -87,7 +87,7 @@ postgres:
   # README section. Leave as is.
   upgradeHint:
     imageKey: postgres.image
-    consoleField: "Upgrade > Database settings > Server > Postgres image"
+    consoleField: "Upgrade > Database > Database server > Postgres image"
     readme: 'README, "Database"'
 
   backup:                # pass-through to the postgres template's backup feature

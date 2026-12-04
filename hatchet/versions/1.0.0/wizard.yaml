@@ -20,7 +20,9 @@ imports:
       - { id: cluster, title: Database cluster, description: The Patroni-managed PostgreSQL members that hold Hatchet's runs and queue. }
       - { id: storage, title: Database storage }
       - { id: etcd, title: Database consensus }
-      - { id: network, title: Database network }
+      - id: network
+        title: Database network
+        description: Who can connect to the bundled PostgreSQL, and its HAProxy leader endpoint.
       - id: backup
         title: Database backups
         description: Optional scheduled backups to object storage. Create the bucket and the Control Plane cloud account first (for AWS also the IAM policy); the steps are in the postgres-highly-available template docs.
@@ -30,6 +32,10 @@ imports:
       # Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks (the chart refuses it; yamlOnly below).
       - pgbouncer
     override:
+      backup.enabled:
+        description: >-
+          The bucket and the Control Plane cloud account (for AWS also the IAM policy) must exist before you
+          turn this on.
       internal_access.type:
         description: >-
           Hatchet connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Hatchet
@@ -40,6 +46,7 @@ imports:
     title: Single-instance PostgreSQL
     after: database
     steps:
+      - { id: server, title: Database server }
       - { id: storage, title: Database storage }
       - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
       - id: backup
@@ -49,6 +56,10 @@ imports:
       - config.credentialsSecretName
       - pgbouncer
     override:
+      backup.enabled:
+        description: >-
+          The bucket and the Control Plane cloud account (for AWS also the IAM policy) must exist before you
+          turn this on.
       internalAccess.type:
         description: >-
           Hatchet connects to its database like any other workload: keep Same GVC, or add the Hatchet workloads
@@ -147,21 +158,23 @@ steps:
           This many replicas exceed the bundled PostgreSQL's 100-connection budget; use at most 2 engine replicas with
           2 dashboard replicas.
 
-  - id: secrets
-    title: Secrets
-    description: The two prerequisite secrets Hatchet needs besides the database credentials.
+  - id: database
+    title: Secrets and database
+    description: The prerequisite secrets, and which PostgreSQL holds Hatchet's data and queue.
     sections:
-      - fields:
+      - id: secrets
+        title: Prerequisite secrets
+        docs: "#prerequisites"
+        fields:
           - type: note
             severity: warning
             text: >-
-              Both secrets must exist **before** you install. If one is missing, the deployment waits and `cpln logs`
-              shows nothing at all.
+              The keys, admin and database credentials secrets must exist **before** you install. If one is
+              missing, the deployment waits and `cpln logs` shows nothing at all.
           - path: keys.secretName
             type: ref
             label: Keys secret
             required: true
-            docs: "#prerequisites"
             description: >-
               A dictionary secret with `masterKeyset`, `jwtPrivateKeyset` and `jwtPublicKeyset` (made with the
               `hatchet-admin keyset create-local-keys` command in the README) and `cookieSecrets` (two random
@@ -197,26 +210,21 @@ steps:
               requiredKeys: [email, password]
               create:
                 suggestName: "context.releaseName + '-hatchet-admin'"
-    rules:
-      - rule: has(self.admin.secretName) && self.admin.secretName != ''
-        mirrors: hatchet.validateSecrets
-        paths: [admin.secretName]
-        message: The admin secret is required.
-      - rule: has(self.keys.secretName) && self.keys.secretName != ''
-        mirrors: hatchet.validateSecrets
-        paths: [keys.secretName]
-        message: The keys secret is required.
-      - rule: oldSelf == null || !has(oldSelf.keys.secretName) || self.keys.secretName == oldSelf.keys.secretName
-        severity: warning
-        paths: [keys.secretName]
-        message: >-
-          Pointing at another keys secret invalidates every API token and every value Hatchet has encrypted; keep the
-          installed one unless it holds the same keys.
-
-  - id: database
-    title: Database
-    description: Which PostgreSQL holds Hatchet's data and queue, and the prerequisite secret with its credentials.
-    sections:
+        rules:
+          - rule: has(self.admin.secretName) && self.admin.secretName != ''
+            mirrors: hatchet.validateSecrets
+            paths: [admin.secretName]
+            message: The admin secret is required.
+          - rule: has(self.keys.secretName) && self.keys.secretName != ''
+            mirrors: hatchet.validateSecrets
+            paths: [keys.secretName]
+            message: The keys secret is required.
+          - rule: oldSelf == null || !has(oldSelf.keys.secretName) || self.keys.secretName == oldSelf.keys.secretName
+            severity: warning
+            paths: [keys.secretName]
+            message: >-
+              Pointing at another keys secret invalidates every API token and every value Hatchet has encrypted; keep the
+              installed one unless it holds the same keys.
       - fields:
           - id: dbMode
             virtual: true
@@ -251,10 +259,7 @@ steps:
             when: self.postgresHA.enabled == null   # never shown: the Database choice writes it
             description: Set by the database choice above.
           - type: note
-            severity: warning
-            text: >-
-              The database credentials secret must exist **before** you install; if it is missing, the deployment
-              waits and `cpln logs` shows nothing at all.
+            text: Uninstalling deletes the database volumes, and with them every run, event and account.
       - id: ha
         title: Highly available PostgreSQL
         when: self.postgresHA.enabled
@@ -279,7 +284,6 @@ steps:
               PostgreSQL reads these values only when its data is first initialized, and Hatchet connects with them.
               Changing it later is a database operation: follow the postgres-highly-available template's password
               rotation steps, then update the secret and force a redeployment of the Hatchet workloads.
-            docs: "#prerequisites"
             ref:
               kind: secret
               format: name
@@ -489,6 +493,19 @@ steps:
         mirrors: hatchet.validateSmtp
         paths: [smtp.fromEmail]
         message: The from address is required when email is on.
+      # The chart ships change-me placeholders for these; replacing them is the user's job (wizard-only checks).
+      - rule: "!self.smtp.enabled || !self.smtp.serverAddress.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.serverAddress]
+        message: Replace the example SMTP server with your own host:port.
+      - rule: "!self.smtp.enabled || !has(self.smtp.fromEmail) || !self.smtp.fromEmail.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.fromEmail]
+        message: Replace the example from address with one your SMTP server may send from.
+      - rule: "!self.smtp.enabled || !has(self.smtp.supportEmail) || !self.smtp.supportEmail.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.supportEmail]
+        message: Replace the example support address with your own.
 
 rules:
   # Root rules without paths: the Database choice writes postgres.enabled / postgresHA.enabled (hidden

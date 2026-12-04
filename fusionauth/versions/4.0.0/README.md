@@ -1,24 +1,42 @@
 # FusionAuth
 
+> **Upgrading from 3.0.0:** 4.0.0 needs a second prerequisite secret, the admin secret. Create it before you
+> upgrade — see [Upgrading from 3.0.0](#upgrading-from-300).
+>
 > **Upgrading from 2.x:** the bundled database now installs PostgreSQL 19 and refuses a 2.x database
 > unless you pin `postgres.image: postgres:18` — see [Upgrading from 2.x](#upgrading-from-2x).
 
-FusionAuth is a modern, self-hosted identity and access management platform that provides user authentication, authorization, and secure single sign-on. It supports protocols such as OAuth2, OpenID Connect, and SAML. This template deploys FusionAuth with a bundled PostgreSQL database.
+FusionAuth is a modern, self-hosted identity and access management platform that provides user authentication, authorization, and secure single sign-on. It supports protocols such as OAuth2, OpenID Connect, and SAML. This template deploys FusionAuth with a bundled PostgreSQL database, and creates the first administrator from a secret you provide, so the setup wizard is never offered on the public endpoint.
 
 ## Architecture
 
 - **FusionAuth workload** — the identity provider, publicly reachable by default so applications can redirect users to it.
 - **Bundled PostgreSQL** — deployed from the `postgres` template as a dependency, PostgreSQL 19, holding all FusionAuth state. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 2.x](#upgrading-from-2x)).
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and FusionAuth connects with it.
+- **Admin secret** (dictionary) — *not created by this template*; you create it before install. On first boot, [FusionAuth Kickstart](https://fusionauth.io/docs/get-started/download-and-install/development/kickstart) creates the administrator and an API key from it.
+- **Kickstart file secret** (opaque) — the Kickstart instructions; it holds no credentials and reads the admin secret's values from environment variables.
 - **Startup script secret** (opaque) — waits for PostgreSQL, then starts FusionAuth.
-- **Identity and policy** — `reveal` on exactly those two secrets.
+- **Identity and policy** — `reveal` on exactly those four secrets.
 - **Backup cron** (optional) — deployed by the `postgres` template when `postgres.backup.enabled: true`.
 
 There is no volume set on the application tier — all state lives in PostgreSQL.
 
 ## Prerequisites
 
-**One dictionary secret must exist BEFORE you install** — the database credentials. The bundled Postgres initializes with them and FusionAuth connects with them. They are a prerequisite secret rather than values so the password never sits in plaintext in the Helm release:
+**Two dictionary secrets must exist BEFORE you install** — the admin secret and the database credentials.
+
+**The admin secret** holds the first administrator's login and the first API key. FusionAuth reads it on first boot only, while the database is empty, and creates both before the endpoint serves anything:
+
+```bash
+cpln secret create-dictionary --name my-fusionauth-admin \
+  --entry email=admin@example.com \
+  --entry password='CHOOSE-A-STRONG-PASSWORD' \
+  --entry apiKey="$(openssl rand -hex 32)"
+```
+
+Set `admin.secretName` to that name. The password needs at least 8 characters and the API key 12 to 191; keep `"` and `\` out of both. The API key has **global authority** over the whole FusionAuth API — see [The Kickstart API key](#the-kickstart-api-key).
+
+**The database credentials secret** — the bundled Postgres initializes with them and FusionAuth connects with them. They are a prerequisite secret rather than values so the password never sits in plaintext in the Helm release:
 
 ```bash
 cpln secret create-dictionary --name my-fusionauth-db-credentials \
@@ -27,17 +45,20 @@ cpln secret create-dictionary --name my-fusionauth-db-credentials \
   --entry database=fusionauth
 ```
 
-Set `postgres.config.credentialsSecretName` to that name. Secret names are org-wide, so give each fusionauth release its own secret.
+Set `postgres.config.credentialsSecretName` to that name. Secret names are org-wide, so give each fusionauth release its own secrets.
 
 - **`database` must be URL-safe** (letters, digits, `_`): FusionAuth's JDBC URL is assembled from it at container start. The snippet's hex password is URL-safe too.
 - **Postgres reads the secret only when its data directory is first initialized.** To change the password later, run `ALTER ROLE` first, then edit the secret (`cpln secret edit my-fusionauth-db-credentials`), then right away force a redeployment of FusionAuth (`cpln workload force-redeployment RELEASE_NAME-fusionauth --gvc GVC_NAME`). A running workload keeps the values it started with. Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime. Connections the app already has open keep working after `ALTER ROLE`; new ones fail until its redeploy finishes, so redeploy right away and rotate in a quiet window.
-- **If the secret does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-fusionauth --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own after several minutes, or skip the wait with `cpln workload force-redeployment`.
+- **If Kickstart rejects the admin secret** (a password under 8 characters, an API key under 12), FusionAuth never reports ready and stays off the network, and its logs give the reason (`cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-fusionauth"} |~ "(?i)kickstart"' --since 30m`; a rejected password shows as `Failed to execute request to [POST][/api/user/registration]`). Kickstart does not run twice, so uninstall, fix the secret and install again.
+- **If a secret does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the containers never start. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-fusionauth --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own after several minutes, or skip the wait with `cpln workload force-redeployment`.
 - **(Only for database backups)** an AWS S3 or Google Cloud Storage bucket and a Control Plane cloud account — see [Backing Up Postgres](#backing-up-postgres).
 
 ## Configuration
 
 ```yaml
 image: controlplanecorporation/fusionauth:0.2
+admin:
+  secretName: my-fusionauth-admin # PREREQUISITE dictionary secret (email, password, apiKey) — must exist BEFORE install
 resources:
   cpu: 512m
   memory: 1024Mi
@@ -78,11 +99,20 @@ The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 d
 
     - Use the FusionAuth admin panel to configure your IdP after deployment.
 
-3. **Setup and Integration**: Follow the setup wizard in the FusionAuth admin panel to create your app.
+3. **Sign in**: open `https://CANONICAL_ENDPOINT/admin` and sign in with the `email` and `password` of your admin secret. The workload reports ready only once that administrator exists, so the setup wizard is never served. Change the password under your account in the admin UI if you like; editing the secret afterwards changes nothing.
 
-    - **Complete the setup wizard immediately after installing.** Inbound traffic is open to `0.0.0.0/0` by default and FusionAuth has no administrator until the wizard is finished, so whoever reaches it first creates that account. If you cannot complete it right away, install with `firewall.external.inboundAllowCIDR` restricted to your own address and widen it afterwards — allow a couple of minutes for a firewall change to propagate.
+4. **Setup and Integration**: create your application in the admin UI.
+
     - Configure your application with the corresponding `origin`, `redirect`, and `logout` URLs to your code
     - Be sure to configure your app's tenant to use the proper issuer for issuing tokens (e.g. `my-fusionauth-app.io`)
+
+### The Kickstart API key
+
+Kickstart creates one API key from the secret's `apiKey`, with authority over every endpoint and every tenant (FusionAuth requires the first key to be global). Treat it as a root credential:
+
+1. Once you are signed in, create the keys your applications need under **Settings → API Keys**, each limited to the endpoints it calls (and to a tenant, if you use several).
+2. Delete the Kickstart key there: it is the one described as *Created by Kickstart at install*. To rotate it instead, add a new global key and delete the old one.
+3. Keep the admin secret in place: the workload reads it on every start. Its values are used only on an empty database, so after the key is deleted they open nothing.
 
 ## Backing Up Postgres
 
@@ -202,6 +232,15 @@ gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 unset PGPASSWORD
 ```
 
+## Upgrading from 3.0.0
+
+4.0.0 requires the admin secret. Create it (all three keys, see [Prerequisites](#prerequisites)) and set `admin.secretName` before you upgrade; without it the new version waits for the secret and the previous one keeps serving.
+
+- **A release whose setup wizard was finished** keeps its administrator, users and API keys. Kickstart sees them and does nothing, so the secret's values are not used; put your administrator's email in it and a fresh password and key anyway.
+- **A release whose setup wizard was never finished** is open to whoever reaches it first. Finish the wizard yourself first and then upgrade, or uninstall it and install 4.0.0 as a new release (this deletes its database volume, which holds nothing yet). Upgraded in place while unclaimed, the new version waits for the old one to run Kickstart, which it never does, and never becomes ready.
+- The upgrade adds two secrets to the workload's access policy. The new version can wait about 10 minutes with `is not allowed to reveal the secret` in `cpln workload get-deployments RELEASE_NAME-fusionauth --gvc GVC_NAME -o yaml` while access propagates; it clears by itself, or run `cpln workload force-redeployment RELEASE_NAME-fusionauth --gvc GVC_NAME` after about 5 minutes. The previous version keeps serving meanwhile.
+- FusionAuth now has a readiness check: a replica takes traffic only once its database answers and the setup wizard is closed.
+
 ## Upgrading from 2.x
 
 New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
@@ -263,14 +302,16 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 |---|---|
 | Admin UI and API | the canonical endpoint, since inbound defaults to `0.0.0.0/0` — read `status.canonicalEndpoint` from `cpln workload get RELEASE_NAME-fusionauth --gvc GVC_NAME -o yaml` |
 | Internal (same GVC) | `RELEASE_NAME-fusionauth.GVC_NAME.cpln.local:9011` |
-| Admin login | created by you in the setup wizard on first visit |
+| Admin login | `email` / `password` from your `admin.secretName` secret, at `/admin` on the canonical endpoint |
+| API key | `apiKey` from the same secret (global authority — replace and delete it, see [The Kickstart API key](#the-kickstart-api-key)) |
 | Database credentials | `username` / `password` / `database` from your `postgres.config.credentialsSecretName` secret |
 
 ## Important Notes
 
 - **Upgrading a 2.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See [Upgrading from 2.x](#upgrading-from-2x).
-- **Complete the setup wizard immediately after installing.** Inbound is open to `0.0.0.0/0` by default and FusionAuth has no administrator until the wizard is finished, so whoever reaches it first creates that account.
-- **Create the database credentials secret before installing.** A missing prerequisite secret leaves the workloads waiting with zero log lines — see Prerequisites for how to diagnose it.
+- **Replace and delete the Kickstart API key after setup.** It has global authority over the FusionAuth API — see [The Kickstart API key](#the-kickstart-api-key).
+- **Upgrading from 3.0.0 needs the admin secret first**, and a 3.0.0 release whose setup wizard was never finished must be claimed or reinstalled first — see [Upgrading from 3.0.0](#upgrading-from-300).
+- **Create both prerequisite secrets before installing.** A missing prerequisite secret leaves the workloads waiting with zero log lines — see Prerequisites for how to diagnose it.
 - **Rotating the database secret needs `ALTER ROLE` plus a forced redeployment** — Postgres keeps the password it was initialized with, and a running workload keeps the values it started with.
 - **First boot waits on PostgreSQL by design.** The startup script polls for up to five minutes; a FusionAuth container that looks stuck early in an install is usually just waiting for the database.
 - **Upgrading from 2.x turns on daily snapshots of the database volume.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` to keep them off.
@@ -278,6 +319,7 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 ## Links
 
 - [FusionAuth Documentation](https://fusionauth.io/docs/)
-- [FusionAuth setup wizard](https://fusionauth.io/docs/get-started/download-and-install/setup-wizard)
+- [FusionAuth Kickstart](https://fusionauth.io/docs/get-started/download-and-install/development/kickstart)
+- [FusionAuth API keys](https://fusionauth.io/docs/apis/authentication#managing-api-keys)
 - [FusionAuth configuration reference](https://fusionauth.io/docs/reference/configuration)
 - [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md)

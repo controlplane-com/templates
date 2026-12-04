@@ -11,5 +11,7 @@ bindings:
 targetKind: secret
 targetLinks:
   - //secret/{{ include "fusionauth.secretStartup.name" . }}
-  # Prerequisite secret the user creates — granted by name, nothing broader.
+  - //secret/{{ include "fusionauth.secretKickstart.name" . }}
+  # Prerequisite secrets the user creates — granted by name, nothing broader.
   - //secret/{{ include "fusionauth.secretPostgres.name" . }}
+  - //secret/{{ include "fusionauth.secretAdmin.name" . }}

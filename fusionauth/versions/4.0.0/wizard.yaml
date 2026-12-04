@@ -39,37 +39,86 @@ imports:
 
 steps:
   - id: credentials
-    title: Database credentials
-    description: The prerequisite secret with the database user, password and name.
-    fields:
-      - type: note
-        severity: warning
-        text: >-
-          The credentials secret must exist **before** you install. If it is missing, the deployment waits and
-          `cpln logs` shows nothing at all.
-      - path: postgres.config.credentialsSecretName
-        type: ref
-        label: Database credentials secret
-        required: true
-        docs: "#prerequisites"
-        description: >-
-          A dictionary secret with the keys `username`, `password` and `database`. PostgreSQL initializes
-          from it and FusionAuth connects with the same keys.
-        help: >-
-          PostgreSQL reads these values only when its data directory is first initialized. To rotate the password
-          later, run `ALTER ROLE ... PASSWORD`, then update the secret and force a redeployment of FusionAuth. The
-          database name must be URL-safe (letters, digits, `_`).
-        ref:
-          kind: secret
-          format: name
-          filter: { secretType: [dictionary] }
-          mustExist: error
-          allowCreate: true
-          requiredKeys: [username, password, database]
-          create:
-            secretType: dictionary
-            suggestName: "context.releaseName + '-fusionauth-db-credentials'"
+    title: Prerequisite secrets
+    description: The two secrets you create before installing, for the first administrator and for the database.
+    sections:
+      - fields:
+          - type: note
+            severity: warning
+            text: >-
+              Both secrets must exist **before** you install or upgrade. If one is missing, the deployment waits
+              and `cpln logs` shows nothing at all.
+      - title: Administrator
+        fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '4.0.0') < 0
+            text: >-
+              4.0.0 needs the admin secret, so create it before you upgrade or the upgrade waits for it. A release whose
+              setup wizard is finished keeps its administrator and API keys, and the secret's values are not used.
+              Finish the setup wizard before upgrading a release that never had it finished. See
+              [Upgrading from 3.0.0](/template-catalog/templates/fusionauth#upgrading-from-3-0-0).
+          - path: admin.secretName
+            type: ref
+            label: Admin secret
+            required: true
+            docs: "#prerequisites"
+            description: >-
+              A dictionary secret with the keys `email`, `password` and `apiKey`. On first boot FusionAuth Kickstart
+              creates this administrator and an API key with global authority before the endpoint serves anything,
+              so the setup wizard is never offered.
+            help: >-
+              Read on first boot only, while the database is empty. The password needs at least 8 characters and the
+              API key 12 to 191; avoid `"` and `\` in both. Change the password later in the admin UI, and delete or
+              narrow the API key once you have your own (changing the secret changes nothing).
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [email, password, apiKey]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-fusionauth-admin'"
+      - title: Database credentials
+        fields:
+          - path: postgres.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `username`, `password` and `database`. PostgreSQL initializes
+              from it and FusionAuth connects with the same keys.
+            help: >-
+              PostgreSQL reads these values only when its data directory is first initialized. To rotate the password
+              later, run `ALTER ROLE ... PASSWORD`, then update the secret and force a redeployment of FusionAuth. The
+              database name must be URL-safe (letters, digits, `_`).
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-fusionauth-db-credentials'"
     rules:
+      - rule: self.admin.secretName != null && self.admin.secretName != ''
+        mirrors: fusionauth.validateAdmin
+        paths: [admin.secretName]
+        message: The admin secret is required.
+      - rule: >-
+          oldSelf == null || !has(oldSelf.admin) || oldSelf.admin.secretName == null || oldSelf.admin.secretName == '' ||
+          self.admin.secretName == oldSelf.admin.secretName
+        severity: info
+        paths: [admin.secretName]
+        message: >-
+          The admin secret is read on first boot only, so another secret changes no login. Change the password
+          and API keys in the admin UI instead.
       - rule: "!has(self.postgres.config.username) && !has(self.postgres.config.password) && !has(self.postgres.config.database)"
         # The bundled postgres chart refuses these keys at render (its own validateCredentials).
         paths: [postgres.config.credentialsSecretName]
@@ -97,12 +146,6 @@ steps:
     sections:
       - title: Internet
         fields:
-          - type: note
-            severity: warning
-            text: >-
-              FusionAuth has no administrator until its setup wizard is finished, and whoever reaches it first
-              creates that account. With inbound open to `0.0.0.0/0`, complete the setup wizard right after
-              installing.
           - path: firewall.external.inboundAllowCIDR
             type: list
             label: Inbound CIDRs

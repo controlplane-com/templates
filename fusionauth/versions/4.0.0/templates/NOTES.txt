@@ -4,6 +4,10 @@ FusionAuth {{ .Chart.Version }} is deploying as {{ include "fusionauth.name" . }
   Internal: http://{{ include "fusionauth.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:9011
   Database: {{ include "fusionauth.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432
 
+Sign in at /admin with the email and password of the {{ .Values.admin.secretName }} secret. Its apiKey
+became an API key with global authority: replace it with narrower keys and delete it (README, "The
+Kickstart API key"). UPGRADING FROM 3.0.0? That secret must exist, or the new version waits for it.
+
 UPGRADING A 2.x RELEASE? This chart's PostgreSQL defaults to PostgreSQL 19, and a 2.x release's
 data directory is PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19 server
 REFUSES to start on it, and your data stays untouched.

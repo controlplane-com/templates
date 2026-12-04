@@ -1,5 +1,13 @@
 image: controlplanecorporation/fusionauth:0.2
 
+# The first administrator and a first API key, created at first boot by FusionAuth Kickstart before the
+# endpoint serves anything, so the setup wizard is never offered.
+admin:
+  # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL (or upgrade). A `dictionary` secret with
+  # the keys email, password and apiKey. Read on first boot only, while the database is empty. The API key
+  # has global authority: delete or narrow it in the admin UI once you have your own (README).
+  secretName: my-fusionauth-admin
+
 resources:
   cpu: 512m
   memory: 1024Mi

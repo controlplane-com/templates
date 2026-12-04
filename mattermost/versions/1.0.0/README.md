@@ -21,9 +21,8 @@ Two secrets must exist **before** you install, in a GVC with **one location**. I
 **1. First administrator** — a `dictionary` with the account the `bootstrap` container creates. The username is 3-22 characters, lowercase, starting with a letter; the password at least 8 characters. It is read on the first boot only:
 
 ```bash
-cpln secret create-dictionary --name my-mattermost-admin \
-  --entry username=sysadmin --entry email=admin@example.com \
-  --entry password="$(openssl rand -hex 16)"
+cpln secret create-dictionary --name my-mattermost-admin --entry username=sysadmin \
+  --entry email=admin@example.com --entry password="$(openssl rand -hex 16)"
 ```
 
 **2. Database credentials** — a `dictionary` the bundled PostgreSQL initializes with and Mattermost connects with. The password goes inside a connection URL, so keep it URL-safe (hex):
@@ -33,13 +32,7 @@ cpln secret create-dictionary --name my-mattermost-db-credentials \
   --entry username=mattermost --entry password="$(openssl rand -hex 24)" --entry database=mattermost
 ```
 
-**SMTP login (optional)** — a `dictionary` for `email.auth.secretName`:
-
-```bash
-cpln secret create-dictionary --name my-mattermost-smtp --entry username=SMTP_USERNAME --entry password=SMTP_PASSWORD
-```
-
-Also optional: an S3 bucket for files (**Storage setup**) and a backup bucket.
+Optional: an SMTP login `dictionary` for `email.auth.secretName` (`cpln secret create-dictionary --name my-mattermost-smtp --entry username=SMTP_USERNAME --entry password=SMTP_PASSWORD`), an S3 bucket for files (**Storage setup**) and a backup bucket.
 
 ## Configuration
 
@@ -70,12 +63,9 @@ email:
   port: 587
   security: starttls           # none | starttls | tls
   auth: { secretName: "" }     # optional SMTP login secret, e.g. my-mattermost-smtp
-plugins:
-  enableUploads: false         # true = admins may upload plugin bundles (server-side code); the Marketplace works either way
+plugins: { enableUploads: false }   # true = admins may upload plugin bundles (server-side code); the Marketplace works either way
 publicAccess: { enabled: true }   # web app, API and websockets on the canonical *.cpln.app endpoint
-internalAccess:
-  type: same-gvc               # none | same-gvc | same-org | workload-list
-  workloads: []                # workload-list only; this release's own workloads are always added
+internalAccess: { type: same-gvc, workloads: [] }   # none | same-gvc | same-org | workload-list (workloads: list only; own workloads always added)
 ```
 
 Values set here (database, site URL, file storage, SMTP when enabled, plugin uploads) are greyed out in the System Console; everything else is edited there.
@@ -120,8 +110,7 @@ Only for `storage.type: s3`. Both paths set `storage.s3.bucket` and `storage.s3.
 **S3-compatible (MinIO and others)** — create the bucket, set `storage.s3.endpoint` to its host and port **without** a scheme (`{release}-minio.{gvc}.cpln.local:9000`), set `storage.s3.ssl: false` for a plain-HTTP endpoint, then create the keys secret and set `storage.s3.auth.secretName` to it:
 
 ```bash
-cpln secret create-dictionary --name my-mattermost-s3-keys \
-  --entry accessKeyId=ACCESS_KEY --entry secretAccessKey=SECRET_KEY
+cpln secret create-dictionary --name my-mattermost-s3-keys --entry accessKeyId=ACCESS_KEY --entry secretAccessKey=SECRET_KEY
 ```
 
 If uploads fail, the bucket, IAM policy or keys usually do not cover it: **System Console → Environment → File Storage → Test Connection** names the error, and `/api/v4/system/ping?get_server_status=true` reports `filestore_status`.

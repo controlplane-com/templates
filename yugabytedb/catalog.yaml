@@ -1,0 +1,99 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: YugabyteDB
+category: database
+topology: multi-location
+
+summary: >-
+  A YugabyteDB distributed SQL cluster in the locations of an existing GVC: yb-master servers
+  holding the cluster metadata and yb-tserver data nodes on their own volumes, serving a
+  PostgreSQL-compatible API (YSQL) on port 5433 and a Cassandra-compatible API (YCQL) on 9042.
+  Passwords come from a prerequisite secret; an optional cron streams ysql_dumpall backups to S3
+  or GCS. Three nodes tolerate a node loss; three locations each hold a copy of every tablet. Pick it for PostgreSQL- and Cassandra-compatible data that scales out across
+  nodes or regions.
+
+keywords:
+  - distributed sql
+  - newsql
+  - yugabyte
+  - postgresql compatible
+  - postgres wire protocol
+  - ysql
+  - ycql
+  - cassandra compatible
+  - wide-column
+  - raft consensus
+  - multi-region database
+  - geo-distributed database
+  - horizontal scaling
+  - auto sharding
+  - tablets
+  - strong consistency
+  - distributed transactions
+  - fault tolerant
+  - pgvector
+  - database backups
+  - sql
+
+useCases:
+  - PostgreSQL-compatible database that scales out and tolerates node failures
+  - One cluster serving both SQL apps and Cassandra-style wide-column apps
+  - Replace a manually sharded PostgreSQL setup with one distributed database
+  - Geo-distributed transactional data with strong consistency across regions
+
+alternativeTo:
+  - YugabyteDB Aeon
+  - Amazon Aurora PostgreSQL
+  - Google Cloud Spanner
+  - Azure Cosmos DB for PostgreSQL
+  - Amazon Keyspaces
+
+compatibleWith: [postgres-wire, cql]
+
+pickInsteadIf:
+  - need: full PostgreSQL with every extension (PostGIS, TimescaleDB) and automatic failover in one location
+    template: postgres-highly-available
+  - need: PostgreSQL-wire distributed SQL in a single binary with region survival goals
+    template: cockroach
+  - need: MySQL-compatible distributed SQL
+    template: tidb
+  - need: native Apache Cassandra with its full tooling
+    template: cassandra
+  - need: a single PostgreSQL server for a small app
+    template: postgres
+
+related:
+  - template: cockroach
+    relation: alternative
+  - template: pgedge
+    relation: alternative
+    note: Native PostgreSQL with active-active writes in every region
+
+prerequisites:
+  - kind: other
+    valuesPath: locations
+    required: true
+    description: An existing GVC that contains every location listed in locations; a missing one stops a fresh server with a named error.
+  - kind: secret
+    secretType: dictionary
+    keys: [superuserPassword, username, password, database]
+    valuesPath: credentialsSecretName
+    required: true
+    description: Superuser password plus the application role, password and database; missing, the tservers wait with no logs.
+  - kind: bucket
+    valuesPath: [backup.aws.bucket, backup.gcp.bucket]
+    required: false
+    when: backup.enabled
+    description: S3 or GCS bucket that receives the scheduled ysql_dumpall backups.
+  - kind: cloud-account
+    valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
+    required: false
+    when: backup.enabled
+    description: Control Plane cloud account for the backup bucket's AWS account or GCP project; on GCP grant its service account the Storage Admin role.
+  - kind: other
+    valuesPath: backup.aws.policyName
+    required: false
+    when: backup.enabled with backup.provider aws
+    description: AWS IAM policy scoped to the backup bucket; the README has the JSON.

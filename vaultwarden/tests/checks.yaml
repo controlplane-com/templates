@@ -37,6 +37,8 @@ checks:
     expect:
       stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
       notStdout: '"object"\s*:\s*"register"'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
 
   - id: admin-invite-registers
     description: >-
@@ -78,7 +80,7 @@ checks:
     expect:
       stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\..*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
       notStdout: 'Registration not allowed'
-    retries: 3
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
     retryDelaySeconds: 20
 
   - id: verification-email-refused
@@ -97,6 +99,8 @@ checks:
     expect:
       stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
       notStdout: '^HTTP/\S+ 20[04]\b'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
 
   - id: account-survives-upgrade
     description: >-

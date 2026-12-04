@@ -114,7 +114,7 @@ internal_access:
 | Open WebUI login | the `email` and `password` from your admin secret |
 | Ollama API (internal) | `http://RELEASE_NAME-ollama.GVC_NAME.cpln.local:11434` from workloads allowed by `internal_access` |
 
-Add more users in Settings → Admin → Users, or open self-service sign-up in Settings → Admin → Authentication (New Sign Ups).
+Add more users from the user menu → Admin Panel → Users, or open self-service sign-up in Settings → Admin → Authentication (New Sign Ups).
 
 ### Upgrading from 1.3.0
 

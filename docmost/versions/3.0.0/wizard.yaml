@@ -87,6 +87,50 @@ steps:
             mirrors: docmost.validate
             paths: [docmost.replicas, storage.type]
             message: More than one replica needs S3 attachment storage; local attachments live on a per-replica volume.
+      - title: Workspace owner
+        docs: "#workspace-owner"
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              The workspace owner secret must exist **before** you install. If it is missing, the deployment waits
+              and `cpln logs` shows nothing at all.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              3.0.0 creates the workspace and its owner from this secret instead of letting the first visitor
+              claim it, and the upgrade waits until the secret exists. A release that already has a workspace
+              keeps it, its owner and its members: the secret's values are not used, but the secret must exist.
+              See [Upgrading from 2.0.0](/template-catalog/templates/docmost#upgrading-from-2-0-0).
+          - path: admin.secretName
+            type: ref
+            label: Workspace owner secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `name`, `email`, `password` (8 to 70 characters) and
+              `workspaceName`. Docmost creates the workspace and this owner account on first boot, before it
+              serves any traffic.
+            help: >-
+              Read only while no workspace exists. To change the owner's password later, use Settings → Account →
+              Profile in Docmost; changing the secret changes no login.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [name, email, password, workspaceName]
+              create:
+                secretType: dictionary
+                suggestName: "context.releaseName + '-docmost-admin'"
+        rules:
+          - rule: has(self.admin) && self.admin.secretName != null && self.admin.secretName != ''
+            mirrors: docmost.validateAdmin
+            paths: [admin.secretName]
+            message: The workspace owner secret is required.
       - title: App secret
         docs: "#prerequisite-secret"
         fields:
@@ -425,7 +469,7 @@ steps:
         type: boolean
         docs: "#access"
         label: Serve on the public HTTPS endpoint
-        description: The UI and live collaboration on the canonical endpoint. The first visitor creates the admin account.
+        description: The UI and live collaboration on the canonical endpoint. Sign in with the workspace owner secret's email and password.
       - path: internalAccess.type
         type: enum
         label: Who can connect internally

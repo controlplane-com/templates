@@ -219,3 +219,72 @@ checks:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 5618: a stranger can no longer claim the workspace on a fresh install ──────────────────────────────
+  - id: setup-closed
+    issue: "#5618"
+    description: >-
+      Workspace setup is closed to anyone who reaches Docmost (403 "Workspace setup already completed."), and
+      the owner signs in with the admin secret's email and password. Before 3.0.0 the first caller of
+      POST /api/auth/setup created the workspace and became its owner.
+    since: 3.0.0
+    exec:
+      workload: "{release}-docmost"
+      container: docmost
+      script: |
+        cat > /tmp/e2e-setup.js <<'EOF'
+        const B = 'http://127.0.0.1:3000/api';
+        const post = (path, body) => fetch(B + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        (async () => {
+          const s = await post('/auth/setup', { name: 'Stranger', email: 'stranger@example.com', password: 'stranger-' + Date.now(), workspaceName: 'Claimed' });
+          const j = await s.json();
+          const login = await post('/auth/login', { email: 'e2e@example.com', password: process.argv[2] });
+          console.log('SETUP ' + s.status + ' ' + j.message + ' LOGIN ' + login.status);
+        })().catch((e) => { console.log('ERROR ' + e.message); process.exit(1); });
+        EOF
+        node /tmp/e2e-setup.js '{admin_password}'
+    expect:
+      stdout: "^SETUP 403 Workspace setup already completed\\. LOGIN 200$"
+    retries: 3
+    retryDelaySeconds: 30
+
+  - id: workspace-from-secret
+    issue: "#5618"
+    description: >-
+      On a fresh install the one workspace and its owner are the admin secret's (workspace "E2E Seeded", owner
+      "E2E Seeded Owner"), created before any check ran: not by page-write-read's setup call and not by a stranger.
+    since: 3.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At \
+          -c "SELECT 'WORKSPACES=' || count(*) || ' ' || string_agg(name, ',') FROM workspaces" \
+          -c "SELECT 'OWNERS=' || count(*) || ' ' || string_agg(name || ' <' || email || '>', ',') FROM users WHERE role = 'owner' AND deleted_at IS NULL"
+    expect:
+      stdout: "(?s)^WORKSPACES=1 E2E Seeded$.*^OWNERS=1 E2E Seeded Owner <e2e@example\\.com>$"
+    retries: 3
+
+  - id: existing-workspace-kept
+    issue: "#5618"
+    description: >-
+      Upgrading a 2.0.0 release that already has a workspace keeps it and its owner: still one workspace,
+      the one the first visitor set up on 2.0.0 ("E2E", owner "E2E Admin"), and the admin secret is not used.
+    since: 3.0.0
+    scenarios: "^upgrade 2\\.0\\.0 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At \
+          -c "SELECT 'WORKSPACES=' || count(*) || ' ' || string_agg(name, ',') FROM workspaces" \
+          -c "SELECT 'OWNERS=' || count(*) || ' ' || string_agg(name || ' <' || email || '>', ',') FROM users WHERE role = 'owner' AND deleted_at IS NULL"
+    expect:
+      stdout: "(?s)^WORKSPACES=1 E2E$.*^OWNERS=1 E2E Admin <e2e@example\\.com>$"
+    retries: 3
+

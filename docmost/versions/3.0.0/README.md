@@ -1,5 +1,7 @@
 # Docmost
 
+> **Upgrading from 2.0.0:** create the workspace owner secret first — see [Upgrading from 2.0.0](#upgrading-from-200).
+>
 > **Upgrading from 1.x:** the bundled database needs `postgres.image: postgres:18` in your values — see
 > [Upgrading from 1.x](#upgrading-from-1x). From 1.1.0, also create the database and Redis secrets first,
 > under **new** names — see [Upgrading from 1.1.0](#upgrading-from-110).
@@ -8,17 +10,31 @@ Docmost is an open-source (AGPL) knowledge base and wiki — a Confluence/Notion
 
 ## Architecture
 
-- **Docmost server** — a `stateful` HTTP workload (`{release}-docmost`, port 3000) serving the UI, API, and websocket collab; scale with `docmost.replicas` (requires S3 storage). Runs DB migrations automatically on boot.
+- **Docmost server** — a `stateful` HTTP workload (`{release}-docmost`, port 3000) serving the UI, API, and websocket collab; scale with `docmost.replicas` (requires S3 storage). Runs DB migrations automatically on boot, then creates the workspace and its owner account from the workspace owner secret; it receives no traffic until a workspace exists.
 - **PostgreSQL** (`postgres` subchart, PostgreSQL 19) — durable store for all pages, users, and spaces, in one database. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis** — bundled single-node workload with AOF persistence; BullMQ queues, socket.io adapter, and cross-replica collab sync. Required — Docmost will not report healthy without it.
 - **Attachment volumeset** — local attachment storage at `/app/data/storage`; mounted only when `storage.type: local`.
+- **Workspace owner secret** (dictionary) — *not created by this template*; you create it before install. On first boot it becomes the workspace and its owner account.
 - **Redis password secret** (dictionary) — *not created by this template*; you create it before install. Redis requires the password and Docmost puts it in `REDIS_URL`.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled PostgreSQL initializes from it and Docmost connects with it.
 - **Identity + policy** — grants the workloads `reveal` on exactly the secrets they mount; carries the AWS cloud-account link in keyless S3 mode.
 
 ## Prerequisites
 
-**Three secrets must exist BEFORE you install.** They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
+**Four secrets must exist BEFORE you install.** They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
+
+- **Workspace owner** — a dictionary secret with the keys `name`, `email`, `password` and `workspaceName`. On first boot Docmost creates the workspace and this owner account from it, before it serves any traffic, so nobody else can claim the workspace:
+
+  ```bash
+  cpln secret create-dictionary --name my-docmost-admin \
+    --entry name=Admin \
+    --entry email=admin@example.com \
+    --entry password="$(openssl rand -hex 16)" \
+    --entry workspaceName=Docs
+  cpln secret reveal my-docmost-admin -o yaml   # the password to sign in with
+  ```
+
+  Set its name in `admin.secretName`. The password must be 8 to 70 characters; `name` and `workspaceName` 1 to 50 (a name with spaces needs quotes, `--entry name='Ada Lovelace'`). The secret is read only while no workspace exists: change the password later in Docmost (Settings → Account → Profile), since editing the secret changes no login.
 
 - **Database credentials** — a dictionary secret; the bundled PostgreSQL initializes with these and Docmost connects with them:
 
@@ -78,6 +94,13 @@ docmost:
 ```yaml
 secrets:
   name: my-docmost-app-secret  # opaque secret whose payload is APP_SECRET — MUST exist before install
+```
+
+### Workspace owner
+
+```yaml
+admin:
+  secretName: my-docmost-admin  # dictionary secret: name, email, password (8-70 chars), workspaceName — MUST exist before install or upgrade
 ```
 
 ### Attachment storage
@@ -199,7 +222,7 @@ cpln secret create-dictionary --name my-docmost-s3-keys \
 
 | Target | Address | Credentials |
 |---|---|---|
-| Public UI | the canonical endpoint — read `status.canonicalEndpoint` (below) | first visit creates the admin account + workspace |
+| Public UI | the canonical endpoint — read `status.canonicalEndpoint` (below) | the `email` and `password` of the workspace owner secret |
 | Internal (same GVC) | `http://{release}-docmost.{gvc}.cpln.local:3000` | account login |
 | Health | `GET /api/health` (readiness), `GET /api/health/live` | none |
 | PostgreSQL (same GVC) | `{release}-postgres.{gvc}.cpln.local:5432` | the `username` / `password` / `database` keys of the secret named by `postgres.config.credentialsSecretName` |
@@ -224,6 +247,15 @@ Redis keeps no password on disk: it takes the password from the secret each time
 2. Redeploy Redis, then Docmost: `cpln workload force-redeployment RELEASE_NAME-docmost-redis --gvc GVC_NAME` and `cpln workload force-redeployment RELEASE_NAME-docmost --gvc GVC_NAME`. Wait until `get-deployments` shows a higher version number for each, alone and ready.
 
 Docmost cannot reach Redis between the two redeploys, so expect a short interruption and rotate in a quiet window.
+
+## Upgrading from 2.0.0
+
+Up to 2.0.0, the first person to open a new install created the workspace and became its owner, and the endpoint is public by default. 3.0.0 creates the workspace and its owner from a secret before Docmost serves any traffic.
+
+1. **Create the workspace owner secret from [Prerequisites](#prerequisites) before you upgrade**, and set `admin.secretName` in your values. The upgrade waits for it if it does not exist.
+2. **A release that already has a workspace keeps it, its owner and its members.** Docmost refuses to set up a second workspace, so the secret's values are not used, and no login changes. It must exist all the same.
+3. **A release where nobody had set up the workspace yet** gets it from the secret on the upgrade.
+4. **The upgrade can wait up to ~10 minutes** while the platform grants access to the new secret; the old version keeps serving meanwhile. If `RELEASE_NAME-docmost` has not moved to the new version after 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-docmost --gvc GVC_NAME`.
 
 ## Upgrading from 1.x
 
@@ -348,10 +380,11 @@ Check the object size before restoring from one.
 ## Important Notes
 
 - **2.0.0 moves new databases to PostgreSQL 19.** A release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. Moving the data to 19 is a dump and restore into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
-- **All three prerequisite secrets must exist before install** — a missing `secrets.name`, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
+- **All four prerequisite secrets must exist before install** — a missing `secrets.name`, workspace owner, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of Docmost** (not the database) — see [Rotating the database password](#rotating-the-database-password). Rotating the Redis password needs a forced redeployment of Redis and Docmost — see [Rotating the Redis password](#rotating-the-redis-password).
 - **`APP_SECRET` is write-once** — rotating it logs out every user and invalidates outstanding invite/share links; stored documents are unaffected.
-- **Secure your workspace on first visit** — the first browser session to reach the UI creates the admin account and workspace; install and set it up promptly.
+- **A rejected workspace owner secret keeps Docmost from ever becoming ready** — the log line `[docmost-setup] Docmost refused the values in the admin secret` gives the reason (a password under 8 characters, for one). Fix the secret, then run `cpln workload force-redeployment RELEASE_NAME-docmost --gvc GVC_NAME`.
+- **The workspace owner secret is read only while no workspace exists** — change the owner's password in Docmost; editing the secret afterwards changes no login.
 - **`replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
 - **With SMTP off, member invites cannot be delivered** — the production image sends no mail and logs no invite links. Configure `smtp.*` before inviting members; the solo/first-admin experience works fine without it.
 - **Upgrading from 1.x turns on daily snapshots of the database and local attachment volumes.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` and `storage.local.volumeset.snapshots.schedule: ""` to keep them off.

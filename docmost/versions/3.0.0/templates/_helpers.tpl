@@ -85,6 +85,7 @@ true
 {{- define "docmost.validate" -}}
 {{- include "docmost.validateDatabaseSecret" . -}}
 {{- include "docmost.validateRedisSecret" . -}}
+{{- include "docmost.validateAdmin" . -}}
 {{- if not .Values.secrets.name -}}
 {{- fail "docmost: secrets.name is required — the name of the prerequisite opaque secret (encoding: plain) whose payload is APP_SECRET, a random string of at least 32 chars (must exist BEFORE install; rotating it logs out every user and invalidates invite/share links)" -}}
 {{- end -}}
@@ -165,3 +166,14 @@ most hourly when its minute field is a single fixed minute.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+3.0.0: the workspace and its owner account are created from a prerequisite dictionary secret (keys name,
+email, password, workspaceName) before Docmost serves any traffic. Before 3.0.0 the first visitor to the
+public endpoint created them and became the owner.
+*/}}
+{{- define "docmost.validateAdmin" -}}
+{{- if not (.Values.admin | default dict).secretName -}}
+{{- fail "docmost: admin.secretName is required — the name of the prerequisite dictionary secret holding the workspace owner (keys: name, email, password, workspaceName; password 8-70 characters). It must exist BEFORE install or upgrade. On a release that already has a workspace the secret is not used, but it must still exist — see \"Upgrading from 2.0.0\" in the README." -}}
+{{- end -}}
+{{- end }}

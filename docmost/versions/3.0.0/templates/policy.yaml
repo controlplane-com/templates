@@ -12,6 +12,7 @@ targetKind: secret
 targetLinks:
   # Prerequisite secrets the user creates — granted by name, nothing broader.
   - //secret/{{ .Values.secrets.name }}
+  - //secret/{{ .Values.admin.secretName }}
   - //secret/{{ include "docmost.secret.db.name" . }}
   - //secret/{{ include "docmost.secret.redis.name" . }}
   {{- if and (eq .Values.storage.type "s3") .Values.storage.s3.auth.secretName }}

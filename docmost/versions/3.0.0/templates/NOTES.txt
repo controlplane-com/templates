@@ -2,6 +2,8 @@ Docmost {{ .Chart.Version }} is deploying as {{ include "docmost.name" . }} in G
 
   Status:   cpln workload get-deployments {{ include "docmost.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Database: {{ include "docmost.postgres.host" . }}:5432
+  Sign in:  the email and password in the secret {{ .Values.admin.secretName }} (the workspace owner, created
+            on first boot before Docmost serves traffic; a release that already has a workspace keeps its owner)
 
 UPGRADING A 1.x RELEASE? This chart's PostgreSQL defaults to PostgreSQL 19, and a 1.x release's
 data directory is PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19 server REFUSES

@@ -6,8 +6,10 @@
 # container against 127.0.0.1:3000 through Docmost's own API. The database checks run psql in the bundled
 # postgres container (local socket, as the POSTGRES_USER the credentials secret sets). The runner reads any
 # brace-wrapped bare word as a placeholder, so the scripts write object literals with a space and a colon.
-# Docmost throttles its auth endpoints to 10 calls a minute per client address (counted in Redis); the three
-# signed-in checks make five together, and retry 30 s apart so a retry lands in a fresh window.
+# Docmost throttles its auth endpoints to 10 calls a minute per client address (counted in Redis). Up to 2.0.0
+# the auth checks make five calls together (page-write-read's setup and login, two logins in
+# wrong-password-refused, one in attachment-stored); from 3.0.0 they make six (page-write-read-seeded's login,
+# the same three, and setup-closed's setup and login). All retry 30 s apart so a retry lands in a fresh window.
 checks:
   - id: app-health
     description: Docmost's readiness endpoint reports both its database and its Redis up.
@@ -24,7 +26,8 @@ checks:
   - id: page-write-read
     description: >-
       Through the API, the first visitor sets up the workspace (once per release), signs in, creates a page
-      titled with the running version and reads it back.
+      titled with the running version and reads it back. Up to 2.0.0, where nothing else creates the workspace.
+    until: 2.0.0
     exec:
       workload: "{release}-docmost"
       container: docmost
@@ -42,6 +45,42 @@ checks:
         (async () => {
           // The first visitor creates the workspace; on an upgraded release it exists and setup is refused.
           await post('/auth/setup', { name: 'E2E Admin', email: email, password: pw, workspaceName: 'E2E' });
+          const login = await post('/auth/login', { email: email, password: pw });
+          const cookie = cookieOf(login);
+          if (login.status !== 200 || !cookie) throw new Error('login ' + login.status);
+          const spaces = await (await post('/spaces', {}, cookie)).json();
+          const created = await (await post('/pages/create', { spaceId: spaces.data.items[0].id, title: title }, cookie)).json();
+          const info = await (await post('/pages/info', { pageId: created.data.id }, cookie)).json();
+          console.log('PAGE ' + info.data.title);
+        })().catch((e) => { console.log('ERROR ' + e.message); process.exit(1); });
+        EOF
+        node /tmp/e2e-page.js '{admin_password}' 'e2e-{version}'
+    expect:
+      stdout: "^PAGE e2e-[0-9]+\\.[0-9]+\\.[0-9]+$"
+    retries: 3
+    retryDelaySeconds: 30
+
+  - id: page-write-read-seeded
+    description: >-
+      Through the API, the workspace owner from the admin secret signs in (no setup call: the chart created the
+      workspace on first boot), creates a page titled with the running version and reads it back. Fails if the
+      workspace was not seeded, since no account exists to sign in with.
+    since: 3.0.0
+    exec:
+      workload: "{release}-docmost"
+      container: docmost
+      script: |
+        cat > /tmp/e2e-page.js <<'EOF'
+        const B = 'http://127.0.0.1:3000/api';
+        const [pw, title] = process.argv.slice(2);
+        const email = 'e2e@example.com';
+        const post = (path, body, cookie) => fetch(B + path, {
+          method: 'POST',
+          headers: cookie ? { 'content-type': 'application/json', cookie: cookie } : { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const cookieOf = (r) => r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+        (async () => {
           const login = await post('/auth/login', { email: email, password: pw });
           const cookie = cookieOf(login);
           if (login.status !== 200 || !cookie) throw new Error('login ' + login.status);
@@ -170,7 +209,7 @@ checks:
 
   - id: pages-in-19
     description: >-
-      The page page-write-read created through Docmost is a row in the PostgreSQL 19 server, so the app runs
+      The page page-write-read (page-write-read-seeded from 3.0.0) created through Docmost is a row in the PostgreSQL 19 server, so the app runs
       on the new major (not only the database).
     since: 2.0.0
     scenarios: "^install "
@@ -219,3 +258,73 @@ checks:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18.*Upgrade > Database server > Postgres image"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 5618: a stranger can no longer claim the workspace on a fresh install ──────────────────────────────
+  - id: setup-closed
+    issue: "#5618"
+    description: >-
+      Workspace setup is closed to anyone who reaches Docmost (403 "Workspace setup already completed."), and
+      the owner signs in with the admin secret's email and password. Before 3.0.0 the first caller of
+      POST /api/auth/setup created the workspace and became its owner.
+    since: 3.0.0
+    exec:
+      workload: "{release}-docmost"
+      container: docmost
+      script: |
+        cat > /tmp/e2e-setup.js <<'EOF'
+        const B = 'http://127.0.0.1:3000/api';
+        const post = (path, body) => fetch(B + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        (async () => {
+          const s = await post('/auth/setup', { name: 'Stranger', email: 'stranger@example.com', password: 'stranger-' + Date.now(), workspaceName: 'Claimed' });
+          const j = await s.json();
+          const login = await post('/auth/login', { email: 'e2e@example.com', password: process.argv[2] });
+          console.log('SETUP ' + s.status + ' ' + j.message + ' LOGIN ' + login.status);
+        })().catch((e) => { console.log('ERROR ' + e.message); process.exit(1); });
+        EOF
+        node /tmp/e2e-setup.js '{admin_password}'
+    expect:
+      stdout: "^SETUP 403 Workspace setup already completed\\. LOGIN 200$"
+    retries: 3
+    retryDelaySeconds: 30
+
+  - id: workspace-from-secret
+    issue: "#5618"
+    description: >-
+      On a fresh install the one workspace and its owner are the admin secret's (workspace "E2E Seeded", owner
+      "E2E Seeded Owner"), created on first boot: no check calls setup on 3.0.0 except setup-closed's stranger,
+      which is refused.
+    since: 3.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At \
+          -c "SELECT 'WORKSPACES=' || count(*) || ' ' || string_agg(name, ',') FROM workspaces" \
+          -c "SELECT 'OWNERS=' || count(*) || ' ' || string_agg(name || ' <' || email || '>', ',') FROM users WHERE role = 'owner' AND deleted_at IS NULL"
+    expect:
+      stdout: "(?s)^WORKSPACES=1 E2E Seeded$.*^OWNERS=1 E2E Seeded Owner <e2e@example\\.com>$"
+    retries: 3
+
+  - id: existing-workspace-kept
+    issue: "#5618"
+    description: >-
+      Upgrading a 2.0.0 release that already has a workspace keeps it and its owner: still one workspace,
+      the one the first visitor set up on 2.0.0 ("E2E", owner "E2E Admin"), and the admin secret is not used.
+    since: 3.0.0
+    scenarios: "^upgrade 2\\.0\\.0 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At \
+          -c "SELECT 'WORKSPACES=' || count(*) || ' ' || string_agg(name, ',') FROM workspaces" \
+          -c "SELECT 'OWNERS=' || count(*) || ' ' || string_agg(name || ' <' || email || '>', ',') FROM users WHERE role = 'owner' AND deleted_at IS NULL"
+    expect:
+      stdout: "(?s)^WORKSPACES=1 E2E$.*^OWNERS=1 E2E Admin <e2e@example\\.com>$"
+    retries: 3
+

@@ -58,6 +58,12 @@ related:
 
 prerequisites:
   - kind: secret
+    secretType: dictionary
+    keys: [name, email, password, workspaceName]
+    valuesPath: admin.secretName
+    required: true
+    description: Workspace owner (password 8-70 characters), created with the workspace on first boot before Docmost serves traffic; read only while no workspace exists.
+  - kind: secret
     secretType: opaque
     valuesPath: secrets.name
     required: true

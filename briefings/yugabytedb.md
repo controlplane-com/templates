@@ -9,7 +9,7 @@ Latest: 1.0.0 (new template).
 - Icon: the Y mark from yugabyte.com's `safari-pinned.svg`, colored #FF5F3B, 512×512 transparent.
 
 ## Common use cases
-- A PostgreSQL-compatible database that scales out and tolerates a node loss (one location), with a three-location placement designed to survive losing a location (not yet proven live, T07/T23) — replaces Aurora PostgreSQL / Spanner-style managed services.
+- A PostgreSQL-compatible database that scales out and tolerates a node loss (one location), and, in three locations at RF 3, survives losing a location (proven live 2026-12-04, see below) — replaces Aurora PostgreSQL / Spanner-style managed services.
 - One cluster for both SQL apps and Cassandra-style wide-column apps (replaces Amazon Keyspaces / a separate Cassandra).
 - Alternative to cockroach (Postgres wire, no Cassandra API, no passwords) and tidb (MySQL wire).
 
@@ -30,6 +30,7 @@ Latest: 1.0.0 (new template).
 **Key knobs:** `locations` (set fixed after install; tservers per location changeable) · `replicationFactor` (1/3/5/7, fixed) · `credentialsSecretName` (dictionary `superuserPassword`/`username`/`password`/`database`) · `ycql.enabled` (true) · `resources.master` 1/2Gi, `resources.tserver` 2/4Gi (≥2Gi) · `multiZone` (false; never off once on) · `volumeset.*` · `internal_access` (tservers; masters accept own release only) · `external_access` outbound CIDRs · `backup.*` (off).
 
 ## Troubleshooting / considerations
+- Location loss (proven 2026-12-04, test-gvc temporarily aws-us-east-1/us-east-2/us-west-2, 1 master + 1 tserver per location, RF 3): every YSQL and YCQL tablet had a replica in each location (T07). Suspending us-west-2's master and tserver (`localOptions[].suspend`) caused 0 failed YSQL or YCQL write+read requests from us-east-1; the longest gap between successes was 5 s against a 2-3 s baseline, i.e. ≤ ~3 s of stall during leader re-election. On resume both servers rejoined ALIVE within 1 min and every tablet was again in all three locations. Drift on the three-loc shape: clean.
 - No default-password window (proven 2026-12-04, fresh RF3 install, polled from another workload every ~3 s): YSQL hba rejects remote `yugabyte` until bootstrap grants it `ybtpl_credentials_applied` (after ALTER ROLE); tservers turn ready only after YCQL refuses `cassandra/cassandra`. Gate opened ~4 s after YSQL came up on tserver-0; no ordered-start deadlock.
 - Missing secret: no logs at all; `get-deployments … -o yaml` → `status.versions[].message` names it. Creating it self-recovers within ~10 min; force-redeployment is faster.
 - Bootstrap log lines on tserver replica 0: `bootstrap FAILED: <step>` (placement, credentials, ysql-credentials) retries every 5 s; `bootstrap WARNING: ycql-password` = the cassandra role accepts neither the secret's password nor the default (a rotated secret: YCQL has no trusted local login, so change it with ycqlsh first).

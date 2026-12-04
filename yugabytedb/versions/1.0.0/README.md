@@ -53,7 +53,7 @@ multiZone: false
 ```
 
 - `replicationFactor` (1, 3, 5 or 7) is the number of copies of every tablet and of masters: at least the number of locations, at most the total tservers. 1 is for testing only.
-- One location with RF 3 tolerates the loss of one server; three locations with RF 3 hold a copy of every tablet in each location, so the cluster is designed to survive losing one.
+- One location with RF 3 tolerates the loss of one server; three locations with RF 3 hold a copy of every tablet in each location, so YSQL and YCQL keep serving reads and writes when one location goes down, and it catches up when it returns.
 - `multiZone: true` spreads servers across zones; see Important Notes before you turn it on.
 
 ### Credentials, APIs and resources

@@ -212,7 +212,7 @@ The upgrade restarts Ghost. Because Ghost now reads a new secret, the new versio
 
 1.5.0 moves the bundled MySQL to template version 1.6.0 (from 1.5.2). Keep the same values file and secrets.
 
-- **Daily volume snapshots turn on.** Earlier versions scheduled none. The MySQL volume is now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`mysql.volumeset.snapshots.schedule` and `retentionDuration`). Set the schedule to `""` to keep them off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
+- **Daily volume snapshots turn on.** Earlier versions scheduled none. The MySQL volume is now snapshotted daily at 03:00 UTC and each snapshot kept 7 days (`mysql.volumeset.snapshots.schedule` and `retentionDuration`). A release from 1.3.0 or earlier also gets daily snapshots of the Ghost content volume (`volumeset.snapshots.schedule`). Set a schedule to `""` to keep those snapshots off; the platform takes snapshots at most hourly, and a more frequent schedule is refused at render.
 - The backup identity (`mysql.backup` with AWS) no longer carries the `cpln-connector` policy, only your bucket-scoped one. Backups need nothing else; the upgrade removes the policy from the existing identity.
 
 The upgrade restarts the MySQL workload.
@@ -252,7 +252,6 @@ Resource blocks that expose both a floor and a ceiling name the ceiling `maxCpu`
 - **SMTP is a prerequisite secret**, not a value — create the dictionary secret (`user`, `password`) and set `mail.secretName`/`host`/`from`; leaving `mail.secretName` empty keeps email fully off. After rotating it, force a redeployment of `RELEASE_NAME-ghost`.
 - **Admin is at `/ghost`; staff 2FA is off by default.** Ghost 6 emails a verification code on every new-device admin login, which needs SMTP — so the default (mail-off) install ships with `staffDeviceVerification: false` to keep `/ghost` reachable. Set it `true` after configuring mail to re-enable the check.
 - **Set `publicUrl` for a custom domain** so links and emails point at the right host; empty derives the canonical `*.cpln.app` endpoint.
-- **Upgrading from 1.3.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links
 

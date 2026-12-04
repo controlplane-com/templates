@@ -20,7 +20,7 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
 - **Start-script secrets** — the Chatwoot image declares no entrypoint, so the web and worker containers each mount their own start script.
 - **Redis password secret** (dictionary) — *not created by this template*; you create it before install. Redis requires the password and Chatwoot puts it in `REDIS_URL`.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled PostgreSQL initializes from it and Chatwoot connects with it, in either database mode.
-- **Identity + policy** — one identity shared by web and worker, granted `reveal` on exactly the secrets they mount; it also carries the AWS cloud-account link in keyless S3 mode.
+- **Identities + policies** — one for the web tier and Redis, one for the worker, each granted `reveal` on exactly the secrets its workloads reference; only the worker's can reveal the admin secret. Both carry the AWS cloud-account link in keyless S3 mode.
 
 ## Prerequisites
 
@@ -400,11 +400,12 @@ Chatwoot cannot reach Redis from step 2 until its own redeploys finish, so expec
 
 Up to 2.1.0 a fresh install served `/installation/onboarding` on its public endpoint, and the first visitor to submit it became the super admin. 3.0.0 closes that page: on a database with no users the worker creates the super admin from a prerequisite secret before the web tier serves, and it clears the onboarding flag on every start.
 
-1. **Create the admin secret before upgrading** (see [Prerequisites](#prerequisites)) and set `admin.secretName` to its name (also `admin.name` and `admin.accountName` if you want other names). Without the secret the upgraded worker waits for it with no logs, and background jobs (email, webhooks) stop until it exists; the web tier keeps serving.
+1. **Create the admin secret before upgrading** (see [Prerequisites](#prerequisites)) and set `admin.secretName` to its name (also `admin.name` and `admin.accountName` if you want other names). Without the secret the upgraded worker waits until it exists, with no logs.
 2. **An install that already has users keeps them.** The worker sees existing users and skips the seed: nobody is added, no password changes, and the secret is never used. Sign in as before.
-3. **An install whose onboarding was never completed** gets its super admin from the secret during the upgrade, and the onboarding page is gone.
+3. **If onboarding was never completed, close it before upgrading.** The 2.x web replica keeps serving `/installation/onboarding` until the upgraded one replaces it, and a stranger who claims it in that time keeps the super admin (the worker then sees a user and skips the seed). Turn `publicAccess.enabled` off for the upgrade, or complete onboarding yourself first. With no users left, the worker creates the super admin from the secret.
+4. **Check who owns your install.** Sign in at `/super_admin` and review the super admin list: 3.0.0 does not remove an owner a stranger already claimed on 2.x.
 
-The worker can take up to about 10 minutes to start after the upgrade while access to the new secret is granted; it recovers on its own, or run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
+The worker moves to its own identity and policy (only it can reveal the admin secret), so it can take up to about 10 minutes to start after the upgrade while access to its secrets is granted; it recovers on its own, or run `cpln workload force-redeployment RELEASE_NAME-chatwoot-worker --gvc GVC_NAME`.
 
 ## Upgrading from 1.x
 

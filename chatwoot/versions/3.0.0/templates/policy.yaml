@@ -1,7 +1,7 @@
 ---
 kind: policy
 name: {{ include "chatwoot.policy.name" . }}
-description: Chatwoot secret access
+description: Chatwoot secret access (web and Redis)
 tags: {{- include "chatwoot.tags" . | nindent 4 }}
 bindings:
   - permissions:
@@ -11,15 +11,20 @@ bindings:
 targetKind: secret
 targetLinks:
   - //secret/{{ include "chatwoot.secret.webStart.name" . }}
-  - //secret/{{ include "chatwoot.secret.workerStart.name" . }}
   # Prerequisite secrets the user creates — granted by name, nothing broader.
-  - //secret/{{ .Values.secrets.name }}
+  {{- include "chatwoot.policy.commonTargets" . | nindent 2 }}
+---
+kind: policy
+name: {{ include "chatwoot.worker.policy.name" . }}
+description: Chatwoot worker secret access (includes the first super admin's secret)
+tags: {{- include "chatwoot.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "chatwoot.worker.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "chatwoot.secret.workerStart.name" . }}
   - //secret/{{ .Values.admin.secretName }}
-  - //secret/{{ include "chatwoot.postgres.secret.name" . }}
-  - //secret/{{ include "chatwoot.secret.redis.name" . }}
-  {{- if eq .Values.storage.type "s3-compatible" }}
-  - //secret/{{ .Values.storage.s3Compatible.auth.secretName }}
-  {{- end }}
-  {{- if and .Values.smtp.enabled .Values.smtp.auth.secretName }}
-  - //secret/{{ .Values.smtp.auth.secretName }}
-  {{- end }}
+  {{- include "chatwoot.policy.commonTargets" . | nindent 2 }}

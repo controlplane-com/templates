@@ -34,10 +34,11 @@ spec:
           protocol: http
       readinessProbe:
         # /api reports Postgres and Redis status, so a broken dependency
-        # de-registers the replica. Budget 10 + 20×25 = 510s: the HA database
-        # (the default) needs ~145s to converge before the worker can even
-        # start migrations, so a 310s budget was sized for the single-instance
-        # path and could expire on a first HA install.
+        # de-registers the replica. A never-ready container is killed after
+        # about 10 + 30×25 = 760s (failureThreshold does not count): the HA
+        # database (the default) needs ~145s to converge before the worker can
+        # even start migrations, and the worker then seeds the first super
+        # admin before the start script lets Puma boot.
         httpGet:
           path: /api
           port: 3000
@@ -49,12 +50,14 @@ spec:
         timeoutSeconds: 5
       livenessProbe:
         # /health touches neither the database nor Redis, so a dependency blip
-        # never restarts a healthy container.
+        # never restarts a healthy container. 480 + 10×30 = 780s outlasts the
+        # readiness budget above, so liveness never kills a first boot that is
+        # still waiting for migrations and the admin seed.
         httpGet:
           path: /health
           port: 3000
           scheme: HTTP
-        initialDelaySeconds: 240
+        initialDelaySeconds: 480
         periodSeconds: 30
         failureThreshold: 10
         successThreshold: 1

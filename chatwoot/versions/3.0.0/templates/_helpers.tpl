@@ -77,17 +77,58 @@ Worker start-script secret name
 {{- end }}
 
 {{/*
-Identity name (shared by web and worker — identical secret needs)
+Identity name of the web tier and the bundled Redis. Since 3.0.0 the worker has
+its own identity: only it may reveal the first super admin's secret.
 */}}
 {{- define "chatwoot.identity.name" -}}
 {{- printf "%s-chatwoot-identity" .Release.Name }}
 {{- end }}
 
 {{/*
-Policy name
+Policy name (web + Redis identity)
 */}}
 {{- define "chatwoot.policy.name" -}}
 {{- printf "%s-chatwoot-policy" .Release.Name }}
+{{- end }}
+
+{{/*
+Worker identity and policy (3.0.0): the web secrets' set plus the worker start
+script and the admin secret, which the web identity cannot reveal.
+*/}}
+{{- define "chatwoot.worker.identity.name" -}}
+{{- printf "%s-chatwoot-worker-identity" .Release.Name }}
+{{- end }}
+
+{{- define "chatwoot.worker.policy.name" -}}
+{{- printf "%s-chatwoot-worker-policy" .Release.Name }}
+{{- end }}
+
+{{/*
+Secrets both the web and the worker containers reference through
+chatwoot.env.common (the Redis workload reads the Redis password, also here).
+*/}}
+{{- define "chatwoot.policy.commonTargets" -}}
+- //secret/{{ .Values.secrets.name }}
+- //secret/{{ include "chatwoot.postgres.secret.name" . }}
+- //secret/{{ include "chatwoot.secret.redis.name" . }}
+{{- if eq .Values.storage.type "s3-compatible" }}
+- //secret/{{ .Values.storage.s3Compatible.auth.secretName }}
+{{- end }}
+{{- if and .Values.smtp.enabled .Values.smtp.auth.secretName }}
+- //secret/{{ .Values.smtp.auth.secretName }}
+{{- end }}
+{{- end }}
+
+{{/*
+The keyless S3 binding, carried by both identities (web and worker both use ActiveStorage).
+*/}}
+{{- define "chatwoot.identity.aws" -}}
+{{- if eq .Values.storage.type "s3" }}
+aws:
+  cloudAccountLink: //cloudaccount/{{ .Values.storage.s3.cloudAccountName }}
+  policyRefs:
+    - "{{ .Values.storage.s3.policyName }}"
+{{- end }}
 {{- end }}
 
 

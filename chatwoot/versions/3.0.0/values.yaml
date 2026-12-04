@@ -17,7 +17,7 @@ chatwoot:
     maxMemory: 2Gi            # a Rails process under boot migrations OOMs below this
 
 # ─── Sidekiq worker ───────────────────────────────────────────────
-# Single replica: it also runs database migrations and the first-run bootstrap.
+# Single replica: it also runs database migrations and the first super admin seed.
 # Scale throughput with concurrency, not replicas.
 worker:
   concurrency: 10             # SIDEKIQ_CONCURRENCY; also the worker's Postgres pool size

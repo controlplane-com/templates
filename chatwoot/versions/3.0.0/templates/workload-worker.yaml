@@ -6,7 +6,7 @@ gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "chatwoot.tags" . | nindent 4 }}
 spec:
   type: standard
-  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "chatwoot.identity.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "chatwoot.worker.identity.name" . }}
   containers:
     - name: chatwoot-worker
       image: {{ .Values.chatwoot.image }}
@@ -43,8 +43,8 @@ spec:
     autoscaling:
       metric: disabled
       # Fixed single replica: this workload also runs the migrations and the
-      # first-run onboarding bootstrap, which are not concurrency-safe on a
-      # fresh database. Scale throughput with worker.concurrency instead.
+      # first super admin seed, which are not concurrency-safe on a fresh
+      # database. Scale throughput with worker.concurrency instead.
       minScale: 1
       maxScale: 1
       maxConcurrency: 0

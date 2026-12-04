@@ -10,8 +10,9 @@ setup API on loopback, then the image's own command runs (`pnpm start`, the imag
   or another replica got there first) and the secret is not used. 400: Docmost refused the values
   (password 8-70 characters, a valid email, name and workspace name 1-50 characters, no URL in the
   name); the job logs Docmost's reason and stops, so the replica never becomes ready.
-- The readiness probe passes only once a workspace exists, so the platform sends no traffic, public or
-  internal, to a replica before the workspace is created.
+- The readiness probe (curl -f, so any 4xx/5xx or a timeout fails it) passes only when GET /api/health and
+  POST /api/workspace/public both succeed. The latter answers 404 "Workspace not found" until a workspace
+  exists, so the platform sends no traffic, public or internal, to a replica before the workspace is created.
 - Only the first replica of a fresh multi-replica install creates the workspace; the others wait for it.
 */}}
 {{- define "docmost.script.start" -}}

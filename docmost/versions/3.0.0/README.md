@@ -224,7 +224,7 @@ cpln secret create-dictionary --name my-docmost-s3-keys \
 |---|---|---|
 | Public UI | the canonical endpoint — read `status.canonicalEndpoint` (below) | the `email` and `password` of the workspace owner secret |
 | Internal (same GVC) | `http://{release}-docmost.{gvc}.cpln.local:3000` | account login |
-| Health | `GET /api/health` (readiness), `GET /api/health/live` | none |
+| Health | readiness = `GET /api/health` (database and Redis up) AND `POST /api/workspace/public` succeeding (a workspace exists); liveness = `GET /api/health/live` | none |
 | PostgreSQL (same GVC) | `{release}-postgres.{gvc}.cpln.local:5432` | the `username` / `password` / `database` keys of the secret named by `postgres.config.credentialsSecretName` |
 
 The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`cpln workload get {release}-docmost --gvc {gvc} -o yaml`).

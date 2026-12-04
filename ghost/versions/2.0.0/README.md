@@ -1,19 +1,25 @@
 # Ghost
 
-[Ghost](https://ghost.org) is the open-source publishing platform for professional blogs, newsletters, and paid memberships, with a first-class editor and REST Content/Admin APIs. This template deploys a single stateful Ghost workload backed by a bundled MySQL 8 database, with durable content storage and an HTTPS public site.
+[Ghost](https://ghost.org) is the open-source publishing platform for professional blogs, newsletters, and paid memberships, with a first-class editor and REST Content/Admin APIs. This template deploys a single stateful Ghost workload backed by a bundled MySQL 8 database, with durable content storage and an HTTPS public site. The owner account is created from a secret you provide before the site takes any traffic, so nobody else can claim a fresh install.
 
 ## Architecture
 
-- **Ghost workload** — stateful, single replica, HTTP on port 2368; boots through a startup script that sets the public `url`.
+- **Ghost workload** — stateful, single replica, HTTP on port 2368; boots through a startup script that sets the public `url` and creates the owner account on a fresh database.
 - **Content volumeset** — durable `/var/lib/ghost/content` (uploaded images, themes, logs, adapters).
 - **MySQL 8** — bundled backing database via the `mysql` template (image pinned `mysql:8`), with its own volumeset.
-- **Startup-script secret** — derives `url` from the canonical endpoint, then execs the Ghost image entrypoint.
-- **Identity + policy** — least-privilege `reveal` on exactly the secrets Ghost reads (start script, database credentials, SMTP if set).
+- **Startup-script secret** — derives `url` from the canonical endpoint, creates the owner from your owner account secret through Ghost's setup API, then execs the Ghost image entrypoint. The replica reports ready, and takes traffic, only once the owner exists.
+- **Identity + policy** — least-privilege `reveal` on exactly the secrets Ghost reads (start script, owner account, database credentials, SMTP if set).
 - **MySQL backup cron** *(optional)* — scheduled database dumps to object storage, off by default.
 
 ## Prerequisites
 
-- **Two database secrets, created BEFORE install.** The chart never creates them. If one is missing the deployment waits silently and `cpln logs` shows nothing; the missing secret is named only in `status.versions[].message` of `cpln workload get-deployments RELEASE_NAME-mysql --gvc GVC_NAME -o yaml`.
+- **Three secrets, created BEFORE install.** The chart never creates them. If one is missing the deployment waits silently and `cpln logs` shows nothing; the missing secret is named only in `status.versions[].message` of `cpln workload get-deployments RELEASE_NAME-ghost --gvc GVC_NAME -o yaml` (or `RELEASE_NAME-mysql`). It recovers on its own within about 10 minutes of the secret being created.
+  - A `dictionary` secret with keys `email` and `password` for the Ghost **owner account**. Ghost refuses a password shorter than 10 characters, one containing `ghost` or `password`, one equal to the email or site title, or one where a single character makes up half of it:
+
+    ```bash
+    cpln secret create-dictionary --name my-ghost-admin \
+      --entry email=you@example.com --entry password='CHOOSE-A-LONG-PASSPHRASE'
+    ```
   - A `dictionary` secret with keys `username`, `password` and `database`. MySQL is initialized with it on first boot, and Ghost connects with the same keys:
 
     ```bash
@@ -49,6 +55,17 @@ volumeset:
 The schedule is a 5-field cron in UTC with a single fixed minute: the platform takes snapshots at most
 hourly, and the chart refuses a more frequent schedule at render. Deleting the volume set (uninstall)
 takes a final snapshot whatever the schedule.
+
+### Owner account
+
+```yaml
+admin:
+  secretName: my-ghost-admin # dictionary secret with keys: email, password (10+ characters)
+  name: Site Owner           # owner's display name, used at first setup only
+  siteTitle: My Ghost Site   # site title, used at first setup only
+```
+
+On a database with no owner, the start script creates the owner from the secret, and the replica takes no traffic until it has. If Ghost refuses the email or password, the site stays not ready and the Ghost log says why (`[ghost-admin-seed] ERROR: ...`); fix the secret, then run `cpln workload force-redeployment RELEASE_NAME-ghost --gvc GVC_NAME`. Once the owner exists the secret is never applied again: change the owner's name, email or password in Ghost Admin.
 
 ### Site URL
 
@@ -127,7 +144,7 @@ mysql:
 |---|---|
 | Public site + admin | Canonical `https://<name>.cpln.app` (`status.canonicalEndpoint`); admin at `/ghost` |
 | Internal (in-GVC) | `http://RELEASE_NAME-ghost.GVC_NAME.cpln.local:2368` |
-| Owner account | Created on first visit to `/ghost` (setup wizard) — no bootstrap credentials |
+| Owner account | Sign in at `/ghost` with the `email` and `password` of the secret named by `admin.secretName` |
 | Database | `RELEASE_NAME-mysql.GVC_NAME.cpln.local:3306`; credentials in the secret named by `mysql.credentialsSecretName` |
 
 ## Storage setup (only if you enable backups)
@@ -180,6 +197,17 @@ gcloud storage buckets update gs://BUCKET_NAME --lifecycle-file=lifecycle.json
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 1.5.0
+
+2.0.0 creates the owner account from a prerequisite secret, so a fresh public install can no longer be claimed by whoever opens `/ghost` first. Before upgrading:
+
+1. Create the owner account secret (see Prerequisites) and set `admin.secretName` to its name. The upgrade waits for it if it does not exist.
+2. Keep the rest of your values file and secrets as they are.
+
+A site that already has its owner keeps that owner, email and password: the secret, `admin.name` and `admin.siteTitle` are not applied, so put your owner's email in it and a strong password you can use if the site is ever reinstalled on an empty database. A site that was never set up gets its owner from the secret during the upgrade.
+
+The upgrade restarts Ghost. Because Ghost now reads a new secret, the new version can wait about 10 minutes with `is not allowed to reveal the secret` in `get-deployments` while access propagates; the previous version keeps serving meanwhile. If it is not ready 10 minutes after the upgrade, run `cpln workload force-redeployment RELEASE_NAME-ghost --gvc GVC_NAME`.
+
 ## Upgrading from 1.4.0
 
 1.5.0 moves the bundled MySQL to template version 1.6.0 (from 1.5.2). Keep the same values file and secrets.
@@ -219,7 +247,7 @@ Resource blocks that expose both a floor and a ceiling name the ceiling `maxCpu`
 
 - **Single replica by design.** Ghost has no upstream clustering — there is no `replicas` knob. Durability comes from the durable MySQL backend + content volumeset; put a CDN in front of a public site to absorb the brief restart blip.
 - **MySQL 8 only.** Ghost does not support MySQL 9 or MariaDB — keep `mysql.image: mysql:8`.
-- **Create the owner first.** After deploy, visit `/ghost` to create the owner account; until then the site shows the default theme with no admin.
+- **The owner account secret is used once.** It creates the owner on a fresh database; afterwards change the owner's email or password in Ghost Admin, not in the secret.
 - **The database secrets seed MySQL on first boot only.** Editing them later does not change the passwords stored in the database: change the password inside MySQL first, then update the secret's `password` key (`cpln secret edit my-ghost-db-credentials`) and run `cpln workload force-redeployment RELEASE_NAME-mysql RELEASE_NAME-ghost --gvc GVC_NAME` (a secret change is not picked up until the workloads redeploy).
 - **SMTP is a prerequisite secret**, not a value — create the dictionary secret (`user`, `password`) and set `mail.secretName`/`host`/`from`; leaving `mail.secretName` empty keeps email fully off. After rotating it, force a redeployment of `RELEASE_NAME-ghost`.
 - **Admin is at `/ghost`; staff 2FA is off by default.** Ghost 6 emails a verification code on every new-device admin login, which needs SMTP — so the default (mail-off) install ships with `staffDeviceVerification: false` to keep `/ghost` reachable. Set it `true` after configuring mail to re-enable the check.

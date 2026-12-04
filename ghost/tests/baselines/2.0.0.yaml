@@ -1,0 +1,44 @@
+# ghost 2.0.0 — the default install: one Ghost replica, bundled MySQL 8, public endpoint, no mail, no
+# backups. CI creates the three prerequisite secrets. The owner account is created by the chart from the
+# admin secret before the site takes traffic (work item 5618); no check creates it any more.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  ownerpw: hex
+  rootpw: hex
+
+secrets:
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: ghost, database: ghost}
+  root:
+    type: opaque
+    payload: "{gen.rootpw}"
+  # Same email and generated password as the owner the 1.5.0 baseline's check creates, so the checks
+  # sign in with one set of credentials on a fresh install and after the upgrade alike.
+  admin:
+    type: dictionary
+    entries: {email: e2e-owner@example.com, password: "{gen.ownerpw}"}
+
+vars:
+  owner_email: e2e-owner@example.com
+  owner_password: "{gen.ownerpw}"
+  owner_name: E2E Seeded Owner
+  site_title: E2E Seeded Site
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+    name: E2E Seeded Owner
+    siteTitle: E2E Seeded Site
+  mysql:
+    credentialsSecretName: "{secrets.db.name}"
+    rootPasswordSecretName: "{secrets.root.name}"
+
+# 1.5.0 is the previous version. Its values have no admin secret (the 2.0.0 default names one that does
+# not exist), so the upgrade switches to this baseline's values, as the README tells users to.
+upgradeFrom:
+  - version: 1.5.0
+    values: new

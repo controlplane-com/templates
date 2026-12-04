@@ -14,8 +14,80 @@ gvc:
 steps:
   - id: ghost
     title: Ghost
-    description: The two database secrets, then the Ghost image, its compute and content volume.
+    description: >-
+      The owner account and the two database secrets, then the Ghost image, its compute and content volume.
     sections:
+      - title: Owner account
+        docs: "#owner-account"
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              The owner account secret must exist **before** you install or upgrade. If it is missing, the
+              deployment waits and `cpln logs` shows nothing at all.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0
+            text: >-
+              2.0.0 requires an owner account secret, which must exist before you upgrade or the upgrade waits for
+              it. A site whose owner already exists keeps that owner, email and password unchanged; the secret is
+              used only while a site has no owner. After the upgrade the new version can wait about 10 minutes
+              with "is not allowed to reveal the secret" while access to the new secret propagates; the old
+              version keeps serving meanwhile. See
+              [Upgrading from 1.5.0](/template-catalog/templates/ghost#upgrading-from-1-5-0).
+          - path: admin.secretName
+            type: ref
+            label: Owner account secret
+            required: true
+            description: >-
+              A dictionary secret with the keys `email` and `password`. On a fresh database the owner is created
+              from it before the site takes any traffic.
+            help: >-
+              Ghost refuses a password shorter than 10 characters, one containing "ghost" or "password", one equal
+              to the email or the site title, and one where a single character makes up half of it. A refused
+              password keeps the site not ready, and the Ghost log says why. Read only while the site has no owner:
+              change the password later in Ghost Admin; changing the secret changes nothing.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [email, password]
+              create:
+                suggestName: "context.releaseName + '-ghost-admin'"
+                hint: "Use your email address, and a long random password such as the output of: openssl rand -base64 24"
+          - path: admin.name
+            type: string
+            label: Owner name
+            required: true
+            description: The owner's display name. Used at first setup only; change it later in Ghost Admin.
+          - path: admin.siteTitle
+            type: string
+            label: Site title
+            required: true
+            description: Used at first setup only; change it later in Ghost Admin under Settings.
+        rules:
+          - rule: self.admin.secretName != null && self.admin.secretName != ''
+            mirrors: ghost.validateAdmin
+            paths: [admin.secretName]
+            message: The owner account secret is required.
+          - rule: >-
+              self.admin.name != null && self.admin.name != '' &&
+              self.admin.siteTitle != null && self.admin.siteTitle != ''
+            mirrors: ghost.validateAdmin
+            paths: [admin.name, admin.siteTitle]
+            message: The owner name and the site title are required.
+          - rule: >-
+              oldSelf == null || !has(oldSelf.admin) || oldSelf.admin.secretName == null ||
+              oldSelf.admin.secretName == '' || self.admin.secretName == oldSelf.admin.secretName
+            severity: info
+            paths: [admin.secretName]
+            message: >-
+              The owner account secret is read only while the site has no owner, so another secret changes no
+              login. Change the owner's password in Ghost Admin instead.
       - title: Database credentials
         docs: "#prerequisites"
         fields:

@@ -14,6 +14,16 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
+# ─── Owner account ────────────────────────────────────────────────────────────
+# REQUIRED: a `dictionary` secret with keys `email` and `password` that MUST EXIST
+# BEFORE INSTALL (the deployment waits silently on a missing secret). On a fresh
+# database the owner is created from it before the site takes any traffic; an
+# existing owner (upgrade, restart) is never changed. See README Prerequisites.
+admin:
+  secretName: my-ghost-admin # dictionary secret with keys: email, password (10+ characters)
+  name: Site Owner           # owner's display name, used at first setup only
+  siteTitle: My Ghost Site   # site title, used at first setup only
+
 # ─── Site URL ─────────────────────────────────────────────────────────────────
 # Public URL Ghost uses to build links and emails. Leave empty to auto-derive the
 # canonical *.cpln.app endpoint. Set to your custom domain once attached.

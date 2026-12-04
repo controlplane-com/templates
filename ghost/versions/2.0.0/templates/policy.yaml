@@ -12,6 +12,8 @@ targetLinks:
   - //secret/{{ include "ghost.secretStart.name" . }}
   # The database credentials only — never the root password secret.
   - //secret/{{ include "ghost.mysql.credentialsSecretName" . }}
+  # The owner account (email, password) the start script sets Ghost up with.
+  - //secret/{{ .Values.admin.secretName }}
   {{- if .Values.mail.secretName }}
   - //secret/{{ .Values.mail.secretName }}
   {{- end }}

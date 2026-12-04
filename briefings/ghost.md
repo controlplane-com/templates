@@ -15,10 +15,10 @@
 |---|---|
 | `{release}-ghost` (stateful, 1 replica, :2368) | Ghost Node app; content volumeset at `/var/lib/ghost/content` |
 | `{release}-ghost-vs` volumeset | durable uploaded images, themes, logs; daily snapshots kept 7 d from 1.4.0 (none were ever taken through 1.3.0) |
-| `{release}-ghost-start` secret | startup script: derives `url` from the canonical endpoint, then execs the image entrypoint |
-| `{release}-ghost-identity` / `-policy` | least-privilege `reveal` on the start script, the DB credentials secret (`mysql.credentialsSecretName`), and the SMTP secret (only if set) — never the root-password secret |
+| `{release}-ghost-start` secret | startup script: derives `url`, starts the owner-seed job (2.0.0), unsets the owner env, then execs the image entrypoint |
+| `{release}-ghost-identity` / `-policy` | least-privilege `reveal` on the start script, the owner account secret (2.0.0), the DB credentials secret (`mysql.credentialsSecretName`), and the SMTP secret (only if set) — never the root-password secret |
 | `{release}-mysql` (+ `-vs`) | MySQL 8 backing DB (`mysql` subchart 1.5.2, image pinned `mysql:8`); reads the two prerequisite secrets |
-| user-created secrets | `mysql.credentialsSecretName` (dictionary `username`/`password`/`database`, read by MySQL AND Ghost) + `mysql.rootPasswordSecretName` (opaque root password, MySQL only) — required, must exist before install |
+| user-created secrets | `admin.secretName` (dictionary `email`/`password`, owner account, 2.0.0) + `mysql.credentialsSecretName` (dictionary `username`/`password`/`database`, read by MySQL AND Ghost) + `mysql.rootPasswordSecretName` (opaque root password, MySQL only) — required, must exist before install |
 | `{release}-mysql-backup` cron (optional) | scheduled `mysqldump` → S3/GCS, created only when `mysql.backup.enabled` |
 
 - Public access = auto-assigned `*.cpln.app` HTTPS endpoint (no `loadBalancer.direct` — Ghost is HTTP).
@@ -28,6 +28,8 @@
 | Knob | Default | Meaning |
 |---|---|---|
 | `image` | `ghost:6.54.1-alpine` | Ghost 6 (GA); Ghost 5 final (`5.130.6-alpine`) also works — same MySQL-8/config/content requirements |
+| `admin.secretName` | `my-ghost-admin` | REQUIRED prerequisite dictionary secret `email`/`password`: the owner, created before the site takes traffic (2.0.0) |
+| `admin.name` / `admin.siteTitle` | `Site Owner` / `My Ghost Site` | owner display name and site title sent with the first setup only |
 | `publicUrl` | `""` | custom domain URL; empty = derive canonical endpoint |
 | `mail.secretName` + `mail.host/port/secure/from` | `""` (off) | SMTP for member/newsletter email |
 | `staffDeviceVerification` | `false` | Ghost 6 admin-login 2FA; off by default (needs SMTP), guarded against being enabled without mail |
@@ -40,6 +42,16 @@
 ## Availability posture (state plainly)
 - **Single-replica by design. No `replicas` knob, ever.** Ghost has **no upstream clustering/multi-instance support** (a "quorum" — majority-agreement — model does not apply; it simply is not built for >1 replica): it holds in-process scheduler, job-queue and cache state that is unsafe to run in parallel.
 - Durability = durable MySQL + durable content volumeset + fast restart + optional scheduled DB dumps. A rolling restart of the one replica is a brief (seconds) outage — put a CDN in front for a public site.
+
+## What 2.0.0 changed (security work item 5618)
+
+- **A fresh public install could be claimed by a stranger** (1.5.0 and earlier): Ghost serves `/ghost/#/setup` (`POST /ghost/api/admin/authentication/setup`) to whoever arrives first, and the site was public by default. 2.0.0 requires `admin.secretName`; the start script runs a background node job (as user `node`) that polls `GET …/authentication/setup/` on loopback and, while `status` is false, POSTs `{setup:[{name,email,password,blogTitle}]}`, then writes `/tmp/ghost-setup-complete`.
+- **No window:** the readiness probe is now exec: the marker must exist AND `GET /` must answer (busybox wget with `X-Forwarded-Proto: https`). A not-ready replica takes no inbound traffic, so the setup page is never reachable from outside before the owner exists. Chosen over "seed ASAP" because it closes the window rather than shrinking it.
+- **Upgrade/restart:** status is already true, so the job only writes the marker; the secret, `admin.name` and `admin.siteTitle` are never applied to an existing owner. A never-set-up 1.x site gets its owner on upgrade.
+- **Refused credentials** (Ghost 6.54.1 `validate-password.js`: ≥10 chars; not containing ghost/password/passw0rd; not equal to email, title or site URL; no character ≥50%; plus isEmail) log `[ghost-admin-seed] ERROR: … (HTTP 422): <Ghost's reason>` with the fix, and the replica stays not ready, so the platform restarts it about every 5 min (initialDelay 20 + 30 × period 10) and the error repeats. The password is never logged; Ghost's request log has method/URL/status only (seen locally).
+- **Ghost never sees the owner credentials:** the script unsets `ADMIN_SEED_*` before exec (checked locally: PID 1 environ has none). The finished job leaves one zombie `[node]` process (PID 1 does not reap it); harmless.
+- **First setup logs one `Failed to send email` ERROR** when mail is off: Ghost's welcome email. Expected.
+- Render `fail` `ghost.validateAdmin` (empty secret name, name or title), mirrored in the wizard (new "Owner account" section first in the Ghost step). E2E: `owner-login` now ends at 1.5.0; new `admin-seeded` (since 2.0.0) proves a claim POST gets 403 "Setup has already been completed." and the seeded owner signs in; 2.0.0 baseline upgrades from 1.5.0 with new values.
 
 ## What 1.4.0 changed
 
@@ -55,7 +67,7 @@
 - **Rotation needs a forced redeployment** of `{release}-mysql` and `{release}-ghost` (change the password inside MySQL first); the SMTP secret likewise for `{release}-ghost`.
 - **MySQL 8 only.** Ghost does NOT support MySQL 9 or MariaDB — the subchart image is pinned `mysql:8`. Do not "upgrade" it to 9; Ghost will refuse an unsupported DB.
 - **DB backups require mysql subchart ≥ 1.4.3 + backup image 1.0.0 (current).** Earlier chart/image pairs dumped a placeholder database instead of the app DB — Ghost ships pinned to the fixed pair, and the e2e test proved dump + restore of real Ghost content. Backups need the README's cloud setup (bucket, cloud account, scoped policy).
-- **First-run owner account:** there is no non-interactive admin bootstrap. After deploy the user visits `/ghost` to create the owner. If they never do, the site shows the default theme but has no admin.
+- **Owner account (2.0.0):** Ghost has no env/CLI admin bootstrap, so the chart drives the setup API itself (see "What 2.0.0 changed"). Through 1.5.0 the owner was whoever first visited `/ghost`.
 - **Ghost 6 staff device verification bricks admin login when SMTP is off (fixed 1.2.0).** Since Ghost 5.118 the admin emails a 6-digit code on every new-device sign-in; with no SMTP that send 500s and `/ghost` is unreachable — the default install could not reach its own admin. 1.2.0 ships `staffDeviceVerification: false` (rendered as `security__staffDeviceVerification` env), and a validate guard rejects enabling it without `mail.secretName`. Set it `true` only after configuring SMTP.
 - **`url` must be correct** or links/emails point at the wrong host. The startup script sets it from `CPLN_GLOBAL_ENDPOINT` (already `https://…` — never double-schemed); set `publicUrl` when using a custom domain. The readiness probe sends `X-Forwarded-Proto: https` so Ghost (which insists on its configured HTTPS origin) accepts probe traffic.
 - **Startup ordering:** Ghost does not wait for MySQL and will restart a few times on first install until the DB is ready — early "connection refused" log lines during first boot are expected, not a fault.

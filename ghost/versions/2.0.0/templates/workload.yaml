@@ -37,6 +37,17 @@ spec:
           value: 'cpln://secret/{{ include "ghost.mysql.credentialsSecretName" . }}.password'
         - name: database__connection__database
           value: 'cpln://secret/{{ include "ghost.mysql.credentialsSecretName" . }}.database'
+        # ── Owner account (prerequisite dictionary secret: email, password) ──
+        # Read only by the start script's setup job, which unsets them before
+        # Ghost starts; used only while the database has no owner yet.
+        - name: ADMIN_SEED_EMAIL
+          value: 'cpln://secret/{{ .Values.admin.secretName }}.email'
+        - name: ADMIN_SEED_PASSWORD
+          value: 'cpln://secret/{{ .Values.admin.secretName }}.password'
+        - name: ADMIN_SEED_NAME
+          value: {{ .Values.admin.name | quote }}
+        - name: ADMIN_SEED_SITE_TITLE
+          value: {{ .Values.admin.siteTitle | quote }}
         {{- if .Values.mail.secretName }}
         # ── Mail (optional prerequisite dictionary secret: user, password) ──
         - name: mail__transport
@@ -72,19 +83,18 @@ spec:
         - path: /cpln/start.sh
           recoveryPolicy: retain
           uri: cpln://secret/{{ include "ghost.secretStart.name" . }}.payload
-      # Ghost has no dedicated health endpoint; GET / returns 200 (or a 3xx to
-      # `url`) once boot migrations finish. failureThreshold 12 gives ~2 min of
-      # headroom for first-boot knex migrations against a freshly-created DB.
+      # Ready only once the owner account exists (the start script's setup job
+      # writes the marker) AND Ghost serves GET / — so a fresh install takes no
+      # traffic while /ghost/#/setup is still open. GET / answers 200 once boot
+      # migrations finish; X-Forwarded-Proto stops Ghost redirecting http->https.
+      # A replica that never gets ready (e.g. the secret's password is refused) is
+      # restarted after ~5 min (initialDelay + 30 x period) and logs why each time.
       readinessProbe:
-        httpGet:
-          path: /
-          port: 2368
-          scheme: HTTP
-          # Ghost 301-redirects http->https unless it sees this header; without it
-          # the probe gets a 301, never goes ready, and the edge returns 503.
-          httpHeaders:
-            - name: X-Forwarded-Proto
-              value: https
+        exec:
+          command:
+            - /bin/sh
+            - -c
+            - "test -f {{ include "ghost.setupMarker" . }} && wget -q -T 4 -O /dev/null --header 'X-Forwarded-Proto: https' http://127.0.0.1:2368/"
         initialDelaySeconds: 20
         periodSeconds: 10
         failureThreshold: 12

@@ -22,6 +22,14 @@ Ghost Startup-Script Secret Name (opaque, plain; derives `url`, execs the entryp
 {{- end }}
 
 {{/*
+File the owner-account seed writes once Ghost's setup is complete; the readiness
+probe requires it, so the replica takes no traffic before the owner exists.
+*/}}
+{{- define "ghost.setupMarker" -}}
+/tmp/ghost-setup-complete
+{{- end }}
+
+{{/*
 Ghost Identity Name
 */}}
 {{- define "ghost.identity.name" -}}
@@ -66,6 +74,7 @@ Must match the subchart's own `mysql.name` helper.
 {{- include "ghost.validateResourceKnobs" . -}}
 {{- include "ghost.validateRemovedKeys" . -}}
 {{- include "ghost.validateDatabaseSecrets" . -}}
+{{- include "ghost.validateAdmin" . -}}
 {{- if .Values.mail.secretName -}}
 {{- if not .Values.mail.host -}}
 {{- fail "ghost: mail.host must be set when mail.secretName is provided" -}}
@@ -133,6 +142,19 @@ of the secret 1.2.0 created (the upgrade deletes that one).
 {{- end -}}
 {{- if eq .Values.mysql.credentialsSecretName .Values.mysql.rootPasswordSecretName -}}
 {{- fail "ghost: mysql.credentialsSecretName and mysql.rootPasswordSecretName must name two different secrets — a `dictionary` with username, password and database, and an `opaque` secret with the root password." -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The owner account is created from a prerequisite secret before the site takes
+traffic (2.0.0), so a fresh public install cannot be claimed by a stranger.
+*/}}
+{{- define "ghost.validateAdmin" -}}
+{{- if not (.Values.admin).secretName -}}
+{{- fail "ghost: admin.secretName is required — it names a `dictionary` secret with keys email and password for the Ghost owner account, which must EXIST BEFORE INSTALL. The chart creates the owner from it before the site takes traffic, so nobody else can claim the site. Create it with: cpln secret create-dictionary --name my-ghost-admin --entry email=you@example.com --entry password='CHOOSE-A-LONG-PASSPHRASE'" -}}
+{{- end -}}
+{{- if or (not (.Values.admin).name) (not (.Values.admin).siteTitle) -}}
+{{- fail "ghost: admin.name and admin.siteTitle are required — the owner's display name and the site title Ghost is set up with on first install (both can be changed later in Ghost Admin)." -}}
 {{- end -}}
 {{- end -}}
 

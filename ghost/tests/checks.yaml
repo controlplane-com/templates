@@ -1,7 +1,7 @@
 # Feature checks for the ghost template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (owner_email, owner_password).
+# (owner_email, owner_password; from 2.0.0 also owner_name, site_title).
 #
 # Every check runs node (the image has no curl) in the ghost container against Ghost on 127.0.0.1:2368.
 # `X-Forwarded-Proto: https` stands in for the platform edge, as the readiness probe does: the site URL
@@ -31,7 +31,9 @@ checks:
   - id: owner-login
     description: >-
       The owner (created through the setup API on a fresh database) signs in to the Admin API and gets a
-      session cookie; the same user with a wrong password is refused.
+      session cookie; the same user with a wrong password is refused. From 2.0.0 the chart creates the
+      owner itself, and admin-seeded replaces this check (it must never create the owner).
+    until: 1.5.0
     exec:
       workload: "{release}-ghost"
       container: ghost
@@ -69,6 +71,91 @@ checks:
       stdout: "(?s)^LOGIN OK$.*^NEGATIVE REFUSED$"
       notStdout: "^(LOGIN FAILED|NEGATIVE ACCEPTED)$"
     # Ghost rate-limits failed sign-ins (and then refuses the right password too), so few retries.
+    retries: 2
+    retryDelaySeconds: 20
+
+  - id: admin-seeded
+    description: >-
+      Nobody can claim the site: a setup request with another account is refused with 403 "Setup has already
+      been completed." and that account cannot sign in, while the owner from the admin secret signs in and
+      gets a session cookie. On 1.5.0 and earlier the first such request created the owner.
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-ghost"
+      container: ghost
+      script: |
+        node <<'EOF'
+        const fs = require("fs");
+        let site = "";
+        try { site = fs.readFileSync("/proc/1/environ", "utf8").split("\0").filter(function (l) { return l.indexOf("url=") === 0; })[0].slice(4); } catch (e) {}
+        site = site || process.env.CPLN_GLOBAL_ENDPOINT || "";
+        const origin = new URL(site).origin;
+        const B = "http://127.0.0.1:2368/ghost/api/admin/";
+        const H = { "X-Forwarded-Proto": "https", "Origin": origin, "Content-Type": "application/json" };
+        const CLAIM_EMAIL = "e2e-claimer@example.com", CLAIM_PW = "Claimer-" + Date.now() + "-x7Kq";
+        function login(user, pw) {
+          return fetch(B + "session/", { method: "POST", headers: H, redirect: "manual",
+            body: JSON.stringify({ username: user, password: pw }) })
+            .then(function (r) {
+              const c = r.headers.getSetCookie().filter(function (x) { return x.indexOf("ghost-admin-api-session=") === 0; });
+              return r.status < 300 && c.length > 0;
+            });
+        }
+        async function main() {
+          const c = await fetch(B + "authentication/setup/", { method: "POST", headers: H,
+            body: JSON.stringify({ setup: [{ name: "E2E Claimer", email: CLAIM_EMAIL, password: CLAIM_PW, blogTitle: "Claimed" }] }) });
+          const body = await c.text();
+          console.log("CLAIM " + c.status + (body.indexOf("Setup has already been completed.") >= 0 ? " ALREADY-COMPLETED" : " OTHER"));
+          const s = await (await fetch(B + "authentication/setup/", { headers: H })).json();
+          console.log("SETUP-STATUS " + s.setup[0].status);
+          console.log((await login("{owner_email}", "{owner_password}")) ? "OWNER LOGIN OK" : "OWNER LOGIN FAILED");
+          console.log((await login(CLAIM_EMAIL, CLAIM_PW)) ? "CLAIMER LOGIN ACCEPTED" : "CLAIMER LOGIN REFUSED");
+        }
+        main().catch(function (e) { console.log("ERROR " + e.message); });
+        EOF
+    expect:
+      stdout: "(?s)^CLAIM 403 ALREADY-COMPLETED$.*^SETUP-STATUS true$.*^OWNER LOGIN OK$.*^CLAIMER LOGIN REFUSED$"
+      notStdout: "^(CLAIM 201|OWNER LOGIN FAILED|CLAIMER LOGIN ACCEPTED)"
+    retries: 2
+    retryDelaySeconds: 20
+
+  - id: owner-from-secret
+    description: >-
+      On a fresh install the owner and site come from the chart's values: the signed-in owner has the
+      admin secret's email and admin.name, and the site title is admin.siteTitle. (After an upgrade the
+      existing owner is kept, so this runs on installs only.)
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-ghost"
+      container: ghost
+      script: |
+        node <<'EOF'
+        const fs = require("fs");
+        let site = "";
+        try { site = fs.readFileSync("/proc/1/environ", "utf8").split("\0").filter(function (l) { return l.indexOf("url=") === 0; })[0].slice(4); } catch (e) {}
+        site = site || process.env.CPLN_GLOBAL_ENDPOINT || "";
+        const origin = new URL(site).origin;
+        const B = "http://127.0.0.1:2368/ghost/api/admin/";
+        const H = { "X-Forwarded-Proto": "https", "Origin": origin, "Content-Type": "application/json" };
+        async function main() {
+          const r = await fetch(B + "session/", { method: "POST", headers: H, redirect: "manual",
+            body: JSON.stringify({ username: "{owner_email}", password: "{owner_password}" }) });
+          const c = r.headers.getSetCookie().filter(function (x) { return x.indexOf("ghost-admin-api-session=") === 0; });
+          if (!c.length) { console.log("LOGIN FAILED " + r.status); return; }
+          const A = Object.assign({ "Cookie": c[0].split(";")[0] }, H);
+          const me = (await (await fetch(B + "users/me/?include=roles", { headers: A })).json()).users[0];
+          const title = (await (await fetch(B + "site/", { headers: H })).json()).site.title;
+          const roles = (me.roles || []).map(function (x) { return x.name; }).join(",");
+          const ok = me.name === "{owner_name}" && me.email === "{owner_email}" && roles === "Owner";
+          console.log(ok ? "OWNER MATCHES" : "OWNER MISMATCH " + me.name + " | " + me.email + " | " + roles);
+          console.log(title === "{site_title}" ? "TITLE MATCHES" : "TITLE MISMATCH " + title);
+        }
+        main().catch(function (e) { console.log("ERROR " + e.message); });
+        EOF
+    expect:
+      stdout: "(?s)^OWNER MATCHES$.*^TITLE MATCHES$"
     retries: 2
     retryDelaySeconds: 20
 

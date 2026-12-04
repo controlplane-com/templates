@@ -1,0 +1,25 @@
+FusionAuth {{ .Chart.Version }} is deploying as {{ include "fusionauth.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+
+  Status:   cpln workload get-deployments {{ include "fusionauth.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  Internal: http://{{ include "fusionauth.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:9011
+  Database: {{ include "fusionauth.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432
+
+Sign in at /admin with the email and password of the {{ .Values.admin.secretName }} secret. Its apiKey
+became an API key with global authority: replace it with narrower keys and delete it (README, "The
+Kickstart API key"). UPGRADING FROM 3.0.0? That secret must exist, or the new version waits for it.
+
+UPGRADING A 2.x RELEASE? This chart's PostgreSQL defaults to PostgreSQL 19, and a 2.x release's
+data directory is PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19 server
+REFUSES to start on it, and your data stays untouched.
+{{- if regexMatch ":19([.-]|$)" .Values.postgres.image }}
+  If `cpln workload get-deployments {{ include "fusionauth.postgres.name" . }} --gvc {{ .Values.global.cpln.gvc }}` stays not ready and
+  the logs say "REFUSING TO START", run this upgrade again with --set postgres.image=postgres:18
+  (the major the logs name), and keep that image in your values for every later upgrade.
+{{- else if regexMatch ":[0-9]+([.-][^@]*)?$" .Values.postgres.image }}
+  This release runs {{ .Values.postgres.image }}: the server stays on that major. Keep postgres.image in
+  your values for every later upgrade.
+{{- else }}
+  This release runs {{ .Values.postgres.image }}. If the database stays not ready and the logs say
+  "REFUSING TO START", set postgres.image to the image the logs name and keep it in your values.
+{{- end }}
+  To move existing data to PostgreSQL 19: README, "Upgrading from 2.x" (dump and restore).

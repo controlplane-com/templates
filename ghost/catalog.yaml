@@ -55,6 +55,12 @@ related:
 prerequisites:
   - kind: secret
     secretType: dictionary
+    keys: [email, password]
+    valuesPath: admin.secretName
+    required: true
+    description: Email and password (10+ characters) of the Ghost owner, created before the site takes traffic. Create it before installing; when missing the workload waits with no logs.
+  - kind: secret
+    secretType: dictionary
     keys: [username, password, database]
     valuesPath: mysql.credentialsSecretName
     required: true

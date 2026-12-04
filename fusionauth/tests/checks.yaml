@@ -4,10 +4,13 @@
 # admin_password, api_key).
 #
 # The FusionAuth image has bash, curl and psql (no python or jq). The app checks run in the FusionAuth
-# container against 127.0.0.1:9011, so every request of one check reaches the same replica. A fresh FusionAuth
-# has no administrator and no API key: the first check finishes the setup wizard (the form a user fills in on
-# first visit), signs in to the admin UI through the hosted login page and creates an API key there, exactly
-# as a user would; later checks and later runs reuse them. The database checks run psql in the bundled
+# container against 127.0.0.1:9011, so every request of one check reaches the same replica. From 4.0.0,
+# FusionAuth Kickstart creates the administrator and the API key from the admin secret at first boot. Before
+# 4.0.0 a fresh FusionAuth has no administrator and no API key: setup-wizard-pre-4 (until 3.0.0) finishes the
+# setup wizard (the form a user fills in on first visit), and admin-login-and-api signs in through the hosted
+# login page and creates the API key in the admin UI. From 4.0.0 no check submits the wizard, so claim-refused
+# (run right after app-status) fails on an install that still offers it. Later checks and runs reuse the
+# administrator and key. The database checks run psql in the bundled
 # postgres container (local socket, as the POSTGRES_USER the credentials secret sets).
 # The runner reads any {word} as a placeholder, so the scripts avoid that shape; status codes come from
 # header dumps because curl's write-out variables have it.
@@ -25,12 +28,54 @@ checks:
     retries: 10
     retryDelaySeconds: 15
 
-  - id: admin-login-and-api
+  - id: claim-refused
     description: >-
-      The setup wizard creates the administrator (first run only), the administrator signs in to the admin UI
-      through the hosted login page while a wrong password is refused, an API key created in the admin UI
-      authenticates while a wrong key is refused, and a user tagged with the running version is created through
-      the API and read back.
+      A stranger cannot claim the administrator: the setup wizard (/admin/setup-wizard) leads to the hosted
+      login page instead of its form, a stranger who submits the wizard's form anyway gets no account (the login
+      API answers 404 for them), and the real administrator signs in through the same API (200). On 3.0.0 a
+      fresh install served the form, and the first visitor to submit it became the administrator.
+    issue: "#5618"
+    since: 4.0.0
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        U=http://127.0.0.1:9011
+        code() { awk 'NR==1 {print $2}'; }
+        # The setup wizard, as a stranger opens it: a claimed install sends them to the hosted login page.
+        P=$(curl -s -m 20 -L "$U/admin/setup-wizard")
+        if printf '%s' "$P" | grep -q 'action="/admin/setup-wizard"'; then echo WIZARD_OFFERED
+        elif printf '%s' "$P" | grep -q 'action="/oauth2/authorize"'; then echo WIZARD_GONE
+        else echo WIZARD_UNKNOWN; fi
+        # The stranger submits the wizard's form anyway (on an unclaimed install this POST alone claims it).
+        curl -s -m 30 -o /dev/null \
+          --data-urlencode 'user.email=e2e-stranger@example.com' --data-urlencode 'user.firstName=E2E' \
+          --data-urlencode 'user.lastName=Stranger' --data-urlencode 'user.password=Aa1-stranger-pass-e2e' \
+          --data-urlencode 'passwordConfirm=Aa1-stranger-pass-e2e' --data-urlencode 'acceptLicense=true' \
+          --data-urlencode 'adminUserInputEntered=true' --data-urlencode 'timezone=UTC' \
+          --data-urlencode 'acquisition.channel=Other' --data-urlencode 'acquisition.other=e2e' \
+          "$U/admin/setup-wizard"
+        # The login API on the FusionAuth admin application: 200 = signed in and registered, 404 = no such user
+        # or a wrong password.
+        login() {
+          curl -s -m 20 -D - -o /dev/null -H 'Authorization: {api_key}' -H 'Content-Type: application/json' \
+            -d "{\"loginId\":\"$1\",\"password\":\"$2\",\"applicationId\":\"3c219e58-ed0e-4b18-ad48-f4f92793ae32\"}" \
+            "$U/api/login" | code
+        }
+        echo "STRANGER_LOGIN $(login e2e-stranger@example.com Aa1-stranger-pass-e2e)"
+        echo "ADMIN_LOGIN $(login '{admin_email}' '{admin_password}')"
+    expect:
+      stdout: '(?s)^WIZARD_GONE$.*^STRANGER_LOGIN 404$.*^ADMIN_LOGIN 200$'
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: setup-wizard-pre-4
+    description: >-
+      Before 4.0.0 a fresh FusionAuth has no administrator: the first run finishes the setup wizard, exactly
+      as a user would. From 4.0.0 nothing in this suite submits the wizard, so claim-refused fails on an
+      install that offers it.
+    until: 3.0.0
     exec:
       workload: "{release}-fusionauth"
       container: fusionauth
@@ -49,6 +94,28 @@ checks:
             --data-urlencode 'acquisition.channel=Other' --data-urlencode 'acquisition.other=e2e' \
             "$U/admin/setup-wizard" | code)"
         fi
+        # Done when /admin/ leads to the hosted login page (an administrator exists).
+        curl -s -m 20 -L "$U/admin/" | grep -q 'action="/oauth2/authorize"' && echo ADMIN_EXISTS
+        rm -f "$J"
+    expect:
+      stdout: '^ADMIN_EXISTS$'
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: admin-login-and-api
+    description: >-
+      The administrator (from 4.0.0 seeded by Kickstart, before it created by setup-wizard-pre-4) signs in to the admin UI
+      through the hosted login page while a wrong password is refused, an API key created in the admin UI
+      authenticates while a wrong key is refused, and a user tagged with the running version is created through
+      the API and read back.
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        U=http://127.0.0.1:9011
+        J=$(mktemp)
+        code() { awk 'NR==1 {print $2}'; }
         # The hosted login page: post its form (hidden OAuth fields plus the login), then open the admin UI.
         login() {
           rm -f "$J"
@@ -65,7 +132,8 @@ checks:
         }
         echo "BAD_LOGIN $(login wrong-password-e2e)"
         echo "LOGIN $(login '{admin_password}')"
-        # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards.
+        # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards. From
+        # 4.0.0 Kickstart created it from the admin secret, so it already answers 200.
         if [ "$(curl -s -m 15 -D - -o /dev/null -H 'Authorization: {api_key}' "$U/api/key" | code)" != 200 ]; then
           T=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
           echo "KEY_CREATE $(curl -s -m 20 -c "$J" -b "$J" -D - -o /dev/null -H "Origin: $U" -H "Referer: $U/admin/api-key/add" \

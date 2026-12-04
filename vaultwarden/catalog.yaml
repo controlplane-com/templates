@@ -9,9 +9,10 @@ topology: single
 summary: >-
   Vaultwarden, a lightweight Bitwarden-compatible password manager server: one replica serving the web
   vault and the APIs used by the official Bitwarden browser, desktop and mobile apps, with its SQLite
-  database and attachments on a persistent volume and daily volume snapshots by default. Optional
-  admin panel, SMTP for invites and verification, and a custom domain. Pick it to self-host password
-  and passkey storage for a person, family or team.
+  database and attachments on a persistent volume and daily volume snapshots by default. Registration
+  is closed by default and users are invited from the admin panel; optional SMTP for invites and
+  verification, and a custom domain. Pick it to self-host password and passkey storage for a person,
+  family or team.
 
 keywords:
   - bitwarden
@@ -51,9 +52,8 @@ prerequisites:
   - kind: secret
     secretType: opaque
     valuesPath: admin.tokenSecretName
-    required: false
-    when: admin.tokenSecretName is set to enable the /admin panel
-    description: Argon2 hash of your admin token, stored as-is (encoding plain). Without it the /admin panel stays disabled.
+    required: true
+    description: Argon2 hash of your admin token (encoding plain). Registration is closed by default; the first account is invited from /admin.
   - kind: secret
     secretType: dictionary
     keys: [username, password]

@@ -1,0 +1,6 @@
+# vaultwarden 1.1.0 — the default install: one stateful replica on a 10 GiB volume, open registration,
+# no admin panel, no SMTP. It needs no prerequisite secret. Kept as the upgrade source for 2.0.0.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+values: {}

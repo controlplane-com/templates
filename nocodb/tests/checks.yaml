@@ -89,6 +89,34 @@ checks:
       stdout: "^REFUSED "
       notStdout: "^TOKEN"
 
+  - id: stranger-signup-not-super
+    description: >-
+      A visitor who signs up is never super admin (#5618): the super admin from the prerequisite secret exists
+      before NocoDB serves, so a self-signup gets an ordinary account. Through 2.1.0's empty default the first
+      signup became super admin, which this fails on (its roles would include super). It also fails unless the
+      signup really produced a session for that email. The controls are admin-signin-and-base (the seeded
+      super admin signs in) and rejects-bad-password (a wrong admin password gets no token).
+    issue: "#5618"
+    since: 3.0.0
+    exec:
+      workload: "{release}-nocodb"
+      container: nocodb
+      script: |
+        U=http://127.0.0.1:8080
+        B='{"email":"e2e-stranger@example.com","password":"Stranger-pw-1"}'
+        tok() { node -e 'try { process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).token || "") } catch (e) {}'; }
+        # Sign up; after an upgrade the account already exists, so sign in with it instead.
+        T=$(curl -s -m 15 -H 'Content-Type: application/json' -d "$B" "$U/api/v1/auth/user/signup" | tok)
+        [ -n "$T" ] || T=$(curl -s -m 15 -H 'Content-Type: application/json' -d "$B" "$U/api/v1/auth/user/signin" | tok)
+        [ -n "$T" ] || { echo "NO_SESSION"; exit 0; }
+        curl -s -m 15 -H "xc-auth: $T" "$U/api/v1/auth/user/me" |
+          node -e 'try { const u = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log("STRANGER " + u.email + " ROLES " + Object.keys(u.roles || {}).filter((r) => u.roles[r]).join(",")) } catch (e) { console.log("ERR " + e.message) }'
+    expect:
+      stdout: "^STRANGER e2e-stranger@example\\.com ROLES (?!.*super)\\S+$"
+      notStdout: "super"
+    retries: 10
+    retryDelaySeconds: 15
+
   - id: data-survives-upgrade
     description: >-
       The base created on the version this scenario installed first is still there. On a fresh install

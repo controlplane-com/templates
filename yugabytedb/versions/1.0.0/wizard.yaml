@@ -489,7 +489,7 @@ steps:
             severity: warning
             text: >-
               Create the bucket, an AWS cloud account and an AWS IAM policy scoped to the bucket **before**
-              you install. [Backup](#backup) has the policy JSON.
+              you install. [Storage setup](#storage-setup) has the policy JSON.
           - path: backup.aws.bucket
             type: string
             label: Bucket

@@ -159,6 +159,7 @@ cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootst
 - API tokens expire after 90 days unless created with a longer `--expiresIn` (or a longer expiry in the dashboard).
 - Use a single-location GVC: the bundled database runs in one location.
 - Uninstalling deletes the database volumes, and with them every run, event and account.
+- **Never turn `postgresHA.multiZone` or `postgresHA.etcd.multiZone` off once it has been on.** The HA database's volumes stay in the zone they were created in, so a replica whose volume is in another zone cannot be scheduled and the rollout stops. Turning one on later is safe; keep the setting in your values file on every upgrade (`cpln helm upgrade` does not reuse earlier values). To recover, upgrade with it on, then force a redeployment of the affected workload.
 
 ## Links
 

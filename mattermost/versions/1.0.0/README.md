@@ -149,6 +149,7 @@ cpln workload exec {release}-mattermost --gvc {gvc} --container mattermost -- \
 - **Rotating a secret:** PostgreSQL reads the database secret only on its first initialization, so change the password in the database first (`ALTER ROLE ... PASSWORD` on the bundled PostgreSQL, or the postgres-highly-available template's rotation steps), then update the secret and run `cpln workload force-redeployment {release}-mattermost --gvc {gvc}`. For SMTP, update the secret and force a redeployment. Changing the admin secret after the first boot does nothing.
 - **"Can't add more users"** is the Team Edition cap of 250 active users, or the per-team default of 50 members (System Console → Users and Teams → Max Users Per Team).
 - **Install into a GVC with one location** and set `location` to it (the default is `aws-us-east-1`): if the GVC lacks that location, Mattermost runs nothing and its deployments report `deactivated because maxScale is set to 0`. The bundled PostgreSQL starts in every GVC location.
+- **Never turn `postgresHA.multiZone` or `postgresHA.etcd.multiZone` off once it has been on.** The HA database's volumes stay in the zone they were created in, so a replica whose volume is in another zone cannot be scheduled and the rollout stops. Turning one on later is safe; keep the setting in your values file on every upgrade (`cpln helm upgrade` does not reuse earlier values). To recover, upgrade with it on, then force a redeployment of the affected workload.
 
 ## Links
 

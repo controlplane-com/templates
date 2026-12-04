@@ -38,7 +38,7 @@ imports:
           and worker workloads under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.1.0
+    version: 3.2.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL

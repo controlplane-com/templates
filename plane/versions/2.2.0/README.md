@@ -295,6 +295,7 @@ cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql --
 
 ## Important Notes
 
+- **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database and object store volumes.** Earlier versions never scheduled any. Set `storage.minio.volumeset.snapshots.schedule: ""`, `postgres.volumeset.snapshots.schedule: ""` and `postgresHA.volumeset.snapshots.schedule: ""` to keep them off.
 - **A `location` the GVC lacks runs nothing**: every Plane workload reports *"deactivated because maxScale is set to 0"* under `status.versions[].message` and logs nothing.
 - **"Waiting for migrations" on the api or worker means `{release}-plane-beat` is not running**: only the scheduler applies migrations.

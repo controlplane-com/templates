@@ -278,6 +278,7 @@ Langflow blocks requests to private addresses by default, which includes service
 
 ## Important Notes
 
+- **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - Never rotate or delete the encryption key secret: API keys already saved in Langflow could no longer be decrypted.
 - The superuser secret is read on first start only. Change the password in the Langflow UI, since later changes to the secret are ignored.
 - Anyone who reaches the public URL can sign up, but new accounts stay inactive until an admin activates them in Langflow; to turn sign-up off, add `{name: LANGFLOW_ENABLE_SIGNUP, value: "false"}` to `langflow.extraEnv`.

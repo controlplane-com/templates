@@ -258,6 +258,7 @@ cpln workload exec {release}-directus --gvc {gvc} --container directus -- \
 
 ## Important Notes
 
+- **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never change `secret` after installing**: it signs every session and token, so all of them stop working. Rotating any other secret needs `cpln workload force-redeployment {release}-directus --gvc {gvc}`.
 - **Local files are deleted on uninstall and are not snapshotted.** Use `storage.type: s3` for files that must outlive the release; switching `storage.type` later does not move existing files.
 - **Redis is a single node:** while it restarts, API requests briefly fail with 503 until Directus reconnects. A replica that starts while Redis is down for several minutes restarts until Redis is back.

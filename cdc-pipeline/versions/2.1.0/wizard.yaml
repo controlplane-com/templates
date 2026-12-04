@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres-highly-available
-    version: 3.1.0
+    version: 3.2.0
     title: Bundled PostgreSQL
     after: capture
     steps:

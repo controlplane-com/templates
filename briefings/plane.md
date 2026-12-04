@@ -70,3 +70,5 @@
 - **Telemetry** goes to `telemetry.plane.so` from the worker; off only in God Mode (database flag, no env var).
 
 - **Volume snapshots (2.1.0, work item 5219):** the bundled object store volume (`{r}-minio` volume set, ext4; uploads/attachments) gets `storage.minio.volumeset.snapshots.schedule` (default `0 3 * * *`, `""` = off) + `retentionDuration` 7d and `createFinalSnapshot: true`; through 2.0.0 it rendered no `snapshots` block. Guard `plane.validateSnapshots` (at most hourly, minio mode only) is mirrored by a wizard rule on the Bundled object store step. Subcharts move to postgres 4.1.0 / postgres-highly-available 3.1.0, which snapshot the database volumes daily by default. Redis and RabbitMQ volumes get none (cache/queue volumes stay unsnapshotted, ruling 2026-11-25).
+
+- **etcd volume snapshots (2.2.0, work item 5219):** postgres-highly-available 3.1.0 → 3.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.

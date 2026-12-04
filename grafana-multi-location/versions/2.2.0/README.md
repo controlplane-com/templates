@@ -688,6 +688,7 @@ time; with HA on, `alerting.location` and `alerting.resources` are ignored.
 
 ## Important Notes
 
+- **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the multi-location database, kept 7 days; its database volumes already snapshot daily. Set `postgresML.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **There is no upgrade path from 1.x.** 1.x created its own GVC; 2.0.0 deploys into an existing one, and a `helm upgrade` across that boundary deletes the old GVC and everything in it — the database volume sets included. The chart refuses to render on the 1.x `global.gvc` key, but the guard cannot see an upgrade run with no values at all. Follow [Migrating from 1.x](#migrating-from-1x): new release, restore the database, uninstall the old one.
 - **Create the admin password, encryption key and database credentials secrets before installing.** The chart does not create them; without them the deployment waits forever on secrets that do not exist.
 - **Every location in `global.locations` must already exist in the GVC you install into.** The platform accepts one that does not, stores it, and runs nothing there with no failed deployment to see. Both Grafana tiers log `[grafana] WARNING: locations declared in global.locations are not in GVC ...` at boot — `cpln logs '{gvc="YOUR_GVC", workload="RELEASE-grafana"}' | grep '\[grafana\]'` is the check.

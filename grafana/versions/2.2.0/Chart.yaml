@@ -2,12 +2,12 @@ apiVersion: v2
 name: grafana
 description: Grafana OSS dashboards and alerting over your own datasources, backed by PostgreSQL
 type: application
-version: 2.1.0
+version: 2.2.0
 appVersion: "13.1.1"
 
 annotations:
   created: "2026-07-31"
-  lastModified: "2026-12-02"
+  lastModified: "2026-12-04"
   createsGvc: false
 
 dependencies:
@@ -16,7 +16,7 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres-highly-available
     alias: postgresHA
-    version: 3.1.0
+    version: 3.2.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgresHA.enabled
   - name: postgres

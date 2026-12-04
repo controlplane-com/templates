@@ -1,0 +1,68 @@
+# plane 2.2.0 default install: bundled single-instance PostgreSQL 19, Redis, RabbitMQ and object store, one replica of each Plane tier,
+# private (no public endpoint). Every credential is a prerequisite secret CI creates; generated values
+# are hex, so they are URL-safe for the connection URLs.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: hex                 # the god-mode admin the checks claim the instance with
+  pgpw: hex                    # the database password, read by the HA checks through the HAProxy endpoint
+
+secrets:
+  app:
+    type: dictionary
+    keys: [SECRET_KEY, LIVE_SERVER_SECRET_KEY]
+  db:
+    type: dictionary
+    entries: {username: plane, password: "{gen.pgpw}", database: plane}
+  redis:
+    type: dictionary
+    keys: [password]
+  mq:
+    type: dictionary
+    keys: [password]
+    entries: {username: plane}
+  minio:
+    type: dictionary
+    keys: [accessKey, secretKey]
+
+vars:
+  admin_password: "{gen.adminpw}"
+  pg_user: plane
+  pg_password: "{gen.pgpw}"
+  pg_db: plane
+
+values:
+  location: aws-us-east-1
+  secrets:
+    name: "{secrets.app.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+  redis:
+    credentialsSecretName: "{secrets.redis.name}"
+  rabbitmq:
+    credentialsSecretName: "{secrets.mq.name}"
+  storage:
+    minio:
+      credentialsSecretName: "{secrets.minio.name}"
+
+# The highly available database (postgres-highly-available 3.0.0, new in 2.0.0): a fresh HA install, whose
+# new cluster runs PostgreSQL 18 behind the HAProxy leader endpoint Plane connects through. Every app check runs
+# here too; the database checks select it with [ha].
+variants:
+  - name: ha
+    values:
+      postgres:
+        enabled: false
+      postgresHA:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 1200
+
+# 2.0.0 runs the bundled PostgreSQL on 19, so a plain upgrade of a 1.0.0 release (data on PostgreSQL 16) must
+# be REFUSED by the postgres boot guard with the data untouched; the upgrade pinned to postgres:16, as the
+# guard says, then succeeds and the work item and attachment written on 1.0.0 survive.
+upgradeFrom:
+  - version: 2.1.0

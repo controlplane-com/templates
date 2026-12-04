@@ -211,3 +211,5 @@ database.
   switchover, switch-back, postgres-ha redeploy, HA rotation, Kafka rotation and a SIGSTOP leader hang
   (duplicates only). `synchronized_standby_slots` is deliberately unset (one replica down would stall CDC);
   after a hang + rewind the former leader's synced slot was ahead of the new leader's for ~3 min.
+
+- **etcd volume snapshots (2.1.0, work item 5219):** postgres-highly-available 3.1.0 → 3.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgres-highly-available.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.

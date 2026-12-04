@@ -2,7 +2,7 @@ apiVersion: v2
 name: glitchtip
 description: GlitchTip Sentry-compatible error tracking with a background worker, backed by PostgreSQL and Redis
 type: application
-version: 2.1.0
+version: 2.2.0
 appVersion: "6.2.2"
 
 dependencies:
@@ -11,7 +11,7 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres-highly-available
     alias: postgresHA
-    version: 3.1.0
+    version: 3.2.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgresHA.enabled
   - name: postgres
@@ -25,5 +25,5 @@ dependencies:
 
 annotations:
   created: "2026-07-24"
-  lastModified: "2026-12-02"
+  lastModified: "2026-12-04"
   createsGvc: false

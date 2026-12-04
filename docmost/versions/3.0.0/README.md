@@ -265,6 +265,8 @@ New installs run PostgreSQL 19. A 1.x release's data directory was created by Po
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
 ```
 
+**Volume snapshots:** the upgrade turns on daily snapshots of the database and local attachment volumes, which 1.x never scheduled. To keep them off, set `postgres.volumeset.snapshots.schedule: ""` and `storage.local.volumeset.snapshots.schedule: ""`.
+
 **Stay on PostgreSQL 18:** run the upgrade with the image pinned, and keep `postgres.image: postgres:18` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you.
 
 ```bash
@@ -379,15 +381,13 @@ Check the object size before restoring from one.
 
 ## Important Notes
 
-- **2.0.0 moves new databases to PostgreSQL 19.** A release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. Moving the data to 19 is a dump and restore into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
-- **All four prerequisite secrets must exist before install** — a missing `secrets.name`, workspace owner, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
+- **All four prerequisite secrets must exist before install or upgrade** — a missing `secrets.name`, workspace owner, database credentials or Redis password secret wedges the deployment with zero log lines; see Prerequisites for the diagnostic.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of Docmost** (not the database) — see [Rotating the database password](#rotating-the-database-password). Rotating the Redis password needs a forced redeployment of Redis and Docmost — see [Rotating the Redis password](#rotating-the-redis-password).
 - **`APP_SECRET` is write-once** — rotating it logs out every user and invalidates outstanding invite/share links; stored documents are unaffected.
 - **A rejected workspace owner secret keeps Docmost from ever becoming ready** — the log line `[docmost-setup] Docmost refused the values in the admin secret` gives the reason (a password under 8 characters, for one). Fix the secret, then run `cpln workload force-redeployment RELEASE_NAME-docmost --gvc GVC_NAME`.
 - **The workspace owner secret is read only while no workspace exists** — change the owner's password in Docmost; editing the secret afterwards changes no login.
 - **`replicas > 1` requires `storage.type: s3`** — local attachments live on per-replica volumes and would 404 across replicas; the chart refuses to render otherwise.
 - **With SMTP off, member invites cannot be delivered** — the production image sends no mail and logs no invite links. Configure `smtp.*` before inviting members; the solo/first-admin experience works fine without it.
-- **Upgrading from 1.x turns on daily snapshots of the database and local attachment volumes.** Those versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""` and `storage.local.volumeset.snapshots.schedule: ""` to keep them off.
 - **Uninstalling deletes your pages and local attachments** — documents live in the Postgres volumeset and local attachments in the storage volumeset, and `cpln helm uninstall` deletes both (each takes a final snapshot first; an S3 bucket is not touched). They survive restarts and upgrades of the same release; to keep data across a reinstall, back it up first.
 
 ## Links

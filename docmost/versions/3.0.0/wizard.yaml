@@ -93,7 +93,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The workspace owner secret must exist **before** you install. If it is missing, the deployment waits
+              The workspace owner secret must exist **before** you install or upgrade. If it is missing, the deployment waits
               and `cpln logs` shows nothing at all.
           - type: note
             severity: warning
@@ -137,7 +137,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The app secret must exist **before** you install. If it is missing, the deployment waits and
+              The app secret must exist **before** you install or upgrade. If it is missing, the deployment waits and
               `cpln logs` shows nothing at all.
           - path: secrets.name
             type: ref
@@ -167,7 +167,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The database credentials secret must exist **before** you install. If it is missing, the deployment
+              The database credentials secret must exist **before** you install or upgrade. If it is missing, the deployment
               waits and `cpln logs` shows nothing at all.
           - path: postgres.config.credentialsSecretName
             type: ref
@@ -199,7 +199,7 @@ steps:
           - type: note
             severity: warning
             text: >-
-              The Redis password secret must exist **before** you install. If it is missing, the deployment waits and
+              The Redis password secret must exist **before** you install or upgrade. If it is missing, the deployment waits and
               `cpln logs` shows nothing at all.
           - path: redis.credentialsSecretName
             type: ref

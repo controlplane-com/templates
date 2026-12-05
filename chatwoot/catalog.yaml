@@ -77,6 +77,12 @@ prerequisites:
     description: Chatwoot's write-once root keys. Create it before installing; when it is missing the deployment waits with no logs.
   - kind: secret
     secretType: dictionary
+    keys: [email, password]
+    valuesPath: admin.secretName
+    required: true
+    description: Email and password of the first super admin, created before Chatwoot serves so nobody can claim the install. Read only while Chatwoot has no users.
+  - kind: secret
+    secretType: dictionary
     keys: [username, password, database]
     valuesPath: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
     required: true

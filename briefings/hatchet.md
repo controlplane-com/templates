@@ -2,7 +2,7 @@
 
 ## What it is
 - Hatchet v0.120.24: an open-source (MIT: use, modify and resell freely) task queue and durable workflow engine. Code defines tasks with the Python, TypeScript, Go or Ruby SDK; Hatchet queues, retries, schedules and records every run.
-- The template ships the server (engine, REST API, dashboard) on bundled PostgreSQL. Users bring their own worker code; an optional example worker (Hatchet's own load-test worker) shows runs end to end.
+- The template ships the server (engine, REST API, dashboard) on bundled PostgreSQL. Users bring their own worker code; an optional example worker (Hatchet's own load-test worker) registers sample workflows; it starts no runs itself, the user triggers one from the dashboard.
 - Images `ghcr.io/hatchet-dev/hatchet/hatchet-{engine,dashboard,lite,loadtest}:v0.120.24` (one `images.tag`), multi-arch, run as root.
 
 ## Common use cases

@@ -6,7 +6,7 @@ This app deploys [Hatchet](https://hatchet.run/), the open-source (MIT) task que
 
 - **Engine** (`RELEASE_NAME-hatchet-engine`): standard workload serving gRPC to workers on port 7070. Replicas share only the database, so they are interchangeable (`engine.replicas`, 1-3). A `bootstrap` sidecar applies database migrations, creates the admin account on first boot and holds the `hatchet-admin` CLI.
 - **Dashboard** (`RELEASE_NAME-hatchet`): standard workload serving the web dashboard and REST API on port 80, public by default with login required. Self-signup is off.
-- **Example worker** (`RELEASE_NAME-hatchet-example-worker`, optional, off by default): Hatchet's load-test worker, which creates its own API token so you can watch runs end to end.
+- **Example worker** (`RELEASE_NAME-hatchet-example-worker`, optional, off by default): Hatchet's load-test worker, which creates its own API token and registers sample workflows. It starts no runs itself: trigger one from the dashboard's Workflows page to watch it end to end.
 - **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint. Hatchet also uses it as its message queue.
 - **PostgreSQL (single instance, optional)**: the `postgres` template (PostgreSQL 19) for development or lighter installs.
 - **Identity + policy**: `reveal` on exactly the prerequisite secrets.

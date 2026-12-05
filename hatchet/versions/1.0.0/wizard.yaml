@@ -134,7 +134,7 @@ steps:
             memory: { min: 64Mi }
       - id: example-worker
         title: Example worker
-        description: An optional worker that runs Hatchet's load-test tasks, so you can watch runs end to end.
+        description: An optional worker with Hatchet's sample workflows. It starts no runs itself, so trigger one from the dashboard's Workflows page to watch it end to end.
         fields:
           - path: exampleWorker.enabled
             type: boolean

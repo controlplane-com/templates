@@ -63,8 +63,9 @@ smtp:
   credentialsSecretName: ""
 
 # ─── Example worker (optional) ───────────────────────────────────────────────
-# Runs Hatchet's load-test worker so you can watch runs end to end in the
-# dashboard; it creates its own API token at boot. Your real workers are your code.
+# Runs Hatchet's load-test worker, which registers sample workflows and waits:
+# trigger one from the dashboard (Workflows) to watch a run end to end. It
+# creates its own API token at boot. Your real workers are your code.
 exampleWorker:
   enabled: false
 

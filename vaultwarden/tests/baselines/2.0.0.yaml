@@ -1,0 +1,27 @@
+# vaultwarden 2.0.0 — the default install: one stateful replica on a 10 GiB volume, registration closed,
+# the /admin panel on with the required admin token secret, no SMTP. The token is generated per run and
+# stored as plaintext (Vaultwarden accepts a plaintext ADMIN_TOKEN and logs a notice); users store an
+# argon2 hash, which CI cannot generate.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  admintoken: hex
+
+secrets:
+  admin:
+    type: opaque
+    payload: "{gen.admintoken}"
+
+vars:
+  admin_token: "{gen.admintoken}"
+
+values:
+  admin:
+    tokenSecretName: "{secrets.admin.name}"
+
+# 1.1.0 is the previous version. Its defaults have no admin token secret, and 2.0.0's default names one
+# that must exist, so the upgrade switches to this baseline's values (as the README tells upgraders to).
+upgradeFrom:
+  - version: 1.1.0
+    values: new

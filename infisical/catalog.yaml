@@ -61,10 +61,10 @@ related:
 prerequisites:
   - kind: secret
     secretType: dictionary
-    keys: [ENCRYPTION_KEY, AUTH_SECRET]
+    keys: [ENCRYPTION_KEY, AUTH_SECRET, INSTANCE_SETUP_TOKEN]
     valuesPath: secrets.name
     required: true
-    description: Root-of-trust keys, write-once (rotating ENCRYPTION_KEY corrupts stored secrets). Create before installing; when missing the workload waits with no logs.
+    description: Write-once root-of-trust keys, plus the setup token that admin sign-up requires. Create before installing; when missing the workload waits with no logs.
   - kind: secret
     secretType: dictionary
     keys: [username, password, database]

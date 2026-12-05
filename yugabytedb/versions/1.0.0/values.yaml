@@ -1,0 +1,95 @@
+# ─── Locations ────────────────────────────────────────────────────────────────
+# This chart deploys into the GVC you install into — it does NOT create one.
+# Every location listed here MUST already exist in that GVC, or a fresh server
+# refuses to start with a named error (see Prerequisites in the README).
+# Extra locations in the GVC are fine: nothing YugabyteDB-related runs in them.
+#
+# tserverReplicas = yb-tserver data nodes in that location (at least 1); the
+# total across locations must be at least replicationFactor.
+# One location survives the loss of a node; surviving the loss of a whole
+# location needs three locations with replicationFactor 3.
+# The SET of locations is fixed after install; tserverReplicas can change.
+locations:
+  - name: aws-us-east-1
+    tserverReplicas: 3
+
+# Copies of every tablet, and the number of yb-master servers (spread across
+# locations). 1, 3, 5 or 7, and at least the number of locations.
+# 1 has no redundancy and is for testing only. Fixed after install.
+replicationFactor: 3
+
+image: yugabytedb/yugabyte:2025.2.9.1-b3
+
+# Limits per server. Memory must be written in Mi or Gi: 85% of it becomes
+# YugabyteDB's hard memory limit. tserver memory is at least 2Gi.
+resources:
+  master:
+    cpu: 1
+    memory: 2Gi
+  tserver:
+    cpu: 2
+    memory: 4Gi
+
+# REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
+# A dictionary secret with four keys:
+#   superuserPassword — password for the YSQL `yugabyte` and YCQL `cassandra` superusers
+#   username, password, database — the application role and its YSQL database
+# If it does not exist the tservers wait silently with no logs. See the README.
+credentialsSecretName: my-yugabytedb-credentials
+
+# The Cassandra-compatible API on port 9042. false stops the YCQL server.
+ycql:
+  enabled: true
+
+# Spread replicas across availability zones in each location. Confirm your
+# locations support it first. NEVER turn it off once on (see the README).
+multiZone: false
+
+volumeset:
+  master:
+    capacity: 10 # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d   # how long each snapshot is kept
+  tserver:
+    capacity: 20 # GiB (minimum 10)
+    snapshots:
+      schedule: "0 3 * * *"   # daily at 3am UTC; at most hourly; "" turns them off
+      retentionDuration: 7d   # how long each snapshot is kept
+    autoscaling:
+      enabled: false
+      maxCapacity: 200        # GiB
+      minFreePercentage: 20   # YugabyteDB needs ~20% headroom for compactions
+      scalingFactor: 1.2
+
+# Who may reach the tservers (YSQL 5433, YCQL 9042) from inside the org. This
+# release's own workloads are ALWAYS allowed. Masters accept only this release.
+internal_access:
+  type: same-gvc # options: same-gvc, same-org, workload-list
+  workloads:     # only used when type is workload-list
+    #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+external_access: # outbound from the servers, e.g. postgres_fdw targets; [] blocks all
+  tserver_outboundAllowCIDR: []
+  master_outboundAllowCIDR: []
+
+backup:
+  enabled: false
+  image: ghcr.io/controlplane-com/backup-images/yugabytedb-backup:2025.2.9.1
+  schedule: "0 2 * * *"          # daily at 2am UTC
+  activeDeadlineSeconds: 14400   # 4 hours max per backup job
+  location: aws-us-east-1        # MUST be one of `locations`; put it near your bucket
+  resources:
+    cpu: 1
+    memory: 1Gi
+  provider: aws # aws or gcp
+  aws:
+    bucket: my-backup-bucket
+    region: us-east-1
+    cloudAccountName: my-backup-cloudaccount
+    policyName: my-backup-policy
+    prefix: yugabytedb/backups
+  gcp:
+    bucket: my-backup-bucket
+    cloudAccountName: my-backup-cloudaccount
+    prefix: yugabytedb/backups

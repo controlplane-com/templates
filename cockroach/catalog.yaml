@@ -44,7 +44,6 @@ alternativeTo:
   - CockroachDB Cloud
   - Google Cloud Spanner
   - Amazon Aurora DSQL
-  - YugabyteDB
 
 compatibleWith: [postgres-wire]
 
@@ -57,6 +56,8 @@ pickInsteadIf:
     template: pgedge
   - need: password-authenticated Postgres with automatic failover in one location
     template: postgres-highly-available
+  - need: both PostgreSQL- and Cassandra-compatible APIs on one distributed cluster
+    template: yugabytedb
 
 prerequisites:
   - kind: other

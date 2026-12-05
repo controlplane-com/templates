@@ -1,0 +1,34 @@
+{{- include "yugabytedb.validate" . -}}
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "yugabytedb.identity.name" . }}
+description: YugabyteDB server identity
+tags: {{- include "yugabytedb.tags" . | nindent 4 }}
+{{- if .Values.backup.enabled }}
+---
+{{- /*
+  The backup cron has its own identity: it is the only workload that touches
+  the bucket, so the database servers carry no cloud access at all.
+*/}}
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "yugabytedb.backupIdentity.name" . }}
+description: YugabyteDB backup identity
+tags: {{- include "yugabytedb.tags" . | nindent 4 }}
+{{- if eq .Values.backup.provider "aws" }}
+aws:
+  cloudAccountLink: //cloudaccount/{{ .Values.backup.aws.cloudAccountName }}
+  policyRefs:
+    - {{ .Values.backup.aws.policyName | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "gcp" }}
+gcp:
+  bindings:
+    - resource: //storage.googleapis.com/projects/_/buckets/{{ .Values.backup.gcp.bucket }}
+      roles:
+        - roles/storage.objectAdmin
+  cloudAccountLink: //cloudaccount/{{ .Values.backup.gcp.cloudAccountName }}
+  scopes:
+    - https://www.googleapis.com/auth/cloud-platform
+{{- end }}
+{{- end }}

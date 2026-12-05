@@ -1,0 +1,130 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: Mattermost
+category: apps
+topology: single
+
+summary: >-
+  Mattermost Team Edition team chat: channels, direct messages, threads, file sharing, webhooks, slash
+  commands and bots, served as one replica with its first administrator created from a secret before any
+  traffic arrives. Bundles PostgreSQL (highly available optional) and keeps uploaded files on a
+  snapshotted volume or an S3 bucket, with optional SMTP email and database backups. The free,
+  MIT-licensed edition for teams of up to 250 active users; SSO, voice and video calls and clustering
+  are not included.
+
+keywords:
+  - team chat
+  - slack alternative
+  - chat
+  - messaging
+  - chatops
+  - channels
+  - direct messages
+  - threads
+  - webhooks
+  - slash commands
+  - mattermost team edition
+  - collaboration
+  - microsoft teams alternative
+  - file sharing
+
+useCases:
+  - Run a private team chat on your own infrastructure
+  - Replace Slack for a team of up to 250 people
+  - Post alerts and deploy notifications into channels through incoming webhooks
+  - Build bots and slash commands for ChatOps
+
+alternativeTo:
+  - Slack
+  - Microsoft Teams
+  - Discord
+  - Google Chat
+  - Rocket.Chat
+
+pickInsteadIf:
+  - need: a support inbox and live-chat widget for talking with customers
+    template: chatwoot
+  - need: a chat interface to AI models
+    template: open-webui
+  - need: file sync and sharing for a team
+    template: nextcloud
+
+related:
+  - template: n8n
+    relation: companion
+    note: Posts workflow results into channels through incoming webhooks
+  - template: minio
+    relation: companion
+    note: S3-compatible bucket for uploaded files with storage.type s3
+  - template: ollama
+    relation: companion
+    note: Local models for the prepackaged Agents plugin through an OpenAI-compatible endpoint
+
+prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [username, email, password]
+    valuesPath: admin.secretName
+    required: true
+    description: The first administrator, created before any traffic and read on first boot only. When it is missing the deployment waits with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password, database]
+    valuesPath: [postgres.config.credentialsSecretName, postgresHA.config.credentialsSecretName]
+    required: true
+    description: Credentials the bundled PostgreSQL initializes with and Mattermost connects with (URL-safe password); set the name for the database in use.
+  - kind: bucket
+    valuesPath: storage.s3.bucket
+    required: false
+    when: storage.type s3
+    description: S3 or S3-compatible bucket that stores uploaded files.
+  - kind: cloud-account
+    valuesPath: storage.s3.cloudAccountName
+    required: false
+    when: storage.type s3 on AWS (storage.s3.auth.secretName empty)
+    description: Control Plane AWS cloud account for keyless bucket access, plus a bucket-scoped IAM policy (storage.s3.policyName).
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKeyId, secretAccessKey]
+    valuesPath: storage.s3.auth.secretName
+    required: false
+    when: storage.type s3 with an S3-compatible storage.s3.endpoint
+    description: Static access keys for the S3-compatible file storage server.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password]
+    valuesPath: email.auth.secretName
+    required: false
+    when: email.enabled with an authenticated relay
+    description: SMTP relay login for invitation, notification and password-reset email.
+  - kind: bucket
+    valuesPath:
+      - postgres.backup.aws.bucket
+      - postgres.backup.gcp.bucket
+      - postgres.backup.minio.bucket
+      - postgresHA.backup.aws.bucket
+      - postgresHA.backup.gcp.bucket
+      - postgresHA.backup.minio.bucket
+    required: false
+    when: postgres.backup.enabled or postgresHA.backup.enabled
+    description: Object storage bucket that receives the scheduled database backups.
+  - kind: cloud-account
+    valuesPath:
+      - postgres.backup.aws.cloudAccountName
+      - postgres.backup.gcp.cloudAccountName
+      - postgresHA.backup.aws.cloudAccountName
+      - postgresHA.backup.gcp.cloudAccountName
+    required: false
+    when: database backup enabled with provider aws or gcp
+    description: Control Plane cloud account for the backup bucket, plus a bucket-scoped IAM policy on AWS (backup.aws.policyName).
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKey, secretKey]
+    valuesPath:
+      - postgres.backup.minio.credentialsSecretName
+      - postgresHA.backup.minio.credentialsSecretName
+    required: false
+    when: database backup enabled with provider minio
+    description: Access keys for the MinIO or S3-compatible backup endpoint.

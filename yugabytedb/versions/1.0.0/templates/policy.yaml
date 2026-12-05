@@ -1,0 +1,33 @@
+kind: policy
+name: {{ include "yugabytedb.policy.name" . }}
+description: YugabyteDB credentials reveal policy
+tags: {{- include "yugabytedb.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.identity.name" . }}
+      {{- if .Values.backup.enabled }}
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.backupIdentity.name" . }}
+      {{- end }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.credentialsSecretName }}
+---
+{{- /*
+  Each server reads its own GVC at boot to confirm the GVC has every location
+  this release declares (the platform does not validate localOptions
+  locations). Scoped to the ONE install GVC; never `target: all`.
+*/}}
+kind: policy
+name: {{ include "yugabytedb.policy.gvc.name" . }}
+description: YugabyteDB GVC read policy
+tags: {{- include "yugabytedb.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - view
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.identity.name" . }}
+targetKind: gvc
+targetLinks:
+  - //gvc/{{ .Values.global.cpln.gvc }}

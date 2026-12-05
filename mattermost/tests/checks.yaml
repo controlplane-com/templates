@@ -1,0 +1,318 @@
+# Feature checks for the mattermost template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
+# (admin_user, admin_email, admin_password, email_from, mm_version, pg_user, pg_password, pg_db).
+#
+# The Mattermost image has no shell, so the API checks run in the workload's `bootstrap` container
+# (busybox sh + curl) against Mattermost on 127.0.0.1:8065 — the containers share one network namespace.
+# The runner reads any brace-wrapped word as a placeholder, so JSON bodies keep a space after every
+# opening brace, and curl's write-out variable is assembled at run time (WC) for the same reason.
+checks:
+  - id: server-healthy
+    description: >-
+      The readiness endpoint reports the database and the file store healthy, and the client config reports
+      the pinned version built as Team Edition (not Enterprise-ready).
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        P=$(curl -sS -m 10 "$B/api/v4/system/ping?get_server_status=true")
+        C=$(curl -sS -m 10 "$B/api/v4/config/client?format=old")
+        if echo "$P" | grep -q '"database_status":"OK"' && echo "$P" | grep -q '"filestore_status":"OK"' && echo "$P" | grep -q '"status":"OK"'; then
+          echo HEALTH_OK
+        else
+          echo "HEALTH_BAD $P"
+        fi
+        if echo "$C" | grep -q '"Version":"{mm_version}"' && echo "$C" | grep -q '"BuildEnterpriseReady":"false"'; then
+          echo EDITION_TEAM
+        else
+          echo "EDITION_BAD $(echo "$C" | grep -o '"Version":"[^"]*"') $(echo "$C" | grep -o '"BuildEnterpriseReady":"[^"]*"')"
+        fi
+    expect:
+      stdout: "(?s)^HEALTH_OK\nEDITION_TEAM$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: admin-bootstrap
+    description: >-
+      The administrator from the prerequisite secret exists and logs in with the system_admin role; a wrong
+      password is refused with HTTP 401.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        ME=$(curl -sS -m 10 -H "Authorization: Bearer $T" "$B/api/v4/users/me")
+        if [ -n "$T" ] && echo "$ME" | grep -q '"roles":"[^"]*system_admin'; then echo LOGIN_OK; else echo "LOGIN_BAD $(echo "$ME" | grep -o '"roles":"[^"]*"')"; fi
+        W=$(printf '%s' '{ "login_id": "{admin_user}", "password": "wrong-password-e2e" }' | curl -sS -m 15 -o /dev/null -w "$WC" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login")
+        [ "$W" = 401 ] && echo WRONG_REFUSED || echo "WRONG_ACCEPTED $W"
+    expect:
+      stdout: "(?s)^LOGIN_OK\nWRONG_REFUSED$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: signup-closed
+    description: >-
+      An anonymous sign-up is refused (open server off), and the server reports that accounts exist, so the
+      first-admin bootstrap ran before anyone else could sign up.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        R=$(printf '%s' '{ "email": "intruder@example.com", "username": "intruder", "password": "Intruder-e2e-12345" }' | curl -sS -m 15 \
+          -w " HTTP$WC" -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users")
+        C=$(curl -sS -m 10 "$B/api/v4/config/client?format=old")
+        if echo "$R" | grep -q 'no_open_server' && echo "$R" | grep -q ' HTTP4[0-9][0-9]$' && echo "$C" | grep -q '"NoAccounts":"false"'; then
+          echo SIGNUP_REFUSED
+        else
+          echo "SIGNUP_BAD $R"
+        fi
+    expect:
+      stdout: "^SIGNUP_REFUSED$"
+
+  - id: calls-disabled
+    description: >-
+      The bootstrap turned off the prepackaged Calls plugin (needs UDP) and Playbooks plugin (paid license):
+      both are listed as installed but inactive.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        J=$(curl -sS -m 10 -H "Authorization: Bearer $T" "$B/api/v4/plugins")
+        ACTIVE=$(echo "$J" | sed 's/"inactive":.*//')
+        INACTIVE=$(echo "$J" | sed -n 's/.*"inactive"://p')
+        for p in com.mattermost.calls playbooks; do
+          if echo "$INACTIVE" | grep -q "\"id\":\"$p\"" && ! echo "$ACTIVE" | grep -q "\"id\":\"$p\""; then echo "OFF $p"; else echo "NOT_OFF $p"; fi
+        done
+    expect:
+      stdout: "(?s)^OFF com\\.mattermost\\.calls\nOFF playbooks$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: post-written
+    description: >-
+      The admin creates team e2e (when absent) and posts a message tagged with this version into its
+      town-square channel, then reads the post back by id.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        H="Authorization: Bearer $T"
+        if [ "$(curl -sS -m 10 -o /dev/null -w "$WC" -H "$H" "$B/api/v4/teams/name/e2e")" != 200 ]; then
+          printf '%s' '{ "name": "e2e", "display_name": "E2E", "type": "I" }' | curl -sS -m 15 -o /dev/null -H "$H" \
+            -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/teams"
+        fi
+        CH=$(curl -sS -m 10 -H "$H" "$B/api/v4/teams/name/e2e/channels/name/town-square" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        MSG=persist-{version}
+        ID=$(printf '{ "channel_id": "%s", "message": "%s" }' "$CH" "$MSG" | curl -sS -m 15 -H "$H" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/posts" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        if [ -n "$ID" ] && curl -sS -m 10 -H "$H" "$B/api/v4/posts/$ID" | grep -q "\"message\":\"$MSG\""; then echo "WRITTEN $ID"; else echo "WRITE_BAD ch=$CH id=$ID"; fi
+    expect:
+      stdout: "^WRITTEN [a-z0-9]{26}$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: incoming-webhook
+    description: >-
+      An incoming webhook created on the e2e team's town-square channel accepts a POST with a unique marker,
+      and the channel then holds a post with that text flagged from_webhook.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        H="Authorization: Bearer $T"
+        if [ "$(curl -sS -m 10 -o /dev/null -w "$WC" -H "$H" "$B/api/v4/teams/name/e2e")" != 200 ]; then
+          printf '%s' '{ "name": "e2e", "display_name": "E2E", "type": "I" }' | curl -sS -m 15 -o /dev/null -H "$H" \
+            -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/teams"
+        fi
+        CH=$(curl -sS -m 10 -H "$H" "$B/api/v4/teams/name/e2e/channels/name/town-square" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        HK=$(printf '{ "channel_id": "%s", "display_name": "e2e" }' "$CH" | curl -sS -m 15 -H "$H" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/hooks/incoming" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        MARK="e2e-hook-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        C=$(printf '{ "text": "%s" }' "$MARK" | curl -sS -m 15 -o /dev/null -w "$WC" \
+          -H 'Content-Type: application/json' --data-binary @- "$B/hooks/$HK")
+        # One post object per line: its message and its props come before the first closing brace.
+        P=$(curl -sS -m 15 -H "$H" "$B/api/v4/channels/$CH/posts?per_page=100" | tr '}' '\n' | grep "\"message\":\"$MARK\"")
+        if [ "$C" = 200 ] && echo "$P" | grep -q '"from_webhook":"true"'; then echo HOOK_POSTED; else echo "HOOK_BAD ch=$CH hook=$HK http=$C"; fi
+    expect:
+      stdout: "^HOOK_POSTED$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: email-delivered
+    description: >-
+      With email.* pointed at a throwaway SMTP listener on the replica's loopback (127.0.0.1:2525, started
+      by this check in the bootstrap container, which shares Mattermost's network namespace), a password
+      reset request for the admin delivers a "[Mattermost] Reset your password" message to the admin's
+      address from email.fromAddress.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        M=/tmp/e2e-smtp.log
+        rm -f "$M"
+        cat > /tmp/e2e-smtp.sh <<'SINK'
+        #!/bin/sh
+        # A minimal SMTP receiver: records the envelope and the message, accepts everything.
+        M=/tmp/e2e-smtp.log
+        D=
+        printf '220 e2e-sink\r\n'
+        while IFS= read -r L; do
+          L=$(printf '%s' "$L" | tr -d '\r')
+          if [ -n "$D" ]; then
+            if [ "$L" = . ]; then D=; printf '250 queued\r\n'; else printf '%s\n' "$L" >> "$M"; fi
+            continue
+          fi
+          case "$L" in
+            EHLO*|HELO*) printf '250 e2e-sink\r\n' ;;
+            MAIL*|RCPT*) printf '%s\n' "$L" >> "$M"; printf '250 ok\r\n' ;;
+            DATA) D=1; printf '354 go ahead\r\n' ;;
+            QUIT) printf '221 bye\r\n'; exit 0 ;;
+            *) printf '250 ok\r\n' ;;
+          esac
+        done
+        SINK
+        chmod +x /tmp/e2e-smtp.sh
+        nc -lk -p 2525 -e /tmp/e2e-smtp.sh 2>/dev/null &
+        NC=$!
+        sleep 1
+        printf '%s' '{ "email": "{admin_email}" }' | curl -sS -m 15 -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/password/reset/send"
+        i=0
+        while [ $i -lt 20 ] && ! grep -q '^Subject:' "$M" 2>/dev/null; do sleep 2; i=$((i+1)); done
+        kill $NC 2>/dev/null
+        echo "WANT <{email_from}> <{admin_email}>"
+        # Only the envelope and the subject: the body carries a live reset token.
+        grep -E '^(MAIL FROM|RCPT TO|Subject):' "$M" 2>/dev/null || echo NO_MAIL
+        rm -f "$M" /tmp/e2e-smtp.sh
+    expect:
+      stdout: "(?s)^WANT (<[^>]+>) (<[^>]+>)$.*^MAIL FROM:\\1$.*^RCPT TO:\\2$.*^Subject: \\[Mattermost\\] Reset your password$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: post-persists
+    description: The post tagged with the first-installed version is still in the e2e team's town-square channel (it never writes).
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        H="Authorization: Bearer $T"
+        CH=$(curl -sS -m 10 -H "$H" "$B/api/v4/teams/name/e2e/channels/name/town-square" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        curl -sS -m 15 -H "$H" "$B/api/v4/channels/$CH/posts?per_page=200" | grep -q '"message":"persist-{installed_version}"' && echo PERSISTED || echo "MISSING ch=$CH"
+    expect:
+      stdout: "^PERSISTED$"
+
+  - id: file-roundtrip
+    description: >-
+      A 64 KiB random file uploaded to the e2e channel downloads byte for byte (sha256 equal) through the
+      file store.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        H="Authorization: Bearer $T"
+        CH=$(curl -sS -m 10 -H "$H" "$B/api/v4/teams/name/e2e/channels/name/town-square" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        head -c 65536 /dev/urandom > /tmp/e2e-file.bin
+        ID=$(curl -sS -m 30 -H "$H" -F "channel_id=$CH" -F "files=@/tmp/e2e-file.bin" "$B/api/v4/files" | grep -o '"id":"[a-z0-9]*"' | head -1 | cut -d'"' -f4)
+        curl -sS -m 30 -H "$H" -o /tmp/e2e-file.out "$B/api/v4/files/$ID"
+        A=$(sha256sum /tmp/e2e-file.bin | cut -d' ' -f1)
+        Z=$(sha256sum /tmp/e2e-file.out 2>/dev/null | cut -d' ' -f1)
+        rm -f /tmp/e2e-file.bin /tmp/e2e-file.out
+        [ -n "$ID" ] && [ "$A" = "$Z" ] && echo FILE_OK || echo "FILE_BAD id=$ID"
+    expect:
+      stdout: "^FILE_OK$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: uploads-refused
+    description: With plugins.enableUploads at its default (false), uploading a plugin bundle is refused with HTTP 501.
+    exec:
+      workload: "{release}-mattermost"
+      container: bootstrap
+      script: |
+        B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
+        T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
+          -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
+        head -c 1024 /dev/urandom > /tmp/e2e-plugin.tar.gz
+        C=$(curl -sS -m 30 -o /dev/null -w "$WC" -H "Authorization: Bearer $T" -F "plugin=@/tmp/e2e-plugin.tar.gz" "$B/api/v4/plugins")
+        rm -f /tmp/e2e-plugin.tar.gz
+        [ "$C" = 501 ] && echo UPLOADS_OFF || echo "UPLOADS_BAD $C"
+    expect:
+      stdout: "^UPLOADS_OFF$"
+
+  - id: config-in-database
+    description: >-
+      Mattermost's configuration lives in the database (MM_CONFIG): exactly one active row in the
+      configurations table, so System Console edits survive restarts without a config volume.
+    scenarios: "^install (?!.*\\[ha\\])"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "CONFIG_IN_DB $(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'select count(*) from configurations where active')"
+    expect:
+      stdout: "^CONFIG_IN_DB 1$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: fresh-is-19
+    description: A fresh install runs the single-instance PostgreSQL on 19.
+    scenarios: "^install (?!.*\\[ha\\])"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'show server_version_num')"
+    expect:
+      stdout: "^SERVER_VERSION_NUM=19[0-9]{4}$"
+
+  - id: ha-wiring
+    description: >-
+      With the highly available database, Mattermost's tables (users, posts) and its active configuration are
+      in the cluster behind the HAProxy leader endpoint.
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        P={release}-postgres-ha-proxy.{gvc}.cpln.local
+        echo "MM_TABLES=$(psql -h "$P" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from information_schema.tables where table_schema = 'public' and table_name in ('users', 'posts')")"
+        echo "CONFIG_IN_DB $(psql -h "$P" -U {pg_user} -d {pg_db} -qtA -c 'select count(*) from configurations where active')"
+    expect:
+      stdout: "(?s)^MM_TABLES=2\nCONFIG_IN_DB 1$"
+    retries: 4
+    retryDelaySeconds: 15

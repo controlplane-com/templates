@@ -1,0 +1,25 @@
+{{- range $tier := list "master" "tserver" }}
+{{- $v := index $.Values.volumeset $tier }}
+---
+kind: volumeset
+name: {{ include (printf "yugabytedb.%sVolume.name" $tier) $ }}
+description: YugabyteDB {{ $tier }} data
+gvc: {{ $.Values.global.cpln.gvc }}
+tags: {{- include "yugabytedb.tags" $ | nindent 4 }}
+spec:
+  fileSystemType: xfs
+  initialCapacity: {{ $v.capacity | int }}
+  {{- if and (eq $tier "tserver") $v.autoscaling.enabled }}
+  autoscaling:
+    maxCapacity: {{ $v.autoscaling.maxCapacity }}
+    minFreePercentage: {{ $v.autoscaling.minFreePercentage }}
+    scalingFactor: {{ $v.autoscaling.scalingFactor }}
+  {{- end }}
+  performanceClass: general-purpose-ssd
+  snapshots:
+    createFinalSnapshot: true
+    retentionDuration: {{ $v.snapshots.retentionDuration | quote }}
+    {{- if $v.snapshots.schedule }}
+    schedule: {{ $v.snapshots.schedule | quote }}
+    {{- end }}
+{{- end }}

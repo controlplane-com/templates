@@ -56,6 +56,8 @@ pickInsteadIf:
     template: n8n
   - need: a simple HTTP task queue with retries and rate limits, without workflow code
     template: cpln-task-runner
+  - need: a task queue for background jobs, fan-out and cron in ordinary code, with a dashboard for runs
+    template: hatchet
 
 prerequisites:
   - kind: secret

@@ -1,0 +1,127 @@
+kind: workload
+name: {{ include "yugabytedb.tserver.name" . }}
+description: YugabyteDB yb-tserver (data, YSQL and YCQL)
+tags: {{- include "yugabytedb.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: yb-tserver
+      cpu: {{ .Values.resources.tserver.cpu | quote }}
+      memory: {{ .Values.resources.tserver.memory | quote }}
+      image: {{ .Values.image }}
+      inheritEnv: false
+      {{- /* tini as PID 1 reaps the bootstrap loop and the children YugabyteDB starts */}}
+      command: /sbin/tini
+      args:
+        - "--"
+        - /bin/bash
+        - "-c"
+        - {{- include "yugabytedb.inlineScript" (include "yugabytedb.script.tserver" .) | nindent 10 }}
+      env:
+        {{- include "yugabytedb.commonEnv" . | nindent 8 }}
+        - name: YBTPL_WORKLOAD
+          value: {{ include "yugabytedb.tserver.name" . | quote }}
+        - name: YBTPL_MEMORY_LIMIT_BYTES
+          value: {{ include "yugabytedb.hardLimitBytes" .Values.resources.tserver.memory | quote }}
+        - name: YBTPL_YCQL_ENABLED
+          value: {{ .Values.ycql.enabled | toString | quote }}
+        - name: YBTPL_SUPERUSER_PASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.superuserPassword
+        - name: YBTPL_APP_USER
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.username
+        - name: YBTPL_APP_PASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.password
+        - name: YBTPL_APP_DATABASE
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.database
+      ports:
+        - number: 5433
+          protocol: tcp
+        {{- if .Values.ycql.enabled }}
+        - number: 9042
+          protocol: tcp
+        {{- end }}
+        - number: 9000
+          protocol: tcp
+        - number: 9100
+          protocol: tcp
+      {{- /*
+        Readiness = this yb-tserver's RPC port and its YSQL port are listening,
+        checked on loopback. Neither needs a master leader, so a restarting
+        cluster cannot deadlock on its own probes. The 15 s period buys a
+        ~465 s first-boot window (initialDelay + 30 x period) for initdb.
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - "-c"
+            - test -e /tmp/ybtpl-ycql-gate && exec 3<>/dev/tcp/$(hostname -i | cut -d' ' -f1)/9100 && exec 4<>/dev/tcp/127.0.0.1/5433
+        initialDelaySeconds: 15
+        periodSeconds: 15
+        timeoutSeconds: 5
+        successThreshold: 1
+        failureThreshold: 3
+      volumes:
+        - path: /mnt/disk0
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "yugabytedb.tserverVolume.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.identity.name" . }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 0   # a GVC location this release did not ask for runs NOTHING
+      metric: disabled
+      minScale: 0   # localOptions below supplies the real count per configured location
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  localOptions:
+    {{- range $loc := .Values.locations }}
+    - autoscaling:
+        maxConcurrency: 0
+        maxScale: {{ $loc.tserverReplicas | int }}
+        metric: disabled
+        minScale: {{ $loc.tserverReplicas | int }}
+        scaleToZeroDelay: 300
+        target: 100
+      capacityAI: false
+      debug: false
+      location: //location/{{ $loc.name }}
+      multiZone:
+        enabled: {{ $.Values.multiZone }}
+      suspend: false
+      timeoutSeconds: 5
+    {{- end }}
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR: {{ .Values.external_access.tserver_outboundAllowCIDR | default list | toJson }}
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internal_access.type }}
+      {{- if eq .Values.internal_access.type "workload-list" }}
+      {{- /* sorted and de-duplicated: the API stores this list alphabetically */}}
+      {{- $links := list }}
+      {{- range splitList "\n" (trim (include "yugabytedb.ownWorkloadLinks" .)) }}
+      {{- $links = append $links (trimPrefix "- " .) }}
+      {{- end }}
+      {{- range .Values.internal_access.workloads }}
+      {{- $links = append $links . }}
+      {{- end }}
+      inboundAllowWorkload:
+        {{- range ($links | uniq | sortAlpha) }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []   # API backfill, declared so rendered == stored
+      {{- end }}
+  loadBalancer:
+    replicaDirect: true
+  supportDynamicTags: false

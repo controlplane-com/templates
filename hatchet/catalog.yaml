@@ -1,0 +1,115 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: Hatchet
+category: workflow
+topology: stateless
+
+summary: >-
+  A Hatchet task queue and durable workflow engine: the gRPC engine workers connect to, plus the REST API
+  and a login-protected dashboard for runs, workers, events, cron and rate limits. Engine replicas are
+  interchangeable (one to three) and can be opened to workers outside Control Plane over TLS. State and
+  the queue live in a bundled PostgreSQL cluster with Patroni failover or a single instance, with optional
+  backups. Pick it for background jobs, fan-out DAGs, cron and AI-agent steps written with the Python,
+  TypeScript, Go or Ruby SDKs.
+
+keywords:
+  - task queue
+  - background jobs
+  - job queue
+  - durable execution
+  - workflow engine
+  - dag
+  - fan-out
+  - cron jobs
+  - scheduled tasks
+  - rate limiting
+  - concurrency control
+  - retries
+  - grpc
+  - ai agents
+  - llm pipelines
+  - celery alternative
+  - hatchet sdk
+
+useCases:
+  - Run background jobs with retries and timeouts from Python, TypeScript, Go or Ruby code
+  - Fan out work and join the results as a DAG of tasks
+  - Schedule cron and one-off delayed tasks
+  - Throttle tasks by rate limit or concurrency key
+  - Orchestrate multi-step AI agent and LLM pipelines that survive crashes
+
+alternativeTo:
+  - Celery
+  - BullMQ
+  - Sidekiq
+  - Hatchet Cloud
+  - Inngest
+  - Trigger.dev
+
+pickInsteadIf:
+  - need: durable execution with deterministic replay for very long-running, versioned workflows
+    template: temporal
+  - need: visual no-code automations that connect SaaS apps on triggers and webhooks
+    template: n8n
+  - need: scheduled data pipelines defined as Python DAGs with a monitoring UI
+    template: airflow
+  - need: a simple HTTP task queue with retries and rate limits, without SDK or worker code
+    template: cpln-task-runner
+
+prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [masterKeyset, jwtPrivateKeyset, jwtPublicKeyset, cookieSecrets]
+    valuesPath: keys.secretName
+    required: true
+    description: Hatchet's encryption and token-signing keys, generated once with the hatchet-admin command in the README and never changed afterwards. When it is missing the deployment waits with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [email, password]
+    valuesPath: admin.secretName
+    required: true
+    description: Dashboard admin account created on first boot; the password needs 8-64 characters with an upper-case letter, a lower-case letter and a digit. When it is missing the deployment waits with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password, database]
+    valuesPath: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
+    required: true
+    description: Credentials the bundled PostgreSQL initializes with and Hatchet connects with; set the name for the database in use. A missing secret leaves the deployment waiting with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password]
+    valuesPath: smtp.credentialsSecretName
+    required: false
+    when: smtp.enabled and the mail server needs authentication
+    description: SMTP login Hatchet uses to send member invites and failure alerts.
+  - kind: bucket
+    valuesPath:
+      - postgresHA.backup.aws.bucket
+      - postgresHA.backup.gcp.bucket
+      - postgresHA.backup.minio.bucket
+      - postgres.backup.aws.bucket
+      - postgres.backup.gcp.bucket
+      - postgres.backup.minio.bucket
+    required: false
+    when: postgresHA.backup.enabled or postgres.backup.enabled
+    description: Object storage bucket that receives the scheduled database backups.
+  - kind: cloud-account
+    valuesPath:
+      - postgresHA.backup.aws.cloudAccountName
+      - postgresHA.backup.gcp.cloudAccountName
+      - postgres.backup.aws.cloudAccountName
+      - postgres.backup.gcp.cloudAccountName
+    required: false
+    when: database backup enabled with provider aws or gcp
+    description: Control Plane cloud account for the backup bucket, plus a bucket-scoped IAM policy on AWS (backup.aws.policyName).
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKey, secretKey]
+    valuesPath:
+      - postgresHA.backup.minio.credentialsSecretName
+      - postgres.backup.minio.credentialsSecretName
+    required: false
+    when: database backup enabled with provider minio
+    description: Access keys for the MinIO or S3-compatible backup endpoint.

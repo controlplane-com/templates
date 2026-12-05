@@ -1,0 +1,64 @@
+# hatchet 1.0.0 — the production shape: two engine replicas and one dashboard on the bundled
+# postgres-highly-available database (three Patroni members, three etcd members, HAProxy), one location,
+# at the chart's default sizes, with the example worker on so a real task is dispatched end to end. The
+# three prerequisite secrets are created by CI: Hatchet's Tink keysets come from the pinned hatchet-admin
+# image (the hatchet-keyset generator), and the admin password passes Hatchet's policy (password generator).
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  keys: hatchet-keyset
+  adminpw: password
+  pgpw: hex
+
+secrets:
+  keys:
+    type: dictionary
+    entries:
+      masterKeyset: "{gen.keys.master}"
+      jwtPrivateKeyset: "{gen.keys.private}"
+      jwtPublicKeyset: "{gen.keys.public}"
+      cookieSecrets: "{gen.keys.cookies}"
+  admin:
+    type: dictionary
+    entries:
+      email: e2e@example.com
+      password: "{gen.adminpw}"
+  db:
+    type: dictionary
+    entries:
+      username: hatchet
+      password: "{gen.pgpw}"
+      database: hatchet
+
+vars:
+  admin_email: e2e@example.com
+  admin_password: "{gen.adminpw}"
+  tenant_id: 707d0855-80ab-4e1f-a156-f1c4546cbf52
+
+values:
+  engine:
+    replicas: 2
+  exampleWorker:
+    enabled: true
+  keys:
+    secretName: "{secrets.keys.name}"
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgresHA:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# Single-instance PostgreSQL (PostgreSQL 19), the lighter opt-in mode: one more fresh install.
+variants:
+  - name: single-postgres
+    values:
+      engine:
+        replicas: 1
+      postgresHA:
+        enabled: false
+      postgres:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 900

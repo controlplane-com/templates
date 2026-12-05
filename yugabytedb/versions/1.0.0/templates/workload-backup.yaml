@@ -1,0 +1,86 @@
+{{- if .Values.backup.enabled }}
+kind: workload
+name: {{ include "yugabytedb.backup.name" . }}
+description: YugabyteDB logical backup (ysql_dumpall)
+tags: {{- include "yugabytedb.tags" . | nindent 4 }}
+spec:
+  type: cron
+  containers:
+    - name: backup
+      cpu: {{ .Values.backup.resources.cpu | quote }}
+      memory: {{ .Values.backup.resources.memory | quote }}
+      image: {{ .Values.backup.image }}
+      inheritEnv: false
+      env:
+        - name: YSQL_HOST
+          value: {{ include "yugabytedb.tserver.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+        - name: YSQL_PORT
+          value: "5433"
+        - name: YSQL_USER
+          value: yugabyte
+        - name: PGPASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.superuserPassword
+        - name: BACKUP_PROVIDER
+          value: {{ .Values.backup.provider }}
+        {{- if eq .Values.backup.provider "aws" }}
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.aws.bucket | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ .Values.backup.aws.prefix | quote }}
+        - name: AWS_REGION
+          value: {{ .Values.backup.aws.region | quote }}
+        {{- else }}
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.gcp.bucket | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ .Values.backup.gcp.prefix | quote }}
+        {{- end }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "yugabytedb.backupIdentity.name" . }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: true    # suspended everywhere except backup.location, so exactly one backup runs
+    timeoutSeconds: 3600
+  {{- /*
+    Unsuspended in exactly one location, with every field repeated: the API
+    completes a partial localOptions entry from its own platform defaults.
+  */}}
+  localOptions:
+    - autoscaling:
+        maxConcurrency: 0
+        maxScale: 1
+        metric: disabled
+        minScale: 1
+        scaleToZeroDelay: 300
+        target: 95
+      capacityAI: false
+      debug: false
+      location: //location/{{ .Values.backup.location }}
+      suspend: false
+      timeoutSeconds: 3600
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0   # the S3 or GCS API
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: none
+      inboundAllowWorkload: []
+  job:
+    activeDeadlineSeconds: {{ .Values.backup.activeDeadlineSeconds | int }}
+    concurrencyPolicy: Forbid
+    historyLimit: 5
+    restartPolicy: Never
+    schedule: {{ .Values.backup.schedule | quote }}
+  supportDynamicTags: false
+{{- end }}

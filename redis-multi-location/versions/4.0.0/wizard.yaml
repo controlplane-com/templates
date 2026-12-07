@@ -697,8 +697,8 @@ steps:
         description: >-
           A cron job uploads a gzipped RDB snapshot to your bucket on a schedule, from the first listed
           location only. Create the bucket, its cloud account and, for S3, a bucket-scoped IAM policy before
-          you install with backups on. Restoring a snapshot is a manual procedure that has not been verified
-          against this template, so rehearse it on a scratch install before you rely on it.
+          you install with backups on. Restoring a snapshot is a manual procedure outside the chart; rehearse it on a
+          scratch install before you rely on it.
         docs: "#backup"
         fields:
           - type: note

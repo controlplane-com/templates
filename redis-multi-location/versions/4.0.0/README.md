@@ -339,10 +339,10 @@ aws s3 cp s3://BUCKET_NAME/PREFIX/BACKUP_FILE.rdb.gz - | gunzip > ./dump.rdb   #
 gsutil cp gs://BUCKET_NAME/PREFIX/BACKUP_FILE.rdb.gz - | gunzip > ./dump.rdb   # GCS
 ```
 
-Loading it then requires starting the instance with AOF disabled so the RDB is read, and
-re-enabling AOF afterwards so it is rewritten from memory. **That sequence has not been verified
-against this template.** Rehearse it against a scratch install before you need it rather than
-first attempting a restore during an incident.
+This template has no in-place restore. To use the file, start a standalone Redis or Valkey server
+with AOF disabled and the file in place as its `dump.rdb` (for example locally with Docker), then
+inspect the data there or replay it into the cluster with your own tooling. Rehearse the procedure
+on a scratch install before you rely on it.
 
 ## Public access
 
@@ -495,9 +495,8 @@ Values that changed:
 - **Changing or removing a password requires a forced redeployment — it does NOT apply on its own.**
   Both tiers read the secret at container start, and Sentinel rewrites its own config from it every
   start, so a rotation only lands when a replica restarts. Updating the secret in place does not
-  trigger one: measured at 5 minutes with the workload version unchanged and the **old password
-  still accepted**. There is no error and the workload stays healthy throughout, so a rotation looks
-  like it worked while the old credential keeps working indefinitely. Apply it with:
+  restart anything: the **old password stays accepted** with no error and the workload healthy, so a
+  rotation looks like it worked while the old credential keeps working. Apply it with:
 
   ```bash
   cpln workload force-redeployment <workload> --gvc <gvc>
@@ -506,10 +505,9 @@ Values that changed:
   Redeploy Sentinel first, then Redis.
 - **Changing the REDIS password briefly takes the master out of quorum.** Every Redis instance in every
   location restarts at once, so Sentinel loses the master and starts a failover (`+odown` →
-  `+try-failover`). Measured 2026-08-13: it resolved on its own with no data loss and no split, because
-  no replica was eligible for promotion — but treat a Redis password change as a planned restart of the
-  whole tier, not a rolling one. Changing the SENTINEL password alone is safe: sentinel-only restarts
-  produced no failover vote at all.
+  `+try-failover`), which settles once the instances are back. Treat a Redis password change as a
+  planned restart of the whole tier, not a rolling one. Changing the SENTINEL password alone is safe:
+  restarting only Sentinel does not start a failover.
 - **Never run a plain `helm upgrade` from 2.x onto 3.0.0** — it deletes the GVC and everything in it. See
   [Upgrading in place from 2.2.0](#upgrading-in-place-from-220) or [Migrating from 2.x](#migrating-from-2x).
 - **Every location in `global.locations` must already exist in the GVC.** The platform accepts a

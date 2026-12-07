@@ -11,10 +11,11 @@ so claim it before you go public (README, "First run"):
 {{- if .Values.twenty.serverUrl }}
      twenty.serverUrl is set, so the web app calls {{ .Values.twenty.serverUrl }} instead: leave it empty to claim.
 {{- end }}
-  3. To go public, upgrade with the same values plus --set publicAccess.enabled=true
-     (and twenty.serverUrl only for a custom domain), then sign in at the public URL with the same account.
-UPGRADED A PUBLIC 2.x RELEASE? 3.0.0 defaults to private, so its public endpoint is now closed: upgrade again
-with --set publicAccess.enabled=true (README, "Upgrading from 2.x").
+  3. To go public, put publicAccess.enabled: true in your values file and upgrade (twenty.serverUrl only
+     for a custom domain), then sign in at the public URL with the same account. Keep it in the file:
+     an upgrade without it closes the endpoint again.
+UPGRADED A PUBLIC 2.x RELEASE? 3.0.0 defaults to private, so its public endpoint is now closed: add
+publicAccess.enabled: true to your values file and upgrade again (README, "Upgrading from 2.x").
 {{- end }}
 {{- if .Values.postgresHA.enabled }}
 

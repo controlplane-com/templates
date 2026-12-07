@@ -73,8 +73,15 @@ variants:
     timeoutSeconds: 900
 
 # 2.1.0 is the previous version (same values shape). Its values carry no publicAccess key, so the upgrade
-# moves a release that 2.1.0 installed public to the 3.0.0 default, private: private-by-default then proves
+# moves a release that 2.1.0 installed public to the 3.0.0 default, private: endpoint-closed-after-upgrade proves
 # the firewall closed and SERVER_URL moved to http://localhost:3000, and the CRM checks prove the workspace
 # and records written on 2.1.0 survive.
 upgradeFrom:
   - version: 2.1.0
+  # The README's "keep a public release public": the same 2.1.0 release upgraded with publicAccess.enabled: true
+  # added to its values stays public (public-when-enabled), with its HA data intact.
+  - version: 2.1.0
+    name: public
+    set:
+      publicAccess:
+        enabled: true

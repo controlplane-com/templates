@@ -1,7 +1,7 @@
 # Twenty
 
 > **Upgrading from 2.x:** 3.0.0 installs private. To keep a public release public, add `publicAccess.enabled: true`
-> (and keep your `twenty.serverUrl`) to your values — see [Upgrading from 2.x](#upgrading-from-2x).
+> to your values file and keep it there (with your `twenty.serverUrl`) — see [Upgrading from 2.x](#upgrading-from-2x).
 >
 > **Upgrading from 1.x:** the single-instance database (the default) needs `postgres.image: postgres:18` in
 > your values; an HA database upgrades in place and keeps PostgreSQL 17 — see [Upgrading from 1.x](#upgrading-from-1x).
@@ -343,18 +343,23 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 Twenty has no seeded account. The first person to sign up creates the only workspace and becomes its admin; after that, sign-up is closed and people join by invitation. The template therefore installs private, and you claim the workspace before anyone else can reach it:
 
-1. Wait until `cpln workload get-deployments RELEASE_NAME-twenty --gvc GVC_NAME` shows `ready: true` (about 4 minutes).
+1. Wait until `cpln workload get-deployments RELEASE_NAME-twenty --gvc GVC_NAME` shows `ready: true`.
 2. Forward local port **3000** (the web app calls `http://localhost:3000`, so another local port does not work):
 
    ```bash
    cpln port-forward RELEASE_NAME-twenty 3000:3000 --gvc GVC_NAME
    ```
 
-3. Open `http://localhost:3000`, sign up, and finish the workspace setup. If the page stalls, restart the port-forward.
-4. To serve Twenty publicly, upgrade with the same values plus public access. Leave `twenty.serverUrl` empty and Twenty moves to the canonical endpoint; for a custom domain, set it in this upgrade, with `https://`:
+3. Open `http://localhost:3000`, sign up, and finish the workspace setup. If the page stalls, restart the port-forward, or fully quit and reopen the browser.
+4. To serve Twenty publicly, add `publicAccess.enabled: true` to your values file and upgrade. Keep it in that file for every later upgrade: `cpln helm upgrade` does not reuse the installed values, and the default (`false`) closes the endpoint again. Leave `twenty.serverUrl` empty and Twenty moves to the canonical endpoint; for a custom domain, set it in the same file, with `https://`:
+
+   ```yaml
+   publicAccess:
+     enabled: true
+   ```
 
    ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set publicAccess.enabled=true
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml
    ```
 
 5. The endpoint opens within 30 seconds to about 10 minutes. Read it from `status.canonicalEndpoint` (see the table above) and sign in with the same email and password.
@@ -410,12 +415,18 @@ Expect a short interruption: until all three have restarted, Redis and the app h
 
 3.0.0 changes one default: `publicAccess.enabled` is now `false` (2.x: `true`). `cpln helm upgrade` does not reuse the installed values, so what you pass decides the access:
 
-- **Your 2.x release is public (the 2.x default):** add `publicAccess.enabled: true` to your values file and keep `twenty.serverUrl` if you set one. The release then renders the same workloads as 2.1.0. Without it, the upgrade closes the public endpoint and the web app moves to `http://localhost:3000`; upgrade again with it to reopen the endpoint. The Console upgrade wizard keeps the access the release was installed with.
+- **Your 2.x release is public (the 2.x default):** add `publicAccess.enabled: true` to your values file, keep it there for every later upgrade, and keep `twenty.serverUrl` if you set one. The release then renders the same workloads as 2.1.0. Without it, the upgrade closes the public endpoint and the web app moves to `http://localhost:3000`; add it and upgrade again to reopen the endpoint. The Console upgrade wizard keeps the access the release was installed with.
 - **Your 2.x release is private, with `twenty.serverUrl` empty:** Twenty now uses `http://localhost:3000` (the port-forward address) as its base URL instead of `http://RELEASE_NAME-twenty.GVC_NAME.cpln.local:3000`, so the web app works over `cpln port-forward`. The links Twenty generates (file downloads, uploads, the API docs) now start with that address. If a workload in the GVC uses those links, set `twenty.serverUrl: http://RELEASE_NAME-twenty.GVC_NAME.cpln.local:3000`.
 
 The workspace, accounts and data are not touched.
 
+## Upgrading from 2.0.0 or earlier
+
+The database volumes (and, in highly available mode, the etcd volumes) get a daily snapshot, kept 7 days. To keep them off, set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""`.
+
 ## Upgrading from 1.x
+
+New single-instance databases (the default) run PostgreSQL 19 and new HA clusters PostgreSQL 18. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. An existing HA cluster keeps PostgreSQL 17 with no action.
 
 **Highly available database (`postgresHA.enabled: true`):** this version moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
@@ -521,10 +532,10 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 
 ## Important Notes
 
-- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
-- **2.0.0 moves new databases to PostgreSQL 19 (single-instance, the default) and 18 (HA).** A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. An existing HA cluster keeps PostgreSQL 17 with no action. See [Upgrading from 1.x](#upgrading-from-1x).
+- **Keep `publicAccess.enabled: true` in your values file once you go public** — every upgrade without it closes the endpoint. See [First run](#first-run).
+- **Upgrading from an earlier version:** read the matching Upgrading section above (database snapshots from 2.0.0 or earlier, the PostgreSQL major from 1.x).
 
-- **First boot takes a few minutes, and logs some alarming-looking errors on the way.** A single-instance install reaches ready in roughly 4 minutes; the highly-available path takes closer to 9, because the server retries against the HAProxy endpoint until Patroni has elected a leader. During that window you will see `relation "core.appToken" does not exist` and similar for about a minute — that is the migration race resolving itself, not a failure. Give it the full window before intervening.
+- **First boot logs `relation "core.appToken" does not exist` and similar errors while migrations run** — wait for `ready: true` before intervening. The highly-available path takes longer, because the server retries the HAProxy endpoint until Patroni has elected a leader.
 
 - **`local` storage uses a shared (read-write-many) volume mounted by both the server and the worker**, so attachments are visible to background jobs. Shared volumes support expansion only — **no snapshots** — and exist in a single location, so `storage.type: s3` remains the durable choice for production and is required for `twenty.replicas > 1`.
 

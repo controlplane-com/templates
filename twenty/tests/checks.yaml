@@ -12,7 +12,7 @@
 # (Inside scripts, write $VAR rather than the braced form: the runner fills {name} placeholders.)
 checks:
   - id: cluster-healthy
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: Patroni reports exactly one leader and every other member streaming from it.
     exec:
       workload: "{release}-postgres-ha"
@@ -33,7 +33,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: twenty-healthy
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: The Twenty server answers its health endpoint on its internal address.
     exec:
       workload: "{release}-postgres-ha"
@@ -47,7 +47,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: migrations-ran
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Twenty's boot migrations created its core schema (workspaces and users) in the HA database, read
       through the HAProxy endpoint.
@@ -66,7 +66,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: api-requires-auth
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       The REST API is served and refuses a call without a token, rather than the gateway answering for a
       server that is not there.
@@ -83,7 +83,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: data-survives-upgrade
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       A row written to the database on the version this scenario installed first is still there. On a
       fresh install that is the same version; after an upgrade it proves the HA database's data carried
@@ -107,7 +107,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: crm-record-survives-upgrade
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Through Twenty's own API: the first user signs up and creates the workspace (on the first run), signs in
       with the real password while a wrong one is refused, writes a Company named after the running version,
@@ -184,7 +184,7 @@ checks:
     timeoutSeconds: 180
 
   - id: pgvector-0-8-7-available
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: The HA leader runs patroni-postgres 0.8, with pgvector 0.8.7 (CVE-2026-103484), from 1.4.1.
     issue: "#5376"
     since: 1.4.1
@@ -205,7 +205,7 @@ checks:
     retryDelaySeconds: 30
 
   - id: every-patroni-member-on-0-8
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Every Patroni member restarted onto patroni-postgres 0.8 (pgvector 0.8.7) and is back in the cluster,
       not only the leader. The pgvector-0-8-7-available check passes as soon as the leader has moved to a
@@ -242,7 +242,7 @@ checks:
       The HA database (postgres-highly-available 3.0.0 from 2.0.0) runs PostgreSQL 18 on a cluster this version
       created, and a cluster created by 1.x keeps PostgreSQL 17 after the upgrade, on every member.
     since: 2.0.0
-    scenarios: "^(?!.*\\[(single|public)\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -372,16 +372,16 @@ checks:
   # ── 3.0.0: private by default (#5618) ──
   # The probe runs in Twenty's own container (node, no curl): the app on 127.0.0.1 is the must-succeed control,
   # then the container's own canonical endpoint (CPLN_GLOBAL_ENDPOINT, a full https:// URL), and the SERVER_URL
-  # the chart gave it. The [public] variant runs the same probe and must see the endpoint answer, so the probe
+  # the chart gave it. The [public] scenarios run the same probe and must see the endpoint answer, so the probe
   # is proven able to tell open from closed.
-  - id: private-by-default
+  - id: private-serverurl
     issue: "#5618"
     since: 3.0.0
     scenarios: "^(?!.*\\[public\\])"
     description: >-
-      A default install has no public ingress: the app answers on 127.0.0.1 but not on its canonical endpoint,
-      and SERVER_URL is http://localhost:3000, the address of the port-forward claim (2.x defaulted to public
-      with the canonical endpoint as SERVER_URL).
+      With public access off (the 3.0.0 default) the app answers on 127.0.0.1 and SERVER_URL is
+      http://localhost:3000, the address of the port-forward claim (2.x: the canonical endpoint when public, the
+      cpln.local name when private).
     exec:
       workload: "{release}-twenty"
       container: twenty
@@ -403,9 +403,29 @@ checks:
         })();
         JS
     expect:
-      stdout: "^LOCAL 200 ok \\| PUBLIC (?!200 ok).* \\| SERVER_URL http://localhost:3000$"
-    # After an upgrade from a public 2.x install the firewall takes minutes to close.
-    retries: 20
+      stdout: "^LOCAL 200 ok \\| PUBLIC .* \\| SERVER_URL http://localhost:3000$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: endpoint-closed-after-upgrade
+    issue: "#5618"
+    since: 3.0.0
+    # Only after an upgrade with the old values: the 2.1.0 release was public and its endpoint answered 200, so
+    # a non-200 here proves it closed. On a fresh install a just-created endpoint also answers non-200 for a
+    # while, so the check could not fail there.
+    scenarios: "^upgrade (?!.*\\[public\\])"
+    description: >-
+      Upgrading a public 2.1.0 release with its old values (no publicAccess key) closes its public endpoint: the
+      app still answers on 127.0.0.1, the canonical endpoint exists but no longer answers.
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL 200 ok \\| PUBLIC (?!200 ok|none).+ \\| SERVER_URL http://localhost:3000$"
+    # The firewall takes up to ~10 minutes to close.
+    retries: 24
     retryDelaySeconds: 30
 
   - id: public-when-enabled
@@ -414,8 +434,8 @@ checks:
     scenarios: "\\[public\\]"
     description: >-
       With publicAccess.enabled the same probe reaches the app on its canonical endpoint, and SERVER_URL is that
-      https:// endpoint: the going-public step works with no serverUrl set, and private-by-default's probe can
-      see an open endpoint.
+      https:// endpoint: the going-public step works with no serverUrl set, and endpoint-closed-after-upgrade's
+      probe can see an open endpoint.
     exec:
       workload: "{release}-twenty"
       container: twenty

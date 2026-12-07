@@ -1,5 +1,8 @@
 # Manticore Search Cluster
 
+> **Upgrading from 2.x to 3.0.0:** the switch that opened the Web UI to the whole internet is gone. See
+> [Upgrading to 3.0.0](#upgrading-to-300).
+>
 > **Upgrading from 2.1.0:** resource blocks that expose both a floor and a ceiling now name the
 > ceiling `maxCpu`/`maxMemory` instead of `cpu`/`memory`, so it is no longer ambiguous which number
 > is the limit. Rename those two keys in your values; an upgrade that still carries the old names is
@@ -13,7 +16,7 @@ Manticore Search is an open-source full-text search engine. This template deploy
 - **Manticore workload** (stateful) — searchd replicas, each with an agent sidecar that performs local table operations
 - **Orchestrator API** (standard) — REST API coordinating cluster-wide init, import, repair and backup
 - **Orchestrator job** (cron) — runs the actual init/import/health/repair actions; ships suspended, triggered on demand
-- **Web UI** (standard) — dashboard for cluster health, imports, backups and repairs; internal-only by default
+- **Web UI** (standard) — dashboard for cluster health, imports, backups and repairs; internal-only unless you list the IP ranges that may open it
 - **Volumesets** — one per-replica volume for data and cluster state, plus one shared volume used to hand off import artifacts
 - **Backup job** (cron, optional) — logical delta/main backups to S3
 - **Load-test workloads** (optional) — k6 runner plus a cron controller that scales it up and back to zero
@@ -234,7 +237,7 @@ orchestrator:
       cpu: 0.25
       memory: 0.25Gi
     publicAccess:
-      enabled: false              # true publishes an UNAUTHENTICATED admin UI — see Important Notes
+      allowedCIDRs: []            # IP ranges that may open the UI (e.g. 203.0.113.10/32); empty = internal-only. /0 is refused
     internalAccess:
       type: same-gvc              # same-gvc, same-org, workload-list, none
       workloads: []               # //gvc/{gvc}/workload/{name} links, used when type is workload-list
@@ -266,6 +269,8 @@ orchestrator:
 ```
 
 ### Domain (optional)
+
+The domain reaches the UI only from `orchestrator.ui.publicAccess.allowedCIDRs`, so it needs that list.
 
 ```yaml
 domain:
@@ -320,7 +325,7 @@ The last lines are k6's end-of-test summary (`http_req_duration`, `http_req_fail
 | Manticore SQL | `{release}-manticore.{gvc}.cpln.local:9306` | MySQL protocol, no auth — GVC-internal only |
 | Manticore HTTP | `{release}-manticore.{gvc}.cpln.local:9308` | JSON search API, no auth |
 | Orchestrator API | `{release}-orchestrator-api.{gvc}.cpln.local:8080` | Requires `Authorization: Bearer {token}` |
-| Web UI | `{release}-ui.{gvc}.cpln.local:3000` | Public `*.cpln.app` endpoint only when `orchestrator.ui.publicAccess.enabled` is true |
+| Web UI | `{release}-ui.{gvc}.cpln.local:3000` | Public `*.cpln.app` endpoint reachable only from `orchestrator.ui.publicAccess.allowedCIDRs`; otherwise `cpln port-forward {release}-ui 3000:3000 --gvc {gvc}`, then open `http://localhost:3000` |
 | Custom domain | `https://{domain.name}` | `/api/*` → orchestrator API, `/*` → UI |
 
 The bearer token is whatever you stored in the secret named by `orchestrator.agent.tokenSecretName`. Read it back with `cpln secret reveal my-manticore-agent-token -o yaml` (a bare `reveal` prints only a summary table).
@@ -331,7 +336,26 @@ The token authenticates **machine-to-machine** calls: orchestrator ↔ agents, a
 
 The UI has **no authentication of its own**. It holds the token server-side and attaches it to every request it makes on a visitor's behalf, so reaching the UI is equivalent to holding the admin token — a visitor can trigger imports, restores and repairs. Manticore's own SQL and HTTP ports are likewise unauthenticated and rely entirely on the GVC firewall.
 
-Keep `orchestrator.ui.publicAccess.enabled: false` and reach the UI from inside the GVC, or place an authenticating proxy in front of it. Firewall changes take up to a couple of minutes to take effect.
+With `orchestrator.ui.publicAccess.allowedCIDRs` empty (the default) the UI is internal-only; open it from your machine with `cpln port-forward {release}-ui 3000:3000 --gvc {gvc}`. To use it from a browser on its public endpoint, list only the address ranges you trust, such as your office or VPN egress address:
+
+```yaml
+orchestrator:
+  ui:
+    publicAccess:
+      allowedCIDRs:
+        - 203.0.113.10/32
+```
+
+The list is the UI's only protection, so the chart refuses `0.0.0.0/0`, `::/0`, IPv4 ranges broader than `/8` and IPv6 ranges broader than `/32`. Firewall changes take up to a few minutes to take effect.
+
+## Upgrading to 3.0.0
+
+3.0.0 removes `orchestrator.ui.publicAccess.enabled`, which opened the UI to `0.0.0.0/0`. A release upgraded with `publicAccess.enabled: true` still in its values is refused at render, before anything changes, with a message naming the replacement. Before you upgrade, remove `enabled` from your values and choose one:
+
+- **Keep browser access:** list the ranges that may open the UI under `orchestrator.ui.publicAccess.allowedCIDRs` (see above). Everyone else gets a 403.
+- **Internal only:** leave the list empty and use `cpln port-forward`.
+
+A custom domain (`domain.enabled: true`) now needs a non-empty `allowedCIDRs`, and is refused without one. Releases that never published the UI need no change.
 
 ## Column types
 
@@ -411,7 +435,7 @@ After restoring a main table, use the UI's **Rotate Main** control to swap the a
 
 - **Upgrading from 2.2.0 or earlier turns on daily snapshots of each replica's data volume.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `manticore.volumeset.snapshots.schedule: ""` to keep them off. The shared import volume is never snapshotted.
 - Create the agent-token secret **before** installing; without it the deployment hangs waiting on a secret that does not exist.
-- Enabling `orchestrator.ui.publicAccess` puts an unauthenticated admin console on the public internet. Only do it behind your own authenticating proxy.
+- The UI has no login and acts with the admin token: list only trusted ranges in `orchestrator.ui.publicAccess.allowedCIDRs`, never a range shared with people who should not run imports, restores or repairs.
 - Manticore's 9306/9308 ports have no authentication — keep `manticore.firewall.internalAccess.type` at `same-gvc`, which Galera replication also requires.
 - Tables are empty until you run an `init` followed by an `import`; the install alone does not load data.
 - The source bucket only ever needs read access; scratch files go to the shared volume. Only the optional backup bucket needs write.

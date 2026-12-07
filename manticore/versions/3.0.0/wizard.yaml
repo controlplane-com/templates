@@ -592,21 +592,43 @@ steps:
             severity: warning
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '2.1.0') < 0
+              semverCompare(context.fromVersion, '3.0.0') < 0
             text: >-
-              Before 2.1.0 the UI was published to the internet by default. Since 2.1.0 it is internal-only, and
-              publishing it is the switch below.
-          - path: orchestrator.ui.publicAccess.enabled
-            type: boolean
-            label: Publish the UI to the internet
+              3.0.0 removed the switch that published the UI to the whole internet. The UI is internal-only
+              unless you list the IP ranges that may open it below. If this release was published, list your
+              office or VPN egress ranges here to keep browser access.
+          - path: orchestrator.ui.publicAccess.allowedCIDRs
+            type: list
+            label: Browser access from
+            widget: tags
+            unique: true
             description: >-
-              Gives the UI a public `*.cpln.app` endpoint with no authentication in front of it. Leave it off and
-              reach the UI from inside the GVC, or put your own authenticating proxy in front of it.
-          - type: note
-            severity: warning
-            when: self.orchestrator.ui.publicAccess.enabled
-            text: >-
-              With this on, anyone on the internet who finds the endpoint can run imports, restores and repairs.
+              IP ranges that may open the UI on its public endpoint (and the custom domain), for example
+              `203.0.113.10/32` for one address. The UI has no login, so this list is its only protection: list
+              only addresses you trust. Leave it empty to keep the UI internal-only and reach it with
+              `cpln port-forward`. Changes take up to a few minutes to apply.
+            item:
+              type: string
+            rules:
+              - rule: >-
+                  self.orchestrator.ui.publicAccess.allowedCIDRs.all(c, (size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))))
+                mirrors: manticore.validateUiAccess
+                message: Every entry must be an IPv4 or IPv6 range with a prefix length, such as 203.0.113.10/32.
+                messageExpression: >-
+                  'Not an IP range with a prefix length: ' +
+                  self.orchestrator.ui.publicAccess.allowedCIDRs.filter(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128)))).join(', ') +
+                  '. Use a form such as 203.0.113.10/32 or 2001:db8::/48.'
+              - rule: "!self.orchestrator.ui.publicAccess.allowedCIDRs.exists(c, c.endsWith('/0'))"
+                mirrors: manticore.validateUiAccess
+                message: >-
+                  A /0 range (0.0.0.0/0 or ::/0) opens the UI to the whole internet. The UI has no login, so list
+                  specific ranges, such as your office or VPN egress address (/32).
+              - rule: >-
+                  self.orchestrator.ui.publicAccess.allowedCIDRs.all(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))) || c.endsWith('/0') || (c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') ? int(c.split('/')[1]) >= 8 : int(c.split('/')[1]) >= 32))
+                mirrors: manticore.validateUiAccess
+                message: >-
+                  A range is too broad for a UI with no login: IPv4 ranges must be /8 or narrower and IPv6 ranges
+                  /32 or narrower. List specific ranges, such as your office or VPN egress address (/32).
           - path: orchestrator.ui.internalAccess.type
             type: enum
             label: Who can reach the UI
@@ -675,8 +697,7 @@ steps:
         toggle: domain.enabled
         description: >-
           Serves the orchestrator API under /api/ and the UI under every other path on a hostname you control.
-          The UI has no login of its own, so put your own authenticating proxy in front of it before routing a
-          domain to it.
+          The domain reaches the UI only from the ranges under Browser access from, so list them first.
         docs: "#domain"
         fields:
           - path: domain.name
@@ -697,10 +718,25 @@ steps:
     rules:
       - rule: "!has(self.orchestrator.ui.allowExternalAccess)"
         mirrors: manticore.validate
-        paths: [orchestrator.ui.publicAccess.enabled]
+        paths: [orchestrator.ui.publicAccess.allowedCIDRs]
         message: >-
-          orchestrator.ui.allowExternalAccess was removed in 2.1.0. Use Publish the UI to the internet
-          (orchestrator.ui.publicAccess.enabled) instead, and remove allowExternalAccess from the values.
+          orchestrator.ui.allowExternalAccess was removed in 2.1.0. List the IP ranges that may open the UI under
+          Browser access from instead, and remove allowExternalAccess from the values.
+      - rule: >-
+          !has(self.orchestrator.ui.publicAccess.enabled) ||
+          dyn(self.orchestrator.ui.publicAccess)['enabled'] != true
+        mirrors: manticore.validateUiAccess
+        paths: [orchestrator.ui.publicAccess.allowedCIDRs]
+        message: >-
+          orchestrator.ui.publicAccess.enabled was removed in 3.0.0: it opened the UI, which has no login, to the
+          whole internet. Remove it from the values and list the IP ranges that may open the UI under Browser
+          access from, or leave the list empty to keep the UI internal-only.
+      - rule: "!self.domain.enabled || size(self.orchestrator.ui.publicAccess.allowedCIDRs) > 0"
+        mirrors: manticore.validateUiAccess
+        paths: [domain.enabled]
+        message: >-
+          The custom domain routes to the UI, which no address may reach while Browser access from is empty.
+          List the IP ranges that may open the UI, or turn the domain off.
 
   - id: extras
     title: Backups and load test
@@ -1199,6 +1235,13 @@ migrations:
   # 2.2.0 named the agent sidecar's limits maxCpu and maxMemory (the defaults did not change).
   - { fromVersions: "<2.2.0", from: orchestrator.agent.resources.cpu, to: orchestrator.agent.resources.maxCpu }
   - { fromVersions: "<2.2.0", from: orchestrator.agent.resources.memory, to: orchestrator.agent.resources.maxMemory }
+  # 3.0.0 replaced the switch that opened the UI to 0.0.0.0/0 with a list of allowed IP ranges.
+  - fromVersions: ">=2.1.0 <3.0.0"
+    from: orchestrator.ui.publicAccess.enabled
+    note: >-
+      Removed: it opened the UI, which has no login, to the whole internet. The UI is now internal-only unless
+      you list the IP ranges that may open it under Browser access from (Access step). If this release was
+      published, list your office or VPN egress ranges there to keep browser access.
   # 2.1.0 moved the token into a prerequisite secret, replaced the UI switch and stopped sending
   # maxUnavailableReplicas, which the API drops on a stateful workload.
   - fromVersions: "<2.1.0"
@@ -1210,8 +1253,8 @@ migrations:
   - fromVersions: "<2.1.0"
     from: orchestrator.ui.allowExternalAccess
     note: >-
-      Replaced by Publish the UI to the internet under Access, which is off: the UI has no login of its own,
-      and anyone who reaches it holds full cluster admin. Turn it on only behind your own authenticating proxy.
+      Replaced by Browser access from under Access, which is empty: the UI has no login of its own, and anyone
+      who reaches it holds full cluster admin. List only the IP ranges you trust there.
   - fromVersions: "<2.1.0"
     from: manticore.rolloutOptions.maxUnavailableReplicas
     note: >-

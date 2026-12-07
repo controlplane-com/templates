@@ -1,3 +1,4 @@
+{{- include "manticore.validateUiAccess" . }}
 # =============================================================================
 # Manticore Search Workload (Stateful)
 # =============================================================================
@@ -389,9 +390,19 @@ spec:
     timeoutSeconds: 30
   firewallConfig:
     external:
-      # WARNING: the UI has no authentication of its own — enabling publicAccess
-      # publishes full cluster admin to the internet. See README Important Notes.
-      inboundAllowCIDR: {{ if .Values.orchestrator.ui.publicAccess.enabled }}[ "0.0.0.0/0" ]{{ else }}[ ]{{ end }}
+      {{- if .Values.orchestrator.ui.publicAccess.allowedCIDRs }}
+      # Only the listed ranges reach the UI's public endpoint (and the custom
+      # domain, when on). The UI has no login and attaches the admin token to
+      # every request, so this list is its only protection; 0.0.0.0/0, ::/0 and
+      # ranges broader than /8 (IPv4) or /32 (IPv6) are refused at render.
+      inboundAllowCIDR:
+        {{- range .Values.orchestrator.ui.publicAccess.allowedCIDRs }}
+        - {{ . | quote }}
+        {{- end }}
+      {{- else }}
+      # Internal-only, fail-closed: reach the UI with `cpln port-forward`.
+      inboundAllowCIDR: []
+      {{- end }}
       inboundBlockedCIDR: []
       outboundAllowCIDR: []
       outboundAllowHostname: []

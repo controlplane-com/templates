@@ -203,9 +203,59 @@ forward would otherwise silently ship a public admin UI or an ignored token.
 {{- fail "orchestrator.agent.token was REMOVED in manticore 2.1.0. The bearer token is now a prerequisite opaque secret you create before install; set orchestrator.agent.tokenSecretName to its name instead. See the README Prerequisites section." -}}
 {{- end -}}
 {{- if hasKey .Values.orchestrator.ui "allowExternalAccess" -}}
-{{- fail "orchestrator.ui.allowExternalAccess was REMOVED in manticore 2.1.0. Use orchestrator.ui.publicAccess.enabled instead — note it now defaults to false, because the UI has no authentication of its own and publishing it exposes full cluster admin." -}}
+{{- fail "orchestrator.ui.allowExternalAccess was REMOVED in manticore 2.1.0. Use orchestrator.ui.publicAccess.allowedCIDRs instead (a list of the IP ranges that may open the UI); the UI has no authentication of its own and publishing it exposes full cluster admin." -}}
 {{- end -}}
+{{- include "manticore.validateUiAccess" . -}}
 {{- include "manticore.validateTables" . -}}
+{{- end }}
+
+{{/*
+Web UI external access. The UI has no login of its own and attaches the admin
+token to every request, so orchestrator.ui.publicAccess.allowedCIDRs is its only
+protection: every entry must be a specific IPv4 or IPv6 range with a prefix,
+never a whole-internet range. The 2.x boolean publicAccess.enabled opened the UI
+to 0.0.0.0/0; a release still carrying it as true is refused rather than
+silently closed or opened. The optional domain only routes to the UI and the
+orchestrator API, so it needs the list too.
+*/}}
+{{- define "manticore.validateUiAccess" -}}
+{{- $pa := .Values.orchestrator.ui.publicAccess | default dict -}}
+{{- if not (kindIs "map" $pa) -}}
+{{- fail "manticore: orchestrator.ui.publicAccess must be a map with an allowedCIDRs list, such as {allowedCIDRs: [\"203.0.113.10/32\"]}." -}}
+{{- end -}}
+{{- if eq (toString (index $pa "enabled")) "true" -}}
+{{- fail "manticore: orchestrator.ui.publicAccess.enabled was REMOVED in manticore 3.0.0. It opened the Web UI, which has no login and acts with the admin token, to the whole internet (0.0.0.0/0). Remove publicAccess.enabled and list the IP ranges that may open the UI instead, e.g. --set 'orchestrator.ui.publicAccess.allowedCIDRs={203.0.113.10/32}' (your office or VPN egress address). Leave the list empty to make the UI internal-only and reach it with cpln port-forward. See \"Upgrading to 3.0.0\" in the README." -}}
+{{- end -}}
+{{- $cidrs := $pa.allowedCIDRs | default list -}}
+{{- if not (kindIs "slice" $cidrs) -}}
+{{- fail (printf "manticore: orchestrator.ui.publicAccess.allowedCIDRs must be a list of IP ranges such as [\"203.0.113.10/32\"], got %v" $cidrs) -}}
+{{- end -}}
+{{- if and .Values.domain.enabled (not $cidrs) -}}
+{{- fail "manticore: domain.enabled routes the custom domain to the Web UI, but orchestrator.ui.publicAccess.allowedCIDRs is empty, so no address may reach it. List the IP ranges that may open the UI, or turn the domain off." -}}
+{{- end -}}
+{{- range $cidrs -}}
+{{- $c := toString . -}}
+{{- $parts := splitList "/" $c -}}
+{{- $family := "" -}}
+{{- $prefix := -1 -}}
+{{- if and (eq (len $parts) 2) (regexMatch "^[0-9]{1,3}$" (last $parts)) -}}
+{{- $prefix = atoi (last $parts) -}}
+{{- if and (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$" (first $parts)) (le $prefix 32) -}}
+{{- $family = "v4" -}}
+{{- else if and (regexMatch "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$" (first $parts)) (le $prefix 128) -}}
+{{- $family = "v6" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $family -}}
+{{- fail (printf "manticore: orchestrator.ui.publicAccess.allowedCIDRs entry %q is not an IP range. Use an IPv4 or IPv6 address with a prefix length, such as 203.0.113.10/32 or 2001:db8::/48." $c) -}}
+{{- end -}}
+{{- if eq $prefix 0 -}}
+{{- fail (printf "manticore: orchestrator.ui.publicAccess.allowedCIDRs entry %q opens the Web UI to the whole internet. The UI has no login and acts with the admin token, so this list is its only protection: list specific ranges, such as your office or VPN egress address (/32)." $c) -}}
+{{- end -}}
+{{- if or (and (eq $family "v4") (lt $prefix 8)) (and (eq $family "v6") (lt $prefix 32)) -}}
+{{- fail (printf "manticore: orchestrator.ui.publicAccess.allowedCIDRs entry %q is too broad for a UI with no login (IPv4 ranges must be /8 or narrower, IPv6 /32 or narrower). List specific ranges, such as your office or VPN egress address (/32)." $c) -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*

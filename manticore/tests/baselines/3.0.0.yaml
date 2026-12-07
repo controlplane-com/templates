@@ -1,0 +1,49 @@
+# manticore 3.0.0 — the default install (UI internal-only: allowedCIDRs empty).
+# The cluster at the smallest size that runs: three Manticore replicas (the shipped count, which the
+# orchestrator coordinates across) at 1 CPU / 4Gi and 10 GB volumes instead of 4 CPU / 8Gi and 200/100 GB,
+# with the agent token secret created by CI. CI has no AWS cloud account or bucket, so the source-bucket
+# values name ones that do not exist: the import cron job that mounts the bucket ships suspended and never
+# runs here, and no check imports data.
+locations: [aws-us-east-1]
+# Three stateful replicas start one at a time (OrderedReady).
+timeoutSeconds: 1200
+
+secrets:
+  token:
+    type: opaque
+    payload: "{gen.token}"
+
+generated:
+  token: hex
+
+values:
+  buckets:
+    cloudAccountName: e2e-manticore-no-cloudaccount
+    awsPolicyRefs: [e2e-manticore-no-policy]
+    sourceBucket: e2e-manticore-no-bucket
+  manticore:
+    resources:
+      cpu: 1
+      memory: 4Gi
+    volumeset:
+      capacity: 10
+    sharedVolumeset:
+      capacity: 10
+  orchestrator:
+    agent:
+      tokenSecretName: "{secrets.token.name}"
+
+# The UI opened to one documentation range (TEST-NET-3), which is never the CI egress address: the public
+# endpoint must still refuse CI, proving a non-empty list opens the UI to the listed ranges only.
+variants:
+  - name: allowlist
+    values:
+      orchestrator:
+        ui:
+          publicAccess:
+            allowedCIDRs: ["203.0.113.10/32"]
+
+# 2.3.0 is the previous version, same values shape (its baseline never set publicAccess.enabled, which
+# 3.0.0 refuses when true; that refusal is a render-time gate, not an e2e scenario).
+upgradeFrom:
+  - version: 2.3.0

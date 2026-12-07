@@ -150,10 +150,9 @@ orchestrator:
     resources:
       cpu: 0.25
       memory: 0.25Gi
-    # DANGER: the UI has NO login of its own and injects the admin token for every caller.
-    # Enabling this publishes full cluster admin to the internet. Put an authenticating proxy in front.
+    # The UI has NO login and attaches the admin token to every request: reaching it is full cluster admin.
     publicAccess:
-      enabled: false
+      allowedCIDRs: []            # IP ranges that may open the UI (e.g. 203.0.113.10/32); empty = internal-only. /0 is refused
     internalAccess:
       type: same-gvc              # same-gvc, same-org, workload-list, none
       workloads: []               # //gvc/{gvc}/workload/{name} links, used when type is workload-list
@@ -187,7 +186,7 @@ orchestrator:
 # =============================================================================
 # Domain Configuration (Optional)
 # =============================================================================
-# Routes /api/* to orchestrator-api, everything else to UI.
+# Routes /api/* to orchestrator-api, everything else to UI. Needs orchestrator.ui.publicAccess.allowedCIDRs.
 domain:
   enabled: false
   name: ""                        # FQDN, e.g., manticore.example.com

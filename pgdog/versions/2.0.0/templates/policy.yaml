@@ -6,6 +6,9 @@
 {{- range .Values.users }}
 {{- $targets = append $targets (printf "//secret/%s" .credentialsSecretName) }}
 {{- end }}
+{{- if .Values.publicAccess.enabled }}
+{{- $targets = append $targets (printf "//secret/%s" .Values.publicAccess.tlsSecretName) }}
+{{- end }}
 kind: policy
 name: {{ include "pgdog.policy.name" . }}
 description: PgDog policy

@@ -481,9 +481,41 @@ steps:
             label: Publish to the internet
             description: >-
               Opens a TCP load balancer on port 6432 with a generated `cpln.app` hostname, read from
-              `status.canonicalEndpoint` of the workload. Anyone who reaches it needs only a pooled user's
-              password. Turning it on or off can take several minutes to take effect.
+              `status.canonicalEndpoint` of the workload. PgDog then serves your TLS certificate and refuses
+              every client that does not use TLS, applications in this GVC included. Turning it on or off can
+              take several minutes to take effect.
+          - path: publicAccess.tlsSecretName
+            type: ref
+            label: TLS certificate secret
+            required: true
+            when: self.publicAccess.enabled
+            docs: "#public-access"
+            description: >-
+              A tls secret (certificate and private key) that PgDog serves on port 6432. Every client must
+              connect with `sslmode=require` or stronger; `sslmode=disable` is refused.
+            help: >-
+              A self-signed certificate encrypts the connection but lets clients use only `sslmode=require`:
+              `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem -subj "/CN=pgdog"`,
+              then `cpln secret create-tls --name TLS_SECRET_NAME --cert cert.pem --key key.pem`. For
+              `verify-full`, use a certificate from your own CA issued for the hostname clients connect to. A
+              changed certificate takes effect only after `cpln workload force-redeployment`.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [tls] }
+              mustExist: error
+              allowCreate: true
+              create:
+                suggestName: "context.releaseName + '-pgdog-tls'"
         rules:
+          - rule: >-
+              !self.publicAccess.enabled ||
+              (self.publicAccess.tlsSecretName != null && self.publicAccess.tlsSecretName != '')
+            mirrors: pgdog.validatePublicAccess
+            paths: [publicAccess.tlsSecretName]
+            message: >-
+              Publishing PgDog to the internet needs a TLS certificate secret. Since 2.0.0 the public endpoint
+              accepts only TLS connections.
           - rule: self.internalAccess.type != 'workload-list' || size(self.internalAccess.workloads) > 0
             severity: warning
             paths: [internalAccess.workloads]

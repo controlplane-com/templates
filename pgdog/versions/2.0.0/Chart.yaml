@@ -3,12 +3,12 @@ name: pgdog
 description: PgDog connection pooler, load balancer, and sharding proxy for PostgreSQL
 
 type: application
-version: 1.1.0
+version: 2.0.0
 appVersion: "0.1.45"
 
 annotations:
   created: "2026-06-25"
-  lastModified: "2026-10-23"
+  lastModified: "2026-12-07"
   createsGvc: false
 
 dependencies:

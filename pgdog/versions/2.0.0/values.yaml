@@ -95,6 +95,10 @@ logging:
 
 publicAccess:
   enabled: false
+  # REQUIRED when enabled: name of a Control Plane `tls` secret (cert + key) that PgDog
+  # serves. Public access then refuses every non-TLS client, internal ones included.
+  # Create it BEFORE enabling; see Public access in the README. e.g. my-pgdog-tls
+  tlsSecretName: ""
 
 internalAccess:
   type: same-gvc             # options: none, same-gvc, same-org, workload-list

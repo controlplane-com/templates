@@ -50,6 +50,13 @@ spec:
         - path: /etc/pgdog/pgdog.base.toml
           recoveryPolicy: retain
           uri: 'cpln://secret/{{ include "pgdog.secret.config.name" . }}.payload'
+        {{- if .Values.publicAccess.enabled }}
+        {{- /* The whole tls secret mounted as a directory gives /tls/cert and
+               /tls/key, which pgdog.toml [general] points at. */}}
+        - path: /tls
+          recoveryPolicy: retain
+          uri: 'cpln://secret/{{ .Values.publicAccess.tlsSecretName }}'
+        {{- end }}
       readinessProbe:
         tcpSocket:
           port: 6432

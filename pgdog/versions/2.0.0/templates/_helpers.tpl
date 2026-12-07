@@ -47,6 +47,7 @@ Top-level validation - included by every rendered resource
 {{- include "pgdog.validateAdmin" . -}}
 {{- include "pgdog.validateDatabases" . -}}
 {{- include "pgdog.validatePooling" . -}}
+{{- include "pgdog.validatePublicAccess" . -}}
 {{- end }}
 
 {{/*
@@ -121,6 +122,18 @@ then fails only when a client tries to connect.
   {{- if not (has $u.database $names) -}}
     {{- fail (printf "users[%d].database is %q, which is not a `name` in .Values.databases (%s)." $i $u.database (join ", " ($names | uniq))) -}}
   {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Validate public access. Since 2.0.0 the public TCP load balancer is opened only with
+TLS: PgDog terminates it with the user's `tls` secret and refuses every plaintext
+client. Before 2.0.0 public access sent queries and rows in clear over the internet,
+so a 1.x public release is refused here until the secret is named.
+*/}}
+{{- define "pgdog.validatePublicAccess" -}}
+{{- if and .Values.publicAccess.enabled (not .Values.publicAccess.tlsSecretName) -}}
+  {{- fail "publicAccess.enabled requires publicAccess.tlsSecretName as of pgdog 2.0.0. Create a Control Plane `tls` secret (cpln secret create-tls --name NAME --cert cert.pem --key key.pem) and set publicAccess.tlsSecretName to its name. With public access on, PgDog refuses every client that does not use TLS, internal ones included. See Public access in the README." -}}
 {{- end -}}
 {{- end }}
 

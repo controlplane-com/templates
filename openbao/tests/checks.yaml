@@ -3,9 +3,11 @@
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline var (token_file).
 #
 # Every check runs the `bao` CLI that ships in the official image, against the server's own listener
-# (BAO_ADDR=http://127.0.0.1:8200). The server boots uninitialized; `initialized-unsealed` initializes it
-# once (one recovery share) and saves the root token to {token_file} on the data volume, which is how the
-# token survives into the checks that run after an upgrade.
+# (BAO_ADDR=http://127.0.0.1:8200). The server boots uninitialized and the first check to see it so runs
+# `bao operator init` once (one recovery share), saving the root token to {token_file} on the data volume,
+# which is how the token survives into the checks that run after an upgrade. Up to 1.1.0 that is
+# `initialized-unsealed` (the uninitialized server was ready); from 2.0.0 it is the `phase: setup` check
+# `uninitialized-not-ready`, because the server is not ready until it is initialized.
 checks:
   - id: initialized-unsealed
     description: >-
@@ -81,3 +83,66 @@ checks:
       stdout: "^PERSISTED$"
     retries: 4
     retryDelaySeconds: 15
+
+  # ─── 2.0.0: a fresh server is not ready, so nobody else can initialize it (security ticket 5618) ───
+  - id: uninitialized-not-ready
+    issue: "#5618"
+    since: 2.0.0
+    # Runs after a no-wait install and BEFORE the readiness wait: the server cannot become ready until it
+    # is initialized. Needs the runner's `phase: setup` (see the PR).
+    phase: setup
+    scenarios: "^install "
+    description: >-
+      Before init, the readiness probe's own path answers 501 (1.x answered 200 through uninitcode=200,
+      which made the uninitialized server ready and reachable) and GET /v1/sys/init reports
+      initialized false; then `bao operator init` through exec, as the README says, initializes it.
+    exec:
+      workload: "{release}-openbao"
+      container: openbao
+      script: |
+        export BAO_ADDR=http://127.0.0.1:8200
+        F=/openbao/data/.e2e-preinit
+        J=/openbao/data/.e2e-init.json
+        # Record the pre-init state once, so a retry after the init still shows what the server reported.
+        if [ ! -s "$F" ]; then
+          code=$(wget -S -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200' 2>&1 \
+            | grep -o 'HTTP/1\.[01] [0-9]*' | tail -1 | cut -d' ' -f2)
+          init=$(wget -O - http://127.0.0.1:8200/v1/sys/init 2>/dev/null | tr -d ' \n')
+          if [ -z "$code" ] || [ -z "$init" ]; then echo "SERVER NOT UP"; exit 0; fi
+          echo "PREINIT probe=$code init=$init" > "$F"
+        fi
+        if bao status -format=json 2>/dev/null | grep -q '"initialized": false'; then
+          bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$J" || { echo "INIT FAILED"; exit 0; }
+        fi
+        if [ ! -s {token_file} ] && [ -s "$J" ]; then
+          sed -n 's/.*"root_token": *"\([^"]*\)".*/\1/p' "$J" > {token_file}
+          chmod 600 {token_file}
+        fi
+        [ -s {token_file} ] && rm -f "$J"
+        cat "$F"
+        bao status -format=json 2>/dev/null | grep -q '"initialized": true' && [ -s {token_file} ] && echo INITIALIZED
+    expect:
+      stdout: '(?s)^PREINIT probe=501 init=\{"initialized":false\}$.*^INITIALIZED$'
+    retries: 10
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: reinit-refused
+    issue: "#5618"
+    since: 2.0.0
+    description: >-
+      On the initialized server the probe path answers 200 and GET /v1/sys/init reports initialized true
+      (the controls), and a second init is refused with 400 "already initialized".
+    exec:
+      workload: "{release}-openbao"
+      container: openbao
+      script: |
+        export BAO_ADDR=http://127.0.0.1:8200
+        code=$(wget -S -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200' 2>&1 \
+          | grep -o 'HTTP/1\.[01] [0-9]*' | tail -1 | cut -d' ' -f2)
+        echo "probe=$code init=$(wget -O - http://127.0.0.1:8200/v1/sys/init 2>/dev/null | tr -d ' \n')"
+        out=$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json 2>&1)
+        echo "$out" | grep -q 'Code: 400' && echo "$out" | grep -q 'already initialized' && echo REFUSED \
+          || echo "NOT REFUSED: $out"
+    expect:
+      stdout: '(?s)^probe=200 init=\{"initialized":true\}$.*^REFUSED$'

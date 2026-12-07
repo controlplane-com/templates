@@ -1,3 +1,4 @@
+{{- include "openbao.validateInitialized" . }}
 kind: workload
 name: {{ include "openbao.name" . }}
 description: OpenBao secrets engine — HTTP API + UI :8200, raft storage
@@ -35,16 +36,19 @@ spec:
           uri: cpln://volumeset/{{ include "openbao.volume.name" . }}
         - path: /openbao/config/config.hcl
           uri: cpln://secret/{{ include "openbao.secret.config.name" . }}.payload
-      # Passes in EVERY seal state (sealed/uninitialized return 200 via the overrides)
-      # so routing — incl. the UI for the one-time `bao operator init` — works pre-init.
+      # Ready only once initialized: an uninitialized server answers 501 and stays not ready, and a
+      # not-ready replica gets no inbound traffic, so `bao operator init` runs through
+      # `cpln workload exec`. Sealed still passes (auto-unseal is moments away). A never-ready
+      # container is restarted after about 5 + 30 x 20 s (~10 min); an uninitialized server holds
+      # no state, so the restart loses nothing.
       readinessProbe:
         httpGet:
-          path: /v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200
+          path: /v1/sys/health?standbyok=true&sealedcode=200
           port: 8200
           scheme: HTTP
         initialDelaySeconds: 5
-        periodSeconds: 10
-        failureThreshold: 10
+        periodSeconds: 20
+        failureThreshold: 5
         successThreshold: 1
         timeoutSeconds: 5
       # tcpSocket only — restarts a dead/hung process, never a sealed/uninitialized one

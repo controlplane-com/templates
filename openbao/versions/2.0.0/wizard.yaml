@@ -388,20 +388,31 @@ steps:
           - type: note
             when: context.mode == 'install'
             text: >-
-              After install the server is reachable but uninitialized. Run `bao operator init` once with
+              The server starts uninitialized and stays not ready until you initialize it. Run
               `cpln workload exec RELEASE_NAME-openbao --gvc GVC_NAME --container openbao -- bao operator init`
-              and store the recovery keys and the root token it prints: they are shown once and stored
-              nowhere. Reach the web UI at `http://localhost:8200/ui/` through
-              `cpln port-forward RELEASE_NAME-openbao 8200:8200 --gvc GVC_NAME`. See
-              [First run](/template-catalog/templates/openbao#first-run).
+              once and store the recovery keys and the root token it prints: they are shown once and stored
+              nowhere. See [First run](/template-catalog/templates/openbao#first-run).
             textExpression: >-
-              'After install the server is reachable but uninitialized. Run `bao operator init` once with
+              'The server starts uninitialized and stays not ready until you initialize it. Run
               `cpln workload exec ' + context.releaseName + '-openbao --gvc ' +
               (context.gvc != null ? context.gvc : 'GVC_NAME') + ' --container openbao -- bao operator init`
-              and store the recovery keys and the root token it prints: they are shown once and stored
-              nowhere. Reach the web UI at `http://localhost:8200/ui/` through `cpln port-forward ' +
-              context.releaseName + '-openbao 8200:8200 --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') +
-              '`. See [First run](/template-catalog/templates/openbao#first-run).'
+              once and store the recovery keys and the root token it prints: they are shown once and stored
+              nowhere. See [First run](/template-catalog/templates/openbao#first-run).'
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') < 0 && self.publicAccess.enabled
+            text: >-
+              From 2.0.0, public access needs "Server is initialized" on. Turn it on if this release has run
+              `bao operator init`; an initialized release is otherwise unaffected.
+          - path: initialized
+            type: boolean
+            label: Server is initialized
+            description: >-
+              Turn this on only after `bao operator init` has run on this release. Public access stays
+              refused until it is on, so nobody else can initialize a fresh server.
+            docs: "#first-run"
           - path: publicAccess.enabled
             type: boolean
             label: Publish to the internet
@@ -411,13 +422,21 @@ steps:
             help: >-
               Read the address from `status.canonicalEndpoint` in
               `cpln workload get RELEASE_NAME-openbao --gvc GVC_NAME -o yaml`; the web UI is at `/ui/`.
-          - type: note
+        rules:
+          - rule: "!self.publicAccess.enabled || self.initialized"
+            mirrors: openbao.validateInitialized
+            paths: [publicAccess.enabled]
+            message: >-
+              Public access needs an initialized server: whoever initializes a fresh one first holds its root
+              token. If this release has run bao operator init, turn on "Server is initialized". Otherwise
+              install private, run it through cpln workload exec, then turn both on with an upgrade.
+          - when: context.mode == 'install'
+            rule: "!self.initialized"
             severity: warning
-            when: context.mode == 'install' && self.publicAccess.enabled
-            text: >-
-              A fresh server is uninitialized, and whoever reaches it first can initialize it and hold its
-              root token. Install it private, initialize it and set up authentication through
-              `cpln port-forward`, then turn this on with an upgrade.
+            paths: [initialized]
+            message: >-
+              A new install is never initialized. Leave this off, run bao operator init after install, then
+              turn it on with an upgrade.
       - title: Other workloads
         docs: /reference/workload/firewall
         fields:

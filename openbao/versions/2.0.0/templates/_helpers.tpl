@@ -118,3 +118,14 @@ most hourly when its minute field is a single fixed minute.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+A fresh server is uninitialized, and whoever initializes it first holds its root token. Public access
+is refused until the user has run `bao operator init` through `cpln workload exec` and says so with
+initialized: true.
+*/}}
+{{- define "openbao.validateInitialized" -}}
+{{- if and .Values.publicAccess.enabled (ne (toString .Values.initialized) "true") -}}
+{{- fail (printf "openbao: publicAccess.enabled requires initialized: true. A fresh OpenBao server is uninitialized, and whoever reaches it first can initialize it and hold its root token. If this release has already run `bao operator init`, set initialized: true. Otherwise install with publicAccess.enabled: false, run `cpln workload exec %s-openbao --gvc %s --container openbao -- bao operator init`, store the recovery keys and root token it prints, then upgrade with initialized: true and publicAccess.enabled: true." .Release.Name .Values.global.cpln.gvc) -}}
+{{- end -}}
+{{- end -}}

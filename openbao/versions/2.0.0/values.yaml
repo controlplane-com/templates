@@ -43,9 +43,14 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
+# ─── Initialization ───────────────────────────────────────────────
+# Set to true only after `bao operator init` has run (README, First run). The server stays
+# not ready until it is initialized, and public access is refused while this is false.
+initialized: false
+
 # ─── Access ───────────────────────────────────────────────────────
 publicAccess:
-  enabled: false # true = HTTPS API + web UI on the auto *.cpln.app endpoint
+  enabled: false # true = HTTPS API + web UI on the auto *.cpln.app endpoint; needs initialized: true
 internalAccess:
   type: same-gvc # none | same-gvc | same-org | workload-list
   workloads: [] # used only with workload-list

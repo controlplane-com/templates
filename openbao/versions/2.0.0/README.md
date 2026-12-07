@@ -21,6 +21,8 @@ OpenBao is the Linux Foundation's open-source (MPL-2.0) fork of HashiCorp Vault 
 
 - **KMS seal modes (`awskms` / `gcpckms`)**: a KMS key, a Control Plane cloud account, and a scoped grant — see **Auto-unseal setup** below. No unseal-key secret is needed.
 
+- **After install: initialize the server once** with `bao operator init` through `cpln workload exec` (see **First run**). The server is not ready until then, and public access is refused until you set `initialized: true`.
+
 ## Configuration
 
 ### OpenBao server
@@ -72,11 +74,17 @@ The schedule is a 5-field cron in UTC with a single fixed minute: the platform t
 hourly, and the chart refuses a more frequent schedule at render. Deleting the volume set (uninstall)
 takes a final snapshot whatever the schedule.
 
+### Initialization
+
+```yaml
+initialized: false               # set true only after `bao operator init` has run (see First run)
+```
+
 ### Access
 
 ```yaml
 publicAccess:
-  enabled: false                 # true = HTTPS API + web UI on the auto *.cpln.app endpoint
+  enabled: false                 # true = HTTPS API + web UI on the auto *.cpln.app endpoint; needs initialized: true
 internalAccess:
   type: same-gvc                 # none | same-gvc | same-org | workload-list
   workloads: []                  # used only with workload-list
@@ -133,13 +141,30 @@ Both roles are required: `cryptoKeyEncrypterDecrypter` performs the seal/unseal,
 
 ## First run — initialize once
 
-The server boots reachable but **uninitialized**. Initialize it exactly once:
+Install with `publicAccess.enabled: false` (the default). The server boots **uninitialized and stays not ready**: it receives no traffic, and the platform restarts it periodically until it is initialized. The restarts lose nothing, because an uninitialized server holds no data. Initialize it exactly once:
 
 ```bash
 cpln workload exec {release}-openbao --gvc {gvc} --container openbao -- bao operator init
 ```
 
-**Save the printed recovery keys and initial root token immediately — they are shown once and stored nowhere.** The template never touches them. From then on, every restart auto-unseals with zero manual steps. Log in (`bao login <root-token>` or the web UI), create scoped auth (e.g. userpass/OIDC), then revoke the root token per standard practice.
+**Save the printed recovery keys and initial root token immediately — they are shown once and stored nowhere.** The template never touches them. The server becomes ready shortly after, and from then on every restart auto-unseals with zero manual steps. Log in (`bao login <root-token>`, or the web UI at `http://localhost:8200/ui/` through `cpln port-forward {release}-openbao 8200:8200 --gvc {gvc}`), create scoped auth (e.g. userpass/OIDC), then revoke the root token per standard practice.
+
+Then record that the server is initialized, and turn on public access if you want it, with an upgrade:
+
+```yaml
+initialized: true
+publicAccess:
+  enabled: true
+```
+
+The chart refuses to render `publicAccess.enabled: true` while `initialized` is `false`, so a fresh server is never on the internet before you have initialized it.
+
+## Upgrading from 1.x
+
+An initialized 1.x release keeps its data, keys and root token; nothing to re-run. Two changes:
+
+- **A public release must add `initialized: true`** to its values, or the upgrade fails at render with a message saying so. A private release needs nothing.
+- **The server is ready only once initialized.** An initialized server is unaffected; a 1.x release that never ran `bao operator init` goes not ready until you run it.
 
 ## Connecting
 
@@ -159,7 +184,8 @@ External clients use `https://` (the platform edge terminates TLS); same-GVC cli
 - **Do not switch `seal.type` after initialization** — the seal wraps the existing data; changing modes requires an OpenBao seal migration, not a values change.
 - **`gcpckms` needs its key grant applied after install** (see the setup steps) — the workload crash-loops on `cloudkms.cryptoKeys.get` until then, and `cpln identity get {release}-openbao-identity --gvc {gvc} -o json` shows `status.gcp.usable` for diagnosis.
 - **Data survives restarts and upgrades; uninstall deletes the volumeset** (final snapshot kept 7 days). A reinstall starts uninitialized.
-- **Private by default** — set `publicAccess.enabled: true` to expose the API + web UI on the canonical endpoint.
+- **Private by default** — public access needs `initialized: true`, set only after `bao operator init` has run.
+- **If the exec session drops before `bao operator init` prints its output**, the keys are lost while the server is initialized: uninstall and reinstall (nothing is stored yet), then initialize again.
 - **Upgrading from 1.0.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links

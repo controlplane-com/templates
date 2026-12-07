@@ -44,7 +44,7 @@ checks:
         echo "INTERNAL $(wget -qO- -T 10 'http://{release}-thanos.{gvc}.cpln.local:10902/api/v1/query?query=vector(7)' 2>&1 | tr '\n' ' ')"
         echo "EXTERNAL $(wget -qO- -T 10 "$ep/api/v1/query?query=vector(7)" 2>&1 | tr '\n' ' ')"
     expect:
-      stdout: '(?s)^INTERNAL [^\n]*"status":"success"[^\n]*"7"\].*^EXTERNAL [^\n]*server returned error: HTTP/1\.[01] 4[0-9][0-9]'
+      stdout: '(?s)^INTERNAL [^\n]*"status":"success"[^\n]*"7"\].*^EXTERNAL [^\n]*server returned error: HTTP/1\.[01] 403'
       notStdout: '^EXTERNAL [^\n]*"status":"success"'
     retries: 6
     retryDelaySeconds: 15

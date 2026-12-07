@@ -1,4 +1,4 @@
-{{ include "redis.validateEngine" . }}{{ include "redis.validateMode" . }}{{ include "validateAuth" (dict "auth" .Values.redis.auth) }}
+{{ include "redis.validateEngine" . }}{{ include "redis.validateMode" . }}{{ include "validateAuth" (dict "auth" .Values.redis.auth) }}{{ include "redis.validatePublicAccess" . }}
 kind: workload
 name: {{ include "redis.name" . }}
 description: Redis

@@ -27,7 +27,7 @@ cpln secret create-dictionary --name my-redis-password --entry password="$(opens
 
 If the secret is missing, the workloads wait without container logs; `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-redis --gvc GVC_NAME -o yaml` names it.
 
-Backups and public access have their own prerequisites; see [Backing Up](#backing-up) and [Public Access](#public-access-external-tcp).
+Public access requires a password on every tier you expose (the chart refuses it otherwise). Backups and public access have their own prerequisites; see [Backing Up](#backing-up) and [Public Access](#public-access-external-tcp).
 
 ### Important Notes
 
@@ -36,6 +36,8 @@ Backups and public access have their own prerequisites; see [Backing Up](#backin
 - **Do not change the Redis password on a running release,** in values or in the password secret. A restarted replica can no longer authenticate to the master, so the rollout stops advancing; setting the previous password back recovers it. To change the password, uninstall and reinstall.
 - **Turn persistence on at install when you can.** Adding it to a running release takes effect only once every node stops, so set `suspend: true` in the same upgrade, then `suspend: false` in the next one. Data held only in memory is lost.
 - **The engine is fixed at install.** Valkey cannot read the data files Redis 8 writes, so switching `engine` on a running release crash-loops the nodes (persistence on) or starts them empty (persistence off). Move data between engines with dump/restore or replication.
+- **Public access requires a password on each tier you expose.** `redis.publicAccess.enabled` without `redis.auth`, or `sentinel.publicAccess.enabled` without `sentinel.auth`, is refused at render, and so are the shipped `change-me-…` example passwords.
+- **Traffic on the public ports is not encrypted.** The password and the data cross the internet in plain text; allow only your clients' addresses in `external_inboundAllowCIDR`.
 - **Switching `backup.provider` between `aws` and `gcp` keeps the previous provider's cloud access on the Redis identity.** Remove it by editing the identity or reinstalling the release.
 
 ### Mode: production or dev
@@ -243,25 +245,37 @@ Your GVC alias is visible in the Control Plane console under GVC settings. The T
 
 #### Configuration
 
-Enable `publicAccess` for Redis and/or Sentinel (production mode only) and set a subdomain you own:
+Enable `publicAccess` for Redis and/or Sentinel (production mode only) and set a subdomain you own. Each exposed tier needs a password; the chart refuses public access without one:
 
 ```yaml
 redis:
+  auth:
+    fromSecret:
+      enabled: true
+      name: my-redis-password             # dictionary secret; must exist before install
+      passwordKey: password
   publicAccess:
     enabled: true
     address: redis.your-domain.com
   firewall:
     internal_inboundAllowType: same-gvc
-    external_inboundAllowCIDR: "0.0.0.0/0"  # or restrict to specific CIDRs
+    external_inboundAllowCIDR: "203.0.113.0/24"  # your clients' addresses, comma-separated
 
 sentinel:
+  auth:
+    fromSecret:
+      enabled: true
+      name: my-redis-password             # the same secret can serve both tiers
+      passwordKey: password
   publicAccess:
     enabled: true
     address: redis-sentinel.your-domain.com
   firewall:
     internal_inboundAllowType: same-gvc
-    external_inboundAllowCIDR: "0.0.0.0/0"
+    external_inboundAllowCIDR: "203.0.113.0/24"
 ```
+
+Use `0.0.0.0/0` only for clients whose addresses you cannot know; the password is then the only protection.
 
 When enabled, a Control Plane `domain` resource is created for each address. Port mapping is one port per replica:
 - **Redis**: ports `6380`, `6381`, ... (replica 0, 1, ...)
@@ -277,7 +291,7 @@ dig <gvc-alias>.cpln.app               # should return an IP address
 #### Connecting Externally (Public Access Enabled)
 
 ```bash
-# add -a <password> if auth is enabled
+export REDISCLI_AUTH='<password>'   # redis-cli sends it as AUTH
 
 # Redis replica 0
 redis-cli -h redis.your-domain.com -p 6380 ping
@@ -288,6 +302,8 @@ redis-cli -h redis.your-domain.com -p 6381 ping
 # Sentinel replica 0
 redis-cli -h redis-sentinel.your-domain.com -p 26380 ping
 ```
+
+Without the password, every command returns `NOAUTH Authentication required.`
 
 ### Connecting
 
@@ -408,6 +424,9 @@ To use a backup, decompress it and start a standalone Redis or Valkey server wit
 
 ### Upgrading
 
+- **From 3.9.2 (4.0.0):** public access now requires a password on each exposed tier. A release without public access, or with a password on every public tier, upgrades with no change. A release with public access on and no password is refused at render, so add one:
+  - **Dev mode:** set `redis.auth.fromSecret` (or `redis.auth.password`) in the same upgrade; the single node restarts with it.
+  - **Production mode:** turning authentication on in a running release stops the rollout, because restarted nodes cannot replicate from a primary that has not restarted yet. Back up, uninstall, and install 4.0.0 with `redis.auth` and `sentinel.auth` set; move the data with your own tooling (see [Restoring a Backup](#restoring-a-backup)). Until then, keep the release on 3.9.2 and limit `external_inboundAllowCIDR` to your clients' addresses.
 - **From 3.4.x:** the default image is `redis:8`, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.
 - **From 3.5.0:** the backup identity carries only the bucket-scoped policy you supply. Make sure your IAM policy has the full action list under [AWS S3](#aws-s3) before upgrading.
 - **From 3.9.1:** this version removes the `cpln-connector` AWS policy from the backup identity, which now carries only your bucket-scoped policy. No action is needed.

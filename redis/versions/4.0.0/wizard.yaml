@@ -870,7 +870,7 @@ steps:
             absent: true
             serialize: csv
             label: Public inbound CIDRs
-            description: Addresses allowed to connect from the internet, e.g. `0.0.0.0/0`.
+            description: Addresses allowed to connect from the internet, e.g. your clients' `203.0.113.0/24`. `0.0.0.0/0` leaves the password as the only protection.
             item: { type: string, format: cidr }
           - path: redis.firewall.external_outboundAllowCIDR
             type: list
@@ -960,7 +960,7 @@ steps:
             absent: true
             serialize: csv
             label: Public inbound CIDRs
-            description: Addresses allowed to connect from the internet, e.g. `0.0.0.0/0`.
+            description: Addresses allowed to connect from the internet, e.g. your clients' `203.0.113.0/24`. `0.0.0.0/0` leaves the password as the only protection.
             item: { type: string, format: cidr }
           - path: sentinel.firewall.external_outboundAllowCIDR
             type: list
@@ -1029,6 +1029,30 @@ steps:
           has(context.gvcSpec.loadBalancer.dedicated) && context.gvcSpec.loadBalancer.dedicated)
         paths: [sentinel.publicAccess.enabled]
         message: Sentinel public access needs a dedicated load balancer on the GVC. Enable it in the GVC settings first.
+      - when: self.redis.publicAccess.enabled
+        rule: >-
+          (self.redis.auth.fromSecret.enabled && self.redis.auth.fromSecret.name != '' &&
+          self.redis.auth.fromSecret.passwordKey != '') ||
+          (self.redis.auth.password.enabled && self.redis.auth.password.value != '' &&
+          !(self.redis.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password']))
+        mirrors: redis.validatePublicAccess
+        paths: [redis.publicAccess.enabled]
+        message: >-
+          Redis public access needs a Redis password: without one, anyone who reaches the public ports can read
+          and write every key. Under Redis authentication choose Password from a secret (recommended), or a
+          password in values other than the example.
+      - when: self.mode != 'dev' && self.sentinel.publicAccess.enabled
+        rule: >-
+          (self.sentinel.auth.fromSecret.enabled && self.sentinel.auth.fromSecret.name != '' &&
+          self.sentinel.auth.fromSecret.passwordKey != '') ||
+          (self.sentinel.auth.password.enabled && self.sentinel.auth.password.value != '' &&
+          !(self.sentinel.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password']))
+        mirrors: redis.validatePublicAccess
+        paths: [sentinel.publicAccess.enabled]
+        message: >-
+          Sentinel public access needs a Sentinel password: without one, anyone who reaches the public ports can
+          reconfigure Sentinel and force failovers. Under Sentinel authentication choose Password from a secret
+          (recommended), or a password in values other than the example.
       - when: self.redis.publicAccess.enabled && self.sentinel.publicAccess.enabled
         rule: self.redis.publicAccess.address != self.sentinel.publicAccess.address
         paths: [sentinel.publicAccess.address]

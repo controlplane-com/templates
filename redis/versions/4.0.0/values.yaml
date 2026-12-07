@@ -49,11 +49,11 @@ redis:
   serverCommand: redis-server  # correct for both engines — the Valkey image ships a redis-server symlink
   # extraArgs: "--maxclients 20000 --maxmemory 200mb --maxmemory-policy allkeys-lru"
   publicAccess:
-    enabled: false
+    enabled: false                # true requires redis.auth (fromSecret, or a password of your own); refused at render otherwise
     address: redis-test.example-cpln.com
   firewall:
     internal_inboundAllowType: "same-gvc" # Options: same-org / same-gvc(Recommended) / workload-list
-    # external_inboundAllowCIDR: 0.0.0.0/0 # Provide a comma-separated list
+    # external_inboundAllowCIDR: 203.0.113.0/24 # Your clients' addresses, comma-separated
     # # You can specify additional workloads with either same-gvc or workload-list:
     # inboundAllowWorkload:
     #   - //gvc/main-redis/workload/main-redis-sentinel
@@ -149,11 +149,11 @@ sentinel:                         # production mode only; ignored in dev mode
       enabled: false
       value: change-me-sentinel-password
   publicAccess:
-    enabled: false
+    enabled: false                # true requires sentinel.auth (fromSecret, or a password of your own); refused at render otherwise
     address: redis-sentinel-test.example-cpln.com
   firewall:
     internal_inboundAllowType: "same-gvc" # Options: same-org / same-gvc(Recommended)
-    # external_inboundAllowCIDR: 0.0.0.0/0 # Provide a comma-separated list
+    # external_inboundAllowCIDR: 203.0.113.0/24 # Your clients' addresses, comma-separated
     # # You can specify additional workloads with either same-gvc or workload-list:
     # inboundAllowWorkload:
     #   - //gvc/main-redis/workload/main-redis-sentinel

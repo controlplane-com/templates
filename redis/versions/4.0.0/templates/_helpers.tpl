@@ -203,26 +203,6 @@ Validate backup configuration - when backup is enabled, backup.provider must be 
 {{- end }}
 
 
-{{ include "redis.auth" (dict "auth" .Values.redis.auth) }}
-
-redis:
-  image: redis/redis-stack:7.4.0-v3
-  resources:
-    cpu: 200m
-    memory: 256Mi
-    minCpu: 80m
-    minMemory: 128Mi
-  replicas: 3
-  timeoutSeconds: 15
-  auth:
-    fromSecret:
-      enabled: false
-      name: example-redis-auth-password
-      passwordKey: password
-    password:
-      enabled: true
-      value: fu3h4f9834f8
-
 {{/*
 Validate auth configuration block
 */}}

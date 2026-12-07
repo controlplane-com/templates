@@ -1,0 +1,17 @@
+apiVersion: v2
+name: yugabytedb
+description: YugabyteDB distributed SQL with PostgreSQL and Cassandra compatible APIs across locations
+
+type: application
+version: 1.0.0
+appVersion: "2025.2.9.1-b3"
+
+annotations:
+  created: "2026-12-03"
+  lastModified: "2026-12-03"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

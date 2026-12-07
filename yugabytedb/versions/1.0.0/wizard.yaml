@@ -1,0 +1,594 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: YugabyteDB
+# The chart lists its locations and scales every other GVC location to zero (defaultOptions 0/0).
+gvc:
+  minLocations: 1
+
+steps:
+  - id: credentials
+    title: Credentials
+    description: The prerequisite secret with the superuser password and the application role.
+    fields:
+      - type: note
+        severity: warning
+        text: >-
+          The credentials secret must exist **before** you install. If it is missing, the tservers wait,
+          `cpln logs` shows nothing, and the tserver deployment's `status.versions[].message` names the
+          secret. Once it exists they start within about 10 minutes; a force redeployment is faster.
+      - path: credentialsSecretName
+        type: ref
+        label: Credentials secret
+        required: true
+        docs: "#prerequisites"
+        description: >-
+          A dictionary secret. `superuserPassword` becomes the password of the YSQL `yugabyte` and YCQL
+          `cassandra` superusers; `username`, `password` and `database` are the application role and the
+          YSQL database it owns.
+        help: >-
+          The first tserver applies the secret at every start. After you change it, force a redeployment
+          of the tserver workload; the YCQL `cassandra` password must first be changed with `ycqlsh`
+          (see the README).
+        ref:
+          kind: secret
+          format: name
+          filter: { secretType: [dictionary] }
+          mustExist: error
+          allowCreate: true
+          requiredKeys: [superuserPassword, username, password, database]
+          create:
+            suggestName: "context.releaseName + '-yugabytedb-credentials'"
+    rules:
+      - rule: self.credentialsSecretName != ''
+        mirrors: yugabytedb.validateCredentials
+        paths: [credentialsSecretName]
+        message: The credentials secret is required.
+
+  - id: locations
+    title: Locations
+    description: Where the servers run, how many data nodes run in each location, and how many copies of the data are kept.
+    fields:
+      - type: note
+        severity: warning
+        when: context.mode == 'install'
+        text: >-
+          The set of locations and the replication factor are permanent: neither can change after install.
+          Later you can only change the number of tservers in each location.
+      - type: note
+        when: context.mode == 'upgrade'
+        text: >-
+          The set of locations and the replication factor are fixed at install. You can change the number
+          of tservers in each location.
+      - type: note
+        when: context.mode == 'install'
+        text: Spreading the data so a whole location can be lost needs three locations and a replication factor of 3.
+        textExpression: >-
+          size(self.locations) >= 3 && self.replicationFactor >= 3 ?
+          'Every location holds a copy of every tablet, a placement designed to keep the cluster serving when one location is lost.' :
+          'One location tolerates the loss of a server, not of the location. Spreading the data so a whole location can be lost needs three locations and a replication factor of 3.'
+      - type: note
+        when: >-
+          context.gvcLocations != null && self.locations.exists(l, l.name != '') &&
+          context.gvcLocations.exists(g, !(g in self.locations.map(l, l.name)))
+        text: GVC locations not listed here run nothing.
+        textExpression: >-
+          'GVC locations not listed here run nothing: ' +
+          context.gvcLocations.filter(g, !(g in self.locations.map(l, l.name))).join(', ') + '.'
+      - path: locations
+        type: list
+        label: Locations
+        required: true
+        minItems: 1
+        uniqueBy: [name]
+        widget: table
+        newItem: { name: "", tserverReplicas: 1 }
+        itemLabel: "item.tserverReplicas == null ? item.name : item.name + ' × ' + string(item.tserverReplicas)"
+        description: One entry per location; tservers are the data nodes in that location.
+        docs: "#locations"
+        help: >-
+          Every location you list must already be in the GVC: a server with no data yet refuses to start
+          when the GVC lacks one of them. The yb-master servers, one per copy of the data, are spread over
+          the locations in order.
+        item:
+          type: object
+          fields:
+            - path: name
+              type: ref
+              label: Location
+              required: true
+              ref: { kind: location, scope: gvc, format: name, mustExist: error }
+            - path: tserverReplicas
+              type: integer
+              label: Tservers
+              required: true
+              min: 1
+              widget: stepper
+          rules:
+            - rule: context.gvcLocations == null || item.name == '' || item.name in context.gvcLocations
+              paths: [name]
+              message: >-
+                This location is not in the target GVC. Add it to the GVC first: no server can run there, and
+                servers that hold no data yet refuse to start while it is missing.
+            - rule: item.tserverReplicas == null || item.tserverReplicas >= 1
+              mirrors: yugabytedb.validateTopology
+              paths: [tserverReplicas]
+              message: Every location needs at least 1 tserver.
+      - path: replicationFactor
+        type: enum
+        label: Replication factor
+        widget: segmented
+        required: true
+        immutable: The placement is set on the first deploy, and the number of masters follows it.
+        description: >-
+          The copies of every tablet, and the number of yb-master servers. 3 tolerates the loss of one
+          server.
+        options:
+          - { value: 1, label: "1 (testing)" }
+          - { value: 3, label: "3" }
+          - { value: 5, label: "5" }
+          - { value: 7, label: "7" }
+      - path: multiZone
+        type: boolean
+        label: Spread servers across zones
+        description: >-
+          Spreads the servers across the availability zones of each location. Confirm that every location
+          of the GVC supports it first: in `aws-us-west-2` a stateful workload with block volumes and this
+          on has wedged with no error. Once on, never turn it off.
+        docs: "/reference/workload/general#multi-zone"
+    rules:
+      - rule: size(self.locations) > 0
+        mirrors: yugabytedb.validateLocations
+        paths: [locations]
+        message: List at least one location.
+      - rule: isUnique(self.locations.filter(l, l.name != '').map(l, l.name))
+        mirrors: yugabytedb.validateLocations
+        paths: [locations]
+        message: List each location once.
+      - rule: >-
+          self.locations.exists(l, l.tserverReplicas == null) ||
+          sum(self.locations.map(l, l.tserverReplicas)) >= self.replicationFactor
+        mirrors: yugabytedb.validateTopology
+        paths: [locations]
+        message: >-
+          The tservers across all locations must be at least the replication factor: every tablet keeps
+          that many copies, each on a different tserver.
+      - rule: size(self.locations) <= self.replicationFactor
+        mirrors: yugabytedb.validateTopology
+        paths: [replicationFactor]
+        message: >-
+          Use a replication factor at least the number of locations: each location holds at least one copy
+          of every tablet.
+      - rule: self.replicationFactor != 1
+        severity: info
+        paths: [replicationFactor]
+        message: A replication factor of 1 keeps one copy of the data, with no redundancy. Use it for testing only.
+      - rule: >-
+          oldSelf == null ||
+          (self.locations.map(l, l.name).all(n, n in oldSelf.locations.map(o, o.name)) &&
+          oldSelf.locations.map(o, o.name).all(n, n in self.locations.map(l, l.name)))
+        paths: [locations]
+        message: >-
+          The set of locations cannot change after install: the master addresses and the data placement
+          are built from it. Keep the installed locations; change only the tservers in each.
+      - rule: >-
+          oldSelf == null ||
+          self.locations.all(l, !oldSelf.locations.exists(o, o.name == l.name && o.tserverReplicas > l.tserverReplicas))
+        severity: info
+        paths: [locations]
+        message: >-
+          Before removing tservers, drain them: `yb-admin change_blacklist ADD` the tservers being removed,
+          wait for `get_load_move_completion` to reach 100, then apply. Afterwards run `change_blacklist
+          REMOVE` for them, or a tserver added back under that name never receives tablets.
+
+  - id: servers
+    title: Servers
+    description: The YugabyteDB image, the APIs the tservers serve, and the compute of each server.
+    fields:
+      - path: image
+        type: string
+        format: image
+        label: YugabyteDB image
+        required: true
+        docs: "#resources"
+        rules:
+          - rule: oldSelf == null || self.image == oldSelf.image
+            severity: info
+            message: Changing the image restarts every master and tserver, one at a time within each location.
+      - path: ycql.enabled
+        type: boolean
+        label: Cassandra-compatible API (YCQL)
+        description: >-
+          Serves YCQL on port 9042 next to YSQL on 5433, with password authentication. Off, only the
+          PostgreSQL-compatible API runs.
+        rules:
+          - rule: oldSelf == null || self.ycql.enabled == oldSelf.ycql.enabled
+            severity: info
+            message: Turning YCQL on or off restarts every tserver.
+      - path: resources.master
+        type: resources
+        label: Master resources
+        required: true
+        description: Per yb-master. 85% of the memory becomes YugabyteDB's hard memory limit.
+        maxRatio: 4
+        cpu: { min: 25m }
+        memory: { min: 512Mi }
+      - path: resources.tserver
+        type: resources
+        label: Tserver resources
+        required: true
+        description: Per yb-tserver. 85% of the memory becomes YugabyteDB's hard memory limit.
+        maxRatio: 4
+        cpu: { min: 25m }
+        memory: { min: 2Gi }
+    rules:
+      - rule: >-
+          string(self.resources.master.memory).matches('^[0-9]+(Mi|Gi)$') &&
+          string(self.resources.tserver.memory).matches('^[0-9]+(Mi|Gi)$')
+        mirrors: yugabytedb.validateResources
+        paths: [resources.tserver]
+        message: Write both memory values as a whole number of Mi or Gi, such as 4Gi.
+      - rule: memoryBytes(self.resources.tserver.memory) >= 2147483648
+        mirrors: yugabytedb.validateResources
+        paths: [resources.tserver]
+        message: Give each tserver at least 2Gi of memory.
+
+  - id: storage
+    title: Storage and backups
+    description: The volume each master and each tserver keeps its data on, and optional scheduled backups.
+    sections:
+      - id: master-volume
+        title: Master volumes
+        docs: "/reference/volumeset#snapshots"
+        fields:
+          - path: volumeset.master.capacity
+            type: integer
+            label: Capacity per master
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [10, 20, 50]
+          - path: volumeset.master.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`. Snapshots cannot run more often
+              than hourly.
+          - path: volumeset.master.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          - rule: oldSelf == null || self.volumeset.master.capacity >= oldSelf.volumeset.master.capacity
+            paths: [volumeset.master.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volumes.
+      - id: tserver-volume
+        title: Tserver volumes
+        docs: "#storage"
+        fields:
+          - path: volumeset.tserver.capacity
+            type: integer
+            label: Initial capacity per tserver
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [20, 50, 100, 250, 500, 1000]
+            help: >-
+              Uninstalling the release deletes the volume sets, after a final snapshot that is kept as long
+              as the snapshot retention.
+          - path: volumeset.tserver.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`. Snapshots cannot run more often
+              than hourly.
+          - path: volumeset.tserver.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          - rule: oldSelf == null || self.volumeset.tserver.capacity >= oldSelf.volumeset.tserver.capacity
+            paths: [volumeset.tserver.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volumes.
+      - id: autoscaling
+        title: Grow tserver storage automatically
+        toggle: volumeset.tserver.autoscaling.enabled
+        docs: "/reference/volumeset#autoscaling"
+        fields:
+          - path: volumeset.tserver.autoscaling.maxCapacity
+            type: integer
+            label: Maximum capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [100, 200, 500, 1000, 2000]
+          - path: volumeset.tserver.autoscaling.minFreePercentage
+            type: integer
+            label: Scale up below this free space
+            unit: "%"
+            min: 1
+            max: 100
+            required: true
+            suggestions: [10, 20, 30]
+          - path: volumeset.tserver.autoscaling.scalingFactor
+            type: number
+            label: Scaling factor
+            min: 1.1
+            step: 0.1
+            required: true
+            suggestions:
+              - { value: 1.1, label: "1.1×" }
+              - { value: 1.2, label: "1.2× (default)" }
+              - { value: 1.5, label: "1.5×" }
+              - { value: 2, label: "2×" }
+        rules:
+          - rule: self.volumeset.tserver.autoscaling.maxCapacity >= self.volumeset.tserver.capacity
+            paths: [volumeset.tserver.autoscaling.maxCapacity]
+            message: The maximum capacity must be at least the initial capacity.
+      - id: backup
+        title: Scheduled backups
+        toggle: backup.enabled
+        description: >-
+          A cron workload streams a gzipped `ysql_dumpall` of every YSQL database and role to your bucket.
+          YCQL data is not included. The bucket and the cloud account must exist first.
+        docs: "#backup"
+        fields:
+          - type: note
+            text: >-
+              To restore, replay the dump into a fresh release with `ysqlsh -f`. See
+              [Restoring a backup](#restoring-a-backup).
+          - path: backup.provider
+            type: enum
+            label: Destination
+            widget: segmented
+            required: true
+            options:
+              - { value: aws, label: AWS S3 }
+              - { value: gcp, label: Google Cloud Storage }
+          - path: backup.schedule
+            type: string
+            format: cron
+            label: Schedule (UTC)
+            required: true
+          - path: backup.location
+            type: enum
+            label: Run the backup job in
+            required: true
+            optionsFrom: self.locations.filter(l, l.name != '').map(l, l.name)
+            description: >-
+              The one location the job runs in; it is suspended everywhere else. Pick the location nearest
+              your bucket.
+        rules:
+          - rule: self.backup.location in self.locations.map(l, l.name)
+            mirrors: yugabytedb.validateBackup
+            paths: [backup.location]
+            message: The backup location must be one of the configured locations, or the job never runs anywhere.
+          - rule: self.backup.provider in ['aws', 'gcp']
+            mirrors: yugabytedb.validateBackup
+            paths: [backup.provider]
+            message: Choose AWS S3 or Google Cloud Storage.
+      - id: aws
+        title: AWS S3
+        when: self.backup.enabled && self.backup.provider == 'aws'
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Create the bucket, an AWS cloud account and an AWS IAM policy scoped to the bucket **before**
+              you install. [Storage setup](#storage-setup) has the policy JSON.
+          - path: backup.aws.bucket
+            type: string
+            label: Bucket
+            required: true
+            example: true
+            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+            patternMessage: Use 3 to 63 lowercase letters, digits, dots and hyphens, starting and ending with a letter or a digit.
+          - path: backup.aws.region
+            type: string
+            label: Bucket region
+            required: true
+            placeholder: us-east-1
+            pattern: '^[a-z]{2}(-[a-z]+)+-\d$'
+            patternMessage: Use an AWS region code, such as `us-east-1`.
+          - path: backup.aws.cloudAccountName
+            type: ref
+            label: Cloud account
+            required: true
+            help: "An AWS [cloud account](/guides/create-cloud-account) for the bucket's AWS account."
+            ref:
+              kind: cloudaccount
+              format: name
+              filter: { provider: [aws] }
+              mustExist: error
+          - path: backup.aws.policyName
+            type: string
+            label: IAM policy name
+            required: true
+            example: true
+            description: >-
+              An AWS IAM policy scoped to the bucket (an AWS object, not a Control Plane policy). The backup
+              job's identity uses it to reach the bucket.
+            pattern: '^(aws::)?[A-Za-z0-9/+=,.@_-]+$'
+            patternMessage: Use letters, digits and `/ + = , . @ _ -` only, with no spaces, such as `my-backup-policy`.
+          - path: backup.aws.prefix
+            type: string
+            label: Folder prefix
+            required: true
+            pattern: '^(?!/)'
+            patternMessage: Leave out the leading /.
+        rules:
+          - rule: >-
+              self.backup.aws.bucket != '' && self.backup.aws.region != '' &&
+              self.backup.aws.cloudAccountName != '' && self.backup.aws.policyName != ''
+            mirrors: yugabytedb.validateBackup
+            paths: [backup.aws.bucket]
+            message: The bucket, region, cloud account and IAM policy are all required for S3 backups.
+      - id: gcs
+        title: Google Cloud Storage
+        when: self.backup.enabled && self.backup.provider == 'gcp'
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Create the bucket and a GCP cloud account **before** you install. The chart grants the backup
+              job's identity `roles/storage.objectAdmin` on the bucket only.
+          - path: backup.gcp.bucket
+            type: string
+            label: Bucket
+            required: true
+            example: true
+            pattern: '^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$'
+            patternMessage: Use lowercase letters, digits, dots, hyphens and underscores, starting and ending with a letter or a digit.
+          - path: backup.gcp.cloudAccountName
+            type: ref
+            label: Cloud account
+            required: true
+            help: A GCP [cloud account](/guides/create-cloud-account) for the bucket's project.
+            ref:
+              kind: cloudaccount
+              format: name
+              filter: { provider: [gcp] }
+              mustExist: error
+          - path: backup.gcp.prefix
+            type: string
+            label: Folder prefix
+            required: true
+            pattern: '^(?!/)'
+            patternMessage: Leave out the leading /.
+        rules:
+          - rule: self.backup.gcp.bucket != '' && self.backup.gcp.cloudAccountName != ''
+            mirrors: yugabytedb.validateBackup
+            paths: [backup.gcp.bucket]
+            message: The bucket and cloud account are required for GCS backups.
+      - id: backup-job
+        title: Backup job
+        advanced: true
+        when: self.backup.enabled
+        fields:
+          - path: backup.activeDeadlineSeconds
+            type: integer
+            label: Stop a backup run after
+            required: true
+            unit: seconds
+            min: 1
+            max: 86400
+            suggestions: [3600, 7200, 14400, 28800]
+          - path: backup.image
+            type: string
+            format: image
+            label: Backup image
+            required: true
+            description: Its `ysql_dumpall` must come from the same YugabyteDB release as the servers.
+          - path: backup.resources
+            type: resources
+            label: Backup job resources
+            required: true
+    rules:
+      - rule: >-
+          self.volumeset.master.snapshots.schedule != null &&
+          (self.volumeset.master.snapshots.schedule == '' ||
+          self.volumeset.master.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$')) &&
+          self.volumeset.tserver.snapshots.schedule != null &&
+          (self.volumeset.tserver.snapshots.schedule == '' ||
+          self.volumeset.tserver.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+        mirrors: yugabytedb.validateVolumes
+        paths: [volumeset.tserver.snapshots.schedule]
+        message: >-
+          Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an empty
+          string ("") to turn them off.
+      - rule: self.volumeset.master.capacity >= 10 && self.volumeset.tserver.capacity >= 10
+        mirrors: yugabytedb.validateVolumes
+        paths: [volumeset.tserver.capacity]
+        message: Each volume needs at least 10 GiB.
+
+  - id: access
+    title: Access
+    description: Who can connect to YSQL and YCQL, and where the servers may connect out to.
+    sections:
+      - id: internal
+        title: Client access
+        docs: "#internal-access"
+        fields:
+          - type: note
+            text: Clients connect to `RELEASE_NAME-yugabytedb-tserver.GVC_NAME.cpln.local` on port 5433 (YSQL) and 9042 (YCQL).
+            textExpression: >-
+              'Clients connect to `' + context.releaseName + '-yugabytedb-tserver.' +
+              (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 5433 (YSQL)' +
+              (self.ycql.enabled ? ' and 9042 (YCQL).' : '.')
+          - path: internal_access.type
+            type: enum
+            label: Who can connect
+            widget: cards
+            required: true
+            description: >-
+              To YSQL, YCQL and the tserver web UI on port 9000, which has no authentication. This release's own
+              workloads can always connect, and the masters accept this release only. A firewall change can take a
+              few minutes to take effect.
+            options:
+              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
+              - { value: same-org, label: Same org, description: Any workload in this org. }
+              - { value: workload-list, label: Specific workloads, description: "The workloads listed below, plus this release's own." }
+          - path: internal_access.workloads
+            type: list
+            label: Allowed workloads
+            widget: tags
+            when: self.internal_access.type == 'workload-list'
+            item:
+              type: ref
+              ref: { kind: workload, gvc: any, format: relativeLink, mustExist: warning }
+        rules:
+          - rule: >-
+              self.internal_access.type != 'workload-list' ||
+              (self.internal_access.workloads != null && size(self.internal_access.workloads) > 0)
+            severity: info
+            paths: [internal_access.workloads]
+            message: With "Specific workloads" and an empty list, only this release's own workloads can connect.
+      - id: outbound
+        title: Outbound access
+        description: >-
+          Internet addresses the servers may connect to, for example the targets of `postgres_fdw`. Empty
+          blocks all outbound internet traffic.
+        fields:
+          - path: external_access.tserver_outboundAllowCIDR
+            type: list
+            label: Tserver outbound CIDRs
+            widget: tags
+            item:
+              type: string
+              format: cidr
+          - path: external_access.master_outboundAllowCIDR
+            type: list
+            label: Master outbound CIDRs
+            widget: tags
+            advanced: true
+            item:
+              type: string
+              format: cidr
+
+rules:
+  - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
+    paths: [multiZone]
+    message: >-
+      Keep this on. The servers' volumes are spread across zones, and with it off a server whose volume is
+      in another zone cannot be scheduled and the rollout stops at it.
+  - rule: "!has(self.gvc)"
+    mirrors: yugabytedb.validateNoLegacyGvc
+    paths: [locations]
+    message: >-
+      There is no `gvc` key: the chart deploys into the GVC you install into, and its locations are the
+      `locations` list. Remove `gvc` from the values.

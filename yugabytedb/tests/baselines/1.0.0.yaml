@@ -1,0 +1,56 @@
+# yugabytedb 1.0.0 — production shape: the default install (one location, three tservers, replication
+# factor 3, YCQL on) at the smallest size that runs, credentials in a prerequisite secret.
+#
+# The GVC has three locations although the default uses one: that also proves a GVC location the release
+# does not list runs nothing. The three-loc variant spreads one tserver and one master over each location,
+# the shape that survives losing a location.
+#
+# First version: no upgrade source yet.
+locations: [aws-us-east-1, aws-us-east-2, aws-us-west-2]
+timeoutSeconds: 1200
+
+generated:
+  apppw: hex
+  superpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      superuserPassword: "{gen.superpw}"
+      username: e2e
+      password: "{gen.apppw}"
+      database: e2e
+
+vars:
+  app_user: e2e
+  app_password: "{gen.apppw}"
+  app_db: e2e
+  super_password: "{gen.superpw}"
+  rf: "3"
+  tservers: "3"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      tserverReplicas: 3
+  replicationFactor: 3
+  credentialsSecretName: "{secrets.creds.name}"
+  resources:
+    master:
+      cpu: 500m
+      memory: 1Gi
+    tserver:
+      cpu: 1
+      memory: 2Gi
+
+variants:
+  - name: three-loc
+    values:
+      locations:
+        - name: aws-us-east-1
+          tserverReplicas: 1
+        - name: aws-us-east-2
+          tserverReplicas: 1
+        - name: aws-us-west-2
+          tserverReplicas: 1

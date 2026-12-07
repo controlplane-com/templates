@@ -1,0 +1,12 @@
+Mattermost is deploying as {{ include "mattermost.name" . }} in GVC {{ .Values.global.cpln.gvc }} (location {{ .Values.location }}).
+
+  Status:   cpln workload get-deployments {{ include "mattermost.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  Endpoint: cpln workload get {{ include "mattermost.name" . }} --gvc {{ .Values.global.cpln.gvc }} -o yaml (status.canonicalEndpoint)
+{{- if not .Values.publicAccess.enabled }}
+  Private:  cpln port-forward {{ include "mattermost.name" . }} 8065:8065 --gvc {{ .Values.global.cpln.gvc }}, then open http://localhost:8065
+{{- end }}
+  Sign in:  the username and password in secret {{ .Values.admin.secretName }} (read on the first boot only)
+  Database: {{ include "mattermost.postgres.host" . }}:5432
+
+If the deployment stays unready with empty logs, a prerequisite secret is missing: see
+status.versions[].message in the Status command above.

@@ -54,6 +54,8 @@ pickInsteadIf:
     template: mysql
   - need: PostgreSQL-compatible distributed SQL
     template: cockroach
+  - need: both PostgreSQL- and Cassandra-compatible APIs on one distributed cluster
+    template: yugabytedb
 
 prerequisites:
   - kind: other

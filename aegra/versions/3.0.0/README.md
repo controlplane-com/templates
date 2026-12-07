@@ -29,6 +29,8 @@ Secret names are org-wide, so give each release its own secret.
 
 **Optional secrets**, each a dictionary created the same way: agent secrets (any keys your agent reads, such as `OPENAI_API_KEY`), Langfuse keys (`publicKey`, `secretKey`), and a Redis password (`password`, URL-safe: letters, digits, `-`, `_`, `.`).
 
+**Public access** needs your own image with an auth handler (see [Authentication](#authentication)). The chart refuses `publicAccess.enabled: true` until you set `auth.handlerConfigured: true`.
+
 ## Bring your own agent
 
 The default image is a community build of Aegra 0.11.0 with Aegra's example agents: `stress_test` runs with no model key, and `agent` needs `OPENAI_API_KEY` in the agent secrets. To serve your own graphs, build an image from it with your code and an `aegra.json`:
@@ -57,6 +59,66 @@ cpln image build --name my-agent:1 --dockerfile Dockerfile --push   # builds lin
 ```
 
 Only your graphs are served; the example agents of the default image are not registered. Each graph appears in `/assistants/search` under an id generated from its name (the `graph_id` is the name you listed in `aegra.json`); call it with `"assistant_id": "my_agent"`.
+
+## Authentication
+
+Aegra lets every caller in as `anonymous` unless the `aegra.json` in your image names an auth handler: a Python function that reads the request headers and returns a user or raises ([Aegra authentication](https://docs.aegra.dev/guides/authentication)). The default image has none, so keep `publicAccess` off with it and use `cpln port-forward`.
+
+To add one, put a handler next to your graphs, name it in `aegra.json`, and build the image as in [Bring your own agent](#bring-your-own-agent). This handler accepts one shared API key in the `X-Api-Key` header, the header the hosted Agent Chat UI sends:
+
+```python
+# my_auth.py
+import hmac
+import os
+
+from langgraph_sdk import Auth
+
+auth = Auth()
+
+
+@auth.authenticate
+async def authenticate(headers: dict) -> dict:
+    expected = os.environ.get("AEGRA_API_KEY", "")
+    supplied = headers.get("x-api-key", "")
+    if not expected or not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise Auth.exceptions.HTTPException(status_code=401, detail="Invalid or missing API key")
+    return {"identity": "api-key-user", "is_authenticated": True}
+```
+
+```json
+{
+  "dependencies": ["."],
+  "graphs": { "my_agent": "./my_agent/graph.py:graph" },
+  "auth": { "path": "./my_auth.py:auth" }
+}
+```
+
+Create the key as an agent secret and pass it to the handler:
+
+```bash
+cpln secret create-dictionary --name my-aegra-agent-secrets \
+  --entry AEGRA_API_KEY="$(openssl rand -hex 32)"
+```
+
+```yaml
+aegra:
+  image: MY_AGENT_IMAGE         # the image value cpln image build printed
+agentSecrets:
+  secretName: my-aegra-agent-secrets
+  keys: [AEGRA_API_KEY]
+auth:
+  handlerConfigured: true       # the chart sets AUTH_TYPE=custom
+publicAccess:
+  enabled: true
+```
+
+The health endpoints (`/ready`, `/live`, `/health`), `/info` and `/docs` stay open; the API endpoints need the key. A JWT or OAuth handler works the same way: read the `authorization` header and verify the token (examples in the Aegra guide).
+
+With `auth.handlerConfigured: true` the chart sets `AUTH_TYPE=custom`. On Aegra 0.13.0 and later that makes Aegra refuse to start when the handler is missing or does not load. Aegra 0.11.0, the default image's version, ignores the setting: a handler that fails to load is skipped with a warning in the logs and every caller is let in. Whatever the version, check that a request without the key is refused before you share the URL:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST PUBLIC_URL/assistants/search -H 'content-type: application/json' -d '{}'   # 401
+```
 
 ## Configuration
 
@@ -87,8 +149,10 @@ agentSecrets:
 ### Access
 
 ```yaml
+auth:
+  handlerConfigured: false      # true = your image has an auth handler; the chart sets AUTH_TYPE=custom
 publicAccess:
-  enabled: false                # true = public *.cpln.app URL. Aegra has NO auth unless your image adds a handler
+  enabled: false                # true = public *.cpln.app URL; refused unless auth.handlerConfigured is true
 internalAccess:
   type: same-gvc                # none | same-gvc | same-org | workload-list
   workloads: []                 # used only with workload-list
@@ -236,7 +300,19 @@ redis:
 
 Point the LangGraph SDK (`langgraph_sdk.get_client(url=...)`) or Agent Chat UI at the URL and use the graph name as the assistant id.
 
-Aegra has no UI of its own. To chat with an agent in a browser, open the hosted [Agent Chat UI](https://agentchat.vercel.app) with your public URL and a graph name, for example `https://agentchat.vercel.app/?apiUrl=PUBLIC_URL&assistantId=stress_test`. The browser calls Aegra directly, so it needs the public URL, and anyone with that URL can call your agents unless your image adds an auth handler.
+Aegra has no UI of its own. To chat with an agent in a browser, open the hosted [Agent Chat UI](https://agentchat.vercel.app) and enter your public URL as the deployment URL, a graph name as the assistant ID, and your API key in the **LangSmith API Key** field. The UI sends the key as `X-Api-Key`, which the handler in [Authentication](#authentication) checks. The browser calls Aegra directly, so it needs the public URL.
+
+With the SDK, pass the same key: `get_client(url=PUBLIC_URL, api_key=KEY)` sends it as `X-Api-Key`.
+
+## Upgrading from 2.x
+
+3.0.0 refuses `publicAccess.enabled: true` unless `auth.handlerConfigured` is also true. A release with public access off upgrades with no change.
+
+- **Your image has an auth handler** (`"auth"` in its `aegra.json`): add `auth.handlerConfigured: true` to your values. The chart then also sets `AUTH_TYPE=custom`; on Aegra 0.13.0 and later a handler that does not load stops Aegra from starting instead of letting everyone in.
+- **It has none:** anyone with the URL can run your agents today. Upgrade with `publicAccess.enabled: false` and reach Aegra with `cpln port-forward`, or add a handler first ([Authentication](#authentication)).
+- `AUTH_TYPE` in `aegra.extraEnv` or `agentSecrets.keys` is now refused; the chart sets it from `auth.handlerConfigured`.
+
+Turning public access off removes the public URL within a few minutes; clients that used it, such as a hosted Agent Chat UI, stop connecting.
 
 ## Upgrading from 2.0.0
 
@@ -295,7 +371,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 ## Important Notes
 
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
-- Aegra has no authentication unless your image configures an auth handler in `aegra.json`. Keep `publicAccess` off without one: anyone with the URL could run your agents and read every thread.
+- Aegra has no authentication unless your image names an auth handler in `aegra.json`. The chart refuses `publicAccess` without `auth.handlerConfigured: true`; set it only when your image really has a handler, and check that an unauthenticated request gets 401 ([Authentication](#authentication)).
 - Langfuse in another GVC: set that Langfuse release's `internalAccess` to `same-org`, or Aegra cannot reach it.
 - Rotating a secret does not restart Aegra; run `cpln workload force-redeployment RELEASE_NAME-aegra --gvc GVC_NAME` afterwards.
 - A run whose database stays unreachable for more than 30 seconds ends in `error`; submit it again. Aegra itself restarts until the database is back.

@@ -33,6 +33,10 @@ spec:
           value: 'cpln://secret/{{ $db }}.database'
         - name: REDIS_BROKER_ENABLED
           value: "true"
+        {{- if dig "handlerConfigured" false (.Values.auth | default dict) }}
+        - name: AUTH_TYPE
+          value: custom
+        {{- end }}
         {{- if include "aegra.redis.authEnabled" . }}
         - name: AEGRA_REDIS_PASSWORD
           value: 'cpln://secret/{{ include "aegra.redis.secretName" . }}.{{ include "aegra.redis.secretKey" . }}'

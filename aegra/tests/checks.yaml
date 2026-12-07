@@ -298,3 +298,34 @@ checks:
       stdout: "(?s)^SERVER_VERSION_NUM=18[0-9]{4}$.*^VECTOR=1$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: public-endpoint-closed
+    description: >-
+      With public access off (the default, and the only shape the chart allows without a declared auth handler),
+      the API answers on the workload itself while a request to its public canonical endpoint from outside the
+      GVC is refused by the firewall with an HTTP error.
+    issue: "#5622"
+    since: 3.0.0
+    exec:
+      workload: "{release}-aegra"
+      container: aegra
+      script: |
+        python3 - <<'PY'
+        import os, urllib.error, urllib.request
+        def status(url):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url), timeout=30) as r:
+                    return str(r.status)
+            except urllib.error.HTTPError as e:
+                return str(e.code)
+            except Exception as e:
+                return 'ERR ' + type(e).__name__
+        local = status('http://127.0.0.1:2026/info')
+        public = status(os.environ.get('CPLN_GLOBAL_ENDPOINT', '').rstrip('/') + '/info')
+        print('LOCAL_OK' if local == '200' else 'LOCAL_BAD %s' % local)
+        print(('PUBLIC_BLOCKED %s' if public.startswith('4') else 'PUBLIC_OPEN_OR_UNKNOWN %s') % public)
+        PY
+    expect:
+      stdout: "(?s)^LOCAL_OK\nPUBLIC_BLOCKED 4[0-9][0-9]$"
+    retries: 6
+    retryDelaySeconds: 20

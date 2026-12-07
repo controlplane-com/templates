@@ -66,7 +66,7 @@ Env names the chart renders itself (or Aegra reads and the chart controls). Refu
 aegra.extraEnv and agentSecrets.keys, with the LANGFUSE_ and CPLN_ prefixes.
 */}}
 {{- define "aegra.reservedEnv" -}}
-HOST PORT POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB REDIS_BROKER_ENABLED REDIS_URL AEGRA_REDIS_PASSWORD OTEL_TARGETS DATABASE_URL RUN_MIGRATIONS_ON_STARTUP
+HOST PORT POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB REDIS_BROKER_ENABLED REDIS_URL AEGRA_REDIS_PASSWORD OTEL_TARGETS DATABASE_URL RUN_MIGRATIONS_ON_STARTUP AUTH_TYPE
 {{- end }}
 
 
@@ -77,6 +77,7 @@ HOST PORT POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_D
 {{- include "aegra.validateReplicas" . -}}
 {{- include "aegra.validateTimeout" . -}}
 {{- include "aegra.validateInternalAccess" . -}}
+{{- include "aegra.validatePublicAccess" . -}}
 {{- include "aegra.validateAgentSecrets" . -}}
 {{- include "aegra.validateEnvNames" . -}}
 {{- include "aegra.validateLangfuse" . -}}
@@ -122,6 +123,16 @@ HOST PORT POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_PASSWORD POSTGRES_D
 {{- end -}}
 {{- if and (eq $t "workload-list") (not .Values.internalAccess.workloads) -}}
 {{- fail "aegra: internalAccess.workloads must list at least one workload link (//gvc/GVC_NAME/workload/WORKLOAD_NAME) when internalAccess.type is workload-list" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Aegra lets every caller in as `anonymous` unless the image's aegra.json names an auth handler, and the
+chart cannot see inside the image: public access needs the user to declare one (auth.handlerConfigured).
+*/}}
+{{- define "aegra.validatePublicAccess" -}}
+{{- if and .Values.publicAccess.enabled (not (dig "handlerConfigured" false (.Values.auth | default dict))) -}}
+{{- fail "aegra: publicAccess.enabled needs an auth handler — Aegra serves every caller as `anonymous` unless your image's aegra.json names one, so anyone with the URL could run your agents and read every thread. Build an image with a handler and set auth.handlerConfigured: true (README, Authentication), or keep publicAccess.enabled false and use cpln port-forward." -}}
 {{- end -}}
 {{- end }}
 

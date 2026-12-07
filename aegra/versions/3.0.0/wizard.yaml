@@ -382,12 +382,13 @@ steps:
           (self.agentSecrets.keys + self.aegra.extraEnv.map(e, e.name)).all(n,
           !(n in ['HOST', 'PORT', 'POSTGRES_HOST', 'POSTGRES_PORT', 'POSTGRES_USER', 'POSTGRES_PASSWORD',
           'POSTGRES_DB', 'REDIS_BROKER_ENABLED', 'REDIS_URL', 'AEGRA_REDIS_PASSWORD', 'OTEL_TARGETS',
-          'DATABASE_URL', 'RUN_MIGRATIONS_ON_STARTUP']) && !n.startsWith('LANGFUSE_'))
+          'DATABASE_URL', 'RUN_MIGRATIONS_ON_STARTUP', 'AUTH_TYPE']) && !n.startsWith('LANGFUSE_'))
         mirrors: aegra.validateEnvNames
         paths: [agentSecrets.keys, aegra.extraEnv]
         message: >-
           The chart sets HOST, PORT, POSTGRES_*, REDIS_*, AEGRA_REDIS_PASSWORD, OTEL_TARGETS, DATABASE_URL,
-          RUN_MIGRATIONS_ON_STARTUP and LANGFUSE_* itself; remove them from the keys and extra variables.
+          RUN_MIGRATIONS_ON_STARTUP, AUTH_TYPE and LANGFUSE_* itself; remove them from the keys and extra
+          variables (AUTH_TYPE follows My image has an auth handler).
       - rule: (self.agentSecrets.keys + self.aegra.extraEnv.map(e, e.name)).all(n, !n.startsWith('CPLN_'))
         mirrors: aegra.validateEnvNames
         paths: [agentSecrets.keys, aegra.extraEnv]
@@ -407,20 +408,41 @@ steps:
 
   - id: access
     title: Access
-    description: The public endpoint, which workloads can reach Aegra inside Control Plane, and whether the bundled Redis asks for a password.
+    description: The auth handler, the public endpoint, which workloads can reach Aegra inside Control Plane, and whether the bundled Redis asks for a password.
     sections:
       - title: Public endpoint
         docs: "#connecting"
         fields:
           - type: note
             severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0 && self.publicAccess.enabled
             text: >-
-              Aegra has no authentication unless your image configures an auth handler in `aegra.json`. Without
-              one, anyone with the URL can run your agents. Reach a private server with `cpln port-forward`.
+              This version refuses the public endpoint without an auth handler. If your image has one, turn on My
+              image has an auth handler; otherwise turn the public endpoint off and use `cpln port-forward`.
+          - path: auth.handlerConfigured
+            type: boolean
+            label: My image has an auth handler
+            description: >-
+              Aegra checks callers only through an auth handler that your image names in `aegra.json`; the default
+              image has none and lets every caller in. On, the chart sets `AUTH_TYPE=custom`. Required for the
+              public endpoint.
+            help: >-
+              Before you rely on it, check that a request without your credential gets 401. Without a public
+              endpoint, reach Aegra with `cpln port-forward <release>-aegra 2026:2026`.
           - path: publicAccess.enabled
             type: boolean
             label: Serve on the public HTTPS endpoint
             description: A public `*.cpln.app` URL. Firewall changes take 30 seconds to a few minutes to take effect.
+        rules:
+          - rule: "!self.publicAccess.enabled || self.auth.handlerConfigured"
+            mirrors: aegra.validatePublicAccess
+            paths: [publicAccess.enabled]
+            message: >-
+              The public endpoint needs an auth handler: without one, anyone with the URL can run your agents and
+              read every thread. Build an image with a handler and turn on My image has an auth handler, or keep
+              the endpoint off and use `cpln port-forward`.
       - title: Internal access
         fields:
           - path: internalAccess.type

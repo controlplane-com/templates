@@ -21,14 +21,20 @@ aegra:
 
 # ─── Agent secrets (optional prerequisite) ───────────────────────────────────
 # A `dictionary` secret you create; every key listed in `keys` becomes an env var of the same
-# name (model provider keys, your auth handler's signing secret). "" = none.
+# name (model provider keys, your auth handler's API key or signing secret). "" = none.
 agentSecrets:
   secretName: ""                # e.g. my-aegra-agent-secrets
   keys: []                      # e.g. [OPENAI_API_KEY, JWT_SECRET]
 
+# ─── Authentication ───────────────────────────────────────────────────────────
+# Aegra checks callers only through an auth handler that YOUR image names in aegra.json
+# ("auth": {"path": ...}); the default image has none (README "Authentication").
+auth:
+  handlerConfigured: false      # true = your image has a handler; the chart sets AUTH_TYPE=custom. Required for publicAccess
+
 # ─── Access ───────────────────────────────────────────────────────────────────
 publicAccess:
-  enabled: false                # true = public *.cpln.app URL. Aegra has NO auth unless your image adds a handler
+  enabled: false                # true = public *.cpln.app URL; refused unless auth.handlerConfigured is true
 internalAccess:
   type: same-gvc                # none | same-gvc | same-org | workload-list
   workloads: []                 # used only with workload-list

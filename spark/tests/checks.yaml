@@ -81,7 +81,7 @@ checks:
     timeoutSeconds: 240
 
   - id: decommission-denied-when-public
-    description: With public Web UIs the master refuses worker decommission requests, even from loopback (405).
+    description: With public Web UIs the master refuses worker decommission requests, even from loopback (403 under DENY).
     issue: "#5622"
     since: 2.0.0
     scenarios: "\\[public\\]"
@@ -98,7 +98,7 @@ checks:
             print('DECOMMISSION', e.code)
         "
     expect:
-      stdout: "^DECOMMISSION 405$"
+      stdout: "^DECOMMISSION 403$"
     retries: 3
     retryDelaySeconds: 15
 
@@ -114,6 +114,6 @@ checks:
       container: spark-master
       script: *decom
     expect:
-      stdout: "^DECOMMISSION 405$"
+      stdout: "^DECOMMISSION 404$"
     retries: 3
     retryDelaySeconds: 15

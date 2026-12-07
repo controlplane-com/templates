@@ -4,13 +4,19 @@
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 
-values: {}
+# Worker decommissioning on, so the master registers /workers/kill and the decommission checks can tell
+# Spark's LOCAL mode (private: 404 for an unknown host) from DENY (public: 403).
+values:
+  sparkDefaults:
+    spark.decommission.enabled: "true"
 
 # The Web UIs opened to one documentation address (TEST-NET-3, routes nowhere): the chart must turn the
 # UI kill and worker-decommission actions off. The firewall itself is a render gate (helm template).
 variants:
   - name: public
     values:
+      sparkDefaults:
+        spark.decommission.enabled: "true"
       publicAccess:
         allowedCIDRs:
           - 203.0.113.10/32

@@ -73,6 +73,12 @@ steps:
             description: >-
               Optional. The URL ToolJet uses in links and redirects, with `https://`. Leave empty to use the
               canonical endpoint.
+          - path: tooljet.allowSignups
+            type: boolean
+            label: Allow self sign-up
+            description: >-
+              Off, only people you invite get an account. On, anyone who can reach ToolJet can create an account
+              and joins your workspace as an end user, whatever ToolJet's own sign-up settings show.
           # The ToolJet workload is type standard, so the platform's 4:1 limit for stateful workloads does not apply.
           - path: tooljet.resources
             type: resources
@@ -274,8 +280,13 @@ steps:
             type: boolean
             label: Public HTTPS endpoint
             description: >-
-              The UI and API on the workload's `*.cpln.app` endpoint. The first visitor to finish onboarding
-              becomes the Super Admin, so finish it right after install.
+              The UI and API on the workload's `*.cpln.app` endpoint. Leave it off for a new install: until an
+              account exists, whoever opens ToolJet first becomes its Super Admin. Create yours over `cpln
+              port-forward`, then upgrade with this on.
+            help: >-
+              Run `cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME`, open `http://localhost:3000`
+              and complete the setup form. Then upgrade with this switch on; the firewall change takes 30 seconds
+              to about 10 minutes.
           - path: internalAccess.type
             type: enum
             label: Who can connect internally
@@ -301,6 +312,20 @@ steps:
                 format: relativeLink
                 mustExist: warning
     rules:
+      - rule: "!self.publicAccess.enabled || !self.tooljet.allowSignups"
+        severity: warning
+        paths: [tooljet.allowSignups]
+        message: >-
+          With public access and self sign-up both on, anyone on the internet can create an account in your
+          workspace. Invite users instead, or keep ToolJet private.
+      - when: context.mode == 'install'
+        rule: "!self.publicAccess.enabled"
+        severity: warning
+        paths: [publicAccess.enabled]
+        message: >-
+          A new ToolJet makes whoever completes its setup first the Super Admin, and with this on anyone on the
+          internet can. Install private, create your Super Admin over port-forward (README, First sign-in), then
+          upgrade with this on.
       - rule: self.internalAccess.type != 'workload-list' || size(self.internalAccess.workloads) > 0
         severity: info
         paths: [internalAccess.workloads]
@@ -461,6 +486,15 @@ yamlOnly:
       A Sentinel needs little; set its limits (maxCpu, maxMemory) and reservations in YAML.
 
 migrations:
+  # 3.0.0 changes the publicAccess.enabled default from true to false (a fresh public ToolJet hands its Super Admin
+  # to the first visitor). Carry-over moves changed values only, so a release that kept the old default would take
+  # the new one and turn private. An installed release already has its Super Admin, so keep its setting.
+  - fromVersions: "<3.0.0"
+    to: publicAccess.enabled
+    valueExpr: "has(self.publicAccess.enabled) ? self.publicAccess.enabled : true"
+    note: >-
+      The new default for public access is off, for new installs. This release keeps its installed setting; its
+      Super Admin already exists, so leaving it public is safe.
   # 2.0.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory
   # (it refuses the old names at render).
   - { fromVersions: "<2.0.0", from: redis.redis.resources.cpu, to: redis.redis.resources.maxCpu }

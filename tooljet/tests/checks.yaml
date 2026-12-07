@@ -208,3 +208,99 @@ checks:
       stdout: "(?s)^DATA=16$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:16.*Upgrade > Database server > Postgres image"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── Private by default (3.0.0, work item 5618) ──
+  # A fresh ToolJet makes whoever completes /setup first its Super Admin, so 3.0.0 ships publicAccess.enabled:
+  # false and the admin is created over `cpln port-forward`. The probe below asks the workload's own canonical
+  # endpoint (CPLN_GLOBAL_ENDPOINT, the public *.cpln.app URL) from inside the container: with the external
+  # firewall closed it is refused, with it open it serves /api/health. public-when-enabled is its counterpart on
+  # the [keep-public] upgrade, so the same probe is shown to see an open endpoint. The loopback lines are the
+  # must-succeed control: the app (UI shell and API) answers on 127.0.0.1:3000, the address port-forward reaches.
+  - id: private-by-default
+    description: >-
+      On the default values the ToolJet UI and API are not reachable on the public endpoint, while ToolJet serves
+      its UI and API on 127.0.0.1:3000 inside the container (the port-forward path). After an upgrade from 2.0.0
+      with its own values this also proves the release turned private, as the README warns.
+    since: 3.0.0
+    scenarios: "^(?!.*\\[keep-public\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        node -e '
+        const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
+        const get = (u) => fetch(u, { signal: AbortSignal.timeout(15000) });
+        (async () => {
+          const ui = await get("http://127.0.0.1:3000/").then(async (r) => r.status + " " + ((await r.text()).includes("id=\"app-loader\"") ? "TOOLJET_SHELL" : "OTHER")).catch((e) => "ERR " + e.message);
+          console.log("LOCAL_UI " + ui);
+          const h = await get("http://127.0.0.1:3000/api/health").then((r) => r.status).catch((e) => "ERR " + e.message);
+          console.log("LOCAL_HEALTH " + h);
+          if (!ep.startsWith("https://")) return console.log("NO_ENDPOINT " + ep);
+          const p = await get(ep + "/api/health").then(async (r) => [r.status, (await r.text()).slice(0, 120)]).catch((e) => ["ERR", e.message]);
+          console.log((p[0] === 200 ? "PUBLIC_OPEN " : "PUBLIC_CLOSED ") + p[0] + " " + String(p[1]).replace(/\n/g, " "));
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^LOCAL_UI 200 TOOLJET_SHELL$.*^LOCAL_HEALTH 200$.*^PUBLIC_CLOSED "
+    # After the upgrade from a public 2.0.0 release the firewall change takes up to ~10 minutes to apply.
+    retries: 24
+    retryDelaySeconds: 30
+    timeoutSeconds: 90
+
+  - id: public-when-enabled
+    description: >-
+      A 2.0.0 release upgraded with publicAccess.enabled: true (what the README tells a user who wants to stay
+      public) still serves ToolJet on its public endpoint. The counterpart of private-by-default: the same probe
+      reports the endpoint open.
+    since: 3.0.0
+    scenarios: "\\[keep-public\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        node -e '
+        const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
+        fetch(ep + "/api/health", { signal: AbortSignal.timeout(15000) })
+          .then(async (r) => console.log((r.status === 200 ? "PUBLIC_OPEN " : "PUBLIC_CLOSED ") + r.status + " " + (await r.text()).slice(0, 120).replace(/\n/g, " ")))
+          .catch((e) => console.log("PUBLIC_CLOSED ERR " + e.message));'
+    expect:
+      stdout: "^PUBLIC_OPEN 200 "
+    retries: 10
+    retryDelaySeconds: 30
+    timeoutSeconds: 90
+
+  - id: setup-refused-after-admin
+    description: >-
+      Once the Super Admin exists (admin-login-and-table-row creates it, or the release had it before the
+      upgrade), a stranger cannot claim the instance: a second /setup is refused (403), self sign-up is refused
+      both instance-wide and into the existing workspace (406, DISABLE_SIGNUPS from tooljet.allowSignups: false;
+      2.0.0 answered 201 to the instance-wide one and let the stranger sign in), and the stranger cannot sign in.
+      The Super Admin still can (the must-succeed control).
+    since: 3.0.0
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const post = (p, b) => fetch(U + p, { method: "POST", headers: J, body: JSON.stringify(b) });
+        const msg = async (r) => r.status + " " + (await r.text()).slice(0, 160).replace(/\n/g, " ");
+        const S = { email: "stranger-e2e@example.com", name: "Stranger Danger", password: "Stranger-Pass-123" };
+        (async () => {
+          const a = await post("/authenticate", { email: process.env.EMAIL, password: process.env.PW });
+          const body = await a.json();
+          console.log("ADMIN_LOGIN " + a.status);
+          const org = body.current_organization_id || body.currentOrganizationId;
+          console.log("SETUP " + await msg(await post("/onboarding/setup-super-admin", { ...S, workspaceName: "pwned" })));
+          console.log("SIGNUP " + await msg(await post("/onboarding/signup", S)));
+          console.log("WS_SIGNUP " + await msg(await post("/onboarding/signup", { ...S, organizationId: org })));
+          const s = await post("/authenticate", { email: S.email, password: S.password });
+          console.log("STRANGER_LOGIN " + s.status);
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 406 .*^WS_SIGNUP 406 .*^STRANGER_LOGIN 401$"
+    retries: 4
+    retryDelaySeconds: 15

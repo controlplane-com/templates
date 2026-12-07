@@ -1,5 +1,8 @@
 # ToolJet
 
+> **Upgrading from 2.0.0:** the UI is now private by default and self sign-up is off. To keep a public release
+> public, set `publicAccess.enabled: true` in your values — see [Upgrading from 2.0.0](#upgrading-from-200).
+>
 > **Upgrading from 1.x:** new installs run the bundled database on PostgreSQL 19. A 1.x release's data is
 > PostgreSQL 16, so upgrade it with `postgres.image: postgres:16` in your values, or move the data to 19 — see
 > [Upgrading from 1.x](#upgrading-from-1x).
@@ -8,7 +11,7 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
 
 ## Architecture
 
-- **ToolJet server** — a `standard` HTTP workload (`RELEASE_NAME-tooljet`, port 3000) serving the UI + API; scale with `tooljet.replicas`. Runs DB migrations automatically on boot. PostgREST (ToolJet Database API) and a fallback Redis run inside the container — no extra workloads.
+- **ToolJet server** — a `standard` HTTP workload (`RELEASE_NAME-tooljet`, port 3000) serving the UI + API, private until you turn on `publicAccess`; scale with `tooljet.replicas`. Runs DB migrations automatically on boot. PostgREST (ToolJet Database API) and a fallback Redis run inside the container — no extra workloads.
 - **PostgreSQL** (`postgres` subchart 4.1.0, PostgreSQL 19) — one instance, three databases, all auto-created on first boot: `tooljet` (apps, users, encrypted datasource creds), `tooljet_db` (the ToolJet Database, with one schema and one login role per workspace) and `sample_db` (ToolJet's sample data source). A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, optional) — shared job queue + multiplayer coordination; required when `tooljet.replicas >= 2`. Pinned to one data node + one sentinel.
 - **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds ToolJet's root-of-trust keys.
@@ -70,6 +73,7 @@ tooljet:
   image: tooljet/tooljet:v3.20.204-lts
   replicas: 1                 # >=2 requires redis.enabled=true
   host: ""                    # empty = derive from the canonical *.cpln.app endpoint; set (with https://) for a custom domain
+  allowSignups: false         # false = invited users only; true = anyone who reaches ToolJet can sign up and join your workspace
   resources:
     minCpu: 500m
     maxCpu: 2000m
@@ -100,7 +104,7 @@ smtp:
 
 ```yaml
 publicAccess:
-  enabled: true               # HTTPS UI + API on the auto *.cpln.app endpoint; false = internal-only
+  enabled: false              # true = HTTPS UI + API on the auto *.cpln.app endpoint; turn on after the first sign-in
 internalAccess:
   type: same-gvc              # none | same-gvc | same-org | workload-list
   workloads: []               # used only with workload-list
@@ -143,12 +147,35 @@ redis:
 
 | Target | Address | Credentials |
 |---|---|---|
-| Public UI + API | the canonical endpoint — read `status.canonicalEndpoint` (below) | first visitor to complete onboarding becomes Super Admin |
+| UI from your machine | `cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME`, then `http://localhost:3000` | account login (the first account becomes Super Admin, see [First sign-in](#first-sign-in)) |
+| Public UI + API (`publicAccess.enabled: true`) | the canonical endpoint — read `status.canonicalEndpoint` (below) | account login |
 | Internal (same GVC) | `http://RELEASE_NAME-tooljet.GVC_NAME.cpln.local:3000` | account login |
 | Health | `GET /api/health` | none |
 | PostgreSQL (internal) | `RELEASE_NAME-postgres.GVC_NAME.cpln.local:5432` | from your `postgres.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 
 The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`cpln workload get RELEASE_NAME-tooljet --gvc GVC_NAME -o yaml`).
+
+## First sign-in
+
+Until an account exists, whoever opens ToolJet first creates the **Super Admin**, so the UI starts private. Create yours over a port-forward, then make it public:
+
+1. Install with the defaults and wait until `RELEASE_NAME-tooljet` is ready (`cpln workload get-deployments RELEASE_NAME-tooljet --gvc GVC_NAME`).
+2. Forward the UI to your machine and leave it running:
+
+   ```bash
+   cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME
+   ```
+
+3. Open `http://localhost:3000` in Chrome, Edge or Firefox, complete the setup form, then stop the port-forward.
+4. To reach ToolJet from the internet, upgrade with public access on, keeping the rest of your values:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set publicAccess.enabled=true
+   ```
+
+   The firewall change takes from 30 seconds to about 10 minutes. Then sign in at the canonical endpoint (`status.canonicalEndpoint`) or your `tooljet.host`.
+
+Once the Super Admin exists, a second setup is refused. Self sign-up is off (`tooljet.allowSignups: false`), so new users join only by invitation: invite them under Workspace settings → Users. With `allowSignups: true`, anyone who can reach ToolJet can create an account and joins your workspace as an end user, whatever ToolJet's own sign-up settings show.
 
 ## Rotating the Redis password
 
@@ -174,6 +201,18 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 ```
 
 ToolJet is briefly unavailable while it restarts (with `tooljet.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
+
+## Upgrading from 2.0.0
+
+**Self sign-up is now off.** 2.0.0 let anyone who reached ToolJet create an account in your workspace, even with sign-up turned off in ToolJet's settings. 3.0.0 accepts invited users only (`tooljet.allowSignups: false`). Accounts created before the upgrade stay: review them under Workspace settings → Users and archive any you did not invite.
+
+**Public access is now off by default.** `publicAccess.enabled` is now `false`. `cpln helm upgrade` does not reuse the installed values, so a 2.0.0 release that kept the public default and is upgraded with a values file that does not set it **becomes private**: its public endpoint stops answering within a few minutes, and the data is untouched. To keep it public, set it explicitly, in your values file or on the command line. That is safe on an existing release: its Super Admin already exists, so nobody can claim the instance.
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set publicAccess.enabled=true
+```
+
+The Console upgrade wizard keeps the installed setting for you. If a release turned private by accident, run the upgrade again with the setting; it answers again once the firewall change applies (30 seconds to about 10 minutes).
 
 ## Upgrading from 1.x
 
@@ -290,7 +329,9 @@ Check the object size before restoring from one.
 - **Every prerequisite secret must exist before install** — the keys secret (`secrets.name`), the database credentials secret (`postgres.config.credentialsSecretName`) and, with Redis auth on, the Redis password secret (`redis.redis.auth.fromSecret.name`). A missing secret wedges the deployment with zero log lines; see Prerequisites for how to diagnose it.
 - **`SECRET_KEY_BASE` and `LOCKBOX_MASTER_KEY` are write-once — never rotate them.** Rotating `LOCKBOX_MASTER_KEY` corrupts every stored datasource credential.
 - **Without a ToolJet license the free tier allows 2 apps** — creating a third is refused with `You have reached your maximum limit for apps.`
-- **The first visitor to complete the UI onboarding becomes the instance Super Admin** — open the endpoint and create your admin account immediately after install; self-signup stays off until the Super Admin enables it.
+- **Create the Super Admin before you turn on public access** — until an account exists, whoever completes the setup first becomes it. See [First sign-in](#first-sign-in).
+- **Upgrading a public 2.0.0 release: set `publicAccess.enabled: true`** in your values, or it becomes private. See [Upgrading from 2.0.0](#upgrading-from-200).
+- **Leave `tooljet.allowSignups` off on a public install** — on, anyone on the internet can create an account in your workspace; ToolJet's own sign-up setting does not stop it.
 - **Scaling to `replicas >= 2` requires `redis.enabled: true`** — replicas coordinate the job queue and multiplayer editing through the shared Redis; the install fails validation otherwise.
 - **Keep `redis.redis.replicas` at 1** — ToolJet's Redis client is not Sentinel-aware; more data nodes would route writes to read-only replicas.
 - **First boot takes several minutes** — the entrypoint waits for Postgres, creates both databases, and runs all migrations before serving. Subsequent boots are much faster.

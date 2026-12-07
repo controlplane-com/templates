@@ -7,6 +7,9 @@ tooljet:
   # Public base URL ToolJet advertises (links, redirects) — set WITH https://.
   # Empty = derive from the platform canonical endpoint (CPLN_GLOBAL_ENDPOINT).
   host: ""
+  # Off = only people you invite get an account (ToolJet's DISABLE_SIGNUPS). On = anyone who can reach
+  # ToolJet can create an account and joins your workspace as an end user.
+  allowSignups: false
   resources:
     minCpu: 500m
     maxCpu: 2000m
@@ -25,8 +28,8 @@ secrets:
   name: my-tooljet-secrets
 
 # ─── SMTP / email (optional) ──────────────────────────────────────
-# Off by default → zero-config install works; the first visitor to the UI
-# becomes the Super Admin without email. Enable for invites / password reset.
+# Off by default → zero-config install works; the Super Admin is created in the
+# UI without email. Enable for invites / password reset.
 smtp:
   enabled: false               # NOTE: only takes effect at INITIAL install — a first-boot migration seeds it; enabling via a later upgrade does nothing
   host: smtp.example.com       # SMTP server host (SMTP_DOMAIN)
@@ -39,8 +42,10 @@ smtp:
     secretName: ""
 
 # ─── Access ───────────────────────────────────────────────────────
+# Private by default: whoever opens a fresh ToolJet first becomes its Super Admin. Create
+# yours over `cpln port-forward` (README, "First sign-in"), then upgrade with true.
 publicAccess:
-  enabled: true               # HTTPS UI + API on the auto *.cpln.app endpoint; false = internal-only
+  enabled: false              # true = HTTPS UI + API on the auto *.cpln.app endpoint
 internalAccess:
   type: same-gvc              # none | same-gvc | same-org | workload-list
   workloads: []               # used only with workload-list

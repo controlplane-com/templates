@@ -199,6 +199,7 @@ spec:
         httpGet:
           path: /health/ready
           port: 8080
+          scheme: HTTP
         timeoutSeconds: 5
       env:
         {{- if .Values.kafka_orchestrator.env }}
@@ -375,9 +376,9 @@ spec:
   identityLink: //identity/{{ include "kafka.name" . }}
   rolloutOptions:
     maxSurgeReplicas: 25%
-    maxUnavailableReplicas: '1'
     minReadySeconds: {{ .Values.kafka.minReadySeconds }}
     scalingPolicy: Parallel
+    terminationGracePeriodSeconds: 90
   securityOptions:
     filesystemGroupId: 1001
   supportDynamicTags: false

@@ -73,6 +73,7 @@ spec:
       {{- end }}
       ports:
         - number: 8080
+          protocol: http
       volumes:
         - path: /etc/config.yaml
           recoveryPolicy: retain

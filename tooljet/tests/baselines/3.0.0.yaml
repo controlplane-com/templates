@@ -43,7 +43,7 @@ values:
 
 # 3.0.0 makes the UI private by default (a fresh public ToolJet hands its Super Admin to the first visitor).
 # A 2.0.0 release was public by default:
-#  - upgraded with its own values (which never set publicAccess), it turns private: private-by-default proves
+#  - upgraded with its own values (which never set publicAccess), it turns private: endpoint-closed-after-upgrade proves
 #    the flip the README's "Upgrading from 2.0.0" warns about;
 #  - upgraded with publicAccess.enabled: true, as that section tells a user who wants to stay public, it stays
 #    public (public-when-enabled) and its existing Super Admin cannot be replaced (setup-refused-after-admin).

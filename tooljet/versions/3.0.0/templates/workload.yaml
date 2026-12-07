@@ -28,10 +28,13 @@ spec:
         # ── Public base URL — empty host derives from the platform canonical endpoint ──
         - name: TOOLJET_HOST
           value: {{ if .Values.tooljet.host }}{{ .Values.tooljet.host | quote }}{{ else }}"$(CPLN_GLOBAL_ENDPOINT)"{{ end }}
-        # ── Self sign-up: off unless tooljet.allowSignups (invited users only). The first-user setup is
-        #    not affected: it is guarded only by "no user exists yet". ──
+        {{- if not .Values.tooljet.allowSignups }}
+        # ── Self sign-up off (invited users only). Rendered only when off: unset is ToolJet's open
+        #    sign-up, so allowSignups: true never depends on how ToolJet reads "false". The first-user
+        #    setup is not affected: it is guarded only by "no user exists yet". ──
         - name: DISABLE_SIGNUPS
-          value: {{ (not .Values.tooljet.allowSignups) | toString | quote }}
+          value: "true"
+        {{- end }}
         # ── Root-of-trust keys (user prerequisite dictionary secret) ──
         - name: SECRET_KEY_BASE
           value: cpln://secret/{{ .Values.secrets.name }}.SECRET_KEY_BASE

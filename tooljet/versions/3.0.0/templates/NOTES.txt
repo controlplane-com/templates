@@ -10,10 +10,12 @@ ToolJet is deploying as {{ include "tooljet.name" . }} in GVC {{ .Values.global.
 
   Public access is OFF. Create the Super Admin from your machine (the first account becomes it):
     cpln port-forward {{ include "tooljet.name" . }} 3000:3000 --gvc {{ .Values.global.cpln.gvc }}
-  then open http://localhost:3000 and finish the setup. Then make it public by upgrading with
-  publicAccess.enabled: true (README, "First sign-in").
-  Upgraded a public 2.x release? Its Super Admin already exists: upgrade again with
-  publicAccess.enabled: true to keep it public (README, "Upgrading from 2.0.0").
+  then open http://localhost:3000 and finish the setup. To make it public, add
+    publicAccess:
+      enabled: true
+  to your values file, keep it there, and upgrade with -f that file (README, "First sign-in").
+  Upgraded a public 2.x release? Its Super Admin already exists: add the same setting to your
+  values file and upgrade again to keep it public (README, "Upgrading from 2.0.0").
 {{- end }}
 
 UPGRADING FROM tooljet 1.x? This chart defaults the database to PostgreSQL 19, and its data

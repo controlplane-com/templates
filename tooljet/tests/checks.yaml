@@ -211,66 +211,83 @@ checks:
 
   # ── Private by default (3.0.0, work item 5618) ──
   # A fresh ToolJet makes whoever completes /setup first its Super Admin, so 3.0.0 ships publicAccess.enabled:
-  # false and the admin is created over `cpln port-forward`. The probe below asks the workload's own canonical
-  # endpoint (CPLN_GLOBAL_ENDPOINT, the public *.cpln.app URL) from inside the container: with the external
-  # firewall closed it is refused, with it open it serves /api/health. public-when-enabled is its counterpart on
-  # the [keep-public] upgrade, so the same probe is shown to see an open endpoint. The loopback lines are the
-  # must-succeed control: the app (UI shell and API) answers on 127.0.0.1:3000, the address port-forward reaches.
-  - id: private-by-default
+  # false and the admin is created over `cpln port-forward`. One probe, run from inside the container, reports
+  # loopback (the address port-forward reaches) and the workload's own canonical endpoint (CPLN_GLOBAL_ENDPOINT,
+  # the public *.cpln.app URL; "none" when unset). A just-created endpoint also answers non-200 for a while, so a
+  # closed endpoint is only asserted after an upgrade from 2.0.0, whose endpoint was open before.
+  - id: app-serves-loopback
+    issue: "#5618"
     description: >-
-      On the default values the ToolJet UI and API are not reachable on the public endpoint, while ToolJet serves
-      its UI and API on 127.0.0.1:3000 inside the container (the port-forward path). After an upgrade from 2.0.0
-      with its own values this also proves the release turned private, as the README warns.
+      ToolJet serves its UI shell and API on 127.0.0.1:3000 inside the container, the address the README's
+      port-forward first sign-in uses (the must-succeed control for the endpoint checks below).
     since: 3.0.0
-    scenarios: "^(?!.*\\[keep-public\\])"
     exec:
       workload: "{release}-tooljet"
       container: tooljet
       shell: bash
-      script: |
+      script: &access-probe |
         node -e '
         const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
-        const get = (u) => fetch(u, { signal: AbortSignal.timeout(15000) });
+        async function probe(u, marker) {
+          try {
+            const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+            const t = await r.text();
+            return r.status + (t.includes(marker) ? " ok" : " other");
+          } catch (e) { return "closed " + ((e.cause && e.cause.code) || e.name); }
+        }
         (async () => {
-          const ui = await get("http://127.0.0.1:3000/").then(async (r) => r.status + " " + ((await r.text()).includes("id=\"app-loader\"") ? "TOOLJET_SHELL" : "OTHER")).catch((e) => "ERR " + e.message);
-          console.log("LOCAL_UI " + ui);
-          const h = await get("http://127.0.0.1:3000/api/health").then((r) => r.status).catch((e) => "ERR " + e.message);
-          console.log("LOCAL_HEALTH " + h);
-          if (!ep.startsWith("https://")) return console.log("NO_ENDPOINT " + ep);
-          const p = await get(ep + "/api/health").then(async (r) => [r.status, (await r.text()).slice(0, 120)]).catch((e) => ["ERR", e.message]);
-          console.log((p[0] === 200 ? "PUBLIC_OPEN " : "PUBLIC_CLOSED ") + p[0] + " " + String(p[1]).replace(/\n/g, " "));
-        })().catch((e) => console.log("ERROR " + e));'
+          const ui = await probe("http://127.0.0.1:3000/", "id=\"app-loader\"");
+          const api = await probe("http://127.0.0.1:3000/api/health", "\"works\"");
+          const pub = ep.startsWith("https://") ? await probe(ep + "/api/health", "\"works\"") : "none";
+          console.log("LOCAL_UI " + ui + " | LOCAL_API " + api + " | PUBLIC " + pub);
+        })();'
     expect:
-      stdout: "(?s)^LOCAL_UI 200 TOOLJET_SHELL$.*^LOCAL_HEALTH 200$.*^PUBLIC_CLOSED "
-    # After the upgrade from a public 2.0.0 release the firewall change takes up to ~10 minutes to apply.
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC .+$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 90
+
+  - id: endpoint-closed-after-upgrade
+    issue: "#5618"
+    description: >-
+      A public 2.0.0 release upgraded with its own values (which never set publicAccess) turns private, as the
+      README's "Upgrading from 2.0.0" warns: the app still answers on loopback, the canonical endpoint exists but
+      no longer serves ToolJet. Its endpoint answered before the upgrade, so a non-200 here proves it closed.
+    since: 3.0.0
+    scenarios: "^upgrade (?!.*\\[keep-public\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC (?!200 ok|none).+$"
+    # The firewall can take several minutes to close.
     retries: 24
     retryDelaySeconds: 30
     timeoutSeconds: 90
 
   - id: public-when-enabled
+    issue: "#5618"
     description: >-
-      A 2.0.0 release upgraded with publicAccess.enabled: true (what the README tells a user who wants to stay
-      public) still serves ToolJet on its public endpoint. The counterpart of private-by-default: the same probe
-      reports the endpoint open.
+      A 2.0.0 release upgraded with publicAccess.enabled: true in its values (what the README tells a user who
+      wants to stay public) still serves ToolJet on its public endpoint. The counterpart of
+      endpoint-closed-after-upgrade: the same probe sees an open endpoint.
     since: 3.0.0
     scenarios: "\\[keep-public\\]"
     exec:
       workload: "{release}-tooljet"
       container: tooljet
       shell: bash
-      script: |
-        node -e '
-        const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
-        fetch(ep + "/api/health", { signal: AbortSignal.timeout(15000) })
-          .then(async (r) => console.log((r.status === 200 ? "PUBLIC_OPEN " : "PUBLIC_CLOSED ") + r.status + " " + (await r.text()).slice(0, 120).replace(/\n/g, " ")))
-          .catch((e) => console.log("PUBLIC_CLOSED ERR " + e.message));'
+      script: *access-probe
     expect:
-      stdout: "^PUBLIC_OPEN 200 "
-    retries: 10
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC 200 ok$"
+    retries: 24
     retryDelaySeconds: 30
     timeoutSeconds: 90
 
   - id: setup-refused-after-admin
+    issue: "#5618"
     description: >-
       Once the Super Admin exists (admin-login-and-table-row creates it, or the release had it before the
       upgrade), a stranger cannot claim the instance: a second /setup is refused (403), self sign-up is refused

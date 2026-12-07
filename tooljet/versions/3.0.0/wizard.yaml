@@ -285,14 +285,14 @@ steps:
               port-forward`, then upgrade with this on.
             help: >-
               Run `cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME`, open `http://localhost:3000`
-              and complete the setup form. Then upgrade with this switch on; the firewall change takes 30 seconds
-              to about 10 minutes.
+              and complete the setup form. Then upgrade with this switch on, and keep it on in every later upgrade.
+              The firewall change can take several minutes to apply; retry the endpoint until it answers.
           - path: internalAccess.type
             type: enum
             label: Who can connect internally
             widget: cards
             required: true
-            description: Firewall changes take 30 seconds to a few minutes to take effect.
+            description: Firewall changes can take several minutes to apply.
             options:
               - { value: none, label: None, description: No workload can reach ToolJet internally. }
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }

@@ -507,7 +507,7 @@ See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/
 - **A changed password in a credentials secret takes effect only after `cpln workload force-redeployment`** of the workloads that read it.
 - **The Kafbat UI and REST Proxy images are unpinned** (`:latest`), so a redeploy may pick up newer builds of either.
 - **Replication factor is derived from `kafka.replicas`** unless you override it in `extra_configurations`. A single-broker cluster cannot replicate, so topics created there survive nothing.
-- **Broker JMX listens on loopback only (4.6.0).** It has no authentication, so nothing outside the broker container can reach port 5557; read the JMX exporter's metrics on port 5556, or run JMX tools with `cpln workload exec` in the broker's `kafka` container.
+- **Broker JMX listens on loopback only (4.6.0).** It has no authentication, so only the containers of the same broker replica (the bundled exporter among them) reach port 5557; read the JMX exporter's metrics on port 5556.
 - **Uninstalling deletes the volume sets**, and with them every topic's log.
 - **A connector that is `FAILED` with "Failed to find any class" after its plugin arrived late needs a worker restart** (`cpln workload force-redeployment`). A REST restart does not rescan the plugins folder.
 - **After changing a secret a connector reads, run `cpln workload force-redeployment`** on its Connect workload; running workers keep the value they read at start.

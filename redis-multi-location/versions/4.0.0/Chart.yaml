@@ -2,12 +2,12 @@ apiVersion: v2
 name: redis-multi-location
 description: One Redis or Valkey cluster stretched across locations, with Sentinel failover on location loss
 type: application
-version: 3.1.0
+version: 4.0.0
 appVersion: "7.4"
 
 annotations:
   created: "2025-12-13"
-  lastModified: "2026-11-25"
+  lastModified: "2026-12-07"
   createsGvc: false
 
 dependencies:

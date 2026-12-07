@@ -59,7 +59,7 @@ redis:
   # BEFORE install — see Prerequisites in the README.
   passwordSecretName: "" # e.g. my-redis-password
   publicAccess:
-    enabled: false
+    enabled: false # true requires redis.passwordSecretName; refused at render otherwise
     address: redis.my-domain.com # a domain you own; prove ownership before enabling
   volumeset:
     initialCapacity: 20 # GiB
@@ -84,7 +84,7 @@ sentinel:
   # Same shape as redis.passwordSecretName, and independent of it.
   passwordSecretName: "" # e.g. my-redis-sentinel-password
   publicAccess:
-    enabled: false
+    enabled: false # true requires sentinel.passwordSecretName; refused at render otherwise
     address: redis-sentinel.my-domain.com # a domain you own
   volumeset: # Sentinel's own state (its rewritten config), 10 GiB per location
     snapshots:
@@ -101,7 +101,7 @@ firewall:
   # List your clients here; do not list this release's workloads.
   workloads: []
   #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
-  externalInboundAllowCIDR: "" # comma-separated; defaults to 0.0.0.0/0 when publicAccess is on
+  externalInboundAllowCIDR: "" # comma-separated, e.g. your clients' 203.0.113.0/24; empty = 0.0.0.0/0 when publicAccess is on
   externalOutboundAllowCIDR: "" # comma-separated
 
 # ─── Backups ──────────────────────────────────────────────────────────────────

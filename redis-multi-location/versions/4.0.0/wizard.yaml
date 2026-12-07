@@ -615,11 +615,11 @@ steps:
             paths: [redis.publicAccess.address]
             message: A Redis hostname is required while public access to Redis is on.
           - rule: self.redis.passwordSecretName != null && self.redis.passwordSecretName != ''
-            severity: info
+            mirrors: redis-ml.validatePublicAccess
             paths: [redis.publicAccess.enabled]
             message: >-
-              Redis has no password, so anyone who can reach the public ports can read and write the data.
-              Choose a Redis password secret under Authentication.
+              Public access to Redis needs a Redis password: without one, anyone who can reach the public ports
+              can read and write the data. Choose a Redis password secret under Authentication.
           - rule: >-
               context.gvcSpec == null || (has(context.gvcSpec.loadBalancer) &&
               has(context.gvcSpec.loadBalancer.dedicated) && context.gvcSpec.loadBalancer.dedicated)
@@ -666,11 +666,12 @@ steps:
               Public access needs a dedicated load balancer on the GVC, which this chart cannot enable. Enable
               it in the GVC's load balancer settings first.
           - rule: self.sentinel.passwordSecretName != null && self.sentinel.passwordSecretName != ''
-            severity: info
+            mirrors: redis-ml.validatePublicAccess
             paths: [sentinel.publicAccess.enabled]
             message: >-
-              Sentinel has no password, so anyone who can reach the public ports can send it commands without
-              credentials. Choose a Sentinel password secret under Authentication.
+              Public access to Sentinel needs a Sentinel password: without one, anyone who can reach the public
+              ports can reconfigure Sentinel and force failovers. Choose a Sentinel password secret under
+              Authentication.
           - rule: >-
               oldSelf == null || oldSelf.sentinel.publicAccess.enabled != true ||
               self.sentinel.publicAccess.address == oldSelf.sentinel.publicAccess.address

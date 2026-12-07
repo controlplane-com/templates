@@ -36,8 +36,9 @@ have **at least two locations**; for a single-location cluster, use the `redis` 
    check this themselves at boot and refuse to bootstrap a cluster that could never fail over. Extra
    locations in the GVC are fine; nothing runs in them.
 
-2. **For authentication only** — one or two `opaque` secrets, created **before** installing. Passwords
-   are never values, so they never land in the Helm release:
+2. **For authentication, and for public access** — one or two `opaque` secrets, created **before**
+   installing. Each tier with public access on needs its own password (the chart refuses public access
+   without one). Passwords are never values, so they never land in the Helm release:
 
    ```bash
    # The Redis password (redis.passwordSecretName)
@@ -49,7 +50,7 @@ have **at least two locations**; for a single-location cluster, use the `redis` 
 
    Each secret is `opaque` with `encoding: plain`, and its **payload is the password itself** — one
    value, so no keys. Read one back with `cpln secret reveal my-redis-password -o yaml`. Leave the matching
-   `passwordSecretName` empty to run without that password.
+   `passwordSecretName` empty to run without that password (internal access only).
 
 3. **For backups only** — a bucket and a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account). Supported providers:
@@ -158,7 +159,7 @@ redis:
   # BEFORE install — see Prerequisites in the README.
   passwordSecretName: "" # e.g. my-redis-password
   publicAccess:
-    enabled: false
+    enabled: false # true requires redis.passwordSecretName; refused at render otherwise
     address: redis.my-domain.com # a domain you own; prove ownership before enabling
   volumeset:
     initialCapacity: 20 # GiB
@@ -185,7 +186,7 @@ sentinel:
   # Same shape as redis.passwordSecretName, and independent of it.
   passwordSecretName: "" # e.g. my-redis-sentinel-password
   publicAccess:
-    enabled: false
+    enabled: false # true requires sentinel.passwordSecretName; refused at render otherwise
     address: redis-sentinel.my-domain.com # a domain you own
   volumeset: # Sentinel's own state (its rewritten config), 10 GiB per location
     snapshots:
@@ -209,7 +210,7 @@ firewall:
   # List your clients here; do not list this release's workloads.
   workloads: []
   #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
-  externalInboundAllowCIDR: "" # comma-separated; defaults to 0.0.0.0/0 when publicAccess is on
+  externalInboundAllowCIDR: "" # comma-separated, e.g. your clients' 203.0.113.0/24; empty = 0.0.0.0/0 when publicAccess is on
   externalOutboundAllowCIDR: "" # comma-separated
 ```
 
@@ -353,15 +354,34 @@ pointed at a GVC without one will not serve traffic. Set an address you own, and
 that deploy completes — Control Plane rejects a domain whose ownership is unproven. Disable DNS
 proxying if your registrar offers it: TCP traffic must pass through directly.
 
+Each public tier needs its password secret, and the chart refuses public access without it. Limit
+`firewall.externalInboundAllowCIDR` to your clients' addresses; left empty, it allows `0.0.0.0/0` and
+the password is the only protection:
+
+```yaml
+redis:
+  passwordSecretName: my-redis-password            # opaque secret; must exist before install
+  publicAccess:
+    enabled: true
+    address: redis.my-domain.com
+sentinel:
+  passwordSecretName: my-redis-sentinel-password   # Sentinel's own password
+  publicAccess:
+    enabled: true
+    address: redis-sentinel.my-domain.com
+firewall:
+  externalInboundAllowCIDR: "203.0.113.0/24"       # your clients' addresses, comma-separated
+```
+
 Ports are assigned per replica: Redis gets `6380`, `6381`, … (one per replica across all locations),
 Sentinel gets `26380`, `26381`, … (one per location).
 
 ```bash
-redis-cli -h redis.my-domain.com -p 6380 ping            # Redis replica 0
-redis-cli -h redis-sentinel.my-domain.com -p 26380 ping  # Sentinel in the first location
+redis-cli -h redis.my-domain.com -p 6380 --no-auth-warning -a "$REDIS_PASSWORD" ping               # Redis replica 0
+redis-cli -h redis-sentinel.my-domain.com -p 26380 --no-auth-warning -a "$SENTINEL_PASSWORD" ping  # Sentinel in the first location
 ```
 
-Add `--no-auth-warning -a "$PASSWORD"` to either if you set the matching password.
+Without the password, every command returns `NOAUTH Authentication required.`
 
 ## Connecting
 
@@ -385,6 +405,15 @@ MASTER_PORT=$(echo $MASTER_INFO | cut -d' ' -f2)
 redis-cli -h $MASTER_HOST -p $MASTER_PORT --no-auth-warning -a "$REDIS_PASSWORD" SET my-key "Hello world"
 redis-cli -h {release}-redis.{gvc}.cpln.local -p 6379 --no-auth-warning -a "$REDIS_PASSWORD" GET my-key
 ```
+
+## Upgrading from 3.1.0
+
+4.0.0 refuses public access without a password on that tier. A release without public access, or with
+`passwordSecretName` set on every public tier, upgrades with no change. A release with public access on
+and no password: create the missing secret(s) (see [Prerequisites](#prerequisites)) and set
+`redis.passwordSecretName` and/or `sentinel.passwordSecretName` in the same upgrade. Adding the Redis
+password restarts every Redis instance at once and Sentinel starts a failover, so plan it as a write
+outage (see Important Notes); clients must send the password from then on.
 
 ## Upgrading in place from 2.2.0
 
@@ -469,7 +498,6 @@ Values that changed:
   trigger one: measured at 5 minutes with the workload version unchanged and the **old password
   still accepted**. There is no error and the workload stays healthy throughout, so a rotation looks
   like it worked while the old credential keeps working indefinitely. Apply it with:
-- **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 
   ```bash
   cpln workload force-redeployment <workload> --gvc <gvc>
@@ -509,6 +537,12 @@ Values that changed:
 - **`publicAccess` needs a dedicated load balancer that this chart cannot enable.** It no longer
   creates the GVC, so enable the dedicated load balancer on your GVC before installing with public
   access on; otherwise the `domain` is created and never serves traffic.
+- **Public access requires a password on each exposed tier.** `redis.publicAccess.enabled` without
+  `redis.passwordSecretName`, or `sentinel.publicAccess.enabled` without `sentinel.passwordSecretName`,
+  is refused at render.
+- **Traffic on the public ports is not encrypted.** The password and the data cross the internet in
+  plain text; list only your clients' addresses in `firewall.externalInboundAllowCIDR`.
+- **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 - **Data survives an upgrade but not an uninstall** — `helm uninstall` deletes the volume sets, after a final volume snapshot kept for the configured `retentionDuration`.
 - **Upgrading from 3.0.0 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `redis.volumeset.snapshots.schedule: ""` and `sentinel.volumeset.snapshots.schedule: ""` to keep scheduled ones off.
 

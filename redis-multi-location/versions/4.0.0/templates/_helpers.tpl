@@ -285,17 +285,25 @@ Validate the engine choice
 {{- end -}}
 
 {{/*
-Validate public access
+Validate public access. Each public tier needs an address and its own password
+secret: a public Redis or Sentinel port with no AUTH lets anyone on the internet
+read and write data, run CONFIG SET or drive a failover.
 */}}
 {{- define "redis-ml.validatePublicAccess" -}}
 {{- if .Values.redis.publicAccess.enabled -}}
 {{- if not .Values.redis.publicAccess.address -}}
 {{- fail "redis.publicAccess.address is required when redis.publicAccess.enabled is true — set it to a subdomain you control, e.g. redis.my-domain.com" -}}
 {{- end -}}
+{{- if not .Values.redis.passwordSecretName -}}
+{{- fail "redis.publicAccess.enabled needs a Redis password: without one, anyone who can reach the public ports can read and write every key. Create an opaque secret holding the password and set redis.passwordSecretName to its name (see Prerequisites in the README)." -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.sentinel.publicAccess.enabled -}}
 {{- if not .Values.sentinel.publicAccess.address -}}
 {{- fail "sentinel.publicAccess.address is required when sentinel.publicAccess.enabled is true — set it to a subdomain you control, e.g. redis-sentinel.my-domain.com" -}}
+{{- end -}}
+{{- if not .Values.sentinel.passwordSecretName -}}
+{{- fail "sentinel.publicAccess.enabled needs a Sentinel password: without one, anyone who can reach the public ports can reconfigure Sentinel and force failovers. Create an opaque secret holding the password and set sentinel.passwordSecretName to its name (see Prerequisites in the README)." -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

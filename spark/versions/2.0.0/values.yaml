@@ -10,7 +10,7 @@ master:
 
 # ─── Workers (executor host tier) ────────────────────────────────
 workers:
-  replicas: 1        # 1 = proven single shape; >1 forms a multi-worker cluster (see README)
+  replicas: 1        # 1 = a single worker; >1 forms a multi-worker cluster (see README)
   cores: 2           # SPARK_WORKER_CORES — cores this worker offers to the cluster
   memory: 2g         # SPARK_WORKER_MEMORY — memory offered to executors (keep < maxMemory)
   minCpu: 500m

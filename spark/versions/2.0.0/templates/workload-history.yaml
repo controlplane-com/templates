@@ -12,6 +12,12 @@ spec:
     - name: spark-history
       image: {{ .Values.image }}
       inheritEnv: false
+      env:
+        # Checksum of the rendered spark-defaults.conf: any change to it changes this
+        # spec, so the daemon restarts and reads the new file (a secret update alone
+        # does not restart a running workload).
+        - name: SPARK_CONF_CHECKSUM
+          value: {{ include (print $.Template.BasePath "/secret-conf.yaml") . | sha256sum | quote }}
       command: "/bin/bash"
       args:
         - "-c"

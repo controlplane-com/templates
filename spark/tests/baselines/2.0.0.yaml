@@ -17,3 +17,13 @@ variants:
 
 upgradeFrom:
   - version: 1.0.1
+  # An existing private 1.0.1 release opened by the upgrade: the [public] checks then run on an upgraded
+  # master. (A 1.0.1 release that was already public cannot be the starting point: the starting install
+  # uses 1.0.1's own baseline, and opening that to 0.0.0.0/0 in CI is the exposure this version removes.)
+  - version: 1.0.1
+    values: new
+    name: public
+    set:
+      publicAccess:
+        allowedCIDRs:
+          - 203.0.113.10/32

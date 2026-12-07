@@ -359,7 +359,7 @@ steps:
               applications. Leave the list empty unless you must open them from outside Control Plane; the
               port-forward above works without it.
     rules:
-      - rule: "!has(self.publicAccess.enabled) || dyn(self.publicAccess)['enabled'] != true"
+      - rule: "!has(self.publicAccess.enabled) || string(dyn(self.publicAccess)['enabled']) != 'true'"
         mirrors: spark.validatePublicAccess
         paths: [publicAccess.allowedCIDRs]
         message: >-

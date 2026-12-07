@@ -11,7 +11,7 @@ Deploys an Apache Spark standalone cluster — a master (cluster manager + Web U
 - **identity + policy** — shared by all workloads; carries the cloud-account binding (keyless) when the History Server is on, and `reveal` on the rendered config secret.
 - **config secret** — a rendered `spark-defaults.conf` (reverse proxy, pinned RPC ports, event-log + S3A config).
 
-No GVC and no persistent volume are created. Every workload runs in each location of the GVC, and the template was validated in a single-location GVC, so install it into one. The S3/GCS bucket and cloud account are **user-created prerequisites** when the History Server is enabled.
+No GVC and no persistent volume are created. Every workload runs in each location of the GVC, so install it into a single-location GVC.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ image: apache/spark:4.0.4-scala2.13-java17-python3-ubuntu
 
 ```yaml
 workers:
-  replicas: 1        # 1 = proven single shape; >1 forms a multi-worker cluster
+  replicas: 1        # 1 = a single worker; >1 forms a multi-worker cluster
   cores: 2           # cores this worker offers to the cluster (SPARK_WORKER_CORES)
   memory: 2g         # memory offered to executors (keep below maxMemory)
   minCpu: 500m
@@ -41,28 +41,13 @@ workers:
 
 ### Master / Spark Connect / History Server
 
-Each tier exposes `minCpu`/`maxCpu`/`minMemory`/`maxMemory`. Connect and the History Server are off by default:
+Each tier also takes `minCpu`/`maxCpu`/`minMemory`/`maxMemory` (defaults in `values.yaml`: master, Connect and History Server 250m-1 CPU, 512Mi-1Gi). Connect and the History Server are off by default:
 
 ```yaml
-master:
-  minCpu: 250m
-  maxCpu: 1
-  minMemory: 512Mi
-  maxMemory: 1Gi
-
 connect:
   enabled: false     # true starts a Spark Connect gRPC server on :15002
-  minCpu: 250m
-  maxCpu: 1
-  minMemory: 512Mi
-  maxMemory: 1Gi
-
 historyServer:
   enabled: false     # true starts the History Server on :18080 — requires storage.* + a bucket
-  minCpu: 250m
-  maxCpu: 1
-  minMemory: 512Mi
-  maxMemory: 1Gi
 ```
 
 ### Object storage (required when `historyServer.enabled`)
@@ -96,17 +81,13 @@ internalAccess:
 
 publicAccess:
   allowedCIDRs: []    # IP ranges that may open the Master + History Web UIs; empty = private
+  # allowedCIDRs:
+  #   - 203.0.113.10/32   # e.g. your office or VPN egress address
 ```
 
-Spark's Web UIs have no login, so `publicAccess.allowedCIDRs` is their only protection. To open the Master UI (and the History Server UI, when on) on their public `cpln.app` endpoints, list the specific addresses that may reach them, such as your office or VPN egress address:
+Spark's Web UIs have no login, so `publicAccess.allowedCIDRs` is their only protection: list only addresses you trust to open the Master UI (and the History Server UI, when on) on their public `cpln.app` endpoints.
 
-```yaml
-publicAccess:
-  allowedCIDRs:
-    - 203.0.113.10/32
-```
-
-Every entry must be an IPv4 or IPv6 range with a prefix length. `0.0.0.0/0`, `::/0`, IPv4 ranges broader than `/8` and IPv6 ranges broader than `/32` are refused at install. Only the Web UI port is published: workers, the cluster port (7077) and Spark Connect stay internal. While the list is set, the template writes `spark.ui.killEnabled false` and `spark.master.ui.decommission.allow.mode DENY`, so a visitor cannot kill applications or decommission workers, and it refuses `sparkDefaults` that turn either back on or enable the REST submission server (`spark.master.rest.enabled`). A change to the list takes a few minutes to reach the firewall.
+`0.0.0.0/0`, `::/0`, IPv4 ranges broader than `/8` and IPv6 ranges broader than `/32` are refused. Only the Web UI port is published; workers, the cluster port (7077) and Spark Connect stay internal. While the list is set, the UIs cannot kill applications or decommission workers (`spark.ui.killEnabled false`, `spark.master.ui.decommission.allow.mode DENY`), and `sparkDefaults` that undo either or set `spark.master.rest.enabled` are refused. A change to the list takes a few minutes to reach the firewall.
 
 ## Submitting jobs
 
@@ -130,10 +111,8 @@ cpln workload exec RELEASE_NAME-spark-master --gvc GVC_NAME --container spark-ma
 | Master Web UI | `RELEASE_NAME-spark-master.GVC_NAME.cpln.local:8080` | worker + app UIs proxied behind it |
 | Spark Connect | `sc://RELEASE_NAME-spark-connect.GVC_NAME.cpln.local:15002` | when `connect.enabled` |
 | History Server | `RELEASE_NAME-spark-history.GVC_NAME.cpln.local:18080` | when `historyServer.enabled` |
-
-### Reaching a private UI
-
-Reach a private UI in a browser with `cpln port-forward RELEASE_NAME-spark-master 8080:8080 --gvc GVC_NAME` (and `RELEASE_NAME-spark-history 18080:18080`). There are no credentials — Spark's Web UIs and cluster port are unauthenticated.
+| Public Web UIs | `status.canonicalEndpoint` of `RELEASE_NAME-spark-master` (and `-spark-history`) | only from `publicAccess.allowedCIDRs` |
+| Private Web UIs | `cpln port-forward RELEASE_NAME-spark-master 8080:8080 --gvc GVC_NAME`, `cpln port-forward RELEASE_NAME-spark-history 18080:18080 --gvc GVC_NAME` | then `http://localhost:8080` / `:18080`; no credentials |
 
 ## Storage setup
 
@@ -176,34 +155,33 @@ The History Server reads completed applications' event logs from a bucket that t
 2. Create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for GCP; set `storage.cloudAccountName`.
 3. Grant the cloud account's GCP service account the **Storage Admin** (`roles/storage.admin`) role, so Control Plane can create the bucket binding. The template then binds the workload identity to **Storage Object Admin** (`roles/storage.objectAdmin`) on exactly `storage.bucket`. `policyName` and `region` are not used for GCP.
 
-## Upgrading to 2.0.0
+## Upgrading
 
-2.0.0 replaces `publicAccess.enabled` with `publicAccess.allowedCIDRs`. The old switch opened the Web UIs, which have no login, to the whole internet.
+### To 2.0.0
 
-- **Private installs** (`publicAccess.enabled: false` or unset): no action is needed. Remove the old key from your values file when convenient; a leftover `enabled: false` is ignored.
-- **Public installs** (`publicAccess.enabled: true`): the upgrade is refused until you remove `publicAccess.enabled` and either list the ranges that may open the UIs or leave the list empty and use `cpln port-forward`. For example, in your values file:
+2.0.0 replaces `publicAccess.enabled`, which opened the Web UIs to the whole internet, with `publicAccess.allowedCIDRs` (see Access).
 
-```yaml
-publicAccess:
-  allowedCIDRs:
-    - 203.0.113.10/32
-```
+- **Private installs:** no action is needed; a leftover `publicAccess.enabled: false` is ignored.
+- **Public installs:** an upgrade that passes your values file is refused while it still sets `publicAccess.enabled: true`. Remove the key and list the ranges that may open the UIs under `publicAccess.allowedCIDRs`, or leave the list empty and use `cpln port-forward`. An upgrade without your old values (or through the console wizard, which drops the old key) installs the defaults, so the UIs become private until you list ranges.
 
-After the upgrade the UIs answer only the listed addresses, and the kill and worker-decommission actions are gone from them. The public endpoints stay the same.
+The upgrade restarts every workload, so the UIs answer only the listed addresses and lose their kill and worker-decommission actions. The public endpoints stay the same.
+
+### From 1.0.0
+
+1.0.1 removed the `cpln-connector` AWS policy from the workload identity, which now carries only your bucket-scoped policy. No action is needed.
 
 ## Important Notes
 
 - **No authentication anywhere** — every Web UI and the cluster port are open to whoever can reach them. Keep `publicAccess.allowedCIDRs` empty and reach the UIs with `cpln port-forward`; if you list ranges, list only addresses you trust.
 - **Jobs submitted while the UIs are public** need `--conf spark.ui.reverseProxyUrl=<master public endpoint>` so the links in their own UI resolve. A job submitted from the template's own workloads inherits `spark.ui.killEnabled false`; a job submitted from any other workload needs `--conf spark.ui.killEnabled=false`, because its UI is reachable behind the Master UI.
 - **A driver must set `spark.driver.host` to its pod IP** (see Submitting jobs) — without it the driver advertises a non-routable pod hostname and the job stalls relaunching executors.
-- **History Server needs an existing bucket** — enable `historyServer.enabled` AND set `storage.*` to a **real** bucket + cloud account. If the bucket does not exist or is unreachable the History Server **crash-loops** (`UnknownStoreException`/`NoSuchBucket` in its log). An empty History Server list is normal until a job completes. The S3A connector jars are downloaded from Maven Central at container start on every driver tier and the History Server.
+- **History Server needs an existing bucket** — if the bucket in `storage.*` does not exist or is unreachable, the History Server **crash-loops** (`UnknownStoreException`/`NoSuchBucket` in its log). Its list is empty until a job completes. The S3A/GCS connector jars are downloaded from Maven Central at container start.
 - **Redeploy Spark Connect after an upgrade that restarts the master** — Connect stays ready but keeps waiting for the old master and runs nothing; once the master is ready, run `cpln workload force-redeployment RELEASE_NAME-spark-connect --gvc GVC_NAME`.
 - **Spark Connect clients need their own dependencies** — the `apache/spark` image does not ship the client-side `pandas`, `pyarrow`, and `grpcio` that a PySpark Connect client requires. Install `pyspark[connect]` (or those packages) in the client environment.
-- **Upgrading from 1.0.0:** 1.0.1 removed the `cpln-connector` AWS policy from the workload identity, which now carries only your bucket-scoped policy. No action is needed.
 - **Provider switch (aws↔gcp) needs a fresh install**, not an upgrade — cloud-binding blocks on an identity are never cleared on update.
 - **`internalAccess.type: workload-list` must include the cluster's own workloads** — the master, workers, and Connect address each other over the GVC network. `same-gvc` (the default) avoids this.
 - **Install into a single-location GVC** — every workload, including the single-replica master, runs in each location the GVC has.
-- **Worker spill is ephemeral** and `workers.memory` is Spark's offer to executors, not the container limit — keep it below `workers.maxMemory`. Master loss is minutes of downtime, not data loss (no HA in v1).
+- **Worker spill is ephemeral** and `workers.memory` is Spark's offer to executors, not the container limit — keep it below `workers.maxMemory`. Master loss is minutes of downtime, not data loss (there is no master HA).
 
 ## Links
 

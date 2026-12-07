@@ -99,7 +99,7 @@ enable the unauthenticated REST submission server.
 */}}
 {{- define "spark.validatePublicAccess" -}}
 {{- if eq (toString (.Values.publicAccess).enabled) "true" -}}
-{{- fail "spark: publicAccess.enabled was removed in 2.0.0. It opened the Master and History Web UIs, which have no login, to the whole internet. Remove it and list the IP ranges that may open the UIs instead, for example --set 'publicAccess.allowedCIDRs={203.0.113.10/32}' (your office or VPN egress address), or leave publicAccess.allowedCIDRs empty and use cpln port-forward. See \"Upgrading to 2.0.0\" in the README." -}}
+{{- fail "spark: publicAccess.enabled was removed in 2.0.0. It opened the Master and History Web UIs, which have no login, to the whole internet. Remove it from your values file and list the IP ranges that may open the UIs under publicAccess.allowedCIDRs instead (for example 203.0.113.10/32, your office or VPN egress address), or leave that list empty and use cpln port-forward. See \"Upgrading to 2.0.0\" in the README." -}}
 {{- end -}}
 {{- $cidrs := (.Values.publicAccess).allowedCIDRs | default list -}}
 {{- if not (kindIs "slice" $cidrs) -}}

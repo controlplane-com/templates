@@ -1,14 +1,5 @@
 # Manticore Search Cluster
 
-> **Upgrading from 2.x to 3.0.0:** the switch that opened the Web UI to the whole internet is gone. See
-> [Upgrading to 3.0.0](#upgrading-to-300).
->
-> **Upgrading from 2.1.0:** resource blocks that expose both a floor and a ceiling now name the
-> ceiling `maxCpu`/`maxMemory` instead of `cpu`/`memory`, so it is no longer ambiguous which number
-> is the limit. Rename those two keys in your values; an upgrade that still carries the old names is
-> refused at render. Blocks that expose only a limit keep the bare `cpu`/`memory` names.
-
-
 Manticore Search is an open-source full-text search engine. This template deploys a replicated Manticore cluster with Galera replication, an orchestrator that performs coordinated zero-downtime CSV imports from S3, optional S3 backups, and a web dashboard.
 
 ## Architecture
@@ -348,14 +339,13 @@ orchestrator:
 
 The list is the UI's only protection, so the chart refuses `0.0.0.0/0`, `::/0`, IPv4 ranges broader than `/8` and IPv6 ranges broader than `/32`. Firewall changes take up to a few minutes to take effect.
 
-## Upgrading to 3.0.0
+## Upgrading
 
-3.0.0 removes `orchestrator.ui.publicAccess.enabled`, which opened the UI to `0.0.0.0/0`. A release upgraded with `publicAccess.enabled: true` still in its values is refused at render, before anything changes, with a message naming the replacement. Before you upgrade, remove `enabled` from your values and choose one:
-
-- **Keep browser access:** list the ranges that may open the UI under `orchestrator.ui.publicAccess.allowedCIDRs` (see above). Everyone else gets a 403.
-- **Internal only:** leave the list empty and use `cpln port-forward`.
-
-A custom domain (`domain.enabled: true`) now needs a non-empty `allowedCIDRs`, and is refused without one. Releases that never published the UI need no change.
+- **Web UI access is an IP allowlist.** `orchestrator.ui.publicAccess.allowedCIDRs` is the only way to open the UI outside the GVC; `orchestrator.ui.publicAccess.enabled` is not a setting, and values with `publicAccess.enabled: true` are refused at render, before anything changes. Remove `enabled` from your values, then either list the ranges that may open the UI (everyone else gets a 403) or leave the list empty and use `cpln port-forward`.
+- **A custom domain needs a non-empty `allowedCIDRs`;** `domain.enabled: true` with an empty list is refused.
+- **The agent sidecar's limits are `orchestrator.agent.resources.maxCpu` and `maxMemory`.** Values that still set `cpu` or `memory` there are refused at render; rename them. Blocks that expose only a limit keep the bare `cpu`/`memory` names.
+- **Each replica's data volume is snapshotted daily** (`manticore.volumeset.snapshots.schedule`). Set it to `""` to keep snapshots off. The shared import volume is never snapshotted.
+- **Every `helm upgrade`, including one that changes nothing, restarts the Manticore replicas one at a time** (`scalingPolicy: OrderedReady`). Indexed data survives, and searches keep serving from the replicas that are still up.
 
 ## Column types
 
@@ -433,14 +423,12 @@ After restoring a main table, use the UI's **Rotate Main** control to swap the a
 
 ## Important Notes
 
-- **Upgrading from 2.2.0 or earlier turns on daily snapshots of each replica's data volume.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `manticore.volumeset.snapshots.schedule: ""` to keep them off. The shared import volume is never snapshotted.
 - Create the agent-token secret **before** installing; without it the deployment hangs waiting on a secret that does not exist.
 - The UI has no login and acts with the admin token: list only trusted ranges in `orchestrator.ui.publicAccess.allowedCIDRs`, never a range shared with people who should not run imports, restores or repairs.
 - Manticore's 9306/9308 ports have no authentication — keep `manticore.firewall.internalAccess.type` at `same-gvc`, which Galera replication also requires.
 - Tables are empty until you run an `init` followed by an `import`; the install alone does not load data.
 - The source bucket only ever needs read access; scratch files go to the shared volume. Only the optional backup bucket needs write.
 - `manticore.autoscaling.minScale` is the replica count the orchestrator coordinates across; changing it after the cluster is initialized requires a `repair`.
-- Any `helm upgrade` — including one that changes nothing — restarts every Manticore replica one at a time (`scalingPolicy: OrderedReady`); budget ~6-7 minutes at the default 3 replicas. Indexed data survives, and searches keep serving from the replicas that are still up.
 - Uninstalling deletes the volumesets and all indexed data. Take a backup first if you need it.
 
 ## Links

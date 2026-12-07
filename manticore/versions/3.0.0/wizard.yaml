@@ -724,7 +724,7 @@ steps:
           Browser access from instead, and remove allowExternalAccess from the values.
       - rule: >-
           !has(self.orchestrator.ui.publicAccess.enabled) ||
-          dyn(self.orchestrator.ui.publicAccess)['enabled'] != true
+          string(dyn(self.orchestrator.ui.publicAccess)['enabled']) != 'true'
         mirrors: manticore.validateUiAccess
         paths: [orchestrator.ui.publicAccess.allowedCIDRs]
         message: >-

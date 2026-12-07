@@ -224,7 +224,7 @@ orchestrator API, so it needs the list too.
 {{- fail "manticore: orchestrator.ui.publicAccess must be a map with an allowedCIDRs list, such as {allowedCIDRs: [\"203.0.113.10/32\"]}." -}}
 {{- end -}}
 {{- if eq (toString (index $pa "enabled")) "true" -}}
-{{- fail "manticore: orchestrator.ui.publicAccess.enabled was REMOVED in manticore 3.0.0. It opened the Web UI, which has no login and acts with the admin token, to the whole internet (0.0.0.0/0). Remove publicAccess.enabled and list the IP ranges that may open the UI instead, e.g. --set 'orchestrator.ui.publicAccess.allowedCIDRs={203.0.113.10/32}' (your office or VPN egress address). Leave the list empty to make the UI internal-only and reach it with cpln port-forward. See \"Upgrading to 3.0.0\" in the README." -}}
+{{- fail "manticore: orchestrator.ui.publicAccess.enabled was REMOVED in manticore 3.0.0. It opened the Web UI, which has no login and acts with the admin token, to the whole internet (0.0.0.0/0). Remove publicAccess.enabled from your values file and list the IP ranges that may open the UI under orchestrator.ui.publicAccess.allowedCIDRs instead (for example 203.0.113.10/32, your office or VPN egress address). Leave the list empty to make the UI internal-only and reach it with cpln port-forward. See \"Upgrading\" in the README." -}}
 {{- end -}}
 {{- $cidrs := $pa.allowedCIDRs | default list -}}
 {{- if not (kindIs "slice" $cidrs) -}}

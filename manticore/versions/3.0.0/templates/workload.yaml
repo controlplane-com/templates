@@ -390,13 +390,14 @@ spec:
     timeoutSeconds: 30
   firewallConfig:
     external:
-      {{- if .Values.orchestrator.ui.publicAccess.allowedCIDRs }}
+      {{- $uiCIDRs := (.Values.orchestrator.ui.publicAccess | default dict).allowedCIDRs }}
+      {{- if $uiCIDRs }}
       # Only the listed ranges reach the UI's public endpoint (and the custom
       # domain, when on). The UI has no login and attaches the admin token to
       # every request, so this list is its only protection; 0.0.0.0/0, ::/0 and
       # ranges broader than /8 (IPv4) or /32 (IPv6) are refused at render.
       inboundAllowCIDR:
-        {{- range .Values.orchestrator.ui.publicAccess.allowedCIDRs }}
+        {{- range $uiCIDRs }}
         - {{ . | quote }}
         {{- end }}
       {{- else }}

@@ -201,7 +201,13 @@ cpln secret create-tls --name my-pgdog-tls --cert cert.pem --key key.pem
 
 - **Every client must use TLS once public access is on, including applications in the same GVC.** Use `sslmode=require` or stronger; `sslmode=disable` is refused with `only TLS connections are allowed`. libpq's default, `prefer`, switches to TLS without a change.
 - **A self-signed certificate encrypts but proves nothing about the server**, so clients can use only `require`. For `verify-ca` or `verify-full`, use a certificate from your own CA, give clients that CA as `sslrootcert`, and for `verify-full` issue it for the hostname clients connect to.
-- **Rotating the certificate needs a restart**: update the secret, then run `cpln workload force-redeployment RELEASE_NAME-pgdog --gvc GVC_NAME`.
+- **Rotating the certificate needs a restart**: replace the secret's contents (there is no `update-tls` command, so apply it whole), then run `cpln workload force-redeployment RELEASE_NAME-pgdog --gvc GVC_NAME`:
+  ```sh
+  jq -n --arg k "$(cat key.pem)" --arg c "$(cat cert.pem)" \
+    '{kind: "secret", name: "my-pgdog-tls", type: "tls", data: {key: $k, cert: $c}}' > tls.json
+  cpln apply -f tls.json
+  cpln secret reveal my-pgdog-tls -o json   # confirm the new certificate is stored
+  ```
 
 ## Connecting
 

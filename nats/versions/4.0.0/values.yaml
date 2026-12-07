@@ -42,15 +42,19 @@ nats_defaults:
 # Name of a dictionary secret you create BEFORE installing, with keys `username`
 # and `password`. Empty = no authentication (anyone who can reach a port can
 # publish and subscribe). Set, every client, WebSocket, route and gateway
-# connection must present these credentials. Example: my-nats-credentials
+# connection must present these credentials. Required for public access
+# (`allowCIDR`). Example: my-nats-credentials
 auth:
   credentialsSecretName: ""
 
 # Inbound public CIDRs for the WebSocket endpoint, which Control Plane exposes on
-# port 443. EMPTY = no public access, which is the default. Without
-# `auth.credentialsSecretName`, opening it publishes an unauthenticated message
-# bus to the internet — measured handing an anonymous outside client the cluster
-# name, every server name and their private IPs. Add ranges only with auth on.
+# port 443. EMPTY = no public access, which is the default. From 4.0.0 the chart
+# REFUSES to render a non-empty list unless authentication is on
+# (`auth.credentialsSecretName`, or an `authorization`/`accounts` block in
+# `nats_extra_config`): without it the endpoint is an open message bus. Example,
+# with auth.credentialsSecretName set:
+#   allowCIDR:
+#     - 203.0.113.0/24
 allowCIDR: []
 
 # ─── JetStream ────────────────────────────────────────────────────────────────

@@ -1,0 +1,27 @@
+# nats 3.2.0 — the starting install for the 3.2.0 → 4.0.0 upgrade: three servers in one location,
+# authentication from a prerequisite dictionary secret, and the public WebSocket endpoint opened to
+# TEST-NET-1 (RFC 5737), the same shape as the 4.0.0 baseline. JetStream off (the chart default).
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e}
+
+vars:
+  nats_user: e2e
+  nats_password: "{secrets.creds.password}"
+  nats_servers: "3"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      replicas: 3
+  auth:
+    credentialsSecretName: "{secrets.creds.name}"
+  allowCIDR:
+    - 192.0.2.0/24
+
+

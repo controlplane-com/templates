@@ -12,6 +12,16 @@ and it vendors nothing.
 from a user-created dictionary secret guards clients, WebSocket, routes and gateways; the credential never
 reaches the Helm release. Auth off renders byte-identical to 3.0.0 apart from the chart-version tags.
 
+**4.0.0 refuses public access without authentication (work item 5622).** `nats.validatePublicAccess`
+fails the render when `allowCIDR` is non-empty and neither `auth.credentialsSecretName` nor an
+`authorization`/`accounts` block in `nats_extra_config` is set (same case-insensitive pattern as
+`nats.validateAuth`); the wizard mirrors it as an error rule on install AND upgrade (3.x only warned on
+install, advised on upgrade). `/0` is not refused once auth is on. MAJOR because a 3.x release that is
+public without auth stops upgrading until it adds a secret or empties `allowCIDR` (README "Upgrading to
+4.0.0"). Default render is byte-identical to 3.2.0 apart from the version tags. First version with
+`tests/` (baseline = public-with-auth shape; checks: authenticated pub/sub across servers, anonymous and
+wrong-password CONNECT refused).
+
 **Common use cases.** Low-latency service-to-service messaging, request/reply between services, and
 durable streams via JetStream where a full Kafka deployment is more than the workload needs.
 
@@ -42,7 +52,7 @@ durable streams via JetStream where a full Kafka deployment is more than the wor
 | `image` | `nats:2.11.6-alpine` | Pinned. **No curl in this image** — the boot GVC check uses busybox wget |
 | `resources` | `100m` / `256Mi` | Small; raise for real throughput |
 | `nats_defaults.*.port` | 4222 / 6222 / 7222 / 8080 | Validated at render against reserved ports and collisions |
-| `allowCIDR` | `[]` | Closed by default — no public WebSocket exposure until ranges are added. See the security note below |
+| `allowCIDR` | `[]` | Closed by default. From 4.0.0 a non-empty list without auth fails at render (`nats.validatePublicAccess`) |
 | `jetstream.enabled` | `false` | Off means in-flight only; an unsubscribed message is gone |
 | `volumeset.capacity` | `10` GiB per replica | Only used when JetStream is on |
 | `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | From 3.2.0; `""` = no scheduled snapshots; more often than hourly fails at render (`nats.validateSnapshots`, mirrored in the wizard). Final snapshot on delete either way |
@@ -99,8 +109,8 @@ durable streams via JetStream where a full Kafka deployment is more than the wor
   is rescheduled routinely, and exiting would take a live, working bus offline the next time a replica
   moved. Check A (running in a location that is not configured at all) always exits.
 - **Auth is off and `allowCIDR` is `[]` by default**, so a default install is closed. Adding ranges without
-  auth publishes an unauthenticated bus — measured handing an anonymous client the cluster name, every server
-  name and their private IPs. The wizard blocks that on install (warning) and advises on upgrade.
+  auth would publish an unauthenticated bus — measured handing an anonymous client the cluster name, every
+  server name and their private IPs. Through 3.2.0 the wizard only warned; from 4.0.0 the chart refuses it.
 - **Missing credentials secret = silent wedge** (no logs); `get-deployments` → `status.versions[].message`.
   Turning auth on during an upgrade adds a new reveal grant, so the CLAUDE.md edge-cache stall may apply
   (wait ~5 min, then `force-redeployment`). Measured once on nats: no stall, rollout done in 4m59s.

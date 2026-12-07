@@ -97,7 +97,8 @@ steps:
             options:
               - value: none
                 label: None
-                description: Anyone who can reach a port can publish and subscribe.
+                description: >-
+                  Anyone who can reach a port can publish and subscribe. Public access needs authentication.
                 set: { auth.credentialsSecretName: "" }
               - value: secret
                 label: Username and password
@@ -314,25 +315,19 @@ steps:
             unique: true
             description: >-
               Addresses allowed to reach the WebSocket endpoint from the internet. Empty means no public
-              access. Firewall changes take up to about 10 minutes to take effect.
+              access. Public access needs authentication. Firewall changes take up to about 10 minutes to
+              take effect.
             item: { type: string, format: cidr }
             rules:
-              - when: size(self.allowCIDR) > 0 && context.mode == 'install'
+              - when: size(self.allowCIDR) > 0
                 rule: >-
                   (self.auth.credentialsSecretName != null && self.auth.credentialsSecretName != '') ||
-                  self.nats_extra_config.matches('(^|[\\s{;,])(authorization|accounts)\\s*[{:=]')
-                severity: warning
+                  self.nats_extra_config.lowerAscii().matches('(^|[\\s{;,])(authorization|accounts)\\s*[{:=]')
+                mirrors: nats.validatePublicAccess
                 message: >-
-                  Opening public access without authentication publishes an open message bus: anyone in these
-                  ranges can publish and subscribe. Turn on authentication under Authentication first.
-              - when: size(self.allowCIDR) > 0 && context.mode == 'upgrade'
-                rule: >-
-                  (self.auth.credentialsSecretName != null && self.auth.credentialsSecretName != '') ||
-                  self.nats_extra_config.matches('(^|[\\s{;,])(authorization|accounts)\\s*[{:=]')
-                severity: info
-                message: >-
-                  Opening public access without authentication publishes an open message bus: anyone in these
-                  ranges can publish and subscribe. Turn on authentication under Authentication.
+                  Public access needs authentication: without it, anyone in these ranges can publish and
+                  subscribe to every subject. Choose Username and password under Authentication, or remove
+                  these ranges and connect with `cpln port-forward`.
               - when: size(self.allowCIDR) > 0
                 rule: self.nats_defaults.websocket.enabled
                 severity: info

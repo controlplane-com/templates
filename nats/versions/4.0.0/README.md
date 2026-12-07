@@ -18,7 +18,7 @@ This chart does **not** create a GVC. It deploys into the one you install into.
 
 None for a default install, beyond a GVC containing the location(s) you list in `locations`.
 
-To require authentication, create a dictionary secret with the keys `username` and `password` **before** you install or upgrade, and set `auth.credentialsSecretName` to its name:
+To require authentication, create a dictionary secret with the keys `username` and `password` **before** you install or upgrade, and set `auth.credentialsSecretName` to its name. Authentication is required for public access (`allowCIDR`):
 
 ```bash
 cpln secret create-dictionary --name my-nats-credentials \
@@ -91,8 +91,19 @@ When set, every connection must present these credentials: clients on 4222, WebS
 
 ```yaml
 # Inbound public CIDRs for the WebSocket endpoint (Control Plane serves it on 443).
-allowCIDR: []  # empty = no public access; open it only with authentication on
+allowCIDR: []  # empty = no public access
 ```
+
+The chart refuses to render a non-empty `allowCIDR` unless authentication is on: either `auth.credentialsSecretName`, or an `authorization` or `accounts` block in `nats_extra_config`. To open the WebSocket endpoint to your clients:
+
+```yaml
+auth:
+  credentialsSecretName: my-nats-credentials
+allowCIDR:
+  - 203.0.113.0/24   # your clients' egress range
+```
+
+With authentication on, `0.0.0.0/0` is accepted for WebSocket clients whose addresses you cannot predict; the credentials are then the only protection.
 
 ### JetStream
 
@@ -142,6 +153,22 @@ Clients pass the credentials as options (`nats --user USERNAME --password PASSWO
 
 Read the real public hostname from `status.canonicalEndpoint` in `cpln workload get RELEASE-nats --gvc GVC -o yaml` — never assemble it from parts, as its shape varies between GVCs.
 
+## Upgrading to 4.0.0
+
+4.0.0 refuses public access without authentication. A release with `allowCIDR` empty, or with authentication already on, upgrades with no change. A release with a non-empty `allowCIDR` and no authentication fails at render with a message naming `auth.credentialsSecretName`, and nothing is changed until you pick one of these:
+
+- **Keep public access and turn authentication on.** Create the secret (see Prerequisites), then upgrade with it set:
+
+  ```bash
+  cpln secret create-dictionary --name my-nats-credentials \
+    --entry username=nats --entry password="$(openssl rand -hex 24)"
+  cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/nats --version 4.0.0 --gvc GVC \
+    -f values.yaml --set auth.credentialsSecretName=my-nats-credentials
+  ```
+
+  Every server restarts, and clients that send no credentials are disconnected: give every client (internal ones on 4222 included) the username and password in the same window. If the servers wait on the new secret, give it about 5 minutes, then run `cpln workload force-redeployment RELEASE-nats --gvc GVC`.
+- **Close public access.** Set `allowCIDR: []` and reach the cluster from your machine with `cpln port-forward RELEASE-nats 4222:4222 --gvc GVC`.
+
 ## Upgrading in place from 2.0.0
 
 A plain `helm upgrade` from 2.x deletes the GVC the old release created, with everything in it, including your JetStream data. These steps keep the GVC, the servers and their streams:
@@ -168,8 +195,8 @@ locations:            # was gvc.locations: same names and replicas (2.x default 
     replicas: 2
   - name: aws-eu-central-1
     replicas: 2
-allowCIDR:            # the 2.x default was 0.0.0.0/0; 3.x defaults to [] (no public access)
-  - 0.0.0.0/0         # keep only if clients use the public WebSocket endpoint
+allowCIDR: []         # the 2.x default was 0.0.0.0/0 with no authentication; 3.x defaults to [] (no public access).
+                      # From 4.0.0 public access needs auth.credentialsSecretName: see "Upgrading to 4.0.0"
 # delete: gvc, nats_defaults.cluster.listen, nats_defaults.gateway.listen,
 #   nats_defaults.cluster.noAdvertise (the chart refuses them), volumeset.autoscaling (no longer used)
 ```
@@ -204,7 +231,7 @@ Values that moved or were removed in 3.0.0 — the chart names each one at rende
 
 ## Important Notes
 
-- **`allowCIDR` is empty by default, so there is no public access.** Without `auth.credentialsSecretName`, opening it publishes an unauthenticated message bus — an anonymous client receives the cluster name, every server name and their private IPs. Turn authentication on before adding ranges. Reach a closed deployment with `cpln port-forward`.
+- **`allowCIDR` is empty by default, so there is no public access, and the chart refuses to open it without authentication.** Without it the endpoint would be an open message bus: an anonymous client can publish, subscribe and read the cluster name, every server name and their private IPs. Reach a closed deployment with `cpln port-forward`.
 - **Create the credentials secret before turning authentication on.** If it is missing the deployment waits silently and `cpln logs` shows nothing; `cpln workload get-deployments RELEASE-nats --gvc GVC -o yaml` names the secret under `status.versions[].message`. A secret without a `username` or `password` key waits the same way, and the same message names the missing key; an empty value stops each server at boot with a `[nats] FATAL` line.
 - **Turning authentication on for a running release** restarts every server and disconnects clients that send no credentials, so update your clients in the same window. If the servers then wait on the new secret, give it about 5 minutes, then run `cpln workload force-redeployment RELEASE-nats --gvc GVC`.
 - **Rotating the password does not apply by itself.** After updating the secret, run `cpln workload force-redeployment RELEASE-nats --gvc GVC`; until then the old password keeps working. Clients need the new password once the servers restart. While the redeploy rolls (a few minutes), restarted and not-yet-restarted servers refuse each other's routes, so messages published on one side do not reach subscribers on the other until every server has restarted; rotate in a quiet window.

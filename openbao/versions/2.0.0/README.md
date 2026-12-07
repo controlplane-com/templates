@@ -157,14 +157,13 @@ publicAccess:
   enabled: true
 ```
 
-The chart refuses to render `publicAccess.enabled: true` while `initialized` is `false`, so a fresh server is never on the internet before you have initialized it.
-
 ## Upgrading from 1.x
 
-An initialized 1.x release keeps its data, keys and root token; nothing to re-run. Two changes:
+An initialized 1.x release keeps its data, keys and root token; nothing to re-run. What changes:
 
 - **A public release must add `initialized: true`** to its values, or the upgrade fails at render with a message saying so. A private release needs nothing.
 - **The server is ready only once initialized.** An initialized server is unaffected; a 1.x release that never ran `bao operator init` goes not ready until you run it.
+- **From 1.0.0 or earlier, daily volume snapshots turn on** (1.0.0 never took any). Set `volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Connecting
 
@@ -178,16 +177,12 @@ External clients use `https://` (the platform edge terminates TLS); same-GVC cli
 
 ## Important Notes
 
-- **In `awskms` mode the identity no longer attaches the `cpln-connector` AWS policy.** Only your key-scoped policy is attached; it is all the unseal needs. No action is needed on upgrade.
 - **Static mode: the unseal-key secret must exist before install and is WRITE-ONCE** — a missing secret wedges the deployment; a lost or changed key makes all stored data unrecoverable. Back the key up securely.
-- **Run `bao operator init` once after install and save the output** — recovery keys and the root token are printed once, to your terminal only.
 - **Do not switch `seal.type` after initialization** — the seal wraps the existing data; changing modes requires an OpenBao seal migration, not a values change.
 - **`gcpckms` needs its key grant applied after install** (see the setup steps) — the workload crash-loops on `cloudkms.cryptoKeys.get` until then, and `cpln identity get {release}-openbao-identity --gvc {gvc} -o json` shows `status.gcp.usable` for diagnosis.
 - **Data survives restarts and upgrades; uninstall deletes the volumeset** (final snapshot kept 7 days). A reinstall starts uninitialized.
 - **Private by default** — public access needs `initialized: true`, set only after `bao operator init` has run.
 - **If the exec session drops before `bao operator init` prints its output**, the keys are lost while the server is initialized: uninstall and reinstall (nothing is stored yet), then initialize again.
-- **Upgrading from 1.0.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
-
 ## Links
 
 - [OpenBao docs](https://openbao.org/docs/)

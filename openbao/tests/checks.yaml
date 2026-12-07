@@ -89,27 +89,35 @@ checks:
     issue: "#5618"
     since: 2.0.0
     # Runs after a no-wait install and BEFORE the readiness wait: the server cannot become ready until it
-    # is initialized. Needs the runner's `phase: setup` (see the PR).
+    # is initialized. Needs the runner's `phase: setup` (templates PR #809).
     phase: setup
     scenarios: "^install "
     description: >-
-      Before init, the readiness probe's own path answers 501 (1.x answered 200 through uninitcode=200,
-      which made the uninitialized server ready and reachable) and GET /v1/sys/init reports
-      initialized false; then `bao operator init` through exec, as the README says, initializes it.
+      While the server is up and uninitialized, its service address answers nothing for 120 s (the replica
+      is not ready, so the mesh has no upstream for it); 1.x answered {"initialized":false} there because
+      uninitcode=200 made it ready. Then `bao operator init` through exec, as the README says, and the same
+      service address answers {"initialized":true} (the control: the path works once the replica is ready).
     exec:
       workload: "{release}-openbao"
       container: openbao
       script: |
         export BAO_ADDR=http://127.0.0.1:8200
+        SVC=http://{release}-openbao.{gvc}.cpln.local:8200/v1/sys/init
         F=/openbao/data/.e2e-preinit
         J=/openbao/data/.e2e-init.json
-        # Record the pre-init state once, so a retry after the init still shows what the server reported.
+        # Pre-init: recorded once, so a retry after the init still shows what the service address did.
         if [ ! -s "$F" ]; then
-          code=$(wget -S -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200' 2>&1 \
-            | grep -o 'HTTP/1\.[01] [0-9]*' | tail -1 | cut -d' ' -f2)
-          init=$(wget -O - http://127.0.0.1:8200/v1/sys/init 2>/dev/null | tr -d ' \n')
-          if [ -z "$code" ] || [ -z "$init" ]; then echo "SERVER NOT UP"; exit 0; fi
-          echo "PREINIT probe=$code init=$init" > "$F"
+          loc=$(wget -T 5 -O - http://127.0.0.1:8200/v1/sys/init 2>/dev/null | tr -d ' \n')
+          if [ "$loc" != '{"initialized":false}' ]; then echo "LOCAL SERVER NOT UP UNINITIALIZED: $loc"; exit 0; fi
+          # 120 s of samples: a replica ready while uninitialized (1.x) is routed within that window.
+          res=""; i=0
+          while [ $i -lt 24 ]; do
+            out=$(wget -T 5 -O - "$SVC" 2>&1 | tr '\n' ' ')
+            case "$out" in *'"initialized"'*) res="answered: $out"; break;; esac
+            i=$((i+1)); sleep 5
+          done
+          [ -n "$res" ] || res="blocked ($(echo "$out" | tail -c 120))"
+          echo "SVC_PREINIT=$res" > "$F"
         fi
         if bao status -format=json 2>/dev/null | grep -q '"initialized": false'; then
           bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json > "$J" || { echo "INIT FAILED"; exit 0; }
@@ -119,13 +127,21 @@ checks:
           chmod 600 {token_file}
         fi
         [ -s {token_file} ] && rm -f "$J"
+        # Post-init control: the same service address answers once the replica turns ready.
+        post=""; i=0
+        while [ $i -lt 36 ]; do
+          post=$(wget -T 5 -O - "$SVC" 2>/dev/null | tr -d ' \n')
+          [ "$post" = '{"initialized":true}' ] && break
+          i=$((i+1)); sleep 5
+        done
         cat "$F"
+        echo "SVC_POSTINIT=$post"
         bao status -format=json 2>/dev/null | grep -q '"initialized": true' && [ -s {token_file} ] && echo INITIALIZED
     expect:
-      stdout: '(?s)^PREINIT probe=501 init=\{"initialized":false\}$.*^INITIALIZED$'
-    retries: 10
+      stdout: '(?s)^SVC_PREINIT=blocked .*^SVC_POSTINIT=\{"initialized":true\}$.*^INITIALIZED$'
+    retries: 30
     retryDelaySeconds: 15
-    timeoutSeconds: 120
+    timeoutSeconds: 420
 
   - id: reinit-refused
     issue: "#5618"

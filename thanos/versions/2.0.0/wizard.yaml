@@ -520,17 +520,42 @@ steps:
               `cpln port-forward RELEASE_NAME-thanos 10902:10902 --gvc GVC_NAME`, then browse to
               http://localhost:10902. Inside the GVC, Grafana and other clients use
               http://RELEASE_NAME-thanos.GVC_NAME.cpln.local:10902 as a Prometheus data source.
-          - path: publicAccess.enabled
-            type: boolean
-            label: Publish to the internet
+          - path: publicAccess.allowedCIDRs
+            type: list
+            label: Browser and API access from
+            widget: tags
             description: >-
-              Anyone with the URL can then run queries, because Query has no authentication. Leave it off, or put an
-              authenticating proxy in front of Query.
+              IP ranges that may reach the Query UI and PromQL API on its public endpoint, for example
+              `203.0.113.10/32` for one address. Query has no login, so this list is its only protection: list only
+              addresses you trust. Leave it empty to keep Query internal-only.
             help: >-
               Read the public address from `status.canonicalEndpoint` in
               `cpln workload get RELEASE_NAME-thanos --gvc GVC_NAME -o yaml`; see
-              [Connecting](/template-catalog/templates/thanos#connecting). Turning it on or off can take up to about ten
-              minutes to take effect.
+              [Connecting](/template-catalog/templates/thanos#connecting). Changes can take up to about ten minutes
+              to take effect. Grafana or another Query inside Control Plane connects through Who can connect below,
+              never through this list.
+            item:
+              type: string
+            rules:
+              - rule: >-
+                  self.publicAccess.allowedCIDRs.all(c, (size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))))
+                mirrors: thanos.validatePublicAccess
+                message: Every entry must be an IPv4 or IPv6 range with a prefix length, such as 203.0.113.10/32.
+                messageExpression: >-
+                  'Not an IP range with a prefix length: ' +
+                  self.publicAccess.allowedCIDRs.filter(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128)))).join(', ') +
+                  '. Use a form such as 203.0.113.10/32 or 2001:db8::/48.'
+              - rule: "!self.publicAccess.allowedCIDRs.exists(c, c.endsWith('/0'))"
+                mirrors: thanos.validatePublicAccess
+                message: >-
+                  A /0 range (0.0.0.0/0 or ::/0) opens Query to the whole internet. Query has no login, so list
+                  specific ranges, such as your office or VPN egress address (/32).
+              - rule: >-
+                  self.publicAccess.allowedCIDRs.all(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))) || c.endsWith('/0') || (c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') ? int(c.split('/')[1]) >= 8 : int(c.split('/')[1]) >= 32))
+                mirrors: thanos.validatePublicAccess
+                message: >-
+                  A range is too broad for an endpoint with no login: IPv4 ranges must be /8 or narrower and IPv6 ranges
+                  /32 or narrower. List specific ranges, such as your office or VPN egress address (/32).
           - path: internalAccess.type
             type: enum
             label: Who can connect
@@ -575,7 +600,22 @@ steps:
             paths: [internalAccess.workloads]
             message: No workload is listed, so no workload can connect to Query.
 
+# Rules over values outside the steps: their issues show on the fields named in paths.
+rules:
+  - rule: "!has(self.publicAccess.enabled) || dyn(self.publicAccess)['enabled'] != true"
+    mirrors: thanos.validatePublicAccess
+    paths: [publicAccess.allowedCIDRs]
+    message: >-
+      publicAccess.enabled was removed in 2.0.0: it opened Query, which has no login, to the whole internet. Remove
+      it in YAML mode and list the IP ranges that may reach Query under Browser and API access from.
+
 migrations:
+  # 2.0.0 replaced the on/off switch, which opened Query to 0.0.0.0/0, with an IP allowlist.
+  - fromVersions: "<2.0.0"
+    from: publicAccess.enabled
+    note: >-
+      Publishing to the whole internet was removed: Query has no login. If this release was public, list the IP
+      ranges that may reach it under Access, Browser and API access from; an empty list keeps Query internal-only.
   # 1.1.0 renamed the limits of all three resource blocks; the defaults did not change.
   - { fromVersions: "<1.1.0", from: resources.cpu, to: resources.maxCpu }
   - { fromVersions: "<1.1.0", from: resources.memory, to: resources.maxMemory }

@@ -151,6 +151,47 @@ config:
 {{- end }}
 
 
+{{/*
+Query external access (2.0.0). Query's UI and PromQL API have no login of their
+own, so publicAccess.allowedCIDRs is their only protection: every entry must be
+a specific IPv4 or IPv6 range with a prefix, never a whole-internet range. The
+1.x on/off switch (publicAccess.enabled: true opened 0.0.0.0/0) is refused with
+its replacement named.
+*/}}
+{{- define "thanos.validatePublicAccess" -}}
+{{- if and (hasKey (.Values.publicAccess | default dict) "enabled") (eq (toString .Values.publicAccess.enabled) "true") -}}
+{{- fail "thanos: publicAccess.enabled was removed in 2.0.0. It opened Query, which has no login, to the whole internet. List the IP ranges that may reach it instead, such as --set 'publicAccess.allowedCIDRs={203.0.113.10/32}', and remove publicAccess.enabled (or set it to false). Leave the list empty to keep Query internal-only. See \"Upgrading to 2.0.0\" in the README." -}}
+{{- end -}}
+{{- $cidrs := (.Values.publicAccess).allowedCIDRs | default list -}}
+{{- if not (kindIs "slice" $cidrs) -}}
+{{- fail (printf "thanos: publicAccess.allowedCIDRs must be a list of IP ranges such as [\"203.0.113.10/32\"], got %v" $cidrs) -}}
+{{- end -}}
+{{- range $cidrs -}}
+{{- $c := toString . -}}
+{{- $parts := splitList "/" $c -}}
+{{- $family := "" -}}
+{{- $prefix := -1 -}}
+{{- if and (eq (len $parts) 2) (regexMatch "^[0-9]{1,3}$" (last $parts)) -}}
+{{- $prefix = atoi (last $parts) -}}
+{{- if and (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$" (first $parts)) (le $prefix 32) -}}
+{{- $family = "v4" -}}
+{{- else if and (regexMatch "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$" (first $parts)) (le $prefix 128) -}}
+{{- $family = "v6" -}}
+{{- end -}}
+{{- end -}}
+{{- if not $family -}}
+{{- fail (printf "thanos: publicAccess.allowedCIDRs entry %q is not an IP range. Use an IPv4 or IPv6 address with a prefix length, such as 203.0.113.10/32 or 2001:db8::/48." $c) -}}
+{{- end -}}
+{{- if eq $prefix 0 -}}
+{{- fail (printf "thanos: publicAccess.allowedCIDRs entry %q opens Query to the whole internet. Query has no login of its own, so this list is its only protection: list specific ranges, such as your office or VPN egress address (/32)." $c) -}}
+{{- end -}}
+{{- if or (and (eq $family "v4") (lt $prefix 8)) (and (eq $family "v6") (lt $prefix 32)) -}}
+{{- fail (printf "thanos: publicAccess.allowedCIDRs entry %q is too broad for an endpoint with no login (IPv4 ranges must be /8 or narrower, IPv6 /32 or narrower). List specific ranges, such as your office or VPN egress address (/32)." $c) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+
 {{/* A volume snapshot schedule runs at most hourly: a 5-field cron with a single fixed minute. */}}
 {{- define "thanos.validateSnapshots" -}}
 {{- range $c := list "storeGateway" "compactor" -}}

@@ -2,7 +2,7 @@ apiVersion: v2
 name: thanos
 description: Thanos Query global PromQL fan-out over Prometheus servers, with optional object-storage long-term retention
 type: application
-version: 1.3.0
+version: 2.0.0
 appVersion: "0.42.2"
 
 dependencies:
@@ -12,5 +12,5 @@ dependencies:
 
 annotations:
   created: "2026-07-29"
-  lastModified: "2026-12-02"
+  lastModified: "2026-12-07"
   createsGvc: false

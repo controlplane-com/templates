@@ -20,7 +20,7 @@ This app deploys [Thanos](https://thanos.io) Query — a global PromQL layer tha
 
 ## Architecture
 
-- **Thanos Query**: stateless standard workload; UI and PromQL API on port 10902, gRPC Store API on 10901; single replica by default — set `replicas: 2` or more for an HA query tier.
+- **Thanos Query**: stateless standard workload; UI and PromQL API on port 10902, gRPC Store API on 10901; internal-only unless you list IP ranges in `publicAccess.allowedCIDRs` (Query has no built-in authentication); single replica by default — set `replicas: 2` or more for an HA query tier.
 - **Identity**: shared workload identity; receives bucket access only when the storage tier is enabled.
 - **Store Gateway** (optional, off by default): stateful workload serving historical bucket blocks to Query, with a 10 GiB cache volumeset (safe to lose — it rebuilds).
 - **Compactor** (optional, off by default): stateful workload, one replica **in each location of the GVC**, that compacts, downsamples, and applies retention to bucket blocks, with a 20 GiB workspace volumeset.
@@ -68,12 +68,14 @@ queryReplicaLabels:     # external label(s) marking HA duplicates to deduplicate
 
 ```yaml
 publicAccess:
-  enabled: false        # true = Query UI/API at a *.cpln.app URL — it has NO built-in auth
+  allowedCIDRs: []      # IP ranges that may reach the Query UI/API at its *.cpln.app URL, e.g. [203.0.113.10/32]; empty = internal-only
 
 internalAccess:
   type: same-gvc        # none | same-gvc | same-org | workload-list
   workloads: []         # used with workload-list
 ```
+
+Query has no login of its own, so `publicAccess.allowedCIDRs` is the only protection of its public endpoint. Each entry must be an IPv4 or IPv6 range with a prefix length; `0.0.0.0/0`, `::/0`, IPv4 ranges broader than `/8` and IPv6 ranges broader than `/32` are refused at install. Grafana, a higher Query tier or any other client inside Control Plane connects through `internalAccess` (use `same-org` or `workload-list` for another GVC), never through this list.
 
 ### Long-term storage tier (optional)
 
@@ -192,12 +194,13 @@ Two requirements for cross-GVC endpoints, both **on the Prometheus side**:
 |---|---|
 | Query UI / PromQL API (in-GVC) | `http://RELEASE_NAME-thanos.GVC_NAME.cpln.local:10902` |
 | Grafana Prometheus datasource | the same URL — Query speaks the Prometheus HTTP API |
-| Query UI / API (public, when `publicAccess.enabled`) | the `*.cpln.app` canonical endpoint (`cpln workload get RELEASE_NAME-thanos --gvc GVC_NAME -o yaml` → `status.canonicalEndpoint`) |
+| Query UI / API from an address in `publicAccess.allowedCIDRs` | the `*.cpln.app` canonical endpoint (`cpln workload get RELEASE_NAME-thanos --gvc GVC_NAME -o yaml` → `status.canonicalEndpoint`) |
 | Query's own Store API (for a higher Thanos tier) | `RELEASE_NAME-thanos.GVC_NAME.cpln.local:10901` (gRPC) |
 
 ## Important Notes
 
-- **Query has no built-in authentication** — with `publicAccess.enabled: true`, anyone with the URL can run queries. Keep it off, or front Query with an authenticating proxy.
+- **Query has no built-in authentication**: anyone who can reach it can run any query. List only addresses you trust in `publicAccess.allowedCIDRs` (whole-internet and very broad ranges are refused), or keep the list empty and open the UI with `cpln port-forward RELEASE_NAME-thanos 10902:10902 --gvc GVC_NAME` (then http://localhost:10902).
+- **Upgrading to 2.0.0:** `publicAccess.enabled` was removed. It opened Query to the whole internet (`0.0.0.0/0`). A release that kept it off upgrades with no action. A release that had it on is refused at render until you remove `publicAccess.enabled` from your values (with `--reuse-values`, add `--set publicAccess.enabled=false`) and list the ranges that may reach Query instead, for example `--set 'publicAccess.allowedCIDRs={203.0.113.10/32}'`; addresses outside the list lose access to the public endpoint. In-GVC and cross-GVC clients (Grafana, a higher Query tier) are unaffected: they use `internalAccess`.
 - **Run exactly one Compactor per bucket, across all installs and regions** — a second one corrupts the block layout and requires manual repair. The Compactor runs one replica in **each location** of its GVC, so enable `compactor` in one install only, in a single-location GVC.
 - **Upgrading from 1.2.1 or earlier:** the Store Gateway and Compactor volume sets no longer take a final snapshot on uninstall, and take no scheduled snapshots unless you set one: both only hold data that is already in the bucket. Earlier versions kept snapshots for 7 days but never scheduled any.
 - **Upgrading from 1.2.0:** this version removes the `cpln-connector` AWS policy from the workload identity, which now carries only your bucket-scoped policy. No action is needed.

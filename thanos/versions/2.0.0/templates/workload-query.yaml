@@ -1,7 +1,12 @@
 {{- include "thanos.validate" . }}
+{{- include "thanos.validatePublicAccess" . }}
 kind: workload
 name: {{ include "thanos.name" . }}
+{{- if .Values.publicAccess.allowedCIDRs }}
+description: Thanos Query — global PromQL fan-out; reachable from publicAccess.allowedCIDRs only (no built-in authentication)
+{{- else }}
 description: Thanos Query — global PromQL fan-out with HA deduplication
+{{- end }}
 gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "thanos.tags" . | nindent 4 }}
 spec:
@@ -75,10 +80,18 @@ spec:
     external:
       outboundAllowCIDR:
         - 0.0.0.0/0
-      {{- if .Values.publicAccess.enabled }}
+      {{- if .Values.publicAccess.allowedCIDRs }}
+      # Only the listed ranges reach Query's canonical endpoint. Query has no
+      # login, so this list is its only protection; 0.0.0.0/0 and ::/0 are
+      # refused at render. Remote Query/Grafana inside Control Plane use the
+      # internal firewall below, never this list.
       inboundAllowCIDR:
-        - 0.0.0.0/0
+        {{- range .Values.publicAccess.allowedCIDRs }}
+        - {{ . | quote }}
+        {{- end }}
       {{- else }}
+      # Internal-only, fail-closed: Query has no built-in authentication. Reach
+      # the UI with `cpln port-forward` (see README).
       inboundAllowCIDR: []
       {{- end }}
     internal:

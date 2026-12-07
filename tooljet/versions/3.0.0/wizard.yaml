@@ -71,8 +71,9 @@ steps:
             label: Public URL
             placeholder: https://tools.example.com
             description: >-
-              Optional. The URL ToolJet uses in links and redirects, with `https://`. Leave empty to use the
-              canonical endpoint.
+              Optional. The URL ToolJet uses in links and redirects, with `https://`; the UI sends a browser on
+              any other address here. Leave empty for `http://localhost:3000` while the public endpoint is off
+              (sign-in over `cpln port-forward`) and the canonical endpoint once it is on.
           - path: tooljet.allowSignups
             type: boolean
             label: Allow self sign-up
@@ -285,7 +286,8 @@ steps:
               port-forward`, then upgrade with this on.
             help: >-
               Run `cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME`, open `http://localhost:3000`
-              and complete the setup form. Then upgrade with this switch on, and keep it on in every later upgrade.
+              and complete all four setup steps, through the last one. Then upgrade with this switch on, and keep it
+              on in every later upgrade.
               The firewall change can take several minutes to apply; retry the endpoint until it answers.
           - path: internalAccess.type
             type: enum

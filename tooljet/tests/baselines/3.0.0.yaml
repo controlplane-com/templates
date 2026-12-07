@@ -41,6 +41,14 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
+# allowSignups: true (sign-up open to anyone who reaches ToolJet): signup-open-when-allowed proves a stranger's
+# sign-up is accepted there; setup-refused-after-admin proves it refused everywhere else.
+variants:
+  - name: allow-signups
+    values:
+      tooljet:
+        allowSignups: true
+
 # 3.0.0 makes the UI private by default (a fresh public ToolJet hands its Super Admin to the first visitor).
 # A 2.0.0 release was public by default:
 #  - upgraded with its own values (which never set publicAccess), it turns private: endpoint-closed-after-upgrade proves

@@ -25,9 +25,11 @@ spec:
       minMemory: {{ .Values.tooljet.resources.minMemory | quote }}
       memory: {{ .Values.tooljet.resources.maxMemory | quote }}
       env:
-        # ── Public base URL — empty host derives from the platform canonical endpoint ──
+        # ── Base URL — tooljet.host wins; empty = the canonical endpoint when public, and
+        #    http://localhost:3000 when private (the browser reaches it over cpln port-forward; the
+        #    frontend redirects any other host to TOOLJET_HOST, which is unreachable while private) ──
         - name: TOOLJET_HOST
-          value: {{ if .Values.tooljet.host }}{{ .Values.tooljet.host | quote }}{{ else }}"$(CPLN_GLOBAL_ENDPOINT)"{{ end }}
+          value: {{ if .Values.tooljet.host }}{{ .Values.tooljet.host | quote }}{{ else if .Values.publicAccess.enabled }}"$(CPLN_GLOBAL_ENDPOINT)"{{ else }}"http://localhost:3000"{{ end }}
         {{- if not .Values.tooljet.allowSignups }}
         # ── Self sign-up off (invited users only). Rendered only when off: unset is ToolJet's open
         #    sign-up, so allowSignups: true never depends on how ToolJet reads "false". The first-user

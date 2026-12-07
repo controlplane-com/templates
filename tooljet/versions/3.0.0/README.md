@@ -69,7 +69,7 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
 tooljet:
   image: tooljet/tooljet:v3.20.204-lts
   replicas: 1                 # >=2 requires redis.enabled=true
-  host: ""                    # empty = derive from the canonical *.cpln.app endpoint; set (with https://) for a custom domain
+  host: ""                    # empty = http://localhost:3000 while private, the canonical *.cpln.app endpoint once public; set (with https://) for a custom domain
   allowSignups: false         # false = invited users only; true = anyone who reaches ToolJet can sign up and join your workspace
   resources:
     minCpu: 500m
@@ -156,14 +156,14 @@ The canonical `*.cpln.app` hostname appears under `status.canonicalEndpoint` (`c
 
 Until an account exists, whoever opens ToolJet first creates the **Super Admin**, so the UI starts private. Create yours over a port-forward, then make it public:
 
-1. Install with the defaults and wait until `RELEASE_NAME-tooljet` is ready (`cpln workload get-deployments RELEASE_NAME-tooljet --gvc GVC_NAME`).
+1. Install with the defaults (leave `tooljet.host` empty: while ToolJet is private it then uses `http://localhost:3000`, and the UI sends a browser on any other address to `tooljet.host`) and wait until `RELEASE_NAME-tooljet` is ready (`cpln workload get-deployments RELEASE_NAME-tooljet --gvc GVC_NAME`).
 2. Forward the UI to your machine and leave it running:
 
    ```bash
    cpln port-forward RELEASE_NAME-tooljet 3000:3000 --gvc GVC_NAME
    ```
 
-3. Open `http://localhost:3000` in Chrome, Edge or Firefox, complete the setup form, then stop the port-forward.
+3. Open `http://localhost:3000` in Chrome, Edge or Firefox and complete the setup, then stop the port-forward. The setup has four steps: the admin account, your company, your workspace, and a sample application. Finish all four, through the last one: if you stop earlier, every page sends you back to `/setup`, and the setup cannot be done again because the admin account already exists.
 4. To reach ToolJet from the internet, add public access to the values file you install with, and keep it there for every later upgrade (`cpln helm upgrade` does not reuse the installed values, so a values file without it makes ToolJet private again):
 
    ```yaml
@@ -171,7 +171,7 @@ Until an account exists, whoever opens ToolJet first creates the **Super Admin**
      enabled: true
    ```
 
-   Then upgrade with that file:
+   Leave `tooljet.host` empty to have ToolJet switch its links to the canonical endpoint, or set it to your custom domain (with `https://`). Then upgrade with that file:
 
    ```bash
    cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml
@@ -179,7 +179,7 @@ Until an account exists, whoever opens ToolJet first creates the **Super Admin**
 
    The firewall change can take several minutes to apply; retry the canonical endpoint (`status.canonicalEndpoint`) or your `tooljet.host` until it answers, then sign in there.
 
-Once the Super Admin exists, a second setup is refused. Self sign-up is off (`tooljet.allowSignups: false`), so new users join only by invitation. Add them under Workspace settings → Users; without SMTP no email is sent, so copy each new user's invitation link from their row (Copy invitation link) and send it to them. With `allowSignups: true`, anyone who can reach ToolJet can create an account with a password and joins your workspace as an end user, whatever ToolJet's own sign-up settings show. Sign-in through an SSO provider you configure follows that workspace's own SSO sign-up setting, not `allowSignups`.
+Once the Super Admin exists, a second setup is refused. Self sign-up is off (`tooljet.allowSignups: false`), so new users join only by invitation. Add them under Workspace settings → Users; without SMTP no email is sent, so copy each new user's invitation link from their row (Copy invitation link) and send it to them. The link carries ToolJet's own address (`http://localhost:3000` while private), so send links once ToolJet is public. With `allowSignups: true`, anyone who can reach ToolJet can create an account with a password and joins your workspace as an end user, whatever ToolJet's own sign-up settings show. Sign-in through an SSO provider you configure follows that workspace's own SSO sign-up setting, not `allowSignups`.
 
 ## Rotating the Redis password
 
@@ -210,7 +210,7 @@ ToolJet is briefly unavailable while it restarts (with `tooljet.replicas` of 2 o
 
 **Self sign-up is now off.** 2.0.0 let anyone who reached ToolJet create an account in your workspace, even with sign-up turned off in ToolJet's settings. 3.0.0 accepts invited users only (`tooljet.allowSignups: false`). Accounts created before the upgrade stay: review them under Workspace settings → Users and archive any you did not invite.
 
-**Public access is now off by default.** `publicAccess.enabled` is now `false`. `cpln helm upgrade` does not reuse the installed values, so a 2.0.0 release that kept the public default and is upgraded with a values file that does not set it **becomes private**: its public endpoint stops answering, and the data is untouched. To keep it public, add this to your values file before upgrading, and keep it there for every later upgrade. That is safe on an existing release: its Super Admin already exists, so nobody can claim the instance.
+**Public access is now off by default.** `publicAccess.enabled` is now `false`. `cpln helm upgrade` does not reuse the installed values, so a 2.0.0 release that kept the public default and is upgraded with a values file that does not set it **becomes private**: its public endpoint stops serving ToolJet (it answers `403`), and the data is untouched. To keep it public, add this to your values file before upgrading, and keep it there for every later upgrade. That is safe on an existing release: its Super Admin already exists, so nobody can claim the instance.
 
 ```yaml
 publicAccess:

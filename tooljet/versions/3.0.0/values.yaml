@@ -4,8 +4,9 @@ tooljet:
   # PostgREST and a single-instance fallback Redis are bundled in-image.
   image: tooljet/tooljet:v3.20.204-lts
   replicas: 1                 # >=2 requires redis.enabled=true (shared job queue + multiplayer coordination)
-  # Public base URL ToolJet advertises (links, redirects) — set WITH https://.
-  # Empty = derive from the platform canonical endpoint (CPLN_GLOBAL_ENDPOINT).
+  # Base URL ToolJet advertises (links, redirects); the UI sends a browser on any other host here.
+  # Set WITH https:// for a custom domain. Empty = http://localhost:3000 while publicAccess is off
+  # (the port-forward first sign-in), the platform canonical endpoint once it is on.
   host: ""
   # Off = only people you invite get an account (ToolJet's DISABLE_SIGNUPS). On = anyone who can reach
   # ToolJet can create an account and joins your workspace as an end user.

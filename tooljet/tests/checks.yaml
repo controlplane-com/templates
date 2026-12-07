@@ -286,6 +286,76 @@ checks:
     retryDelaySeconds: 30
     timeoutSeconds: 90
 
+  - id: host-is-localhost-while-private
+    issue: "#5618"
+    description: >-
+      A private release with tooljet.host empty runs with TOOLJET_HOST=http://localhost:3000, the address the
+      README's port-forward first sign-in uses (ToolJet's UI sends a browser on any other host to TOOLJET_HOST,
+      so the canonical endpoint here would bounce it to a closed URL). Fails if the chart falls back to the
+      canonical endpoint while private.
+    since: 3.0.0
+    scenarios: "^(?!.*\\[keep-public\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: &host-probe |
+        echo "TOOLJET_HOST=$TOOLJET_HOST"
+        if [ -n "$CPLN_GLOBAL_ENDPOINT" ] && [ "$TOOLJET_HOST" = "$CPLN_GLOBAL_ENDPOINT" ]; then echo HOST_IS_CANONICAL; else echo HOST_NOT_CANONICAL; fi
+    expect:
+      stdout: "(?s)^TOOLJET_HOST=http://localhost:3000$.*^HOST_NOT_CANONICAL$"
+    retries: 3
+
+  - id: host-is-canonical-when-public
+    issue: "#5618"
+    description: >-
+      A public release with tooljet.host empty advertises its canonical https endpoint (the counterpart of
+      host-is-localhost-while-private: the same probe must see the canonical URL, not localhost).
+    since: 3.0.0
+    scenarios: "\\[keep-public\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *host-probe
+    expect:
+      stdout: "(?s)^TOOLJET_HOST=https://[^ ]+$.*^HOST_IS_CANONICAL$"
+    retries: 3
+
+  - id: signup-open-when-allowed
+    issue: "#5618"
+    description: >-
+      With tooljet.allowSignups: true a stranger's instance-wide sign-up is accepted (201) and the stranger can
+      sign in, while a second /setup is still refused (403). The counterpart of setup-refused-after-admin,
+      which asserts the refusal on every other scenario. The admin login is the must-succeed control.
+    since: 3.0.0
+    scenarios: "\\[allow-signups\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        echo "DISABLE_SIGNUPS=[$DISABLE_SIGNUPS]"
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const post = (p, b) => fetch(U + p, { method: "POST", headers: J, body: JSON.stringify(b) });
+        const msg = async (r) => r.status + " " + (await r.text()).slice(0, 160).replace(/\n/g, " ");
+        // A fresh address per attempt, so a retry after a partial run is not refused as a duplicate.
+        const S = { email: "signup-" + Date.now() + "@example.com", name: "Self Signup", password: "Signup-Pass-123" };
+        (async () => {
+          const a = await post("/authenticate", { email: process.env.EMAIL, password: process.env.PW });
+          console.log("ADMIN_LOGIN " + a.status);
+          console.log("SETUP " + await msg(await post("/onboarding/setup-super-admin", { ...S, workspaceName: "pwned" })));
+          console.log("SIGNUP " + await msg(await post("/onboarding/signup", S)));
+          const s = await post("/authenticate", { email: S.email, password: S.password });
+          console.log("SIGNUP_LOGIN " + s.status);
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^DISABLE_SIGNUPS=\\[\\]$.*^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 201 .*^SIGNUP_LOGIN 201$"
+    retries: 4
+    retryDelaySeconds: 15
+
   - id: setup-refused-after-admin
     issue: "#5618"
     description: >-
@@ -295,6 +365,7 @@ checks:
       2.0.0 answered 201 to the instance-wide one and let the stranger sign in), and the stranger cannot sign in.
       The Super Admin still can (the must-succeed control).
     since: 3.0.0
+    scenarios: "^(?!.*\\[allow-signups\\])"
     exec:
       workload: "{release}-tooljet"
       container: tooljet

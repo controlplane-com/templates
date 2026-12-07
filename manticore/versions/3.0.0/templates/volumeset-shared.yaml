@@ -8,4 +8,5 @@ description: Shared storage across Manticore replicas and orchestrator
 tags: {{- include "manticore.tags" . | nindent 4 }}
 spec:
   fileSystemType: shared
+  performanceClass: shared
   initialCapacity: {{ .Values.manticore.sharedVolumeset.capacity }}

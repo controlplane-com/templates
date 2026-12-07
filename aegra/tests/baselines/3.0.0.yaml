@@ -50,7 +50,7 @@ values:
     secretName: "{secrets.agent.name}"
     keys: [E2E_PROBE]
 
-# The highly available database (postgres-highly-available 3.0.0) as its own fresh install: every Aegra check
+# The highly available database (postgres-highly-available 3.2.0) as its own fresh install: every Aegra check
 # runs against the HAProxy leader endpoint, and ha-is-18 proves the new cluster's major.
 variants:
   - name: ha

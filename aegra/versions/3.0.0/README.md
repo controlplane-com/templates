@@ -309,7 +309,7 @@ With the SDK, pass the same key: `get_client(url=PUBLIC_URL, api_key=KEY)` sends
 3.0.0 moves the default image from Aegra 0.11.0 to 0.13.3 and refuses `publicAccess.enabled: true` unless `auth.handlerConfigured` is also true. A release with public access off upgrades with the same values.
 
 - **Data:** the database schema is unchanged between 0.11.0 and 0.13.3; threads, runs, checkpoints and the store carry over.
-- **Your own image:** rebuild it `FROM upstreamyard/aegra:0.13.3`. Aegra 0.12.0 fixed a [security advisory](https://github.com/aegra/aegra/security/advisories/GHSA-9m3w-47v5-v54c) in which a handler that failed to load left the server without auth. Since 0.12.0 an `AEGRA_CONFIG` that names a missing file stops Aegra from starting, and a malformed cron timezone gets 422.
+- **Your own image:** rebuild it `FROM upstreamyard/aegra:0.13.3`. Aegra 0.12.0 fixed a [security advisory](https://github.com/aegra/aegra/security/advisories/GHSA-9m3w-47v5-v54c) in which a handler that failed to load left the server without auth. Since 0.12.0 an `AEGRA_CONFIG` that names a missing file stops Aegra from starting. Since 0.13.2 a malformed cron timezone gets 422.
 - **Your image has an auth handler** (`"auth"` in its `aegra.json`): add `auth.handlerConfigured: true` to your values. The chart then sets `AUTH_TYPE=custom`, and Aegra refuses to start if the handler is missing or does not load.
 - **It has none:** anyone with the URL can run your agents today. Upgrade with `publicAccess.enabled: false` and reach Aegra with `cpln port-forward`, or add a handler first ([Authentication](#authentication)).
 - `AUTH_TYPE` in `aegra.extraEnv` or `agentSecrets.keys` is now refused; the chart sets it from `auth.handlerConfigured`.
@@ -346,7 +346,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Move to PostgreSQL 19** (dump and restore into a new release in the same GVC; runs pause during the copy):
 
-1. Install 2.0.0 as a **new release** with the **same** database credentials secret (and the same agent, Langfuse and Redis secrets). Wait until `NEW_RELEASE-aegra` is ready: it creates an empty schema.
+1. Install this version as a **new release** with the **same** database credentials secret (and the same agent, Langfuse and Redis secrets). Wait until `NEW_RELEASE-aegra` is ready: it creates an empty schema.
 2. Stop Aegra on both releases (the databases keep running):
 
    ```bash
@@ -368,7 +368,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 5. Uninstall the old release.
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with, on the new `patroni-postgres:0.9` image; new HA releases start on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release there is a new Aegra 2.0.0 release with `postgresHA.enabled: true`, `postgres.enabled: false` and the same secrets; this chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so the commands apply as written. Stop both releases' `-aegra` workloads while the copy runs.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with, on the new `patroni-postgres:0.9` image; new HA releases start on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release there is a new release of this version with `postgresHA.enabled: true`, `postgres.enabled: false` and the same secrets; this chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so the commands apply as written. Stop both releases' `-aegra` workloads while the copy runs.
 
 ## Important Notes
 

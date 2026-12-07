@@ -443,6 +443,13 @@ steps:
               The public endpoint needs an auth handler: without one, anyone with the URL can run your agents and
               read every thread. Build an image with a handler and turn on My image has an auth handler, or keep
               the endpoint off and use `cpln port-forward`.
+          - rule: "!self.auth.handlerConfigured || !self.aegra.image.startsWith('upstreamyard/aegra:')"
+            severity: warning
+            paths: [auth.handlerConfigured]
+            message: >-
+              The agent image is still the default Aegra image, which has no auth handler: with this on, Aegra
+              refuses to start and restarts in a loop. Set your own image with a handler (Agent image), or turn
+              this off.
       - title: Internal access
         fields:
           - path: internalAccess.type

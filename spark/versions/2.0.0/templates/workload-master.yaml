@@ -21,7 +21,7 @@ spec:
           # over both the mesh (pod IP) and cpln port-forward (loopback).
           POD_IP="$(hostname -i | awk '{print $1}')"
           export SPARK_PUBLIC_DNS="{{ include "spark.master.fqdn" . }}"
-          {{- if .Values.publicAccess.enabled }}
+          {{- if include "spark.public" . }}
           # Under reverse proxy, Spark builds cross-node UI links (e.g. a worker's
           # "Back to Master") as ABSOLUTE URLs from the master's webUiUrl — which is
           # the internal *.cpln.local host and does not resolve in a browser. Point
@@ -85,9 +85,14 @@ spec:
       scaleToZeroDelay: 300
   firewallConfig:
     external:
-      {{- if .Values.publicAccess.enabled }}
+      {{- if include "spark.public" . }}
+      # Only the listed ranges reach the canonical endpoint (the Web UI port).
+      # Spark's Web UIs have no login, so this list is their only protection;
+      # 0.0.0.0/0, ::/0 and over-broad ranges are refused at render.
       inboundAllowCIDR:
-        - 0.0.0.0/0
+        {{- range .Values.publicAccess.allowedCIDRs }}
+        - {{ . | quote }}
+        {{- end }}
       {{- else }}
       inboundAllowCIDR: []
       {{- end }}

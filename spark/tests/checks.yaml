@@ -38,3 +38,82 @@ checks:
     retries: 3
     retryDelaySeconds: 20
     timeoutSeconds: 300
+
+  # 2.0.0 (5622): public Web UIs (publicAccess.allowedCIDRs) get spark.ui.killEnabled false and
+  # spark.master.ui.decommission.allow.mode DENY. The same two probes run on the private install as the
+  # control, where Spark's defaults apply.
+  - id: kill-disabled-when-public
+    description: With public Web UIs, a job submitted in the cluster runs with spark.ui.killEnabled false.
+    issue: "#5622"
+    since: 2.0.0
+    scenarios: "\\[public\\]"
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      shell: bash
+      script: &killconf |
+        export SPARK_LOCAL_IP=$(hostname -i | awk '{print $1}')
+        printf '%s\n' 'from pyspark.sql import SparkSession' \
+          's = SparkSession.builder.master("local[1]").getOrCreate()' \
+          'print("KILL_ENABLED", s.sparkContext.getConf().get("spark.ui.killEnabled", "unset"))' \
+          's.stop()' > /tmp/killconf.py
+        /opt/spark/bin/spark-submit --conf spark.ui.enabled=false /tmp/killconf.py 2>/dev/null
+    expect:
+      stdout: "^KILL_ENABLED false$"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 240
+
+  - id: kill-default-when-private
+    description: With private Web UIs the template leaves spark.ui.killEnabled unset (Spark's default).
+    issue: "#5622"
+    since: 2.0.0
+    scenarios: "^(?!.*\\[public\\])"
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      shell: bash
+      script: *killconf
+    expect:
+      stdout: "^KILL_ENABLED unset$"
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 240
+
+  - id: decommission-denied-when-public
+    description: With public Web UIs the master refuses worker decommission requests, even from loopback (405).
+    issue: "#5622"
+    since: 2.0.0
+    scenarios: "\\[public\\]"
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      script: &decom |
+        python3 -c "
+        import urllib.request, urllib.error
+        r = urllib.request.Request('http://127.0.0.1:8080/workers/kill/?host=203.0.113.99', data=b'', method='POST')
+        try:
+            print('DECOMMISSION', urllib.request.urlopen(r).status)
+        except urllib.error.HTTPError as e:
+            print('DECOMMISSION', e.code)
+        "
+    expect:
+      stdout: "^DECOMMISSION 405$"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: decommission-local-when-private
+    description: >-
+      Control for the probe above: with private Web UIs Spark's LOCAL mode lets a loopback request through,
+      and the master answers 404 because no worker runs on the named host.
+    issue: "#5622"
+    since: 2.0.0
+    scenarios: "^(?!.*\\[public\\])"
+    exec:
+      workload: "{release}-spark-master"
+      container: spark-master
+      script: *decom
+    expect:
+      stdout: "^DECOMMISSION 404$"
+    retries: 3
+    retryDelaySeconds: 15

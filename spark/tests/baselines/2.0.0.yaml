@@ -1,0 +1,19 @@
+# spark 2.0.0 — the default install: master and one worker, Spark Connect and the History Server off,
+# Web UIs private. The History Server needs a bucket and a cloud account, which CI does not have; it is
+# proven in the test round.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+values: {}
+
+# The Web UIs opened to one documentation address (TEST-NET-3, routes nowhere): the chart must turn the
+# UI kill and worker-decommission actions off. The firewall itself is a render gate (helm template).
+variants:
+  - name: public
+    values:
+      publicAccess:
+        allowedCIDRs:
+          - 203.0.113.10/32
+
+upgradeFrom:
+  - version: 1.0.1

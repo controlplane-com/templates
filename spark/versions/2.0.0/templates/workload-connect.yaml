@@ -21,7 +21,7 @@ spec:
           # executors on the workers can reach it (spark.driver.host), bind gRPC
           # and the driver to 0.0.0.0 for mesh + port-forward reachability.
           POD_IP="$(hostname -i | awk '{print $1}')"
-          {{- if .Values.publicAccess.enabled }}
+          {{- if include "spark.public" . }}
           # The Connect server is a Spark app with its own UI (:4040) proxied behind
           # the master; point its cross-links at the master's public endpoint (derived
           # from this workload's own per-workload endpoint) so they resolve in a browser.
@@ -32,7 +32,7 @@ spec:
             --master {{ include "spark.master.url" . }} \
             --class org.apache.spark.sql.connect.service.SparkConnectServer \
             --name "Spark Connect Server" \
-            {{- if .Values.publicAccess.enabled }}
+            {{- if include "spark.public" . }}
             --conf spark.ui.reverseProxyUrl="$MASTER_PUBLIC" \
             {{- end }}
             --conf spark.driver.host="$POD_IP" \

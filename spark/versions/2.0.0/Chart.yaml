@@ -2,11 +2,11 @@ apiVersion: v2
 name: spark
 description: Apache Spark standalone cluster — master, scalable workers, and Web UIs
 type: application
-version: 1.0.1
+version: 2.0.0
 appVersion: "4.0.4-scala2.13-java17-python3-ubuntu"
 annotations:
   created: "2026-09-25"
-  lastModified: "2026-12-01"
+  lastModified: "2026-12-07"
   createsGvc: false
 dependencies:
   - name: cpln-common

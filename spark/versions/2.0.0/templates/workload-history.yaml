@@ -111,9 +111,14 @@ spec:
       scaleToZeroDelay: 300
   firewallConfig:
     external:
-      {{- if .Values.publicAccess.enabled }}
+      {{- if include "spark.public" . }}
+      # Only the listed ranges reach the canonical endpoint (the Web UI port).
+      # Spark's Web UIs have no login, so this list is their only protection;
+      # 0.0.0.0/0, ::/0 and over-broad ranges are refused at render.
       inboundAllowCIDR:
-        - 0.0.0.0/0
+        {{- range .Values.publicAccess.allowedCIDRs }}
+        - {{ . | quote }}
+        {{- end }}
       {{- else }}
       inboundAllowCIDR: []
       {{- end }}

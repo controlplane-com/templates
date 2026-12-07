@@ -56,4 +56,4 @@ internalAccess:
   #   - //gvc/GVC/workload/WORKLOAD
 
 publicAccess:
-  enabled: false      # true exposes the Master + History Web UIs publicly — NO AUTH; see README
+  allowedCIDRs: []    # IP ranges that may open the Master + History Web UIs (e.g. 203.0.113.10/32); empty = private. The UIs have no login

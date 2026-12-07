@@ -306,30 +306,66 @@ steps:
               (self.historyServer.enabled ? ', and the History Server with cpln port-forward ' + context.releaseName +
               '-spark-history 18080:18080 --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') +
               ', then http://localhost:18080' : '') + '. This works with public access off.'
-          - path: publicAccess.enabled
-            type: boolean
-            label: Publish the Web UIs to the internet
+          - path: publicAccess.allowedCIDRs
+            type: list
+            label: Browser access from
+            widget: tags
+            unique: true
             description: >-
-              Puts the master UI (and the History Server UI, when on) on public cpln.app endpoints with no login:
-              anyone with the address sees the cluster and its applications. Workers, the cluster port and
-              Spark Connect stay internal.
+              IP ranges that may open the master UI (and the History Server UI, when on) on their public cpln.app
+              endpoints, for example `203.0.113.10/32` for one address. Spark's Web UIs have no login, so this list
+              is their only protection: list only addresses you trust. While the list is set, the UIs cannot kill
+              applications or decommission workers. Workers, the cluster port and Spark Connect stay internal.
+              Leave it empty to keep the UIs private.
             help: A change takes up to a few minutes to take effect.
+            item:
+              type: string
+            rules:
+              - rule: >-
+                  self.publicAccess.allowedCIDRs.all(c, (size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))))
+                mirrors: spark.validatePublicAccess
+                message: Every entry must be an IPv4 or IPv6 range with a prefix length, such as 203.0.113.10/32.
+                messageExpression: >-
+                  'Not an IP range with a prefix length: ' +
+                  self.publicAccess.allowedCIDRs.filter(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128)))).join(', ') +
+                  '. Use a form such as 203.0.113.10/32 or 2001:db8::/48.'
+              - rule: "!self.publicAccess.allowedCIDRs.exists(c, c.endsWith('/0'))"
+                mirrors: spark.validatePublicAccess
+                message: >-
+                  A /0 range (0.0.0.0/0 or ::/0) opens the Web UIs to the whole internet. They have no login, so
+                  list specific ranges, such as your office or VPN egress address (/32).
+              - rule: >-
+                  self.publicAccess.allowedCIDRs.all(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))) || c.endsWith('/0') || (c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') ? int(c.split('/')[1]) >= 8 : int(c.split('/')[1]) >= 32))
+                mirrors: spark.validatePublicAccess
+                message: >-
+                  A range is too broad for Web UIs with no login: IPv4 ranges must be /8 or narrower and IPv6 ranges
+                  /32 or narrower. List specific ranges, such as your office or VPN egress address (/32).
           - type: note
-            when: self.publicAccess.enabled
+            when: size(self.publicAccess.allowedCIDRs) > 0
             text: >-
               Read the public address from status.canonicalEndpoint of the master workload. Jobs you submit then
-              need --conf spark.ui.reverseProxyUrl= with that address, so the links in their own UI resolve.
+              need --conf spark.ui.reverseProxyUrl= with that address, so the links in their own UI resolve, and
+              --conf spark.ui.killEnabled=false when they are submitted from outside the cluster's workloads.
             textExpression: >-
               'Read the public address with cpln workload get ' + context.releaseName + '-spark-master --gvc ' +
               (context.gvc != null ? context.gvc : 'GVC_NAME') + ' -o yaml (status.canonicalEndpoint). Jobs you' +
-              ' submit then need --conf spark.ui.reverseProxyUrl= with that address, so the links in their own UI resolve.'
+              ' submit then need --conf spark.ui.reverseProxyUrl= with that address, so the links in their own UI resolve,' +
+              ' and --conf spark.ui.killEnabled=false when they are submitted from outside the cluster\'s workloads.'
           - type: note
             severity: warning
-            when: self.publicAccess.enabled
+            when: size(self.publicAccess.allowedCIDRs) > 0
             text: >-
-              Spark's Web UIs have no authentication. Leave this off unless you must open them from outside
-              Control Plane; the port-forward above works without it.
+              Spark's Web UIs have no authentication: anyone at a listed address sees the cluster and its
+              applications. Leave the list empty unless you must open them from outside Control Plane; the
+              port-forward above works without it.
     rules:
+      - rule: "!has(self.publicAccess.enabled) || dyn(self.publicAccess)['enabled'] != true"
+        mirrors: spark.validatePublicAccess
+        paths: [publicAccess.allowedCIDRs]
+        message: >-
+          publicAccess.enabled was removed in 2.0.0: it opened the Web UIs, which have no login, to the whole
+          internet. Remove it from the values in YAML mode and list the IP ranges that may open the UIs here, or
+          leave this list empty and use the port-forward above.
       - rule: self.internalAccess.type in ['same-gvc', 'same-org', 'workload-list']
         mirrors: spark.validate
         paths: [internalAccess.type]
@@ -411,6 +447,17 @@ steps:
             message: >-
               Each setting takes a single value (text, a number or true/false). A list or a map is written into
               spark-defaults.conf as unreadable text.
+          - rule: >-
+              size(self.publicAccess.allowedCIDRs) == 0 ||
+              ((!('spark.ui.killEnabled' in self.sparkDefaults) || string(self.sparkDefaults['spark.ui.killEnabled']).lowerAscii() == 'false') &&
+              (!('spark.master.ui.decommission.allow.mode' in self.sparkDefaults) || string(self.sparkDefaults['spark.master.ui.decommission.allow.mode']).upperAscii() == 'DENY') &&
+              (!('spark.master.rest.enabled' in self.sparkDefaults) || string(self.sparkDefaults['spark.master.rest.enabled']).lowerAscii() == 'false'))
+            mirrors: spark.validatePublicAccess
+            message: >-
+              The Web UIs are public (Browser access from is set), so the template turns off spark.ui.killEnabled
+              and sets spark.master.ui.decommission.allow.mode to DENY, and the REST submission server
+              (spark.master.rest.enabled) must stay off: it runs any submitted job with no login. Remove these
+              settings.
           - rule: self.sparkDefaults.all(k, k.startsWith('spark.'))
             severity: info
             message: >-
@@ -432,3 +479,11 @@ steps:
             message: >-
               This replaces a setting the template writes itself (the Web UI reverse proxy, or the History
               Server's event log and connector classpath). The value here wins.
+
+migrations:
+  - fromVersions: "<2.0.0"
+    from: publicAccess.enabled
+    note: >-
+      Publishing the Web UIs to the whole internet was removed: they have no login. To open them from outside
+      Control Plane, list the IP ranges that may reach them under Browser access from (Network); leave it empty
+      to keep them private and use cpln port-forward.

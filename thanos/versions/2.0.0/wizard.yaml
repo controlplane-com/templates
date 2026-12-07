@@ -602,7 +602,7 @@ steps:
 
 # Rules over values outside the steps: their issues show on the fields named in paths.
 rules:
-  - rule: "!has(self.publicAccess.enabled) || dyn(self.publicAccess)['enabled'] != true"
+  - rule: "!has(self.publicAccess.enabled) || string(dyn(self.publicAccess)['enabled']) != 'true'"
     mirrors: thanos.validatePublicAccess
     paths: [publicAccess.allowedCIDRs]
     message: >-

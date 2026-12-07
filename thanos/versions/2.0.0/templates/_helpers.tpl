@@ -160,7 +160,7 @@ its replacement named.
 */}}
 {{- define "thanos.validatePublicAccess" -}}
 {{- if and (hasKey (.Values.publicAccess | default dict) "enabled") (eq (toString .Values.publicAccess.enabled) "true") -}}
-{{- fail "thanos: publicAccess.enabled was removed in 2.0.0. It opened Query, which has no login, to the whole internet. List the IP ranges that may reach it instead, such as --set 'publicAccess.allowedCIDRs={203.0.113.10/32}', and remove publicAccess.enabled (or set it to false). Leave the list empty to keep Query internal-only. See \"Upgrading to 2.0.0\" in the README." -}}
+{{- fail "thanos: publicAccess.enabled was removed in 2.0.0. It opened Query, which has no login, to the whole internet. Delete publicAccess.enabled from your values file and list the IP ranges that may reach Query there instead, such as publicAccess: {allowedCIDRs: [203.0.113.10/32]}. Leave the list empty to keep Query internal-only. See \"Upgrading to 2.0.0\" in the README." -}}
 {{- end -}}
 {{- $cidrs := (.Values.publicAccess).allowedCIDRs | default list -}}
 {{- if not (kindIs "slice" $cidrs) -}}

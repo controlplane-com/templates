@@ -274,14 +274,17 @@ Authentication counts when either:
   - `auth.credentialsSecretName` is set (the chart generates the authorization), or
   - `nats_extra_config` carries its own `authorization` or `accounts` block
     (the pre-3.1.0 way; the same case-insensitive pattern as nats.validateAuth
-    and the wizard, so chart and wizard agree).
+    and the wizard, so chart and wizard agree). Comments (`#` or `//` to end
+    of line, as nats-server reads them) are stripped first, so a commented-out
+    `# authorization {` does not count. The wizard strips them the same way.
 `/0` itself is NOT refused: with authentication on, WebSocket clients
 legitimately connect from anywhere.
 */}}
 {{- define "nats.validatePublicAccess" -}}
 {{- if .Values.allowCIDR -}}
 {{- $name := .Values.auth.credentialsSecretName | default "" | toString -}}
-{{- $extraAuth := regexMatch "(?i)(^|[\\s{;,])(authorization|accounts)\\s*(\\{|:|=)" (.Values.nats_extra_config | default "" | toString) -}}
+{{- $extraCfg := regexReplaceAll "(#|//)[^\\n]*" (.Values.nats_extra_config | default "" | toString) "" -}}
+{{- $extraAuth := regexMatch "(?i)(^|[\\s{;,])(authorization|accounts)\\s*(\\{|:|=)" $extraCfg -}}
 {{- if and (not $name) (not $extraAuth) -}}
 {{- fail "nats 4.0.0: `allowCIDR` opens the public WebSocket endpoint, but no authentication is configured, which would publish an open message bus to the internet (anyone in those ranges could publish, subscribe and read the cluster's server names and private IPs). Set `auth.credentialsSecretName` to a dictionary secret with the keys `username` and `password` (create it first: `cpln secret create-dictionary --name my-nats-credentials --entry username=nats --entry password=\"$(openssl rand -hex 24)\"`), or set `allowCIDR: []` and reach the cluster with `cpln port-forward`. See `Upgrading to 4.0.0` in the README." -}}
 {{- end -}}

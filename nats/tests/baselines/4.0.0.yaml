@@ -25,6 +25,14 @@ values:
   allowCIDR:
     - 192.0.2.0/24
 
+# The chart default (no authentication, no public access), so the shape most installs run stays covered.
+variants:
+  - name: noauth
+    values:
+      auth:
+        credentialsSecretName: ""
+      allowCIDR: []
+
 # 3.2.0 is the previous version; it is upgraded with its own values (the same shape), as
 # `helm upgrade -f my-values.yaml` would.
 upgradeFrom:

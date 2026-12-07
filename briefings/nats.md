@@ -19,8 +19,10 @@ fails the render when `allowCIDR` is non-empty and neither `auth.credentialsSecr
 install, advised on upgrade). `/0` is not refused once auth is on. MAJOR because a 3.x release that is
 public without auth stops upgrading until it adds a secret or empties `allowCIDR` (README "Upgrading to
 4.0.0"). Default render is byte-identical to 3.2.0 apart from the version tags. First version with
-`tests/` (baseline = public-with-auth shape; checks: authenticated pub/sub across servers, anonymous and
-wrong-password CONNECT refused).
+`tests/` (baseline = public-with-auth shape, plus a `noauth` variant for the default; checks: authenticated
+pub/sub across servers, anonymous and wrong-password CONNECT refused, anonymous pub/sub on the default).
+Comments (`#`, `//`) in `nats_extra_config` are stripped before the auth match, so a commented-out block
+does not count.
 
 **Common use cases.** Low-latency service-to-service messaging, request/reply between services, and
 durable streams via JetStream where a full Kafka deployment is more than the workload needs.

@@ -157,17 +157,30 @@ Read the real public hostname from `status.canonicalEndpoint` in `cpln workload 
 
 4.0.0 refuses public access without authentication. A release with `allowCIDR` empty, or with authentication already on, upgrades with no change. A release with a non-empty `allowCIDR` and no authentication fails at render with a message naming `auth.credentialsSecretName`, and nothing is changed until you pick one of these:
 
-- **Keep public access and turn authentication on.** Create the secret (see Prerequisites), then upgrade with it set:
+- **Keep public access and turn authentication on.** Create the secret (see Prerequisites):
 
   ```bash
   cpln secret create-dictionary --name my-nats-credentials \
     --entry username=nats --entry password="$(openssl rand -hex 24)"
-  cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/nats --version 4.0.0 --gvc GVC \
-    -f values.yaml --set auth.credentialsSecretName=my-nats-credentials
+  ```
+
+  Add it to your values file, next to your existing `allowCIDR` (an upgrade applies only the values you pass, so keep every setting in that file):
+
+  ```yaml
+  auth:
+    credentialsSecretName: my-nats-credentials
+  ```
+
+  Then upgrade:
+
+  ```bash
+  cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/nats --version 4.0.0 --gvc GVC -f values.yaml
   ```
 
   Every server restarts, and clients that send no credentials are disconnected: give every client (internal ones on 4222 included) the username and password in the same window. If the servers wait on the new secret, give it about 5 minutes, then run `cpln workload force-redeployment RELEASE-nats --gvc GVC`.
 - **Close public access.** Set `allowCIDR: []` and reach the cluster from your machine with `cpln port-forward RELEASE-nats 4222:4222 --gvc GVC`.
+
+Upgrading from 3.1.0 or earlier also turns on daily volume snapshots, and deleting the volume set takes a final snapshot. Set `volumeset.snapshots.schedule: ""` to keep scheduled ones off.
 
 ## Upgrading in place from 2.0.0
 
@@ -181,6 +194,8 @@ python3 keep-gvc.py RELEASE_NAME --apply
 # write values-new.yaml from values-old.yaml (below)
 cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/nats --version 3.1.0 --gvc OLD_GVC_NAME -f values-new.yaml
 ```
+
+The steps target 3.1.0, the version this path was verified against. From there, upgrade to this version as described in "Upgrading to 4.0.0".
 
 - **`--gvc` is the GVC the old release created** (`gvc.name` in `values-old.yaml`, `nats-gvc` if you never set it), not the GVC you ran the original install against.
 - **The upgrade output must include `Skipped deletion of /org/ORG_NAME/gvc/OLD_GVC_NAME`.** If it does not, stop: the GVC was not protected.
@@ -211,11 +226,11 @@ Afterwards the GVC belongs to you rather than to the release: `helm uninstall` l
 
 ## Migrating from 2.x
 
-**Never run a plain `helm upgrade` from 2.x onto 3.0.0** — follow "Upgrading in place from 2.0.0" above, or migrate to a new release as described here. 2.x created its own GVC; 3.0.0 does not. A plain upgrade drops `kind: gvc` from the manifest, and Helm deletes what a chart no longer declares — which destroys that GVC and **every workload, volume set and identity inside it**, including your JetStream data. On a sibling template this was measured taking 6 seconds while Helm printed `upgraded successfully`.
+**Never run a plain `helm upgrade` from 2.x onto this version** — follow "Upgrading in place from 2.0.0" above, or migrate to a new release as described here. 2.x created its own GVC; 3.x and later do not. A plain upgrade drops `kind: gvc` from the manifest, and Helm deletes what a chart no longer declares — which destroys that GVC and **every workload, volume set and identity inside it**, including your JetStream data. Helm prints `upgraded successfully` while it deletes them.
 
 The chart refuses to render if your values still carry the 2.x `gvc` key, so the usual path fails safely. To migrate to a new release instead:
 
-1. Install 3.0.0 as a **new release** against an existing GVC, with `locations` set to that GVC's locations.
+1. Install this version as a **new release** against an existing GVC, with `locations` set to that GVC's locations.
 2. Point publishers and subscribers at the new release, or mirror the streams across with `nats stream ...` if you are using JetStream.
 3. `cpln helm uninstall` the old release once nothing depends on it.
 
@@ -238,9 +253,8 @@ Values that moved or were removed in 3.0.0 — the chart names each one at rende
 - **Every location in `locations` must already exist in the GVC.** The platform accepts a location a GVC does not have without any error — the servers there simply never start. Each server checks this against the live GVC at boot: with JetStream enabled a fresh server refuses to start, and an already-initialised one warns and keeps serving rather than taking a live cluster down. Look for `[nats]` lines in the workload log.
 - **Locations in the GVC that are not in `locations` run nothing.** Their deployment reads `This workload location is deactivated because maxScale is set to 0`. That is intended, not a failure.
 - **JetStream state lives on the volume set.** Uninstalling deletes it, after a final volume snapshot kept for `volumeset.snapshots.retentionDuration`. Streams default to `num_replicas: 1`, so a stream only survives a server loss if you set `num_replicas` to 3 or more when you create it — that is per-stream, in your application, not a setting in this template.
-- **Upgrading from 3.1.0 or earlier turns on daily volume snapshots, and deleting the volume set now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumeset.snapshots.schedule: ""` to keep scheduled ones off.
 - **`nats_extra_config` is injected verbatim and stored in the Helm release.** A syntax error there is a container that will not start, not a render failure; never put credentials in it.
-- **Pinning a single `/32` in `allowCIDR` will lock you out when your egress IP rotates.** Measured: a corporate proxy pool moved the client to a different address and the endpoint began returning 403 against a perfectly healthy workload; widening the range restored access in ~4 minutes. Use a range wide enough to cover your egress, not just the address you happen to have today.
+- **Cover your whole egress range in `allowCIDR`, not a single `/32`.** Corporate proxies and NAT pools move clients between addresses, and a client outside the list gets 403 from a healthy workload. List the full range your clients leave from.
 - **A firewall change takes up to ~10 minutes to propagate.** After changing `allowCIDR` or `internalAccess`, keep re-testing rather than concluding the knob is broken.
 
 ## Links

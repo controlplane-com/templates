@@ -14,8 +14,8 @@ checks:
     description: >-
       With authentication on, a client presenting the credentials publishes on one server and a subscriber
       on another server receives the message, so client auth and the authenticated routes both work.
-    issue: "#5622"
-    since: 4.0.0
+    since: 3.1.0
+    scenarios: "^(?!.*\\[noauth\\])"
     exec:
       workload: "{release}-nats"
       container: nats
@@ -47,8 +47,8 @@ checks:
     description: >-
       With authentication on, a client that sends no credentials, or a wrong password, is refused, while
       the same CONNECT with the right credentials gets PONG (the must-succeed control in the same run).
-    issue: "#5622"
-    since: 4.0.0
+    since: 3.1.0
+    scenarios: "^(?!.*\\[noauth\\])"
     exec:
       workload: "{release}-nats"
       container: nats
@@ -62,3 +62,22 @@ checks:
     expect:
       stdout: "^ANON -ERR 'Authorization Violation'$(.|\\n)*^WRONG -ERR 'Authorization Violation'$(.|\\n)*^GOOD PONG$"
       notStdout: "^(ANON|WRONG) PONG"
+
+  - id: noauth-default-open-internally
+    description: >-
+      The default shape (no authentication, no public access) still serves internal clients: an anonymous
+      client subscribes and receives its own published message.
+    since: 4.0.0
+    scenarios: "\\[noauth\\]"
+    exec:
+      workload: "{release}-nats"
+      container: nats
+      script: |
+        M="e2e-$$-$(date +%s)"
+        ( printf 'CONNECT {"verbose":false,"pedantic":false}\r\nSUB e2e.open 1\r\nPUB e2e.open %d\r\n%s\r\nPING\r\n' "${#M}" "$M"; sleep 2 ) | nc -w 4 127.0.0.1 4222 | tr -d '\r' > /tmp/e2e-open.out
+        grep -E '^(PONG|-ERR|MSG )' /tmp/e2e-open.out
+        grep -qx "$M" /tmp/e2e-open.out && echo "RECEIVED $M"
+        rm -f /tmp/e2e-open.out
+    expect:
+      stdout: "^MSG e2e\\.open 1 (.|\\n)*^RECEIVED e2e-"
+      notStdout: "-ERR"

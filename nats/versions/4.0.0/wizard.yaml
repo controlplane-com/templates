@@ -322,7 +322,8 @@ steps:
               - when: size(self.allowCIDR) > 0
                 rule: >-
                   (self.auth.credentialsSecretName != null && self.auth.credentialsSecretName != '') ||
-                  self.nats_extra_config.lowerAscii().matches('(^|[\\s{;,])(authorization|accounts)\\s*[{:=]')
+                  self.nats_extra_config.split('\n').map(l, l.split('#')[0].split('//')[0]).join('\n')
+                  .lowerAscii().matches('(^|[\\s{;,])(authorization|accounts)\\s*[{:=]')
                 mirrors: nats.validatePublicAccess
                 message: >-
                   Public access needs authentication: without it, anyone in these ranges can publish and

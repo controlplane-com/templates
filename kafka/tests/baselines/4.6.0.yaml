@@ -1,4 +1,4 @@
-# kafka 4.5.1 — the recommended install: every password in prerequisite secrets, plus a two-worker Kafka Connect
+# kafka 4.6.0 — the recommended install: every password in prerequisite secrets, plus a two-worker Kafka Connect
 # group with REST API auth whose connectors read their credentials from mounted Control Plane secrets
 # (`secrets` + the dir config provider). Prod shape (three brokers, one location) at the smallest size that runs.
 locations: [aws-us-east-1]
@@ -250,11 +250,10 @@ values:
             offset-syncs.topic.replication.factor: "3"
             refresh.topics.interval.seconds: "30"
 
-# 4.5.0 → 4.5.1 with these values turns the mounted secrets on; 4.4.1 keeps its own values (the ${env:} pattern, REST
-# auth off); 4.1.0 and 3.2.0 keep their own values (no secrets in Connect).
+# 4.5.1 → 4.6.0 keeps its values (the same install; the upgrade moves broker JMX to loopback); 4.4.1 keeps its own
+# values (the ${env:} pattern, REST auth off); 4.1.0 and 3.2.0 keep their own values (no secrets in Connect).
 upgradeFrom:
-  - version: 4.5.0
-    values: new
+  - version: 4.5.1
   - version: 4.4.1
   - version: 4.1.0
   - version: 3.2.0

@@ -1,3 +1,11 @@
+# Release Notes - Version 4.6.0
+
+## What's New
+
+- **Broker JMX is no longer reachable from other workloads**: JMX on `jmx_exporter.kafkaJmxPort` (5557) has no authentication, and in earlier versions any workload in the GVC could read and invoke the brokers' MBeans through it. The chart now sets `KAFKA_JMX_OPTS` so JMX listens on `127.0.0.1` only, and no longer declares the port on the broker workload. The JMX exporter sidecar reads it on loopback; its metrics on port 5556 are unchanged.
+- External JMX tools that connected to port 5557 no longer connect: use `cpln workload exec` into a broker's `kafka` container, or the exporter's metrics. A `KAFKA_JMX_OPTS` set in `kafka.env` replaces the chart's.
+- Upgrading restarts the brokers.
+
 # Release Notes - Version 4.5.1
 
 ## What's New

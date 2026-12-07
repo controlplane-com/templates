@@ -1536,7 +1536,7 @@ steps:
             required: true
             min: 1
             max: 65535
-            description: Must match the port in the exporter's `jmxUrl`.
+            description: Must match the port in the exporter's `jmxUrl`. JMX listens on 127.0.0.1 only, so only the exporter in the same replica can reach it.
           - path: jmx_exporter.exporterPort
             type: integer
             label: Exporter port

@@ -217,7 +217,7 @@ You can connect to Kafka from the same GVC in which it's deployed using the foll
 
 1. To activate the Kafka client, make sure `kafka_client` is uncommented in your values file, then upgrade the release with it:
    ```bash
-   cpln helm upgrade RELEASE_NAME ./kafka/versions/4.5.1 --gvc GVC_NAME --dependency-update -f values.yaml
+   cpln helm upgrade RELEASE_NAME ./kafka/versions/4.6.0 --gvc GVC_NAME --dependency-update -f values.yaml
    ```
 
 2. To connect to the `kafka-client` workload, navigate through the UI to the appropriate GVC and select the `kafka-client` workload. In the workload details, find and use the **Connect** feature to establish a connection, which can be done either via the UI or by utilizing the CLI command provided there.
@@ -481,6 +481,15 @@ kafka_connectors:
   ```
 - Rolling back to 4.2.x works and connectors keep running, but 4.2.x writes its `<plugin>/<plugin>.jar` files again beside the 4.3.0 directories (both load in one classloader) and its 60-second startup race returns. Upgrading to 4.3.0 again retires those files.
 
+### Upgrading from 4.5.x or earlier
+
+- The brokers' JMX port (`jmx_exporter.kafkaJmxPort`, 5557) is no longer reachable from other workloads: JMX has no authentication, so it now listens on `127.0.0.1` only and the port is no longer declared on the broker workload. The bundled JMX exporter reads it on loopback and its metrics on port 5556 are unchanged.
+- External JMX tools (JConsole, JmxTool, a Prometheus JMX exporter in another workload) that connected to port 5557 no longer connect. Read the broker metrics through the exporter instead, from inside a broker:
+  ```bash
+  cpln workload exec RELEASE_NAME-cluster --gvc GVC_NAME --container kafka -- wget -qO- http://127.0.0.1:5556/metrics
+  ```
+- No values change is needed. A `KAFKA_JMX_OPTS` you set in `kafka.env` replaces the chart's and keeps your own JMX settings.
+
 ### Broker and Kafka Connect Logs
 
 For official `apache/kafka:3.x.y` images the chart sets `KAFKA_LOG4J_ROOT_LOGLEVEL=INFO`. The main broker log then goes to stdout only (`cpln logs`), instead of also to `/opt/kafka/logs/server.log`. That copy was never deleted and eventually filled the container's ephemeral storage. The small controller, state-change, request, log-cleaner and authorizer logs and the size-capped GC log still go to `/opt/kafka/logs`, as before. To use a different level, set a non-empty `KAFKA_LOG4J_ROOT_LOGLEVEL` in `kafka.env`, on 3.x images only: on a 4.x image this variable removes every output from the root logger, including stdout.
@@ -498,6 +507,7 @@ See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/
 - **A changed password in a credentials secret takes effect only after `cpln workload force-redeployment`** of the workloads that read it.
 - **The Kafbat UI and REST Proxy images are unpinned** (`:latest`), so a redeploy may pick up newer builds of either.
 - **Replication factor is derived from `kafka.replicas`** unless you override it in `extra_configurations`. A single-broker cluster cannot replicate, so topics created there survive nothing.
+- **Broker JMX listens on loopback only (4.6.0).** It has no authentication, so nothing outside the broker container can reach port 5557; read the JMX exporter's metrics on port 5556, or run JMX tools with `cpln workload exec` in the broker's `kafka` container.
 - **Uninstalling deletes the volume sets**, and with them every topic's log.
 - **A connector that is `FAILED` with "Failed to find any class" after its plugin arrived late needs a worker restart** (`cpln workload force-redeployment`). A REST restart does not rescan the plugins folder.
 - **After changing a secret a connector reads, run `cpln workload force-redeployment`** on its Connect workload; running workers keep the value they read at start.

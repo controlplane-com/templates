@@ -40,6 +40,15 @@ non-working `your-…` placeholders.
 - **The Connect REST API is open unless `rest_auth_secret` is set** (4.5.0). The secret turns on Kafka's
   `BasicAuthSecurityRestExtension` with a `PropertyFileLoginModule` users file, and the setup script logs in as the
   file's first user. The JVM caches the file, so changing it needs a restart.
+- **Broker JMX is loopback-only since 4.6.0 (#5632).** Before it, `JMX_PORT=5557` plus the image's default
+  `KAFKA_JMX_OPTS` (no auth, no SSL) bound JMX on every interface and the port was declared, so any workload in the
+  GVC could read and invoke broker MBeans. 4.6.0 stops declaring 5557 and renders `KAFKA_JMX_OPTS` restating the
+  image defaults plus `jmxremote.host=127.0.0.1`, `java.rmi.server.hostname=127.0.0.1` and `rmi.port` (setting it
+  replaces the defaults; `rmi.port` silences the image's `configure` warning). A user `KAFKA_JMX_OPTS` in `kafka.env`
+  wins (`$userEnvNames`). The jmx-exporter sidecar reads 127.0.0.1:5557, so 5556 metrics are unchanged; 5556 stays
+  declared (metrics only). Connect workers set no `JMX_PORT`. External JMX tools on 5557 stop working (README note).
+  CI: `jmx-loopback-only` (5557 bound to loopback, RMI ACK on 127.0.0.1, exporter series) and
+  `jmx-unreachable-from-gvc` (no RMI ACK from the client workload, ApiVersions on 9092 as control).
 - **`cdc-pipeline` 1.1.0 pins kafka 4.3.0** (and imports its wizard) and reaches the same EnvVarConfigProvider result by hand
   (`${env:CDC_KAFKA_*}` values + `kafka.env` + `extra_configurations`), refusing the sidecars that need the
   admin password in clear. Bumping it to 4.4.0 would let it drop that scaffolding and turn the health sidecar

@@ -67,6 +67,19 @@ spec:
         {{- if .Values.jmx_exporter }}
         - name: JMX_PORT
           value: {{ .Values.jmx_exporter.kafkaJmxPort | quote }}
+        {{- /* JMX has no authentication, so it listens on loopback only: the jmx-exporter sidecar reaches it on
+               127.0.0.1 and nothing else in the GVC can. Setting KAFKA_JMX_OPTS replaces the image's defaults, so
+               they are restated here; the rmi.port keeps the RMI connector on the same port. */}}
+        {{- if not (has "KAFKA_JMX_OPTS" $userEnvNames) }}
+        - name: KAFKA_JMX_OPTS
+          value: >-
+            -Dcom.sun.management.jmxremote=true
+            -Dcom.sun.management.jmxremote.authenticate=false
+            -Dcom.sun.management.jmxremote.ssl=false
+            -Dcom.sun.management.jmxremote.host=127.0.0.1
+            -Djava.rmi.server.hostname=127.0.0.1
+            -Dcom.sun.management.jmxremote.rmi.port={{ .Values.jmx_exporter.kafkaJmxPort }}
+        {{- end }}
         {{- end }}
         - name: KAFKA_CONTROLLER_PASSWORD
           value: 'cpln://secret/{{ include "kafka.name" . }}-secrets.controller-password'
@@ -123,10 +136,6 @@ spec:
           protocol: tcp
         - number: 9094
           protocol: tcp
-{{- if .Values.jmx_exporter }}
-        - number: {{ .Values.jmx_exporter.kafkaJmxPort }}
-          protocol: tcp
-{{- end }}
       readinessProbe:
         failureThreshold: 20
         initialDelaySeconds: 20

@@ -114,6 +114,6 @@ checks:
       container: spark-master
       script: *decom
     expect:
-      stdout: "^DECOMMISSION 404$"
+      stdout: "^DECOMMISSION 405$"
     retries: 3
     retryDelaySeconds: 15

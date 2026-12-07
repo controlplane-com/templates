@@ -321,12 +321,12 @@ to the redis branch and silently install the wrong server.
 {{/*
 Refuse public access without a password on that tier. A public Redis or Sentinel
 port with no AUTH lets anyone on the internet read and write data, run CONFIG SET
-or drive a failover. The shipped example passwords count as no password: they are
-in this public chart. Each tier is judged on its own auth block.
+or drive a failover. The shipped example passwords (change-me-… from 3.5.0, your-password
+in 3.0.0-3.4.3) count as no password: they are published in this chart. Each tier is judged on its own auth block.
 */}}
 {{- define "redis.tierHasAuth" -}}
 {{- $a := .auth | default dict -}}
-{{- $placeholders := list "change-me-redis-password" "change-me-sentinel-password" -}}
+{{- $placeholders := list "change-me-redis-password" "change-me-sentinel-password" "your-password" -}}
 {{- if and ($a.fromSecret).enabled ($a.fromSecret).name ($a.fromSecret).passwordKey -}}
 true
 {{- else if and ($a.password).enabled ($a.password).value (not (has (toString ($a.password).value) $placeholders)) -}}
@@ -336,10 +336,10 @@ true
 
 {{- define "redis.validatePublicAccess" -}}
 {{- if and ((.Values.redis).publicAccess).enabled (not (include "redis.tierHasAuth" (dict "auth" (.Values.redis).auth))) -}}
-{{- fail "redis: redis.publicAccess.enabled needs a Redis password. Without one, anyone who can reach the public ports can read and write every key. Set redis.auth.fromSecret (recommended: enabled: true, name: <dictionary secret>, passwordKey: password) or redis.auth.password with a value of your own; the shipped change-me-… example is refused." -}}
+{{- fail "redis: redis.publicAccess.enabled needs a Redis password. Without one, anyone who can reach the public ports can read and write every key. Set redis.auth.fromSecret (recommended: enabled: true, name: <dictionary secret>, passwordKey: password) or redis.auth.password with a value of your own; the shipped example passwords (change-me-…, your-password) are refused." -}}
 {{- end -}}
 {{- if and ((.Values.sentinel).publicAccess).enabled (not (include "redis.tierHasAuth" (dict "auth" (.Values.sentinel).auth))) -}}
-{{- fail "redis: sentinel.publicAccess.enabled needs a Sentinel password. Without one, anyone who can reach the public ports can reconfigure Sentinel and force failovers. Set sentinel.auth.fromSecret (recommended: enabled: true, name: <dictionary secret>, passwordKey: password) or sentinel.auth.password with a value of your own; the shipped change-me-… example is refused." -}}
+{{- fail "redis: sentinel.publicAccess.enabled needs a Sentinel password. Without one, anyone who can reach the public ports can reconfigure Sentinel and force failovers. Set sentinel.auth.fromSecret (recommended: enabled: true, name: <dictionary secret>, passwordKey: password) or sentinel.auth.password with a value of your own; the shipped example passwords (change-me-…, your-password) are refused." -}}
 {{- end -}}
 {{- end -}}
 

@@ -424,9 +424,14 @@ To use a backup, decompress it and start a standalone Redis or Valkey server wit
 
 ### Upgrading
 
-- **From 3.9.2 (4.0.0):** public access now requires a password on each exposed tier. A release without public access, or with a password on every public tier, upgrades with no change. A release with public access on and no password is refused at render, so add one:
-  - **Dev mode:** set `redis.auth.fromSecret` (or `redis.auth.password`) in the same upgrade; the single node restarts with it.
-  - **Production mode:** turning authentication on in a running release stops the rollout, because restarted nodes cannot replicate from a primary that has not restarted yet. Back up, uninstall, and install 4.0.0 with `redis.auth` and `sentinel.auth` set; move the data with your own tooling (see [Restoring a Backup](#restoring-a-backup)). Until then, keep the release on 3.9.2 and limit `external_inboundAllowCIDR` to your clients' addresses.
+- **From 3.9.2 (4.0.0):** public access now requires a password on each exposed tier, and the example passwords this chart has shipped (`change-me-redis-password`, `change-me-sentinel-password`, and `your-password` from 3.0.0 to 3.4.3) count as none. A release without public access, or with a password of its own on every public tier, upgrades with no change. Any other release with public access on is refused at render:
+  - **Dev mode:** set `redis.auth.fromSecret` (or `redis.auth.password` with a value of your own) in the same upgrade; the single node restarts with it.
+  - **Production mode:** turning authentication on, or changing the password, in a running release stops the rollout, because restarted nodes cannot replicate from a primary that has not restarted yet. Reinstall instead:
+    1. Copy the data from a client your inbound CIDRs allow: `redis-cli -h redis.your-domain.com -p 6380 -a '<current password, if any>' --rdb dump.rdb`. The chart's backup job cannot run while Redis public access is on: it connects on 6379, and Redis then listens only on 6380 and up.
+    2. Uninstall the release, and install 4.0.0 with `redis.auth` and `sentinel.auth` set.
+    3. Load `dump.rdb` with your own tooling, as in [Restoring a Backup](#restoring-a-backup); the chart has no in-place restore.
+
+    Until then, keep the release on its installed version and limit `external_inboundAllowCIDR` to your clients' addresses.
 - **From 3.4.x:** the default image is `redis:8`, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.
 - **From 3.5.0:** the backup identity carries only the bucket-scoped policy you supply. Make sure your IAM policy has the full action list under [AWS S3](#aws-s3) before upgrading.
 - **From 3.9.1:** this version removes the `cpln-connector` AWS policy from the backup identity, which now carries only your bucket-scoped policy. No action is needed.

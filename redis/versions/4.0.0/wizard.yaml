@@ -180,6 +180,19 @@ steps:
     sections:
       - title: Redis
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '4.0.0') < 0 && oldSelf != null && oldSelf.mode != 'dev' &&
+              ((oldSelf.redis.publicAccess.enabled && !((oldSelf.redis.auth.fromSecret.enabled && oldSelf.redis.auth.fromSecret.name != '') || (oldSelf.redis.auth.password.enabled && oldSelf.redis.auth.password.value != '' && !(oldSelf.redis.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password', 'your-password'])))) ||
+              (oldSelf.sentinel.publicAccess.enabled && !((oldSelf.sentinel.auth.fromSecret.enabled && oldSelf.sentinel.auth.fromSecret.name != '') || (oldSelf.sentinel.auth.password.enabled && oldSelf.sentinel.auth.password.value != '' && !(oldSelf.sentinel.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password', 'your-password'])))))
+            text: >-
+              This release has public access on without a password of its own, which 4.0.0 refuses. Turning a
+              password on in a running production release stops the rollout, so do not upgrade it in place:
+              copy the data out, uninstall, and install 4.0.0 with passwords on both tiers, as the README's
+              Upgrading section describes. Until then, keep the installed version and limit the public
+              inbound CIDRs to your clients' addresses.
           - id: redisAuth
             virtual: true
             type: enum
@@ -1034,25 +1047,25 @@ steps:
           (self.redis.auth.fromSecret.enabled && self.redis.auth.fromSecret.name != '' &&
           self.redis.auth.fromSecret.passwordKey != '') ||
           (self.redis.auth.password.enabled && self.redis.auth.password.value != '' &&
-          !(self.redis.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password']))
+          !(self.redis.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password', 'your-password']))
         mirrors: redis.validatePublicAccess
         paths: [redis.publicAccess.enabled]
         message: >-
           Redis public access needs a Redis password: without one, anyone who reaches the public ports can read
           and write every key. Under Redis authentication choose Password from a secret (recommended), or a
-          password in values other than the example.
+          password in values other than the shipped examples.
       - when: self.mode != 'dev' && self.sentinel.publicAccess.enabled
         rule: >-
           (self.sentinel.auth.fromSecret.enabled && self.sentinel.auth.fromSecret.name != '' &&
           self.sentinel.auth.fromSecret.passwordKey != '') ||
           (self.sentinel.auth.password.enabled && self.sentinel.auth.password.value != '' &&
-          !(self.sentinel.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password']))
+          !(self.sentinel.auth.password.value in ['change-me-redis-password', 'change-me-sentinel-password', 'your-password']))
         mirrors: redis.validatePublicAccess
         paths: [sentinel.publicAccess.enabled]
         message: >-
           Sentinel public access needs a Sentinel password: without one, anyone who reaches the public ports can
           reconfigure Sentinel and force failovers. Under Sentinel authentication choose Password from a secret
-          (recommended), or a password in values other than the example.
+          (recommended), or a password in values other than the shipped examples.
       - when: self.redis.publicAccess.enabled && self.sentinel.publicAccess.enabled
         rule: self.redis.publicAccess.address != self.sentinel.publicAccess.address
         paths: [sentinel.publicAccess.address]

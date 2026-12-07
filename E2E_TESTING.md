@@ -212,7 +212,9 @@ checks:
     retryDelaySeconds: 15
     timeoutSeconds: 120
     phase: refused                  # optional: run ONLY in a refused upgrade's held step (default: ready,
-                                    # every other step)
+                                    # every other step), or setup: run right after a no-wait install,
+                                    # BEFORE the readiness wait, for a chart that is never ready until the
+                                    # user acts (openbao's `bao operator init`); use with `scenarios`
     scenarios: "^install "          # optional: regex on the scenario name; run only where it matches
                                     # (variant scenarios also start "install ": use "\\[NAME\\]")
     knownIssue:                     # optional: a failure warns instead of blocking

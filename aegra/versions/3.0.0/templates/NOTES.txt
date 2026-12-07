@@ -5,9 +5,8 @@ Aegra {{ .Chart.Version }} is deploying as {{ include "aegra.name" . }} in GVC {
   Database: {{ include "aegra.db.host" . }}:5432
 {{- if .Values.publicAccess.enabled }}
 
-PUBLIC ACCESS is on and you declared an auth handler (auth.handlerConfigured). Before you share the URL,
-check that a request without your credential is refused with 401 (README, Authentication): Aegra 0.11.0
-lets everyone in if the handler fails to load.
+PUBLIC ACCESS is on with auth.handlerConfigured: Aegra runs with AUTH_TYPE=custom and refuses to start if
+your image's aegra.json names no auth handler or the handler does not load (README, Authentication).
 {{- end }}
 {{- if .Values.postgres.enabled }}
 {{- $image := toString (dig "image" "" .Values.postgres) }}

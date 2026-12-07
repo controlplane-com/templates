@@ -234,7 +234,7 @@ steps:
             required: true
             description: >-
               Aegra plus your graphs and `aegra.json`, serving on port 2026. The default is a community build of
-              Aegra 0.11.0 with Aegra's example agents (`stress_test` needs no model key).
+              Aegra 0.13.3 with Aegra's example agents (`stress_test` needs no model key).
           - path: aegra.replicas
             type: integer
             label: Replicas
@@ -429,8 +429,8 @@ steps:
               image has none and lets every caller in. On, the chart sets `AUTH_TYPE=custom`. Required for the
               public endpoint.
             help: >-
-              Before you rely on it, check that a request without your credential gets 401. Without a public
-              endpoint, reach Aegra with `cpln port-forward <release>-aegra 2026:2026`.
+              With it on, Aegra refuses to start if `aegra.json` names no handler or the handler does not load.
+              Without a public endpoint, reach Aegra with `cpln port-forward <release>-aegra 2026:2026`.
           - path: publicAccess.enabled
             type: boolean
             label: Serve on the public HTTPS endpoint

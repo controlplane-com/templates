@@ -1,9 +1,9 @@
 # ─── Aegra server ─────────────────────────────────────────────────────────────
 aegra:
   # Your agent image: Aegra plus your graphs and aegra.json, serving on port 2026 (see README
-  # "Bring your own agent"). The default is a community build of Aegra 0.11.0 with Aegra's
+  # "Bring your own agent"). The default is a community build of Aegra 0.13.3 with Aegra's
   # example agents (graph `stress_test` needs no model key; `agent` needs OPENAI_API_KEY).
-  image: upstreamyard/aegra:0.11.0
+  image: upstreamyard/aegra:0.13.3
   # Interchangeable replicas sharing Postgres and Redis; a run on a lost replica resumes on another.
   # set aegra.replicas: 2 and postgresHA.enabled: true for near-zero-downtime upgrades and failover
   replicas: 1                   # 1-10

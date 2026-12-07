@@ -3,7 +3,7 @@ name: aegra
 description: Aegra agent server running your LangGraph agents, with PostgreSQL and Redis
 type: application
 version: 3.0.0
-appVersion: "0.11.0"
+appVersion: "0.13.3"
 
 annotations:
   created: "2026-11-05"

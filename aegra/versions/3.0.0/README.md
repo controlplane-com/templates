@@ -33,10 +33,10 @@ Secret names are org-wide, so give each release its own secret.
 
 ## Bring your own agent
 
-The default image is a community build of Aegra 0.11.0 with Aegra's example agents: `stress_test` runs with no model key, and `agent` needs `OPENAI_API_KEY` in the agent secrets. To serve your own graphs, build an image from it with your code and an `aegra.json`:
+The default image is a community build of Aegra 0.13.3 with Aegra's example agents: `stress_test` runs with no model key, and `agent` needs `OPENAI_API_KEY` in the agent secrets. To serve your own graphs, build an image from it with your code and an `aegra.json`:
 
 ```dockerfile
-FROM upstreamyard/aegra:0.11.0
+FROM upstreamyard/aegra:0.13.3
 USER root
 COPY requirements.txt /app/agents/requirements.txt
 RUN pip install --no-cache-dir -r /app/agents/requirements.txt
@@ -114,7 +114,7 @@ publicAccess:
 
 The health endpoints (`/ready`, `/live`, `/health`), `/info` and `/docs` stay open; the API endpoints need the key. A JWT or OAuth handler works the same way: read the `authorization` header and verify the token (examples in the Aegra guide).
 
-With `auth.handlerConfigured: true` the chart sets `AUTH_TYPE=custom`. On Aegra 0.13.0 and later that makes Aegra refuse to start when the handler is missing or does not load. Aegra 0.11.0, the default image's version, ignores the setting: a handler that fails to load is skipped with a warning in the logs and every caller is let in. Whatever the version, check that a request without the key is refused before you share the URL:
+With `auth.handlerConfigured: true` the chart sets `AUTH_TYPE=custom`, and Aegra refuses to start (`AuthLoadError` in the logs) when `aegra.json` names no handler or the handler does not load, so a broken image never serves without auth. Build your image on Aegra 0.13.0 or later: older versions ignore `AUTH_TYPE`. A request without the key gets 401:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST PUBLIC_URL/assistants/search -H 'content-type: application/json' -d '{}'   # 401
@@ -126,7 +126,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST PUBLIC_URL/assistants/search -H
 
 ```yaml
 aegra:
-  image: upstreamyard/aegra:0.11.0   # your agent image (see Bring your own agent)
+  image: upstreamyard/aegra:0.13.3   # your agent image (see Bring your own agent)
   # set aegra.replicas: 2 and postgresHA.enabled: true for near-zero-downtime upgrades and failover
   replicas: 1                   # 1-10
   resources:
@@ -306,9 +306,11 @@ With the SDK, pass the same key: `get_client(url=PUBLIC_URL, api_key=KEY)` sends
 
 ## Upgrading from 2.x
 
-3.0.0 refuses `publicAccess.enabled: true` unless `auth.handlerConfigured` is also true. A release with public access off upgrades with no change.
+3.0.0 moves the default image from Aegra 0.11.0 to 0.13.3 and refuses `publicAccess.enabled: true` unless `auth.handlerConfigured` is also true. A release with public access off upgrades with the same values.
 
-- **Your image has an auth handler** (`"auth"` in its `aegra.json`): add `auth.handlerConfigured: true` to your values. The chart then also sets `AUTH_TYPE=custom`; on Aegra 0.13.0 and later a handler that does not load stops Aegra from starting instead of letting everyone in.
+- **Data:** the database schema is unchanged between 0.11.0 and 0.13.3; threads, runs, checkpoints and the store carry over.
+- **Your own image:** rebuild it `FROM upstreamyard/aegra:0.13.3`. Aegra 0.12.0 fixed a [security advisory](https://github.com/aegra/aegra/security/advisories/GHSA-9m3w-47v5-v54c) in which a handler that failed to load left the server without auth. Since 0.12.0 an `AEGRA_CONFIG` that names a missing file stops Aegra from starting, and a malformed cron timezone gets 422.
+- **Your image has an auth handler** (`"auth"` in its `aegra.json`): add `auth.handlerConfigured: true` to your values. The chart then sets `AUTH_TYPE=custom`, and Aegra refuses to start if the handler is missing or does not load.
 - **It has none:** anyone with the URL can run your agents today. Upgrade with `publicAccess.enabled: false` and reach Aegra with `cpln port-forward`, or add a handler first ([Authentication](#authentication)).
 - `AUTH_TYPE` in `aegra.extraEnv` or `agentSecrets.keys` is now refused; the chart sets it from `auth.handlerConfigured`.
 
@@ -375,7 +377,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 - Langfuse in another GVC: set that Langfuse release's `internalAccess` to `same-org`, or Aegra cannot reach it.
 - Rotating a secret does not restart Aegra; run `cpln workload force-redeployment RELEASE_NAME-aegra --gvc GVC_NAME` afterwards.
 - A run whose database stays unreachable for more than 30 seconds ends in `error`; submit it again. Aegra itself restarts until the database is back.
-- Aegra does not drain runs on shutdown: a run on a replica that stops is picked up again by a live replica once its lease expires, and retried.
+- When a replica stops, Aegra returns its in-flight runs to the queue, and they are retried on a live replica (or on the same one after it restarts).
 - The first `helm upgrade` after an install can restart the bundled database and Redis, which briefly interrupts the API.
 - Firewall changes (`publicAccess`, `internalAccess`) take from 30 seconds to several minutes to take effect.
 - **PostgreSQL 19 for new installs only.** A release upgraded from 1.x keeps PostgreSQL 18 only with `postgres.image: pgvector/pgvector:0.8.7-pg18` in its values; without it the database refuses to start (data untouched). See [Upgrading from 1.x](#upgrading-from-1x).

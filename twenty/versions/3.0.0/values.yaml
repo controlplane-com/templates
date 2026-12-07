@@ -6,9 +6,9 @@ twenty:
   # Stateless web tier. >1 REQUIRES storage.type: s3 and moves boot migrations
   # to the worker (they must run in exactly one container).
   replicas: 1
-  # Public base URL. MUST match the URL browsers use or auth/CORS fail with
-  # opaque errors. Empty = the platform canonical endpoint. Set WITH https://
-  # only for a custom domain.
+  # Base URL browsers use; MUST match it or the UI cannot reach the API. Empty =
+  # http://localhost:3000 while private (cpln port-forward ... 3000:3000), the
+  # canonical endpoint once public. Set WITH https:// only for a custom domain.
   serverUrl: ""
   # Postgres connections per pool, per process. Raise replicas and this together
   # with care — the database has a finite connection limit.
@@ -67,8 +67,10 @@ storage:
       secretName: ""
 
 # ─── Access ───────────────────────────────────────────────────────
+# Private by default: whoever signs up first creates the only workspace and owns
+# the CRM. Claim it over `cpln port-forward`, then set true (README, "First run").
 publicAccess:
-  enabled: true               # HTTPS UI + API on the auto *.cpln.app endpoint; false = internal-only
+  enabled: false              # true = HTTPS UI + API on the auto *.cpln.app endpoint
 internalAccess:
   type: same-gvc              # none | same-gvc | same-org | workload-list
   workloads: []               # used only with workload-list

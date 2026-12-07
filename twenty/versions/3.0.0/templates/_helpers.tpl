@@ -175,12 +175,19 @@ DB-backed and editable in Settings → Admin Panel → Configuration Variables.
 # Only the two tier-independent cases are set here. The derived-public case is
 # set per tier: CPLN_GLOBAL_ENDPOINT is per-workload, and the worker's own
 # endpoint is not publicly reachable — see twenty.serverUrl.derived.
+{{- /*
+Private with no serverUrl (the default since 3.0.0): the only browser path is
+`cpln port-forward ... 3000:3000`, so advertise http://localhost:3000. Twenty
+injects SERVER_URL into the served index.html as the front end's API origin,
+so it must be the address the browser uses (2.x advertised the in-GVC
+cpln.local name here, which no browser can resolve).
+*/}}
 {{- if .Values.twenty.serverUrl }}
 - name: SERVER_URL
   value: {{ .Values.twenty.serverUrl | quote }}
 {{- else if not .Values.publicAccess.enabled }}
 - name: SERVER_URL
-  value: http://{{ include "twenty.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:3000
+  value: http://localhost:3000
 {{- end }}
 {{- if .Values.postgresHA.enabled }}
 # ── Database (postgres-highly-available subchart, HAProxy leader endpoint) ──

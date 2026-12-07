@@ -2,6 +2,20 @@ Twenty {{ .Chart.Version }} is deploying as {{ include "twenty.name" . }} and {{
 
   Status:   cpln workload get-deployments {{ include "twenty.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Database: {{ include "twenty.postgres.host" . }}:5432
+{{- if not .Values.publicAccess.enabled }}
+
+PRIVATE: no public endpoint. The first person to sign up creates the only workspace and owns the CRM,
+so claim it before you go public (README, "First run"):
+  1. cpln port-forward {{ include "twenty.name" . }} 3000:3000 --gvc {{ .Values.global.cpln.gvc }}
+  2. Open http://localhost:3000 and sign up. Further sign-ups are then refused.
+{{- if .Values.twenty.serverUrl }}
+     twenty.serverUrl is set, so the web app calls {{ .Values.twenty.serverUrl }} instead: leave it empty to claim.
+{{- end }}
+  3. To go public, upgrade with the same values plus --set publicAccess.enabled=true
+     (and twenty.serverUrl only for a custom domain), then sign in at the public URL with the same account.
+UPGRADED A PUBLIC 2.x RELEASE? 3.0.0 defaults to private, so its public endpoint is now closed: upgrade again
+with --set publicAccess.enabled=true (README, "Upgrading from 2.x").
+{{- end }}
 {{- if .Values.postgresHA.enabled }}
 
 UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster

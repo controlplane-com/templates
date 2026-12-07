@@ -97,8 +97,9 @@ steps:
             pattern: '^(https?://.+)?$'
             patternMessage: Include the scheme, for example https://crm.example.com.
             description: >-
-              Must match the URL browsers use, or sign-in and CORS fail. Leave empty to use the canonical
-              endpoint; set it only when a custom domain fronts the workload.
+              Must match the URL browsers use, or the web app cannot reach the API. Leave empty to use
+              http://localhost:3000 while private (the `cpln port-forward` address) and the canonical endpoint
+              once public; set it only when a custom domain fronts the workload.
           - path: twenty.dbPoolMaxConnections
             type: integer
             label: Database connections per process
@@ -380,13 +381,33 @@ steps:
     title: Access
     description: The public endpoint, and which workloads can reach Twenty inside Control Plane.
     fields:
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '3.0.0') < 0
+        text: >-
+          3.0.0 installs private by default. This upgrade keeps the access the release was installed with; a
+          public release stays public, with the same Public base URL.
       - path: publicAccess.enabled
         type: boolean
         label: Serve on the public HTTPS endpoint
-        docs: "#access"
+        docs: "#first-run"
         description: >-
-          The web app and API on the canonical endpoint. The first person to sign up becomes the workspace
-          admin, so sign up right after installing.
+          The web app and API on the canonical endpoint. Off by default: whoever signs up first creates the
+          only workspace and owns the CRM, so claim it over `cpln port-forward` first, then turn this on in an
+          upgrade.
+        help: >-
+          While private, run `cpln port-forward RELEASE_NAME-twenty 3000:3000 --gvc GVC_NAME`, open
+          http://localhost:3000 and sign up; later sign-ups are refused. Then upgrade with this on and sign in at
+          the canonical endpoint with the same account. Leave Public base URL empty for both steps.
+        rules:
+          - when: context.mode == 'install'
+            rule: "!self.publicAccess.enabled"
+            severity: info
+            message: >-
+              The endpoint opens before anyone has signed up, and whoever signs up first owns the CRM. Install
+              private and claim it over `cpln port-forward` first, or sign up the moment the endpoint answers.
       - path: internalAccess.type
         type: enum
         label: Who can connect internally
@@ -720,6 +741,14 @@ yamlOnly:
 # the postgres import's own image migration (the import excludes `image` and binds it in Database server), so
 # the note names this chart's README section.
 migrations:
+  # 3.0.0 flipped publicAccess.enabled from true to false. Carry-over moves changed values only, so a release
+  # that kept the old default would take the new one and lose its public endpoint: keep what it runs with.
+  - fromVersions: "<3.0.0"
+    to: publicAccess.enabled
+    valueExpr: "has(self.publicAccess.enabled) ? self.publicAccess.enabled : true"
+    note: >-
+      3.0.0 installs private by default; this release keeps the access it was installed with (Access, Serve on
+      the public HTTPS endpoint).
   - fromVersions: ">=1.0.0 <2.0.0"
     to: postgres.image
     # has(): guard against a stored values set without the key; 1.x's own values.yaml sets postgres:18.

@@ -1,10 +1,13 @@
 # Twenty
 
+> **Upgrading from 2.x:** 3.0.0 installs private. To keep a public release public, add `publicAccess.enabled: true`
+> (and keep your `twenty.serverUrl`) to your values — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x:** the single-instance database (the default) needs `postgres.image: postgres:18` in
 > your values; an HA database upgrades in place and keeps PostgreSQL 17 — see [Upgrading from 1.x](#upgrading-from-1x).
 > From 1.3.x, also create the database and Redis secrets first — see [Upgrading from 1.3.x](#upgrading-from-13x).
 
-[Twenty](https://twenty.com) is an open-source CRM — customizable objects, pipelines, views and workflows, with a REST and GraphQL API. This template deploys the Twenty server, its background worker, a bundled Redis job queue, and a PostgreSQL database (single-instance by default, or highly available), reachable over HTTPS on the platform's automatic endpoint.
+[Twenty](https://twenty.com) is an open-source CRM — customizable objects, pipelines, views and workflows, with a REST and GraphQL API. This template deploys the Twenty server, its background worker, a bundled Redis job queue, and a PostgreSQL database (single-instance by default, or highly available). It installs private: you claim the first workspace over `cpln port-forward`, then turn on the HTTPS endpoint (see [First run](#first-run)).
 
 ## Architecture
 
@@ -67,9 +70,9 @@ twenty:
   # Stateless web tier. >1 REQUIRES storage.type: s3 and moves boot migrations
   # to the worker (they must run in exactly one container).
   replicas: 1
-  # Public base URL. MUST match the URL browsers use or auth/CORS fail with
-  # opaque errors. Empty = the platform canonical endpoint. Set WITH https://
-  # only for a custom domain.
+  # Base URL browsers use; MUST match it or the UI cannot reach the API. Empty =
+  # http://localhost:3000 while private (cpln port-forward ... 3000:3000), the
+  # canonical endpoint once public. Set WITH https:// only for a custom domain.
   serverUrl: ""
   # Postgres connections per pool, per process. Raise replicas and this together
   # with care — the database has a finite connection limit.
@@ -126,7 +129,7 @@ storage:
 
 ```yaml
 publicAccess:
-  enabled: true               # HTTPS UI + API on the auto *.cpln.app endpoint; false = internal-only
+  enabled: false              # true = HTTPS UI + API on the auto *.cpln.app endpoint; claim the workspace first (First run)
 internalAccess:
   type: same-gvc              # none | same-gvc | same-org | workload-list
   workloads: []               # used only with workload-list
@@ -327,13 +330,36 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 | What | Where |
 |---|---|
-| Web UI + REST + GraphQL (public) | the workload's canonical `cpln.app` HTTPS endpoint — read it from `status.canonicalEndpoint` in `cpln workload get {release}-twenty --gvc {gvc} -o yaml` |
+| Web UI + REST + GraphQL (private, the default) | `http://localhost:3000` while `cpln port-forward RELEASE_NAME-twenty 3000:3000 --gvc GVC_NAME` runs |
+| Web UI + REST + GraphQL (`publicAccess.enabled: true`) | the workload's canonical `cpln.app` HTTPS endpoint — read it from `status.canonicalEndpoint` in `cpln workload get RELEASE_NAME-twenty --gvc GVC_NAME -o yaml` |
 | Health check | `GET /healthz` on the same endpoint |
-| From another workload in the GVC | `http://{release}-twenty.{gvc}.cpln.local:3000` |
-| Redis (internal only) | `{release}-twenty-redis.{gvc}.cpln.local:6379`, `password` key of the secret named by `redis.credentialsSecretName` |
-| Database (internal only) | `{release}-postgres.{gvc}.cpln.local:5432`, or `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432` in HA mode |
+| From another workload in the GVC | `http://RELEASE_NAME-twenty.GVC_NAME.cpln.local:3000` |
+| Redis (internal only) | `RELEASE_NAME-twenty-redis.GVC_NAME.cpln.local:6379`, `password` key of the secret named by `redis.credentialsSecretName` |
+| Database (internal only) | `RELEASE_NAME-postgres.GVC_NAME.cpln.local:5432`, or `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` in HA mode |
 | Database credentials | `username` / `password` / `database` keys of the secret named by `postgres.config.credentialsSecretName` (HA mode: `postgresHA.config.credentialsSecretName`) — `cpln secret reveal SECRET_NAME -o yaml` |
-| First login | there is no seeded account — **the first person to sign up becomes the workspace admin** |
+| First login | no seeded account: you sign up in the step below |
+
+### First run
+
+Twenty has no seeded account. The first person to sign up creates the only workspace and becomes its admin; after that, sign-up is closed and people join by invitation. The template therefore installs private, and you claim the workspace before anyone else can reach it:
+
+1. Wait until `cpln workload get-deployments RELEASE_NAME-twenty --gvc GVC_NAME` shows `ready: true` (about 4 minutes).
+2. Forward local port **3000** (the web app calls `http://localhost:3000`, so another local port does not work):
+
+   ```bash
+   cpln port-forward RELEASE_NAME-twenty 3000:3000 --gvc GVC_NAME
+   ```
+
+3. Open `http://localhost:3000`, sign up, and finish the workspace setup. If the page stalls, restart the port-forward.
+4. To serve Twenty publicly, upgrade with the same values plus public access. Leave `twenty.serverUrl` empty and Twenty moves to the canonical endpoint; for a custom domain, set it in this upgrade, with `https://`:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set publicAccess.enabled=true
+   ```
+
+5. The endpoint opens within 30 seconds to about 10 minutes. Read it from `status.canonicalEndpoint` (see the table above) and sign in with the same email and password.
+
+To keep Twenty private, skip steps 4 and 5 and use the port-forward whenever you need the web app.
 
 ## Rotating the database password
 
@@ -379,6 +405,15 @@ Redis keeps no password on disk: it takes the password from the secret each time
 2. Redeploy Redis, the worker and the server together: `cpln workload force-redeployment RELEASE_NAME-twenty-redis --gvc GVC_NAME`, then the same for `RELEASE_NAME-twenty-worker` and `RELEASE_NAME-twenty`. None of them picks up the change without its redeploy.
 
 Expect a short interruption: until all three have restarted, Redis and the app hold different passwords, so queued jobs wait and the server cannot reach its cache.
+
+## Upgrading from 2.x
+
+3.0.0 changes one default: `publicAccess.enabled` is now `false` (2.x: `true`). `cpln helm upgrade` does not reuse the installed values, so what you pass decides the access:
+
+- **Your 2.x release is public (the 2.x default):** add `publicAccess.enabled: true` to your values file and keep `twenty.serverUrl` if you set one. The release then renders the same workloads as 2.1.0. Without it, the upgrade closes the public endpoint and the web app moves to `http://localhost:3000`; upgrade again with it to reopen the endpoint. The Console upgrade wizard keeps the access the release was installed with.
+- **Your 2.x release is private, with `twenty.serverUrl` empty:** Twenty now uses `http://localhost:3000` (the port-forward address) as its base URL instead of `http://RELEASE_NAME-twenty.GVC_NAME.cpln.local:3000`, so the web app works over `cpln port-forward`. The links Twenty generates (file downloads, uploads, the API docs) now start with that address. If a workload in the GVC uses those links, set `twenty.serverUrl: http://RELEASE_NAME-twenty.GVC_NAME.cpln.local:3000`.
+
+The workspace, accounts and data are not touched.
 
 ## Upgrading from 1.x
 
@@ -497,10 +532,10 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 - **Changing the database credentials secret does not change the database password** — PostgreSQL keeps the password it was initialized with. Rotate with `ALTER ROLE` plus a forced redeployment of Twenty (not the database) — see [Rotating the database password](#rotating-the-database-password).
 - **Rotating the Redis password needs a forced redeployment of Redis, the worker and the server** — see [Rotating the Redis password](#rotating-the-redis-password).
 - **Rotating the database password in HA mode needs a leader switchover first** — follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A plain redeploy can promote a member still holding the old password and split the cluster.
-- **On a public endpoint, whoever reaches the URL first owns the CRM.** Sign up immediately after install, or set `publicAccess.enabled: false` until you are ready.
+- **Claim the workspace before you turn on public access** — whoever signs up first owns the CRM. Follow [First run](#first-run).
 - **Treat the app key as write-once.** Changing `secrets.name` without pointing `secrets.fallbackName` at the old key makes stored OAuth tokens, TOTP secrets and app variables undecryptable and logs everyone out.
 - **`twenty.replicas > 1` requires `storage.type: s3`**, and moves boot migrations to the worker — on a *fresh* multi-replica install the servers may serve errors for a minute or two until the worker finishes migrating.
-- **Set `twenty.serverUrl` when you put a custom domain in front of Twenty**, with the scheme (`https://crm.example.com`); a mismatch breaks auth callbacks and CORS with opaque errors.
+- **`twenty.serverUrl` must be the URL your browser uses.** Leave it empty for the port-forward (`http://localhost:3000`) and for the canonical endpoint; set it, with `https://`, only for a custom domain. A mismatch leaves the web app unable to reach the API.
 - **SMTP, AI provider keys, rate limits and OAuth/SSO are not values knobs** — configure them in *Settings → Admin Panel → Configuration Variables* inside the app; changes apply within about 15 seconds.
 - **Foreign data wrappers ("remote objects") are unavailable** — they need upstream's custom Postgres image, which this template does not deploy.
 - **Data survives reinstall** unless you delete the volume sets and the database; uninstalling the release removes them.

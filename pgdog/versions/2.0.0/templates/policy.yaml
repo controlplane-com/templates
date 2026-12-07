@@ -6,7 +6,7 @@
 {{- range .Values.users }}
 {{- $targets = append $targets (printf "//secret/%s" .credentialsSecretName) }}
 {{- end }}
-{{- if .Values.publicAccess.enabled }}
+{{- if eq (toString .Values.publicAccess.enabled) "true" }}
 {{- $targets = append $targets (printf "//secret/%s" .Values.publicAccess.tlsSecretName) }}
 {{- end }}
 kind: policy

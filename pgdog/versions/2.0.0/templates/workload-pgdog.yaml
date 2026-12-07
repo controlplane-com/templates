@@ -50,7 +50,7 @@ spec:
         - path: /etc/pgdog/pgdog.base.toml
           recoveryPolicy: retain
           uri: 'cpln://secret/{{ include "pgdog.secret.config.name" . }}.payload'
-        {{- if .Values.publicAccess.enabled }}
+        {{- if eq (toString .Values.publicAccess.enabled) "true" }}
         {{- /* The whole tls secret mounted as a directory gives /tls/cert and
                /tls/key, which pgdog.toml [general] points at. */}}
         - path: /tls
@@ -91,7 +91,7 @@ spec:
     external:
       outboundAllowCIDR:
         - 0.0.0.0/0
-      {{- if .Values.publicAccess.enabled }}
+      {{- if eq (toString .Values.publicAccess.enabled) "true" }}
       inboundAllowCIDR:
         - 0.0.0.0/0
       {{- else }}
@@ -109,7 +109,7 @@ spec:
       inboundAllowWorkload: []
       {{- end }}
   loadBalancer:
-    {{- if .Values.publicAccess.enabled }}
+    {{- if eq (toString .Values.publicAccess.enabled) "true" }}
     direct:
       enabled: true
       ports:

@@ -228,7 +228,7 @@ psql "host=CANONICAL_ENDPOINT port=6432 dbname=my-pgdog-database user=appuser ss
 **From 1.1.0:** 2.0.0 opens public access only with TLS. `cpln helm upgrade` has no `--reuse-values`, so always pass your release's values file with `-f`; an upgrade without it falls back to the chart defaults, which turn public access off and point at the example secrets and database.
 
 - **Public access off:** nothing to change.
-- **Public access on:** the upgrade is refused before anything changes until `publicAccess.tlsSecretName` is set. Create the `tls` secret ([Public access](#public-access)), add `tlsSecretName` to your values file, and move every client, internal ones included, to `sslmode=require` or stronger before upgrading: after the upgrade, plaintext connections are refused.
+- **Public access on:** the upgrade is refused before anything changes until `publicAccess.tlsSecretName` is set. Create the `tls` secret ([Public access](#public-access)), and add `tlsSecretName` to your values file. Before upgrading, make sure every client, internal ones included, uses `sslmode=prefer` (libpq's default), which works against both versions; after the upgrade, move them to `sslmode=require` or stronger. `sslmode=disable` is refused from then on.
 
 **From 1.0.0:** 1.1.0 moves every credential into secrets you create, and renames `resources.cpu`/`memory` to `maxCpu`/`maxMemory`. The upgrade **deletes** the `RELEASE_NAME-pgdog-users` secret that holds today's pooled usernames and passwords, so read it first:
 

@@ -3,12 +3,12 @@ name: postgres-highly-available
 description: Multi-replica PostgreSQL 18 cluster with Patroni failover and etcd consensus in one location
 
 type: application
-version: 3.2.0
+version: 4.0.0
 appVersion: "18"
 
 annotations:
   created: "2025-10-02"
-  lastModified: "2026-12-03"
+  lastModified: "2026-12-08"
   createsGvc: false
 
 dependencies:

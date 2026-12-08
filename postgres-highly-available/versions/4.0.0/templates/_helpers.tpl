@@ -85,6 +85,66 @@ PgBouncer Workload Name
 {{- end }}
 
 
+{{/* Internal firewall lists */}}
+
+{{/*
+Every workload of this release that may reach the Patroni members, as a JSON list
+of GVC-qualified links, sorted (the API stores the list as given and the render
+must match it). Patroni's port 8008 serves `GET /config` to anyone who reaches it
+and its writes are as good as superuser; etcd holds the same configuration. So the
+members admit only this release, whatever `internal_access` says (5592 §3):
+  - Patroni itself: streaming replication on 5432 and member-to-member REST on 8008
+    (`POST /failsafe` during an etcd outage, `GET /patroni` from a joining member);
+  - HAProxy: health checks on 8008 and leader routing on 5432;
+  - PgBouncer and the logical backup cron: they connect through HAProxy today, and
+    are listed so a later change of path cannot cut them off silently.
+Each entry is gated on the toggle that creates the workload, so the list never
+names a workload that does not exist (pml `pg-ml.ownWorkloadLinks` precedent).
+*/}}
+{{- define "pg-ha.patroniAllowLinks" -}}
+{{- $gvc := .Values.global.cpln.gvc -}}
+{{- $links := list (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.name" .)) -}}
+{{- if or .Values.proxy.enabled .Values.pgbouncer.enabled -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.proxy.name" .)) -}}
+{{- end -}}
+{{- if .Values.pgbouncer.enabled -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.pgbouncer.name" .)) -}}
+{{- end -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.backup.name" .)) -}}
+{{- end -}}
+{{- $links | uniq | sortAlpha | toJson -}}
+{{- end }}
+
+{{/*
+The bundled etcd admits only its own members (raft on 2380, client URLs between
+members) and this release's Patroni workload, sorted. An etcd write to the
+cluster's keys is equivalent to an unauthenticated `PATCH /config`.
+*/}}
+{{- define "pg-ha.etcdAllowLinks" -}}
+{{- $gvc := .Values.global.cpln.gvc -}}
+{{- list (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.etcd.name" .)) (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.name" .)) | sortAlpha | toJson -}}
+{{- end }}
+
+{{/*
+HAProxy's list under `internal_access.type: workload-list`: the user's clients plus
+this release's own callers of HAProxy (PgBouncer pools into it, the logical backup
+dumps through it), sorted and de-duplicated. A list naming only clients would
+otherwise cut PgBouncer and the backups off while every replica reports ready.
+*/}}
+{{- define "pg-ha.proxyAllowLinks" -}}
+{{- $gvc := .Values.global.cpln.gvc -}}
+{{- $links := .Values.internal_access.workloads | default list -}}
+{{- if .Values.pgbouncer.enabled -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.pgbouncer.name" .)) -}}
+{{- end -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.backup.name" .)) -}}
+{{- end -}}
+{{- $links | uniq | sortAlpha | toJson -}}
+{{- end }}
+
+
 {{/* Validation */}}
 
 {{/*

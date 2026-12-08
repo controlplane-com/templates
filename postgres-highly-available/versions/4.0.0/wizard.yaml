@@ -34,6 +34,15 @@ steps:
           it was created with (17), because the image bundles both and each member runs the version of its
           data directory. Moving an existing cluster to 18 is a copy into a new release; see
           "Upgrading an existing cluster to PostgreSQL 18" in the README.
+      # 4.0.0: workload-patroni-postgres.yaml firewall is always workload-list of the release's own workloads,
+      # and templates/subchart-values/etcd/firewall/allow-list.yaml does the same for etcd. README "Upgrading from 3.x".
+      - type: note
+        severity: warning
+        when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
+        text: >-
+          From 4.0.0 the PostgreSQL members and etcd accept connections only from this release's own workloads,
+          and Patroni's REST API needs the credentials secret's password for changes. Anything that connected to
+          a member or to etcd directly stops working: connect through the HAProxy or PgBouncer endpoint instead.
       - path: replicas
         type: integer
         label: PostgreSQL members
@@ -368,35 +377,6 @@ steps:
           - rule: "!string(self.etcd.tuning.autoCompactionRetention).matches('^0+([a-zA-Z]*)$')"
             paths: [etcd.tuning.autoCompactionRetention]
             message: A retention of 0 turns compaction off, which fills the backend and makes etcd read-only.
-      - title: Who can connect to etcd
-        docs: /reference/workload/firewall
-        fields:
-          - path: etcd.internal_access.type
-            type: enum
-            label: Who can connect to etcd
-            widget: cards
-            required: true
-            options:
-              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
-              - { value: same-org, label: Same org, description: Any workload in this org. }
-              - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
-          - path: etcd.internal_access.workloads
-            type: list
-            label: Allowed etcd clients
-            when: self.etcd.internal_access.type in ['same-gvc', 'workload-list']
-            widget: tags
-            item:
-              type: ref
-              ref: { kind: workload, gvc: any, format: relativeLink, mustExist: warning }
-        rules:
-          - when: self.etcd.internal_access.type == 'workload-list' && context.gvc != null
-            rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha') in self.etcd.internal_access.workloads
-            severity: warning
-            paths: [etcd.internal_access.workloads]
-            messageExpression: >-
-              'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha, or Patroni
-              cannot reach etcd and no member becomes leader.'
-            message: Add the PostgreSQL workload to the list, or Patroni cannot reach etcd and no member becomes leader.
 
   - id: network
     title: Network and pooling
@@ -410,7 +390,9 @@ steps:
             label: Who can connect
             widget: cards
             required: true
-            description: Applies to the PostgreSQL members and their HAProxy and PgBouncer workloads.
+            description: >-
+              Applies to the HAProxy and PgBouncer endpoints. The PostgreSQL members and etcd accept only this
+              release's own workloads.
             options:
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
               - { value: same-org, label: Same org, description: Any workload in this org. }
@@ -418,7 +400,9 @@ steps:
           - path: internal_access.workloads
             type: list
             label: Allowed workloads
-            description: Extra workloads allowed to connect, for example from another GVC.
+            description: >-
+              Extra workloads allowed to connect, for example from another GVC. PgBouncer and the logical backup
+              are added automatically.
             when: self.internal_access.type in ['same-gvc', 'workload-list']
             widget: tags
             item:
@@ -429,26 +413,6 @@ steps:
             severity: warning
             paths: [internal_access.workloads]
             message: With "Specific workloads" and an empty list, no client can connect.
-          - when: self.internal_access.type == 'workload-list' && context.gvc != null
-            rule: >-
-              (!(self.proxy.enabled || self.pgbouncer.enabled) ||
-              ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha-proxy') in self.internal_access.workloads) &&
-              (!self.pgbouncer.enabled ||
-              ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-pgbouncer') in self.internal_access.workloads) &&
-              (!(self.backup.enabled && self.backup.mode == 'logical') ||
-              ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha-backup') in self.internal_access.workloads)
-            severity: warning
-            paths: [internal_access.workloads]
-            messageExpression: >-
-              'The chart does not add its own workloads to the list. Add ' +
-              ((self.proxy.enabled || self.pgbouncer.enabled ? ['-postgres-ha-proxy'] : []) +
-              (self.pgbouncer.enabled ? ['-pgbouncer'] : []) +
-              (self.backup.enabled && self.backup.mode == 'logical' ? ['-postgres-ha-backup'] : []))
-              .map(s, '//gvc/' + context.gvc + '/workload/' + context.releaseName + s).join(', ') +
-              ', or they cannot connect.'
-            message: >-
-              The chart does not add its own workloads to the list: add the HAProxy workload, and the
-              PgBouncer and logical backup workloads when they are on, or they cannot connect.
       - id: proxy
         title: HAProxy leader endpoint
         toggle: proxy.enabled
@@ -800,6 +764,15 @@ rules:
       logical backups).
 
 migrations:
+  - fromVersions: "<4.0.0"
+    from: etcd.internal_access.type
+    note: >-
+      etcd now accepts only its own members and this release's PostgreSQL workload; the setting was removed.
+      Connect to PostgreSQL through the HAProxy or PgBouncer endpoint.
+  - fromVersions: "<4.0.0"
+    from: etcd.internal_access.workloads
+    note: >-
+      etcd now accepts only its own members and this release's PostgreSQL workload; the list was removed.
   - fromVersions: "<2.5.0"
     from: postgres
     note: >-

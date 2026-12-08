@@ -1,0 +1,41 @@
+# pgdog 2.0.0, private default (public access off). PgDog deploys no PostgreSQL and the runner installs
+# nothing beside the chart, so the backend points at 127.0.0.1:5432 where nothing listens: the checks
+# prove what PgDog itself does (SCRAM authentication of pooled users and of the admin database, which
+# PgDog serves on its own) and that the private default speaks plaintext only.
+# Public access with TLS needs a `tls` secret, which the runner cannot create (it makes dictionary and
+# opaque secrets only), so that path is proven by the live test round, not here.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  adminpw: hex
+
+secrets:
+  user:
+    type: dictionary
+    keys: [password]
+    entries: {username: appuser}
+  admin:
+    type: opaque
+    payload: "{gen.adminpw}"
+
+vars:
+  user_password: "{secrets.user.password}"
+  admin_password: "{gen.adminpw}"
+
+values:
+  databases:
+    - name: appdb
+      host: 127.0.0.1
+      port: 5432
+      role: primary
+  users:
+    - credentialsSecretName: "{secrets.user.name}"
+      database: appdb
+  admin:
+    database: admin
+    user: admin
+    passwordSecretName: "{secrets.admin.name}"
+
+upgradeFrom:
+  - version: 1.1.0

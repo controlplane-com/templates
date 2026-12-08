@@ -10,9 +10,9 @@ summary: >-
   PgDog, a PostgreSQL proxy that pools client connections, sends writes to the primary and
   load-balances reads across replica backends by parsing each query. It runs as a stateless
   workload on port 6432 in front of an existing Postgres you point it at, with SCRAM
-  authentication, an admin database for stats and an optional public TCP endpoint; it deploys
-  no database itself. Pick it to protect Postgres from connection exhaustion or to split reads
-  and writes without changing application code.
+  authentication, an admin database for stats and an optional public TCP endpoint that accepts
+  only TLS connections; it deploys no database itself. Pick it to protect Postgres from
+  connection exhaustion or to split reads and writes without changing application code.
 
 keywords:
   - connection pooler
@@ -74,3 +74,9 @@ prerequisites:
     valuesPath: admin.passwordSecretName
     required: true
     description: Password for PgDog's admin database, plain encoding with no trailing newline. Create it before installing; when it is missing the workload waits with no logs.
+  - kind: secret
+    secretType: tls
+    valuesPath: publicAccess.tlsSecretName
+    required: false
+    when: publicAccess.enabled is true
+    description: Certificate and key PgDog serves on the public endpoint; every client must then use TLS (sslmode=require or stronger).

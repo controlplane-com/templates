@@ -19,6 +19,16 @@ spec:
       env:
         - name: ES_JAVA_OPTS
           value: "-Xms{{ .Values.jvmHeap }} -Xmx{{ .Values.jvmHeap }} -Daws.ec2MetadataV1Disabled=false"
+        - name: ES_ELASTIC_PASSWORD
+          value: cpln://secret/{{ include "elasticsearch.secret.credentials.name" . }}.password
+        {{- if .Values.kibana.enabled }}
+        - name: ES_KIBANA_PASSWORD
+          value: cpln://secret/{{ include "elasticsearch.secret.credentials.name" . }}.kibanaPassword
+        {{- end }}
+        - name: ES_CA_KEYSTORE
+          value: cpln://secret/{{ include "elasticsearch.secret.ca.name" . }}.keystore
+        - name: ES_CA_PASSPHRASE
+          value: cpln://secret/{{ include "elasticsearch.secret.ca.name" . }}.passphrase
       ports:
         - number: 9200
           protocol: http
@@ -47,8 +57,9 @@ spec:
               - bash
               - '-c'
               - |
-                NODE_ID=$(curl -s http://localhost:9200/_nodes/_local | grep -o '"nodes":{"[^"]*"' | grep -o '"[^"]*"$' | tr -d '"')
-                curl -s -X PUT "http://localhost:9200/_nodes/${NODE_ID}/shutdown" -H 'Content-Type: application/json' -d '{"type":"restart","reason":"Rolling restart","allocation_delay":"2m"}'
+                AUTH="user = \"elastic:${ES_ELASTIC_PASSWORD}\""
+                NODE_ID=$(printf '%s\n' "$AUTH" | curl -s -K - http://localhost:9200/_nodes/_local | grep -o '"nodes":{"[^"]*"' | grep -o '"[^"]*"$' | tr -d '"')
+                printf '%s\n' "$AUTH" | curl -s -K - -X PUT "http://localhost:9200/_nodes/${NODE_ID}/shutdown" -H 'Content-Type: application/json' -d '{"type":"restart","reason":"Rolling restart","allocation_delay":"2m"}'
                 sleep 10
       volumes:
         - path: /usr/share/elasticsearch/data

@@ -1,7 +1,7 @@
 kind: policy
 name: {{ include "elasticsearch.policy.name" . }}
 origin: default
-description: Grant Elasticsearch identity access to its secrets
+description: Elasticsearch nodes reveal the startup script, the credentials and the CA
 tags: {{- include "elasticsearch.tags" . | nindent 2 }}
 bindings:
   - permissions:
@@ -11,3 +11,19 @@ bindings:
 targetKind: secret
 targetLinks:
   - //secret/{{ include "elasticsearch.secret.startup.name" . }}
+  - //secret/{{ include "elasticsearch.secret.credentials.name" . }}
+  - //secret/{{ include "elasticsearch.secret.ca.name" . }}
+---
+kind: policy
+name: {{ include "elasticsearch.clientPolicy.name" . }}
+origin: default
+description: Kibana and the backup setup job reveal the credentials only (never the CA)
+tags: {{- include "elasticsearch.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "elasticsearch.clientIdentity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "elasticsearch.secret.credentials.name" . }}

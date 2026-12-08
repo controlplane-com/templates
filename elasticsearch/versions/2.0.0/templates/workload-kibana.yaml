@@ -14,6 +14,10 @@ spec:
       env:
         - name: ELASTICSEARCH_HOSTS
           value: 'http://{{ include "elasticsearch.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:9200'
+        - name: ELASTICSEARCH_USERNAME
+          value: kibana_system
+        - name: ELASTICSEARCH_PASSWORD
+          value: cpln://secret/{{ include "elasticsearch.secret.credentials.name" . }}.kibanaPassword
         - name: SERVER_HOST
           value: '0.0.0.0'
         - name: SERVER_PORT
@@ -47,7 +51,7 @@ spec:
       {{- if .Values.kibana.internal_access.workloads }}
       inboundAllowWorkload: {{ .Values.kibana.internal_access.workloads | toYaml | nindent 8 }}
       {{- end }}
-  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "elasticsearch.identity.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "elasticsearch.clientIdentity.name" . }}
   loadBalancer:
     replicaDirect: false
   localOptions: []

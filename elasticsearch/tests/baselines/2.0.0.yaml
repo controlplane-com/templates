@@ -1,0 +1,43 @@
+# elasticsearch 2.0.0 — the default three-node cluster with Kibana and security on, sized down to keep the
+# run cheap (the chart's defaults are 2 CPU / 6Gi per node). Both prerequisite secrets are CI-generated: the
+# elastic and kibana_system passwords, and a throwaway CA the nodes sign their transport certificates from.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  ca: pkcs12                        # throwaway self-signed CA (CN=templates-ci) → {gen.ca}, {gen.ca.passphrase}
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password, kibanaPassword]
+  ca:
+    type: dictionary
+    entries:
+      keystore: "{gen.ca}"
+      passphrase: "{gen.ca.passphrase}"
+
+vars:
+  curl_auth: "-u elastic:{secrets.creds.password}"
+
+values:
+  jvmHeap: 1g
+  resources:
+    minCpu: 250m
+    minMemory: 1Gi
+    maxCpu: 1
+    maxMemory: 2Gi
+  security:
+    credentialsSecretName: "{secrets.creds.name}"
+    caSecretName: "{secrets.ca.name}"
+
+# 1.1.0 is the previous version; 1.0.0 is what customers run. 2.0.0 adds two required prerequisite secrets,
+# so both upgrade into this baseline's values. The switch to TLS transport restarts every node onto a cluster
+# the old nodes cannot join, so the upgrade's own wait is longer.
+upgradeFrom:
+  - version: 1.1.0
+    values: new
+    timeoutSeconds: 1500
+  - version: 1.0.0
+    values: new
+    timeoutSeconds: 1500

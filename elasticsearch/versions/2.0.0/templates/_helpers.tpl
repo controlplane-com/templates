@@ -20,6 +20,29 @@
 {{- printf "%s-elasticsearch-policy" .Release.Name }}
 {{- end }}
 
+{{/*
+Client identity: Kibana and the backup setup job. It reveals the credentials
+secret only, never the CA key.
+*/}}
+{{- define "elasticsearch.clientIdentity.name" -}}
+{{- printf "%s-elasticsearch-client-identity" .Release.Name }}
+{{- end }}
+
+{{- define "elasticsearch.clientPolicy.name" -}}
+{{- printf "%s-elasticsearch-client-policy" .Release.Name }}
+{{- end }}
+
+{{/*
+User-created prerequisite secrets (README Prerequisites).
+*/}}
+{{- define "elasticsearch.secret.credentials.name" -}}
+{{- .Values.security.credentialsSecretName }}
+{{- end }}
+
+{{- define "elasticsearch.secret.ca.name" -}}
+{{- .Values.security.caSecretName }}
+{{- end }}
+
 {{- define "elasticsearch.volumeset.name" -}}
 {{- printf "%s-elasticsearch-vs" .Release.Name }}
 {{- end }}
@@ -32,6 +55,12 @@
 {{/* Validation */}}
 
 {{- define "elasticsearch.validate" -}}
+{{- if not .Values.security.credentialsSecretName }}
+  {{- fail "elasticsearch: security.credentialsSecretName is required. It names the dictionary secret holding password (elastic) and kibanaPassword (kibana_system); create it BEFORE installing (README Prerequisites)." }}
+{{- end }}
+{{- if not .Values.security.caSecretName }}
+  {{- fail "elasticsearch: security.caSecretName is required. It names the dictionary secret holding keystore (base64 PKCS#12 CA) and passphrase; create it BEFORE installing (README Prerequisites)." }}
+{{- end }}
 {{- $replicas := .Values.replicas | int }}
 {{- if or (eq (mod $replicas 2) 0) (lt $replicas 1) }}
   {{- fail (printf "replicas must be a positive odd number, got: %d" $replicas) }}

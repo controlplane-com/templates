@@ -4,6 +4,9 @@
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 
+vars:
+  curl_auth: ""                     # no login before 2.0.0
+
 values:
   jvmHeap: 1g
   resources:

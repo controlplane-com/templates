@@ -13,6 +13,9 @@ spec:
       cpu: 100m
       memory: 128Mi
       inheritEnv: false
+      env:
+        - name: ES_PASSWORD
+          value: cpln://secret/{{ include "elasticsearch.secret.credentials.name" . }}.password
       command: /bin/sh
       args:
         - -c
@@ -26,6 +29,11 @@ spec:
 
           ES_URL="http://{{ include "elasticsearch.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:9200"
           MAX_RETRIES=60
+
+          # The elastic credentials go to curl in a config file, never on its command line.
+          umask 077
+          printf 'user = "elastic:%s"\n' "${ES_PASSWORD}" > /tmp/es.curlrc
+          unset ES_PASSWORD
           RETRY_COUNT=0
 
           # ============================================
@@ -33,7 +41,7 @@ spec:
           # ============================================
           echo "Step 1: Waiting for Elasticsearch cluster..."
 
-          until curl -sf "${ES_URL}/_cluster/health" > /dev/null; do
+          until curl -sf -K /tmp/es.curlrc "${ES_URL}/_cluster/health" > /dev/null; do
             RETRY_COUNT=$((RETRY_COUNT + 1))
             if [ $RETRY_COUNT -ge $MAX_RETRIES ]; then
               echo "ERROR: Elasticsearch not ready after ${MAX_RETRIES} attempts"
@@ -72,7 +80,7 @@ spec:
           }'
           {{- end }}
 
-          RESPONSE=$(curl -w "%{http_code}" -o /tmp/repo_response.json -s -X PUT \
+          RESPONSE=$(curl -K /tmp/es.curlrc -w "%{http_code}" -o /tmp/repo_response.json -s -X PUT \
             "${ES_URL}/_snapshot/backup-repo" \
             -H 'Content-Type: application/json' \
             -d "${REPO_CONFIG}")
@@ -96,7 +104,7 @@ spec:
           # ============================================
           echo "Step 3: Verifying repository connectivity..."
 
-          RESPONSE=$(curl -w "%{http_code}" -o /tmp/verify_response.json -s -X POST \
+          RESPONSE=$(curl -K /tmp/es.curlrc -w "%{http_code}" -o /tmp/verify_response.json -s -X POST \
             "${ES_URL}/_snapshot/backup-repo/_verify")
 
           if [ "$RESPONSE" -eq 200 ]; then
@@ -113,7 +121,7 @@ spec:
           # ============================================
           echo "Step 4: Creating SLM snapshot policy..."
 
-          if curl -sf "${ES_URL}/_slm/policy/automated-snapshots" > /dev/null 2>&1; then
+          if curl -sf -K /tmp/es.curlrc "${ES_URL}/_slm/policy/automated-snapshots" > /dev/null 2>&1; then
             echo "SLM policy already exists (skipping)"
           else
             SLM_POLICY='{
@@ -132,7 +140,7 @@ spec:
               }
             }'
 
-            RESPONSE=$(curl -w "%{http_code}" -o /tmp/slm_response.json -s -X PUT \
+            RESPONSE=$(curl -K /tmp/es.curlrc -w "%{http_code}" -o /tmp/slm_response.json -s -X PUT \
               "${ES_URL}/_slm/policy/automated-snapshots" \
               -H 'Content-Type: application/json' \
               -d "${SLM_POLICY}")
@@ -165,9 +173,9 @@ spec:
           echo "  Retention:  {{ .Values.backup.retention.maxAge }} / max {{ .Values.backup.retention.maxCount }} snapshots"
           echo ""
           echo "Next Steps:"
-          echo "  Manual snapshot:  curl -X PUT '${ES_URL}/_slm/policy/automated-snapshots/_execute'"
-          echo "  List snapshots:   curl '${ES_URL}/_snapshot/backup-repo/_all?pretty'"
-          echo "  View SLM policy:  curl '${ES_URL}/_slm/policy/automated-snapshots?pretty'"
+          echo "  Manual snapshot:  curl -u elastic:PASSWORD -X PUT '${ES_URL}/_slm/policy/automated-snapshots/_execute'"
+          echo "  List snapshots:   curl -u elastic:PASSWORD '${ES_URL}/_snapshot/backup-repo/_all?pretty'"
+          echo "  View SLM policy:  curl -u elastic:PASSWORD '${ES_URL}/_slm/policy/automated-snapshots?pretty'"
           echo ""
 
           echo "Setup job will complete in 30 seconds..."
@@ -186,5 +194,6 @@ spec:
       inboundAllowCIDR: []
     internal:
       inboundAllowType: same-gvc
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "elasticsearch.clientIdentity.name" . }}
 {{- end }}
 {{- end }}

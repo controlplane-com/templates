@@ -15,7 +15,8 @@ This template does not create a GVC.
 
 ### Prerequisites
 
-- **Recommended: a credentials secret** for the broker passwords (`kafka.credentialsSecretName`, see [Credentials](#credentials)). Without it the passwords are plain values in the release.
+- **A credentials secret** for the broker passwords, named by `kafka.credentialsSecretName` (default `my-kafka-credentials`), created before install; see [Credentials](#credentials). With `credentialsSecretName: ""` the passwords are plain values in the release instead, and the chart refuses the example ones.
+- **A KRaft cluster ID of your own** for a new cluster (`kafka.secrets.kraft_cluster_id`, see [Credentials](#credentials)).
 - **Recommended while the REST Proxy is on (the default): a JAAS file secret** (`kafka_rest_proxy.jaas_conf_secret`, see [REST Proxy credentials](#rest-proxy-credentials)).
 - The Kafbat UI (on by default) waits for its configuration secret; see [Kafbat configuration example](#kafbat-configuration-example).
 - **Recommended for each Kafka Connect group: a REST API users secret** (`rest_auth_secret`, see [Kafka Connect REST API authentication](#kafka-connect-rest-api-authentication)). Without it the REST API has no authentication.
@@ -25,11 +26,13 @@ Public listener access needs a domain you control and a dedicated load balancer 
 
 ### Credentials
 
-Every broker password can come from one **dictionary** secret instead of values. Create it before you install: while it is missing the brokers wait and `cpln logs` shows nothing; `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-cluster --gvc GVC_NAME -o yaml` names it.
+Every broker password comes from one **dictionary** secret by default. Create it before you install: while it is missing the brokers wait and `cpln logs` shows nothing; `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-cluster --gvc GVC_NAME -o yaml` names it.
 
 ```yaml
 kafka:
   credentialsSecretName: my-kafka-credentials # "" = the inline passwords are used
+  secrets:
+    kraft_cluster_id: your-kraft-cluster-id # a new cluster: set its own ID (below); an existing cluster keeps the ID it was formatted with
   listeners:
     client:
       sasl:
@@ -48,15 +51,22 @@ cpln secret create-dictionary --name my-kafka-credentials \
   --entry client-user-password="$(openssl rand -hex 24)"
 ```
 
+A new cluster's KRaft ID (22 characters, URL-safe base64 of 16 random bytes):
+
+```bash
+openssl rand 16 | base64 | tr '+/' '-_' | tr -d '='
+```
+
 - When `credentialsSecretName` is set it wins over `sasl.admin.password`, `sasl.passwords`, `secrets.inter_broker_password` and `secrets.controller_password`, which are then ignored. The health sidecar, the Kafka exporter and the deprecated Kafka UI read the admin password from the secret too.
 - The brokers resolve the passwords through Kafka's `env` config provider. If you set `config.providers` in `kafka.extra_configurations`, keep `env` in the list.
 - **Moving a running cluster to the secret:** put the passwords the cluster uses today in the secret, then upgrade with `credentialsSecretName` set. The brokers restart once.
 - **Changing a password:** update the secret, then run `cpln workload force-redeployment RELEASE_NAME-cluster --gvc GVC_NAME`. Running brokers keep the old password until they restart, and clients that log in with it need the new one.
-- Inline passwords keep working: with `credentialsSecretName: ""` the brokers are configured exactly as in 4.3.0.
+- Inline passwords keep working: with `credentialsSecretName: ""` the brokers are configured exactly as in 4.3.0. The chart then refuses any SASL, inter-broker or controller password that is still a published example (`your-…` from 4.x, `change-me-kafka-…` from 5.0.0), naming the key.
+- With the default secret name `my-kafka-credentials`, the chart refuses inline passwords you set yourself, because the brokers would ignore them: set `credentialsSecretName: ""` to use them. A parent chart that bundles Kafka passes either a secret name or `credentialsSecretName: ""` with its own passwords.
 
 #### REST Proxy credentials
 
-The REST Proxy's JAAS file holds a Kafka password. Put the whole file in an **opaque** secret and name it in `kafka_rest_proxy.jaas_conf_secret`; it then replaces `jaas_conf`. Basic auth users work the same way through `password_properties_secret`:
+The REST Proxy's JAAS file holds a Kafka password; the inline `jaas_conf` default carries an example one that no broker accepts. The chart refuses a `jaas_conf` that still logs in with the 4.x example `your-admin-password`, and inline `password_properties` users with an example password. Put the whole file in an **opaque** secret and name it in `kafka_rest_proxy.jaas_conf_secret`; it then replaces `jaas_conf`. Basic auth users work the same way through `password_properties_secret`:
 
 ```yaml
 kafka_rest_proxy:
@@ -217,7 +227,7 @@ You can connect to Kafka from the same GVC in which it's deployed using the foll
 
 1. To activate the Kafka client, make sure `kafka_client` is uncommented in your values file, then upgrade the release with it:
    ```bash
-   cpln helm upgrade RELEASE_NAME ./kafka/versions/4.6.0 --gvc GVC_NAME --dependency-update -f values.yaml
+   cpln helm upgrade RELEASE_NAME ./kafka/versions/5.0.0 --gvc GVC_NAME --dependency-update -f values.yaml
    ```
 
 2. To connect to the `kafka-client` workload, navigate through the UI to the appropriate GVC and select the `kafka-client` workload. In the workload details, find and use the **Connect** feature to establish a connection, which can be done either via the UI or by utilizing the CLI command provided there.
@@ -231,7 +241,7 @@ cd /opt/kafka/bin
 # Create client.properties
 echo "security.protocol=SASL_PLAINTEXT
 sasl.mechanism=PLAIN
-sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"your-admin-password\";" > ./client.properties
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"THE_CLIENT_ADMIN_PASSWORD\";" > ./client.properties
 
 # Produce messages to the 'controlplane' topic
 kafka-console-producer.sh --bootstrap-server {kafka-cluster-workload-name}.{gvc}.cpln.local:9092 --topic controlplane --producer.config ./client.properties
@@ -259,8 +269,8 @@ kafka:
         containerPort: 9095  # ports 9091, 9093 and 9094 are reserved
         publicAddress: kafka.example.com
       sasl:
-        users: "public-user"
-        passwords: "your-password"
+        users: "public-user" # its password: the key public-public-user-password in the credentials secret
+        passwords: "change-me-kafka-public-user-password" # used only with credentialsSecretName: ""; set your own
 ```
 
 **Behavior:**
@@ -293,8 +303,8 @@ kafka:
       name: PUBLIC
       publicAddress: kafka.example.com
       sasl:
-        users: "public-user"
-        passwords: "your-password"
+        users: "public-user" # its password: the key public-public-user-password in the credentials secret
+        passwords: "change-me-kafka-public-user-password" # used only with credentialsSecretName: ""; set your own
 ```
 
 **Behavior:**
@@ -348,7 +358,7 @@ kafka:
       properties:
         security.protocol: "SASL_PLAINTEXT"
         sasl.mechanism: "PLAIN"
-        sasl.jaas.config: "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"your-admin-password\";"
+        sasl.jaas.config: "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"THE_CLIENT_ADMIN_PASSWORD\";"
 
 management:
   health:
@@ -486,6 +496,25 @@ kafka_connectors:
   ```
 - Rolling back to 4.2.x works and connectors keep running, but 4.2.x writes its `<plugin>/<plugin>.jar` files again beside the 4.3.0 directories (both load in one classloader) and its 60-second startup race returns. Upgrading to 4.3.0 again retires those files.
 
+### Upgrading from 4.x
+
+5.0.0 refuses the example passwords 4.x shipped, and reads the broker passwords from a credentials secret by default (`kafka.credentialsSecretName: my-kafka-credentials`). `cpln helm upgrade` does not reuse earlier values, so what you do depends on what your values file says today:
+
+- **`credentialsSecretName` is set to your secret:** nothing to do.
+- **Your own inline passwords, no `credentialsSecretName`:** add `credentialsSecretName: ""` under `kafka`. The chart refuses the upgrade until you do, and the brokers keep their passwords.
+- **No passwords set, so the cluster runs on the 4.x examples** (`your-admin-password`, `your-user-password`, `your-inter-broker-password`, `your-controller-password`): any client that reaches a listener can log in as the admin with them, and 5.0.0 refuses them as inline values. Keep the cluster on the passwords it runs with: put them in the credentials secret, then upgrade without inline passwords. For the default listener and users:
+  ```bash
+  cpln secret create-dictionary --name my-kafka-credentials \
+    --entry inter-broker-password=your-inter-broker-password \
+    --entry controller-password=your-controller-password \
+    --entry client-admin-password=your-admin-password \
+    --entry client-user-password=your-user-password
+  ```
+  The cluster is then still on published passwords. Changing them on a running cluster (every client, the REST Proxy, Kafbat and Kafka Connect log in with them) is a separate operation: plan it, it is not part of this upgrade. Until then keep the listeners closed to clients you do not trust.
+- **REST Proxy:** a `jaas_conf` that still logs in with `your-admin-password` is refused. Put the JAAS file with the password the brokers use in a secret (`jaas_conf_secret`, see [REST Proxy credentials](#rest-proxy-credentials)).
+- **KRaft cluster ID:** keep the ID the cluster was formatted with. A release that never set `kafka.secrets.kraft_cluster_id` runs on `your-kraft-cluster-id`, which stays the default; a broker given another ID refuses its log directories.
+- **A chart that bundles Kafka** passes a credentials secret name, or `credentialsSecretName: ""` with its own passwords.
+
 ### Upgrading from 4.5.x or earlier
 
 - The brokers' JMX port (`jmx_exporter.kafkaJmxPort`, 5557) is no longer reachable from other workloads: JMX has no authentication, so it now listens on `127.0.0.1` only and the port is no longer declared on the broker workload. The bundled JMX exporter reads it on loopback and its metrics on port 5556 are unchanged.
@@ -508,7 +537,7 @@ See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/
 
 - **Never turn `kafka.multiZone` or a connector's `multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **`kafka.replicas` sets the cluster size, and the first nodes take the controller role.** Shrinking a running cluster below the controller quorum will make it unavailable.
-- **Set `kafka.credentialsSecretName` to keep the broker passwords out of the Helm release.** Inline passwords still work but are stored in the release values; their defaults are non-working placeholders.
+- **The broker passwords come from `kafka.credentialsSecretName` by default.** Inline passwords (`credentialsSecretName: ""`) still work but are stored in the release values, and the chart refuses the published example ones (`your-…`, `change-me-kafka-…`): they are not placeholders, any client that reaches a listener could log in with them.
 - **A changed password in a credentials secret takes effect only after `cpln workload force-redeployment`** of the workloads that read it.
 - **The Kafbat UI image is unpinned** (`:latest`), so a redeploy may pick up a newer build. The REST Proxy is pinned to `confluentinc/cp-kafka-rest:8.4.1` (4.6.0).
 - **The REST Proxy runs Jetty 12**, whose JAAS login modules are in `org.eclipse.jetty.security.jaas.spi`. A JAAS file that still names the Jetty 9 package `org.eclipse.jetty.jaas.spi` (values from 4.1.0 and older) is rewritten to it when the proxy starts, in `jaas_conf` and in `jaas_conf_secret` alike.

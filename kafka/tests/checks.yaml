@@ -1,6 +1,6 @@
 # Feature checks for the kafka template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
-# Placeholders: {release} {gvc} {org}, and the vars each baseline defines (admin_password, rest_password,
+# Placeholders: {release} {gvc} {org}, and the vars each baseline defines (admin_password, user_password, rest_password,
 # connect_rest_password, connect_env_provider, and the 4.5.1 connect_alias_* / connect_secret_* names; an empty
 # var means the baseline does not configure that feature and the check prints SKIP).
 checks:
@@ -560,3 +560,35 @@ checks:
     retries: 6
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  # ─── 5.0.0: the published example passwords never log in (#5630) ───────────────────────────────────────────────
+  - id: example-passwords-refused
+    issue: "#5630"
+    since: 5.0.0
+    description: >-
+      The brokers accept the admin and user passwords the install set (from the credentials secret, or inline values
+      on an upgraded 4.x release), and refuse the example passwords 4.x and 5.0.0 published (your-admin-password,
+      change-me-kafka-admin-password, your-user-password) with an authentication failure.
+    exec:
+      workload: "{release}-client"
+      container: kafka
+      shell: bash
+      script: |
+        cd /opt/kafka/bin
+        B={release}-cluster.{gvc}.cpln.local:9092
+        ADM='{admin_password}'; USR='{user_password}'
+        probe() {
+          printf '%s\n' 'security.protocol=SASL_PLAINTEXT' 'sasl.mechanism=PLAIN' \
+            "sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"$1\" password=\"$2\";" > /tmp/e2e-probe.properties
+          out=$(timeout 90 ./kafka-broker-api-versions.sh --bootstrap-server $B --command-config /tmp/e2e-probe.properties 2>&1)
+          if printf '%s' "$out" | grep -q -- '-> ('; then echo OK
+          elif printf '%s' "$out" | grep -q 'Authentication failed'; then echo REFUSED
+          else echo OTHER; fi
+        }
+        echo "admin=$(probe admin "$ADM") user=$(probe user "$USR") admin-4x-example=$(probe admin your-admin-password) admin-5x-example=$(probe admin change-me-kafka-admin-password) user-4x-example=$(probe user your-user-password)"
+        rm -f /tmp/e2e-probe.properties
+    expect:
+      stdout: '\Aadmin=OK user=OK admin-4x-example=REFUSED admin-5x-example=REFUSED user-4x-example=REFUSED\s*\Z'
+    retries: 4
+    retryDelaySeconds: 30
+    timeoutSeconds: 300

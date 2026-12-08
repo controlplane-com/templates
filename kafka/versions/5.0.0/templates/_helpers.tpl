@@ -2047,6 +2047,111 @@ the EnvVarConfigProvider the references need.
 {{- end -}}
 
 {{/*
+================================================================================
+Example credentials (5.0.0)
+
+The example passwords this chart and its README have shipped (4.x `your-…`, 5.0.0 `change-me-kafka-…`)
+are public. The brokers must never accept them, and the REST Proxy must never log in
+or let users in with them.
+================================================================================
+*/}}
+
+{{/* The example passwords, one per line. */}}
+{{- define "kafka.examplePasswords" -}}
+your-admin-password
+your-user-password
+your-public-user-password
+your-inter-broker-password
+your-controller-password
+change-me-kafka-admin-password
+change-me-kafka-user-password
+change-me-kafka-public-user-password
+change-me-kafka-inter-broker-password
+change-me-kafka-controller-password
+your-password
+{{- end -}}
+
+{{/* The shipped placeholder name of the credentials secret (values.yaml default). */}}
+{{- define "kafka.credSecretPlaceholder" -}}my-kafka-credentials{{- end -}}
+
+{{/*
+Inline mode (credentialsSecretName ""): refuse any broker password that is still an
+example value. Names the key so the user knows what to set.
+*/}}
+{{- define "kafka.validateNoExamplePasswords" -}}
+{{- if not (include "kafka.credSecret" .) -}}
+{{- $examples := splitList "\n" (include "kafka.examplePasswords" .) -}}
+{{- $hint := "Set your own value, or name a credentials secret in kafka.credentialsSecretName. An existing cluster that runs on this example must keep its current passwords: move them into the credentials secret (README: Upgrading from 4.x)." -}}
+{{- range $key, $l := .Values.kafka.listeners -}}
+  {{- if $l.sasl -}}
+    {{- if and $l.sasl.admin (has (toString $l.sasl.admin.password) $examples) -}}
+      {{- fail (printf "Error: kafka.listeners.%s.sasl.admin.password is the published example '%s', which anyone can use to log in as the Kafka admin. %s" $key (toString $l.sasl.admin.password) $hint) -}}
+    {{- end -}}
+    {{- range splitList "," (toString ($l.sasl.passwords | default "")) -}}
+      {{- if has (trim .) $examples -}}
+        {{- fail (printf "Error: kafka.listeners.%s.sasl.passwords contains the published example '%s'. %s" $key (trim .) $hint) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $k := list "inter_broker_password" "controller_password" -}}
+  {{- $v := toString (index ($.Values.kafka.secrets | default dict) $k | default "") -}}
+  {{- if has $v $examples -}}
+    {{- fail (printf "Error: kafka.secrets.%s is the published example '%s'. %s" $k $v $hint) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+5.0.0 reads the broker passwords from a credentials secret by default. A release that
+set its own inline passwords but not credentialsSecretName (every 4.x release that used
+inline passwords) would otherwise switch to a secret that does not exist on upgrade:
+refuse it and say how to keep the inline passwords.
+*/}}
+{{- define "kafka.validateCredentialsMode" -}}
+{{- if eq (include "kafka.credSecret" .) (include "kafka.credSecretPlaceholder" .) -}}
+{{- $examples := splitList "\n" (include "kafka.examplePasswords" .) -}}
+{{- $own := list -}}
+{{- range $key, $l := .Values.kafka.listeners -}}
+  {{- if $l.sasl -}}
+    {{- if $l.sasl.admin -}}{{- $own = append $own (dict "k" (printf "kafka.listeners.%s.sasl.admin.password" $key) "v" (toString ($l.sasl.admin.password | default ""))) -}}{{- end -}}
+    {{- range splitList "," (toString ($l.sasl.passwords | default "")) -}}{{- $own = append $own (dict "k" (printf "kafka.listeners.%s.sasl.passwords" $key) "v" (trim .)) -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $k := list "inter_broker_password" "controller_password" -}}
+  {{- $own = append $own (dict "k" (printf "kafka.secrets.%s" $k) "v" (toString (index ($.Values.kafka.secrets | default dict) $k | default ""))) -}}
+{{- end -}}
+{{- range $own -}}
+  {{- if and .v (not (has .v $examples)) -}}
+    {{- fail (printf "Error: %s is set, but kafka.credentialsSecretName is the default '%s', so the brokers would read their passwords from that secret and ignore it. 5.0.0 reads broker passwords from a credentials secret by default. To keep your inline passwords, set kafka.credentialsSecretName: \"\". To use a secret, name yours in kafka.credentialsSecretName (README: Upgrading from 4.x)." .k (include "kafka.credSecretPlaceholder" $)) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+REST Proxy (when enabled): refuse an inline JAAS file that still logs in with the 4.x
+example admin password, and inline basic-auth users with an example password.
+*/}}
+{{- define "kafka.validateRestProxyCredentials" -}}
+{{- if .Values.kafka_rest_proxy.enabled -}}
+{{- if and (not (trim (toString (.Values.kafka_rest_proxy.jaas_conf_secret | default "")))) (contains "your-admin-password" (toString (.Values.kafka_rest_proxy.jaas_conf | default ""))) -}}
+  {{- fail "Error: kafka_rest_proxy.jaas_conf still logs in with the published example password 'your-admin-password'. Put the JAAS file with the real broker admin password in an opaque secret and name it in kafka_rest_proxy.jaas_conf_secret (README: REST Proxy credentials), or replace the password in jaas_conf." -}}
+{{- end -}}
+{{- if not (trim (toString (.Values.kafka_rest_proxy.password_properties_secret | default ""))) -}}
+{{- $examples := concat (splitList "\n" (include "kafka.examplePasswords" .)) (list "password213" "password214" "change-me-kafka-rest-password") -}}
+{{- range $user, $line := (.Values.kafka_rest_proxy.password_properties | default dict) -}}
+  {{- $pw := trim (first (splitList "," (toString $line))) -}}
+  {{- if has $pw $examples -}}
+    {{- fail (printf "Error: kafka_rest_proxy.password_properties.%s uses the published example password '%s'; the REST Proxy is public by default. Set your own, or use kafka_rest_proxy.password_properties_secret." $user $pw) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The broker container's KCRED_ variables, one per password, each a reference to the
 credentials secret. Rendered only with kafka.credentialsSecretName set.
 */}}

@@ -86,8 +86,7 @@ prerequisites:
     secretType: dictionary
     keys: [inter-broker-password, controller-password, client-admin-password, client-user-password]
     valuesPath: kafka.credentialsSecretName
-    required: false
-    when: kafka.credentialsSecretName is set (recommended; empty keeps the passwords in values)
+    required: true
     description: Every broker password; each SASL admin and user needs a <listener>-<username>-password key (shown for the default listener). Create it before installing.
   - kind: secret
     secretType: opaque

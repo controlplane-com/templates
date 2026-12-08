@@ -1,3 +1,4 @@
+{{- include "kafka.validateRestProxyCredentials" . }}
 {{- if .Values.kafka_rest_proxy.enabled }}
 {{- $jaasSecret := .Values.kafka_rest_proxy.jaas_conf_secret | default "" | toString | trim }}
 {{- $passwordSecret := .Values.kafka_rest_proxy.password_properties_secret | default "" | toString | trim }}

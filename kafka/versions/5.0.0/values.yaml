@@ -87,9 +87,9 @@ kafka:
       ## @param listeners.client.admin Admin username and password for client communications when SASL is enabled
         admin:
           username: admin
-          password: "your-admin-password"
+          password: "change-me-kafka-admin-password" # used only with credentialsSecretName: ""; the chart refuses this example
         users: "user"
-        passwords: "your-user-password"
+        passwords: "change-me-kafka-user-password" # used only with credentialsSecretName: ""; the chart refuses this example
     # public:
     #   protocol: SASL_PLAINTEXT # TLS enforced, Kafka clients should use SASL_SSL to access 'publicAddress' if provided
     #   name: PUBLIC
@@ -105,21 +105,22 @@ kafka:
     #   ## @param listeners.client.admin Admin username and password for client communications when SASL is enabled
     #     # admin:
     #     #   username: admin
-    #     #   password: tgtgtg
+    #     #   password: change-me-kafka-admin-password
     #     users: "public-user"
-    #     passwords: "your-public-user-password"
+    #     passwords: "change-me-kafka-public-user-password" # or a <listener>-public-user-password key in the credentials secret
   acl:
     superUsers: "User:admin" # User:admin;User:connectors (for multiple users)
     allowEveryoneIfNoAclFound: false
-  # Recommended: a dictionary secret with every broker password, created before install. When set it
-  # wins over every inline password (sasl passwords, inter_broker_password, controller_password); "" = inline.
+  # A dictionary secret with every broker password. It must exist BEFORE install: while it is missing the brokers
+  # wait silently (README: Credentials). It wins over every inline password below.
   # Keys: inter-broker-password, controller-password, and <listener>-<username>-password per SASL user and admin
   # (defaults: client-admin-password, client-user-password).
-  credentialsSecretName: ""
+  # "" = the inline passwords are used; the chart then refuses the example values shipped here and in 4.x (your-…).
+  credentialsSecretName: my-kafka-credentials
   secrets:
-    kraft_cluster_id: your-kraft-cluster-id # Example:bkdDtS1Rsf536si7BGM0JY
-    inter_broker_password: your-inter-broker-password # Example: HfcgCHp32e
-    controller_password: your-controller-password # Example: ayd8iJwqXe
+    kraft_cluster_id: your-kraft-cluster-id # Set a new cluster's own ID (kafka-storage.sh random-uuid); an existing cluster keeps the ID it was formatted with
+    inter_broker_password: change-me-kafka-inter-broker-password # used only with credentialsSecretName: ""
+    controller_password: change-me-kafka-controller-password # used only with credentialsSecretName: ""
   extra_configurations:
     # default.replication.factor and min.insync.replicas are auto-derived from kafka.replicas
     # in the chart (defaults to min(3, replicas) and rf-1 respectively). Set them here only
@@ -505,11 +506,12 @@ kafka_rest_proxy:
   # The REST Proxy (Jetty 12) needs org.eclipse.jetty.security.jaas.spi.*; the Jetty 9 package
   # org.eclipse.jetty.jaas.spi.* from older values is rewritten to it at render and at start.
   # https://docs.confluent.io/platform/current/kafka-rest/production-deployment/confluent-server/security.html#authentication-between-the-admin-rest-and-ak-brokers
+  # Its KafkaClient password must be the broker admin password: replace the example, or use jaas_conf_secret.
   jaas_conf:
     KafkaClient {
     org.apache.kafka.common.security.plain.PlainLoginModule required
     username="admin"
-    password="your-admin-password";
+    password="change-me-kafka-admin-password";
     };
     KafkaRest {
       org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule required
@@ -525,10 +527,9 @@ kafka_rest_proxy:
   # # Password properties for Kafka Rest Proxy
   # # Required when authentication.method is set to BASIC
   # # https://docs.confluent.io/platform/current/kafka-rest/production-deployment/confluent-server/security.html#password-properties
+  # # The chart refuses the example passwords; prefer password_properties_secret.
   # password_properties:
-  #   user: your-user-password,user
-  #   user1: password213,user
-  #   user2: password214,user
+  #   user: change-me-kafka-rest-password,user
 
 kafka_client:
   name: client

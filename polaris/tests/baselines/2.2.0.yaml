@@ -1,0 +1,60 @@
+# polaris 2.2.0 — the default install: one Polaris replica, its bootstrap workload and the single-instance
+# PostgreSQL 19 metastore, one location, all three prerequisite secrets created by CI. No object storage:
+# catalogs are metadata until a table is written.
+locations: [aws-us-east-1]
+# Per install / upgrade wait; generous for the 2.1.0 starting install and its PostgreSQL first start.
+timeoutSeconds: 1200
+
+generated:
+  pgpw: hex
+  clientsecret: hex
+  signingkey: hex
+
+secrets:
+  db:
+    type: dictionary
+    entries:
+      username: polaris
+      password: "{gen.pgpw}"
+      database: polaris
+  root:
+    type: dictionary
+    entries:
+      CLIENT_ID: root
+      CLIENT_SECRET: "{gen.clientsecret}"
+  signing:
+    type: opaque
+    payload: "{gen.signingkey}"
+
+vars:
+  pg_user: polaris
+  pg_password: "{gen.pgpw}"
+  pg_db: polaris
+  client_id: root
+  client_secret: "{gen.clientsecret}"
+
+values:
+  rootCredentials:
+    secretName: "{secrets.root.name}"
+  tokenSigningKey:
+    secretName: "{secrets.signing.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# The highly available metastore (postgres-highly-available 3.0.0: three Patroni members, three etcd, two
+# HAProxy replicas): a fresh HA install, where ha-is-18 proves the new cluster's major.
+variants:
+  - name: ha
+    values:
+      postgres:
+        enabled: false
+      postgresHA:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+
+# 2.1.0 is the previous version (same values): the upgrade re-runs the bootstrap on the existing realm with
+# the credentials file, which must report it already bootstrapped and keep the root credentials working.
+upgradeFrom:
+  - version: 2.1.0

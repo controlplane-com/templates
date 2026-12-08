@@ -347,8 +347,9 @@ steps:
           - type: note
             severity: warning
             text: >-
-              Sign-up is open so you can create the first account. Register right after installing, then turn
-              sign-up off or limit it to your domains and upgrade the release.
+              Sign-up is open so you can create the first account, and anyone who finds the endpoint can
+              register too. Set Allowed email domains to your own domain now, then turn sign-up off once your
+              account exists.
           - path: signup.disabled
             type: boolean
             label: Close sign-up

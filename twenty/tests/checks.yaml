@@ -7,11 +7,12 @@
 # has curl, psql and python3. Twenty is called at its internal address; the database is read through the
 # HAProxy endpoint, the address Twenty itself uses, so those checks only pass when the proxy routes to the
 # current leader. The [single] variant has no HA database: its checks run in the postgres container (psql)
-# and in Twenty's own container, which calls the API on 127.0.0.1 with node.
+# and in Twenty's own container, which calls the API on 127.0.0.1 with node. The [public] variant (3.0.0) is
+# single-instance too, with publicAccess on; it runs only the checks that name it or exclude nothing.
 # (Inside scripts, write $VAR rather than the braced form: the runner fills {name} placeholders.)
 checks:
   - id: cluster-healthy
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: Patroni reports exactly one leader and every other member streaming from it.
     exec:
       workload: "{release}-postgres-ha"
@@ -32,7 +33,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: twenty-healthy
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: The Twenty server answers its health endpoint on its internal address.
     exec:
       workload: "{release}-postgres-ha"
@@ -46,7 +47,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: migrations-ran
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Twenty's boot migrations created its core schema (workspaces and users) in the HA database, read
       through the HAProxy endpoint.
@@ -65,7 +66,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: api-requires-auth
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       The REST API is served and refuses a call without a token, rather than the gateway answering for a
       server that is not there.
@@ -82,7 +83,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: data-survives-upgrade
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       A row written to the database on the version this scenario installed first is still there. On a
       fresh install that is the same version; after an upgrade it proves the HA database's data carried
@@ -106,7 +107,7 @@ checks:
     retryDelaySeconds: 15
 
   - id: crm-record-survives-upgrade
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Through Twenty's own API: the first user signs up and creates the workspace (on the first run), signs in
       with the real password while a wrong one is refused, writes a Company named after the running version,
@@ -183,7 +184,7 @@ checks:
     timeoutSeconds: 180
 
   - id: pgvector-0-8-7-available
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: The HA leader runs patroni-postgres 0.8, with pgvector 0.8.7 (CVE-2026-103484), from 1.4.1.
     issue: "#5376"
     since: 1.4.1
@@ -204,7 +205,7 @@ checks:
     retryDelaySeconds: 30
 
   - id: every-patroni-member-on-0-8
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     description: >-
       Every Patroni member restarted onto patroni-postgres 0.8 (pgvector 0.8.7) and is back in the cluster,
       not only the leader. The pgvector-0-8-7-available check passes as soon as the leader has moved to a
@@ -241,7 +242,7 @@ checks:
       The HA database (postgres-highly-available 3.0.0 from 2.0.0) runs PostgreSQL 18 on a cluster this version
       created, and a cluster created by 1.x keeps PostgreSQL 17 after the upgrade, on every member.
     since: 2.0.0
-    scenarios: "^(?!.*\\[single\\])"
+    scenarios: "^(?!.*\\[single\\])(?!install .*\\[public\\])"
     exec:
       workload: "{release}-postgres-ha"
       container: patroni-postgres
@@ -367,3 +368,138 @@ checks:
       stdout: "^WORKSPACES=[1-9][0-9]* SCHEMAS=[1-9][0-9]* MAJOR=19$"
     retries: 6
     retryDelaySeconds: 15
+
+  # ── 3.0.0: private by default (#5618) ──
+  # The probe runs in Twenty's own container (node, no curl): the app on 127.0.0.1 is the must-succeed control,
+  # then the container's own canonical endpoint (CPLN_GLOBAL_ENDPOINT, a full https:// URL), and the SERVER_URL
+  # the chart gave it. The [public] scenarios run the same probe and must see the endpoint answer, so the probe
+  # is proven able to tell open from closed.
+  - id: private-serverurl
+    issue: "#5618"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[public\\])"
+    description: >-
+      With public access off (the 3.0.0 default) the app answers on 127.0.0.1 and SERVER_URL is
+      http://localhost:3000, the address of the port-forward claim (2.x: the canonical endpoint when public, the
+      cpln.local name when private).
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: &access-probe |
+        node - <<'JS'
+        const ep = process.env.CPLN_GLOBAL_ENDPOINT || "";
+        async function probe(u) {
+          try {
+            const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+            const t = await r.text();
+            return r.status + (/"status":\s*"ok"/.test(t) ? " ok" : " other");
+          } catch (e) { return "closed " + ((e.cause && e.cause.code) || e.name); }
+        }
+        (async () => {
+          const local = await probe("http://127.0.0.1:3000/healthz");
+          const pub = ep ? await probe(ep.replace(/\/$/, "") + "/healthz") : "none";
+          console.log("LOCAL " + local + " | PUBLIC " + pub + " | SERVER_URL " + (process.env.SERVER_URL || "unset"));
+        })();
+        JS
+    expect:
+      stdout: "^LOCAL 200 ok \\| PUBLIC .* \\| SERVER_URL http://localhost:3000$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: endpoint-closed-after-upgrade
+    issue: "#5618"
+    since: 3.0.0
+    # Only after an upgrade with the old values: the 2.1.0 release was public and its endpoint answered 200, so
+    # a non-200 here proves it closed. On a fresh install a just-created endpoint also answers non-200 for a
+    # while, so the check could not fail there.
+    scenarios: "^upgrade (?!.*\\[public\\])"
+    description: >-
+      Upgrading a public 2.1.0 release with its old values (no publicAccess key) closes its public endpoint: the
+      app still answers on 127.0.0.1, the canonical endpoint exists but no longer answers.
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL 200 ok \\| PUBLIC (?!200 ok|none).+ \\| SERVER_URL http://localhost:3000$"
+    # The firewall takes up to ~10 minutes to close.
+    retries: 24
+    retryDelaySeconds: 30
+
+  - id: public-when-enabled
+    issue: "#5618"
+    since: 3.0.0
+    scenarios: "\\[public\\]"
+    description: >-
+      With publicAccess.enabled the same probe reaches the app on its canonical endpoint, and SERVER_URL is that
+      https:// endpoint: the going-public step works with no serverUrl set, and endpoint-closed-after-upgrade's
+      probe can see an open endpoint.
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL 200 ok \\| PUBLIC 200 ok \\| SERVER_URL https://\\S+$"
+    # A new public endpoint takes up to ~10 minutes to open.
+    retries: 24
+    retryDelaySeconds: 30
+
+  - id: first-workspace-only
+    issue: "#5618"
+    since: 3.0.0
+    description: >-
+      Once the first workspace exists, sign-up is closed: the owner (created here when no earlier check did, by
+      the first-run flow) still signs in, while a stranger's sign-up is refused and leaves no user behind.
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: |
+        node - <<'JS'
+        const B = "http://127.0.0.1:3000";
+        const EMAIL = "e2e-admin@example.com", PW = "E2e-" + "{pg_password}".slice(0, 20);
+        const STRANGER = "e2e-stranger@example.com";
+        async function gql(path, query, variables, token) {
+          const headers = { "content-type": "application/json" };
+          if (token) headers.authorization = "Bearer " + token;
+          const r = await fetch(B + path, { method: "POST", headers: headers, body: JSON.stringify({ query: query, variables: variables }) });
+          try { return await r.json(); } catch (e) { return { errors: [ { message: "HTTP " + r.status } ] }; }
+        }
+        function data(resp, key) {
+          if (resp.errors) { console.log("API ERROR " + key + ": " + resp.errors[0].message); process.exit(0); }
+          return resp.data[key];
+        }
+        const exists = async (e) => data(await gql("/metadata", "query($e: String!) { checkUserExists(email: $e) { exists } }", { e: e }), "checkUserExists").exists;
+        const signUp = (e, p) => gql("/metadata", "mutation($e: String!, $p: String!) { signUp(email: $e, password: $p) { tokens { accessOrWorkspaceAgnosticToken { token } } } }", { e: e, p: p });
+        async function access(lt) {
+          const r = await gql("/metadata", "mutation($t: String!, $o: String!) { getAuthTokensFromLoginToken(loginToken: $t, origin: $o) { tokens { accessOrWorkspaceAgnosticToken { token } } } }", { t: lt, o: B });
+          return data(r, "getAuthTokensFromLoginToken").tokens.accessOrWorkspaceAgnosticToken.token;
+        }
+        (async () => {
+          if (!(await exists(EMAIL))) {
+            const t0 = data(await signUp(EMAIL, PW), "signUp").tokens.accessOrWorkspaceAgnosticToken.token;
+            const lt = data(await gql("/metadata", "mutation($i: SignUpInNewWorkspaceInput) { signUpInNewWorkspace(input: $i) { loginToken { token } } }", { i: { displayName: "E2E" } }, t0), "signUpInNewWorkspace").loginToken.token;
+            data(await gql("/metadata", "mutation($i: ActivateWorkspaceInput!) { activateWorkspace(data: $i) { id } }", { i: { } }, await access(lt)), "activateWorkspace");
+          }
+          const login = await gql("/metadata", "mutation($e: String!, $p: String!, $o: String!) { getLoginTokenFromCredentials(email: $e, password: $p, origin: $o) { loginToken { token } } }", { e: EMAIL, p: PW, o: B });
+          const owner = (login.data && login.data.getLoginTokenFromCredentials) ? "ok" : "FAILED " + JSON.stringify(login.errors || null);
+          const s = await signUp(STRANGER, "Stranger-" + "{pg_password}".slice(0, 12));
+          let stranger;
+          if (s.errors) {
+            stranger = "REFUSED (" + s.errors[0].message + ")";
+          } else {
+            const t = s.data.signUp.tokens.accessOrWorkspaceAgnosticToken.token;
+            const w = await gql("/metadata", "mutation($i: SignUpInNewWorkspaceInput) { signUpInNewWorkspace(input: $i) { loginToken { token } } }", { i: { displayName: "Stranger" } }, t);
+            stranger = w.errors ? "SIGNED-UP (workspace refused: " + w.errors[0].message + ")" : "CREATED-WORKSPACE";
+          }
+          console.log("OWNER LOGIN " + owner + " | STRANGER " + stranger + " | STRANGER-USER " + ((await exists(STRANGER)) ? "present" : "absent"));
+        })().catch((e) => console.log("SCRIPT ERROR " + e.message));
+        JS
+    expect:
+      stdout: "^OWNER LOGIN ok \\| STRANGER REFUSED \\(.+\\) \\| STRANGER-USER absent$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180

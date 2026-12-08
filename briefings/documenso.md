@@ -22,7 +22,7 @@
 - **DB URL** is composed from `$(DB_USER)`, `$(DB_PASSWORD)`, `$(DB_NAME)` env vars that reference the DB secret, so no credential is rendered. Values must be URL-safe.
 - **One location:** `defaultOptions` min/max 0 plus one `localOptions` entry for `location`. The bundled database subcharts are not pinned, so the wizard limits the GVC to one location and the README says so.
 - **Stateless app tier:** `documenso.replicas` is real (all state in Postgres or S3); Prisma's migration lock serializes concurrent boots.
-- **Public by default with open sign-up**, because signers are external and there is no admin bootstrap. The README tells the user to close sign-up after creating their account; the wizard shows that warning in the Sign-up step.
+- **Public by default with open sign-up**, because signers are external and there is no admin bootstrap. The README and the wizard's Sign-up step warn that anyone can register until sign-up is closed, recommend `signup.allowedDomains` at install, and say to close sign-up once the first account exists (5618, low).
 - **Probes:** readiness `GET /api/health` (database error = 500; certificate problem = `status: warning`, still 200); liveness `GET /api/certificate-status`.
 
 ## Key knobs

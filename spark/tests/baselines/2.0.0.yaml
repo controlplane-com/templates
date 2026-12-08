@@ -1,0 +1,40 @@
+# spark 2.0.0 — the default install: master and one worker, Spark Connect and the History Server off,
+# Web UIs private. The History Server needs a bucket and a cloud account, which CI does not have; it is
+# proven in the test round.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+# Worker decommissioning on, so the master registers /workers/kill and the decommission checks can tell
+# Spark's LOCAL mode (private: 404 for an unknown host) from DENY (public: 403).
+values:
+  sparkDefaults:
+    spark.decommission.enabled: "true"
+
+# The Web UIs opened to one documentation address (TEST-NET-3, routes nowhere): the chart must turn the
+# UI kill and worker-decommission actions off. The firewall itself is a render gate (helm template).
+variants:
+  - name: public
+    values:
+      sparkDefaults:
+        spark.decommission.enabled: "true"
+      publicAccess:
+        allowedCIDRs:
+          - 203.0.113.10/32
+
+upgradeFrom:
+  # 1.0.1's own values plus decommissioning on (as in this baseline), so the decommission checks can
+  # tell LOCAL (404) from an unregistered endpoint (405) on the upgraded master.
+  - version: 1.0.1
+    set:
+      sparkDefaults:
+        spark.decommission.enabled: "true"
+  # An existing private 1.0.1 release opened by the upgrade: the [public] checks then run on an upgraded
+  # master. (A 1.0.1 release that was already public cannot be the starting point: the starting install
+  # uses 1.0.1's own baseline, and opening that to 0.0.0.0/0 in CI is the exposure this version removes.)
+  - version: 1.0.1
+    values: new
+    name: public
+    set:
+      publicAccess:
+        allowedCIDRs:
+          - 203.0.113.10/32

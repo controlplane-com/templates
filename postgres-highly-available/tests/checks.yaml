@@ -248,8 +248,10 @@ checks:
   - id: patroni-refuses-other-workloads
     description: >-
       The Patroni members accept only the release's own client-side workloads: from an etcd member (in the
-      release but not a Patroni caller) GET :8008/health on a member gets no Patroni answer, while the same
-      container reaches its etcd peer (the control: the network path and DNS work).
+      release but not a Patroni caller) a Postgres SSLRequest to a member's 5432 gets no answer, while the
+      same probe through the proxy (open to the GVC by default) gets one and the etcd peer answers (the
+      controls: the probe, the network path and DNS work). 8008 is not probed: it is also the metrics port,
+      which the platform keeps reachable inside the GVC.
     issue: "#5592"
     since: 4.0.0
     exec:
@@ -258,13 +260,20 @@ checks:
       replica: "{release}-etcd-0"
       shell: bash
       script: |
+        ssl() {
+          local r=""
+          if exec 3<>"/dev/tcp/$1/5432" 2>/dev/null; then
+            printf '\x00\x00\x00\x08\x04\xd2\x16\x2f' >&3
+            IFS= read -r -t 5 -n 1 r <&3 || true
+            exec 3>&-
+          fi
+          case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
+        }
         peer=$(curl -s --max-time 5 http://replica-1.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version)
-        pat=$(curl -s --max-time 5 http://replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local:8008/health)
         case "$peer" in *etcdserver*) p=OK ;; *) p=FAIL ;; esac
-        case "$pat" in *'"state"'*) q=REACHED ;; *) q=BLOCKED ;; esac
-        echo "ETCD_PEER=$p PATRONI=$q"
+        echo "ETCD_PEER=$p PROXY=$(ssl {release}-postgres-ha-proxy.{gvc}.cpln.local) PATRONI=$(ssl replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local)"
     expect:
-      stdout: "^ETCD_PEER=OK PATRONI=BLOCKED$"
+      stdout: "^ETCD_PEER=OK PROXY=REACHED PATRONI=BLOCKED$"
     # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
     retries: 20
     retryDelaySeconds: 30

@@ -236,8 +236,12 @@ spec:
       {{- /*
         Clients reach the cluster through HAProxy or PgBouncer, which internal_access
         governs, so the members admit ONLY this release's own workloads
-        (pg-ha.patroniAllowLinks). The firewall is per workload, not per port, so
-        this also closes the Patroni REST API on 8008.
+        (pg-ha.patroniAllowLinks). This closes Postgres on 5432 to everything else.
+        It does NOT close 8008: that is also the metrics port, and the platform lets
+        any workload in the GVC reach a metrics port on the replica-direct names
+        whatever this list says (measured live). So Patroni's GETs (/config,
+        /cluster, /patroni, /metrics) are readable GVC-wide; every change needs the
+        REST credentials (restapi.authentication).
       */}}
       inboundAllowType: workload-list
       inboundAllowWorkload:

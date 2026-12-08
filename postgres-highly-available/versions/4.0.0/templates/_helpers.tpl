@@ -90,9 +90,11 @@ PgBouncer Workload Name
 {{/*
 Every workload of this release that may reach the Patroni members, as a JSON list
 of GVC-qualified links, sorted (the API stores the list as given and the render
-must match it). Patroni's port 8008 serves `GET /config` to anyone who reaches it
-and its writes are as good as superuser; etcd holds the same configuration. So the
-members admit only this release, whatever `internal_access` says (5592 §3):
+must match it). Patroni's writes on 8008 are as good as superuser (they also need
+the REST credentials since 4.0.0) and etcd holds the same configuration. So the
+members admit only this release, whatever `internal_access` says (5592 §3). This
+closes 5432; 8008 stays readable GVC-wide because it is also the metrics port,
+which the platform opens to the GVC on the replica-direct names:
   - Patroni itself: streaming replication on 5432 and member-to-member REST on 8008
     (`POST /failsafe` during an etcd outage, `GET /patroni` from a joining member);
   - HAProxy: health checks on 8008 and leader routing on 5432;

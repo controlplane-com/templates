@@ -72,7 +72,8 @@ is now fixed by the chart (any value you set is ignored). Anything that connecte
 example to read from a replica) or to etcd stops working: point it at the proxy or PgBouncer endpoint
 (see [Connecting](#connecting-to-postgresql)) before you upgrade. Patroni's REST API on port 8008 now
 requires basic auth for every change (user `patroni`, the `password` key of your credentials secret);
-reads such as `/health`, `/cluster` and `/config` stay open to the release. No new secret or value is
+reads such as `/health`, `/cluster`, `/config` and `/metrics` need no credentials and can be made by any
+workload in the GVC, because 8008 is also the metrics port, which the platform keeps reachable inside the GVC. No new secret or value is
 needed, and the data, credentials and connection endpoints are unchanged. A firewall change takes from
 about 30 seconds to 10 minutes to apply everywhere.
 

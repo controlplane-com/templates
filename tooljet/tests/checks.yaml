@@ -208,3 +208,187 @@ checks:
       stdout: "(?s)^DATA=16$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:16.*Upgrade > Database server > Postgres image"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── Private by default (3.0.0, work item 5618) ──
+  # A fresh ToolJet makes whoever completes /setup first its Super Admin, so 3.0.0 ships publicAccess.enabled:
+  # false and the admin is created over `cpln port-forward`. One probe, run from inside the container, reports
+  # loopback (the address port-forward reaches) and the workload's own canonical endpoint (CPLN_GLOBAL_ENDPOINT,
+  # the public *.cpln.app URL; "none" when unset). A just-created endpoint also answers non-200 for a while, so a
+  # closed endpoint is only asserted after an upgrade from 2.0.0, whose endpoint was open before.
+  - id: app-serves-loopback
+    issue: "#5618"
+    description: >-
+      ToolJet serves its UI shell and API on 127.0.0.1:3000 inside the container, the address the README's
+      port-forward first sign-in uses (the must-succeed control for the endpoint checks below).
+    since: 3.0.0
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: &access-probe |
+        node -e '
+        const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
+        async function probe(u, marker) {
+          try {
+            const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+            const t = await r.text();
+            return r.status + (t.includes(marker) ? " ok" : " other");
+          } catch (e) { return "closed " + ((e.cause && e.cause.code) || e.name); }
+        }
+        (async () => {
+          const ui = await probe("http://127.0.0.1:3000/", "id=\"app-loader\"");
+          const api = await probe("http://127.0.0.1:3000/api/health", "\"works\"");
+          const pub = ep.startsWith("https://") ? await probe(ep + "/api/health", "\"works\"") : "none";
+          console.log("LOCAL_UI " + ui + " | LOCAL_API " + api + " | PUBLIC " + pub);
+        })();'
+    expect:
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC .+$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 90
+
+  - id: endpoint-closed-after-upgrade
+    issue: "#5618"
+    description: >-
+      A public 2.0.0 release upgraded with its own values (which never set publicAccess) turns private, as the
+      README's "Upgrading from 2.0.0" warns: the app still answers on loopback, the canonical endpoint exists but
+      no longer serves ToolJet. Its endpoint answered before the upgrade, so a non-200 here proves it closed.
+    since: 3.0.0
+    scenarios: "^upgrade (?!.*\\[keep-public\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC (?!200 ok|none).+$"
+    # The firewall can take several minutes to close.
+    retries: 24
+    retryDelaySeconds: 30
+    timeoutSeconds: 90
+
+  - id: public-when-enabled
+    issue: "#5618"
+    description: >-
+      A 2.0.0 release upgraded with publicAccess.enabled: true in its values (what the README tells a user who
+      wants to stay public) still serves ToolJet on its public endpoint. The counterpart of
+      endpoint-closed-after-upgrade: the same probe sees an open endpoint.
+    since: 3.0.0
+    scenarios: "\\[keep-public\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *access-probe
+    expect:
+      stdout: "^LOCAL_UI 200 ok \\| LOCAL_API 200 ok \\| PUBLIC 200 ok$"
+    retries: 24
+    retryDelaySeconds: 30
+    timeoutSeconds: 90
+
+  - id: host-is-localhost-while-private
+    issue: "#5618"
+    description: >-
+      A private release with tooljet.host empty runs with TOOLJET_HOST=http://localhost:3000, the address the
+      README's port-forward first sign-in uses (ToolJet's UI sends a browser on any other host to TOOLJET_HOST,
+      so the canonical endpoint here would bounce it to a closed URL). Fails if the chart falls back to the
+      canonical endpoint while private.
+    since: 3.0.0
+    scenarios: "^(?!.*\\[keep-public\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: &host-probe |
+        echo "TOOLJET_HOST=$TOOLJET_HOST"
+        if [ -n "$CPLN_GLOBAL_ENDPOINT" ] && [ "$TOOLJET_HOST" = "$CPLN_GLOBAL_ENDPOINT" ]; then echo HOST_IS_CANONICAL; else echo HOST_NOT_CANONICAL; fi
+    expect:
+      stdout: "(?s)^TOOLJET_HOST=http://localhost:3000$.*^HOST_NOT_CANONICAL$"
+    retries: 3
+
+  - id: host-is-canonical-when-public
+    issue: "#5618"
+    description: >-
+      A public release with tooljet.host empty advertises its canonical https endpoint (the counterpart of
+      host-is-localhost-while-private: the same probe must see the canonical URL, not localhost).
+    since: 3.0.0
+    scenarios: "\\[keep-public\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *host-probe
+    expect:
+      stdout: "(?s)^TOOLJET_HOST=https://[^ ]+$.*^HOST_IS_CANONICAL$"
+    retries: 3
+
+  - id: signup-open-when-allowed
+    issue: "#5618"
+    description: >-
+      With tooljet.allowSignups: true a stranger's instance-wide sign-up is accepted (201) and the stranger can
+      sign in, while a second /setup is still refused (403). The counterpart of setup-refused-after-admin,
+      which asserts the refusal on every other scenario. The admin login is the must-succeed control.
+    since: 3.0.0
+    scenarios: "\\[allow-signups\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        echo "DISABLE_SIGNUPS=[$DISABLE_SIGNUPS]"
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const post = (p, b) => fetch(U + p, { method: "POST", headers: J, body: JSON.stringify(b) });
+        const msg = async (r) => r.status + " " + (await r.text()).slice(0, 160).replace(/\n/g, " ");
+        // A fresh address per attempt, so a retry after a partial run is not refused as a duplicate.
+        const S = { email: "signup-" + Date.now() + "@example.com", name: "Self Signup", password: "Signup-Pass-123" };
+        (async () => {
+          const a = await post("/authenticate", { email: process.env.EMAIL, password: process.env.PW });
+          console.log("ADMIN_LOGIN " + a.status);
+          console.log("SETUP " + await msg(await post("/onboarding/setup-super-admin", { ...S, workspaceName: "pwned" })));
+          console.log("SIGNUP " + await msg(await post("/onboarding/signup", S)));
+          const s = await post("/authenticate", { email: S.email, password: S.password });
+          console.log("SIGNUP_LOGIN " + s.status);
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^DISABLE_SIGNUPS=\\[\\]$.*^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 201 .*^SIGNUP_LOGIN 201$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: setup-refused-after-admin
+    issue: "#5618"
+    description: >-
+      Once the Super Admin exists (admin-login-and-table-row creates it, or the release had it before the
+      upgrade), a stranger cannot claim the instance: a second /setup is refused (403), self sign-up is refused
+      both instance-wide and into the existing workspace (406, DISABLE_SIGNUPS from tooljet.allowSignups: false;
+      2.0.0 answered 201 to the instance-wide one and let the stranger sign in), and the stranger cannot sign in.
+      The Super Admin still can (the must-succeed control).
+    since: 3.0.0
+    scenarios: "^(?!.*\\[allow-signups\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const post = (p, b) => fetch(U + p, { method: "POST", headers: J, body: JSON.stringify(b) });
+        const msg = async (r) => r.status + " " + (await r.text()).slice(0, 160).replace(/\n/g, " ");
+        const S = { email: "stranger-e2e@example.com", name: "Stranger Danger", password: "Stranger-Pass-123" };
+        (async () => {
+          const a = await post("/authenticate", { email: process.env.EMAIL, password: process.env.PW });
+          const body = await a.json();
+          console.log("ADMIN_LOGIN " + a.status);
+          const org = body.current_organization_id || body.currentOrganizationId;
+          console.log("SETUP " + await msg(await post("/onboarding/setup-super-admin", { ...S, workspaceName: "pwned" })));
+          console.log("SIGNUP " + await msg(await post("/onboarding/signup", S)));
+          console.log("WS_SIGNUP " + await msg(await post("/onboarding/signup", { ...S, organizationId: org })));
+          const s = await post("/authenticate", { email: S.email, password: S.password });
+          console.log("STRANGER_LOGIN " + s.status);
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 406 .*^WS_SIGNUP 406 .*^STRANGER_LOGIN 401$"
+    retries: 4
+    retryDelaySeconds: 15

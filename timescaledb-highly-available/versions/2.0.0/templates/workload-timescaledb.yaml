@@ -46,7 +46,7 @@ spec:
                 set -uo pipefail
                 ROLE=$(curl -fs --max-time 2 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null || echo "")
                 if [ "$ROLE" = "master" ] || [ "$ROLE" = "primary" ]; then
-                  curl -fs --max-time 10 -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${HOSTNAME}\"}" || true
+                  curl -fs --max-time 10 -u "patroni:${PGPASSWORD}" -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${HOSTNAME}\"}" || true
                   for i in $(seq 1 20); do
                     R=$(curl -fs --max-time 1 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null)
                     [ "$R" = "replica" ] && break
@@ -94,10 +94,17 @@ spec:
       outboundAllowPort: []
       outboundBlockedCIDR: []
     internal:
-      inboundAllowType: {{ .Values.internal_access.type }}
-      {{- if .Values.internal_access.workloads }}
-      inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
-      {{- end }}
+      {{- /*
+        Always this release's own workloads only (tsdb-ha.patroniAllowLinks), whatever
+        internal_access says: clients reach the cluster through HAProxy or PgBouncer,
+        which internal_access governs. The firewall is per workload, not per port, so
+        this also closes the Patroni REST API on 8008.
+      */}}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        {{- range (include "tsdb-ha.patroniAllowLinks" . | fromJsonArray) }}
+        - {{ . }}
+        {{- end }}
   loadBalancer:
     direct:
       enabled: false

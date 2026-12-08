@@ -57,7 +57,13 @@ spec:
   firewallConfig:
     internal:
       inboundAllowType: {{ .Values.internal_access.type }}
-      {{- if .Values.internal_access.workloads }}
+      {{- if eq .Values.internal_access.type "workload-list" }}
+      {{- /* the user's clients plus PgBouncer and the logical backup (tsdb-ha.proxyAllowLinks) */}}
+      inboundAllowWorkload:
+        {{- range (include "tsdb-ha.proxyAllowLinks" . | fromJsonArray) }}
+        - {{ . }}
+        {{- end }}
+      {{- else if .Values.internal_access.workloads }}
       inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
       {{- end }}
     external:

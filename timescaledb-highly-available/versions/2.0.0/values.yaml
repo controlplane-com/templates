@@ -35,9 +35,11 @@ volumeset:
     retentionDuration: 7d    # how long each snapshot is kept
 
 # ─── Access (internal only — reach the cluster via the proxy) ─────
+# Who can connect to the client endpoints (HAProxy and PgBouncer). The Patroni members and etcd
+# always admit only this release's own workloads; connect through the proxy or PgBouncer.
 internal_access:
   type: same-gvc        # options: same-gvc, same-org, workload-list
-  workloads:            # only when type is same-gvc or workload-list
+  workloads:            # used with same-gvc or workload-list; PgBouncer and the logical backup are added automatically
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 # ─── etcd consensus store (subchart dependency) ───────────────────
@@ -59,10 +61,7 @@ etcd:
     snapshots:
       schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
       retentionDuration: 7d    # how long each snapshot is kept
-  internal_access:
-    type: same-gvc
-    workloads:
-      #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+  # No internal_access here: etcd admits only its own members and this release's Patroni workload.
 
 # ─── PgBouncer Connection Pooler (optional) ───────────────────────
 pgbouncer:

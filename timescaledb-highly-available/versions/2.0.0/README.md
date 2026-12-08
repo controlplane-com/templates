@@ -36,6 +36,30 @@ Backing up to MinIO needs a second `dictionary` secret holding `accessKey` and `
 cpln workload get-deployments RELEASE_NAME-timescaledb-ha --gvc GVC_NAME -o yaml
 ```
 
+<b>Upgrading from 1.x:</b> 2.0.0 closes the cluster's internals to everything outside the release, and
+removes the cluster password from Patroni's shared configuration.
+
+- The PostgreSQL members accept connections only from this release's own workloads (the members, HAProxy,
+  PgBouncer and the logical backup), and the bundled etcd only from its own members and the TimescaleDB
+  workload. `internal_access` now governs the HAProxy and PgBouncer endpoints only, and
+  `etcd.internal_access` was removed. Anything that connected straight to a member
+  (`replica-N.RELEASE_NAME-timescaledb-ha…:5432`) or to etcd stops working: point it at the proxy or
+  PgBouncer endpoint (see [Connecting](#connecting)) before you upgrade.
+- Patroni's REST API on port 8008 requires basic auth for every change (user `patroni`, the `password` key of
+  your credentials secret); reads such as `/health`, `/cluster` and `/config` stay open to the release.
+- Versions up to 1.4.0 wrote the superuser and replication password into Patroni's shared configuration,
+  which is stored in etcd and readable on port 8008 (`/config`). 2.0.0 no longer writes it, and every member
+  deletes the stored copy when it starts, so the upgrade cleans an existing cluster without any step from
+  you. To confirm, this prints `0`:
+
+  ```bash
+  cpln workload exec RELEASE_NAME-timescaledb-ha --gvc GVC_NAME --container patroni-timescaledb \
+    -- bash -c 'curl -s localhost:8008/config | grep -c password'
+  ```
+
+No new secret or value is needed, and the data, credentials and connection endpoints are unchanged. A
+firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
 <b>Upgrading from 1.0.x:</b> delete `postgres.username`, `postgres.password` and `postgres.database`, plus
 `backup.minio.accessKey` and `backup.minio.secretKey`, and create the secrets instead — using the credentials
 the cluster <b>already has</b>. An upgrade that still carries any of the old keys is refused at render.
@@ -87,11 +111,16 @@ takes a final snapshot whatever the schedule.
 
 ### Access
 
+Who can connect to the HAProxy and PgBouncer endpoints:
+
 ```yaml
 internal_access:
   type: same-gvc # options: same-gvc, same-org, workload-list
-  workloads: # used with workload-list, e.g. //gvc/GVC_NAME/workload/WORKLOAD_NAME
+  workloads: # used with same-gvc or workload-list; PgBouncer and the logical backup are added automatically
 ```
+
+The PostgreSQL members and etcd are not governed by this setting: they always accept only this release's
+own workloads, so clients always connect through the proxy or PgBouncer.
 
 ### etcd (consensus store)
 
@@ -263,7 +292,7 @@ cpln workload exec RELEASE_NAME-timescaledb-ha --gvc GVC_NAME --replica LEADER_M
 
 ## Connecting
 
-Always connect through the proxy (or PgBouncer) — never a raw replica address, since the leader moves on failover.
+Always connect through the proxy (or PgBouncer). The members (`replica-N.…:5432`) and etcd accept connections only from this release's own workloads, and the leader moves on failover.
 
 | What | Value |
 |---|---|
@@ -373,11 +402,12 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ## Important Notes
 
+- **Upgrading from 1.x cuts off direct connections to the members and etcd.** Only this release's own workloads reach them from 2.0.0; move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 1.x" above).
+- **Patroni's REST API changes need the credentials secret's password** (`curl -u "patroni:$PGPASSWORD"` inside a member; `patronictl -c /tmp/patroni_config.yml` reads it from the configuration).
 - **Upgrading from 1.3.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **A replica that stays down does not fill the primary's disk** — Patroni keeps a replication slot per member, and `max_slot_wal_keep_size` caps the WAL those slots retain at a quarter of `volumeset.capacity`. A member offline long enough to exceed that has its slot invalidated and is re-cloned automatically when it returns.
 - **Create the credentials secret before installing** — the deployment wedges silently without it, and `cpln logs` returns zero lines. Credentials are baked into the data directory at first boot, so changing the secret later does not change the database password; to reset, uninstall (which deletes the volumes) and reinstall.
-- **Always connect via the proxy, never a replica** — the leader moves on failover; a pinned replica address will break. PgBouncer and backups already route through the proxy.
 - **`proxy.enabled` must stay true for backups** — the logical backup dumps the leader through the proxy endpoint.
 - **`replicas: 1` has no HA** — it renders a single-member Patroni cluster with no failover; use ≥ 3 for production, and an odd `etcd.replicas` (3, 5, 7) for quorum.
 - **etcd is a hard dependency** — if the etcd members are unhealthy, Patroni loses its DCS and the cluster goes read-only; check `{release}-etcd` first if writes fail.

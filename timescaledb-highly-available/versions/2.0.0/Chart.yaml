@@ -2,12 +2,12 @@ apiVersion: v2
 name: timescaledb-highly-available
 description: Multi-replica TimescaleDB time-series cluster with Patroni automatic failover and etcd consensus
 type: application
-version: 1.4.0
+version: 2.0.0
 appVersion: "pg18.6-ts2.31.0"
 
 annotations:
   created: "2026-07-27"
-  lastModified: "2026-12-03"
+  lastModified: "2026-12-08"
   postgresVersion: "18"
   createsGvc: false
 

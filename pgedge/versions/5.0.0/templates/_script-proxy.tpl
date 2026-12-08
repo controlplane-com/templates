@@ -182,7 +182,7 @@ frontend health_status
 backend pgedge_local_preferred
   mode tcp
   option pgsql-check user ${PG_CHECK_USER}
-  default-server inter 3s fall 2 rise 1 on-marked-down shutdown-sessions resolvers mesh resolve-prefer ipv4 init-addr last,libc,none${SERVERS}
+  default-server inter 3s downinter 10s fall 2 rise 1 on-marked-down shutdown-sessions resolvers mesh resolve-prefer ipv4 init-addr last,libc,none${SERVERS}
 EOF
 
 echo "Rendered HAProxy config:"

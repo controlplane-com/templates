@@ -11,13 +11,14 @@ tags: {{- include "pgedge.tags" . | nindent 2 }}
 bindings:
   - permissions:
       - reveal
+    {{- /* sorted, as the API stores them, so rendered == stored */}}
     principalLinks:
-      - {{ $node }}
       - {{ $pgb }}
-      - {{ $proxy }}
       {{- if .Values.backup.enabled }}
       - {{ $backup }}
       {{- end }}
+      - {{ $node }}
+      - {{ $proxy }}
 targetKind: secret
 targetLinks:
   - //secret/{{ .Values.postgres.credentialsSecretName }}
@@ -31,10 +32,10 @@ bindings:
   - permissions:
       - reveal
     principalLinks:
-      - {{ $node }}
       {{- if .Values.backup.enabled }}
       - {{ $backup }}
       {{- end }}
+      - {{ $node }}
 targetKind: secret
 targetLinks:
   - //secret/{{ .Values.postgres.adminCredentialsSecretName }}

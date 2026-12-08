@@ -152,8 +152,8 @@ you delete it with `cpln gvc delete OLD_GVC_NAME` when you no longer need it. De
 **Never run a plain `helm upgrade` from 1.x onto 2.x** — follow [Upgrading in place from 1.1.0](#upgrading-in-place-from-110)
 above, or migrate to a new release as described here. A plain upgrade drops `kind: gvc` from the release
 manifest, and Helm deletes what a chart no longer declares — which destroys that GVC and **every
-workload, volume set and identity inside it**, including this cluster's data volumes. Measured on a
-sibling template: **6 seconds, while printing `upgraded successfully`.**
+workload, volume set and identity inside it**, including this cluster's data volumes. It happens within seconds, and
+the upgrade still prints **`upgraded successfully`**.
 
 The chart therefore **refuses to render** if your values still carry the 1.x `global.gvc` key. That
 guard cannot fire on an upgrade run with *no* values at all, which sees only 2.0.0's defaults — so
@@ -467,8 +467,8 @@ No cloud account is needed — credentials are supplied as a secret.
    **The endpoint must be reachable from EVERY location in the GVC.** In `wal-g` mode every member
    runs `restore_command`, so a MinIO workload that exists in only one location leaves the members in
    the other locations in a permanent restart loop — and it is silent, because the leader stays healthy
-   and writes keep succeeding. Measured: two of three members down for over 20 minutes while the
-   cluster looked fine from the client side. Run your S3-compatible endpoint in every location, or use
+   and writes keep succeeding. Those members stay down for as long as the endpoint is unreachable while
+   the cluster looks fine from the client side. Run your S3-compatible endpoint in every location, or use
    S3/GCS, which are global.
 
 3. Create the credentials secret and set `backup.minio.credentialsSecretName` to its name. For the
@@ -576,12 +576,12 @@ The cluster ships a fixed Patroni consensus configuration:
 | `retry_timeout` | 15s | how long the primary tolerates losing etcd before it demotes itself |
 | `loop_wait` | 10s | how often the HA loop runs |
 
-**What that means in practice, measured on a 3-member cluster:** a *planned* failover — a `patronictl switchover`,
-or anything that shuts Patroni down cleanly while another member stays up (a `helm upgrade` is not one: see Important Notes) — releases the leader lock immediately and costs a few seconds
-of refused writes. Patroni's own handover took 185 milliseconds; what clients actually wait on is the
-HAProxy health check noticing the change. An *abrupt* loss, where the lock has to expire on its own, took
-about a minute to recover in testing. Lowering `ttl` did not measurably shorten that, so treat it as the
-lock-expiry bound rather than a dial for failover speed.
+**What that means in practice:** a *planned* failover — a `patronictl switchover`, or anything that shuts
+Patroni down cleanly while another member stays up (a `helm upgrade` is not one: see Important Notes) —
+releases the leader lock immediately and costs a few seconds of refused writes, most of it the HAProxy
+health check noticing the change. An *abrupt* loss, where the lock has to expire on its own, takes on the
+order of a minute to recover. Lowering `ttl` does not shorten that much, so treat it as the lock-expiry
+bound rather than a dial for failover speed.
 
 These are not values you set at install, because Patroni reads them only while the data directory is empty
 — that is, once, when the cluster is first created. From then on they live in etcd, and `patronictl` is
@@ -652,10 +652,13 @@ secret's `password` key, which is in the container's environment as `PG_PASSWORD
 cpln workload exec {release}-postgres --gvc {gvc} --container patroni-postgres \
   -- curl -s localhost:8008/config
 
-# Change it through the REST API (credentials required; a call without them gets 401)
+# Change it through the REST API (credentials required; a call without them gets 401).
+# The credentials reach curl on stdin (-K -), so the password never appears in a process list.
 cpln workload exec {release}-postgres --gvc {gvc} --container patroni-postgres \
-  -- bash -c 'curl -s -u "patroni:${PG_PASSWORD}" -XPATCH -d "{\"loop_wait\":10}" localhost:8008/config'
+  -- bash -c 'printf "user = \"patroni:%s\"\n" "$PG_PASSWORD" | curl -s -K - -XPATCH -d "{\"loop_wait\":10}" localhost:8008/config'
 ```
+
+If the password contains `"` or `\`, put a backslash before each of them in the `user = "…"` line.
 
 ## Recovering from a lost location
 
@@ -679,10 +682,10 @@ this is never needed — losing one location is an automatic failover.
 - **Consensus-level settings are not values knobs.** `ttl`, `loop_wait`, `retry_timeout`, `maximum_lag_on_failover` and failsafe mode are written once, when the cluster is first initialised; change them with `patronictl edit-config`.
 - **`max_slot_wal_keep_size` is capped at 10 GB**, trading a little durability for availability: without the cap, a location down for hours fills the primary's volume and takes the whole cluster down. A long-absent member re-clones from the primary automatically.
 - **Switching `backup.mode` to or from `wal-g` restarts Postgres**, because it changes `archive_mode`. Plan it like any other restart.
-- **A `helm upgrade` interrupts writes in EVERY location for about two minutes.** Members do not restart one at a time: the chart asks for that (`rolloutOptions.maxUnavailableReplicas`) but the platform does not retain the field, so nothing limits the rollout and all members go down together. Measured at **~117 s** of failed writes across a 3-location cluster on an upgrade that changed nothing at all. Treat any upgrade as a planned write outage.
+- **A `helm upgrade` interrupts writes in EVERY location for about two minutes.** Members do not restart one at a time: the chart asks for that (`rolloutOptions.maxUnavailableReplicas`) but the platform does not retain the field, so nothing limits the rollout and all members go down together, even on an upgrade that changes nothing. Treat any upgrade as a planned write outage.
 - **A `helm upgrade` can lose recently acknowledged writes. Stop writes for the upgrade.** All members restart together, so the leader has no caught-up replica to hand over to, and the member that comes back first can be promoted before it has the last of the old primary's WAL (replication is asynchronous). Writes acknowledged in the seconds before the restart are then gone; the old primary rewinds and rejoins as a replica.
-- **A restart of the etcd tier costs about 20 seconds of writes.** `failsafe_mode` is enabled, which lets the primary keep serving while the DCS is unreachable — measured holding for ~60 s with zero failed writes — but it requires the primary to reach *every* member's REST API, and once replica readiness flips that precondition is lost and the primary demotes. The cluster recovers automatically.
-- **Enabling `wal-g` on a running cluster can take ~10 minutes to settle in one location**, during which that location may still run the previous spec (observed: the leader briefly held `archive_mode: off` while wal-g was considered enabled, so nothing was archived). Verify `archive_mode` is on in every location before relying on the archive.
+- **A restart of the etcd tier costs about 20 seconds of writes.** `failsafe_mode` is enabled, which lets the primary keep serving while the DCS is unreachable, but it requires the primary to reach *every* member's REST API, and once replica readiness flips that precondition is lost and the primary demotes. The cluster recovers automatically.
+- **Enabling `wal-g` on a running cluster can take ~10 minutes to settle in one location**, during which that location may still run the previous spec (the leader can briefly hold `archive_mode: off` while wal-g is considered enabled, so nothing is archived). Verify `archive_mode` is on in every location before relying on the archive.
 - **Never suspend a location.** Suspending and resuming one permanently withdraws its endpoints from the other locations' service discovery while every status surface still reads healthy. To remove a location, remove it from `global.locations` **and** from the GVC.
 - **Allow ~2 minutes after a cold install** before believing a member is unreachable — cross-region service discovery can take that long to converge. `internalAccess` changes take a further 30–150 s.
 - **Cost scales with write volume × members outside the primary's location**, because each receives a full copy of the WAL stream and cross-region traffic is billed.

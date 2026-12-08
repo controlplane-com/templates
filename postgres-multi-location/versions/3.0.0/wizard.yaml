@@ -413,6 +413,15 @@ steps:
               and the Patroni REST API on 8008), and only the PostgreSQL members can reach etcd. A client that
               connects to a member by its replica address, or to etcd, stops working: point it at the proxy or
               the pooler.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0 &&
+              !self.proxy.enabled && !self.pgbouncer.enabled
+            text: >-
+              From 3.0.0 etcd accepts connections only from this release's PostgreSQL members; anything else
+              that used etcd stops working.
           - path: internalAccess.type
             type: enum
             label: Who can connect

@@ -151,10 +151,27 @@ checks:
     retries: 8
     retryDelaySeconds: 15
 
+  - id: etcd-answers-patroni
+    description: >-
+      Positive control for etcd-only-from-patroni: the same etcd address answers /version to a Patroni
+      container, so a down or unreachable etcd cannot pass that check as "blocked".
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version \
+          | grep -q '"etcdserver"' && echo ETCD_ANSWERS || echo ETCD_SILENT
+    expect:
+      stdout: "^ETCD_ANSWERS$"
+
   - id: etcd-only-from-patroni
     description: >-
       etcd admits only its own members and the Patroni workload: from the proxy (a workload of this release
       that is not Patroni) a Patroni member answers on 8008 (control) while etcd returns no etcd response.
+      etcd-answers-patroni proves the same etcd address is up.
     issue: "#5592"
     since: 3.0.0
     exec:

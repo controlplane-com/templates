@@ -87,7 +87,7 @@
 - **Breaking (MAJOR):** direct-to-member (`replica-N…:5432/8008`) and direct-to-etcd access from outside
   the release stops. README "Upgrading from 2.x" + an Important Notes bullet + a wizard upgrade note.
 - **E2E:** baseline 3.0.0 (`upgradeFrom` 2.2.0); new checks `rest-api-needs-auth` (401/401/200),
-  `dcs-has-no-password` (also after the 2.2.0 upgrade) and `etcd-only-from-patroni` (from the proxy
+  `dcs-has-no-password` (also after the 2.2.0 upgrade), `etcd-answers-patroni` (control) and `etcd-only-from-patroni` (from the proxy
   container: Patroni answers, etcd does not).
 - **Unverified at build** (test rows): members send their credentials on `POST /failsafe` (else
   failsafe silently stops during an etcd outage); patronictl switchover with auth; preStop switchover
@@ -152,9 +152,11 @@
 - **In-place path (2026-10-29, render-verified only, not run live):** `scripts/keep-gvc.py`, then 1.1.0 → 2.0.1 with
   `--gvc <old GVC>` and `global.gvc.locations` → `global.locations` (all Postgres + etcd resource names match);
   README "Upgrading in place from 1.1.0".
-- **A quirk worth knowing when reading an error:** the etcd subchart's templates render before the
+- **A quirk worth knowing when reading an error (until 2.2.0):** the etcd subchart's templates render before the
   parent's, so on a shared failure (`global.gvc` present, or a 1-location list) the message the user
-  sees says **`etcd-multi-location`**, not `postgres-multi-location`. The refusal is correct and the
+  sees says **`etcd-multi-location`**, not `postgres-multi-location`. From 3.0.0 the parent overrides
+  `etcd-ml.validateNoLegacyGvc`, so `global.gvc` is refused in the parent's own words; a 1-location
+  list still names etcd-multi-location. The refusal is correct and the
   remedy it names is correct; only the chart name is confusing. Helm offers no way to reorder this.
 
 ### The three-layer defence against a GVC/values mismatch

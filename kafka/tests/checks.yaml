@@ -67,12 +67,6 @@ checks:
       stdout: '"e2e"'
     retries: 4
     retryDelaySeconds: 20
-    # A fresh 4.4.0 install passes; this still blocks there.
-    knownIssue:
-      note: >-
-        Values from 4.1.0 and older carry the old Jetty JAAS class, which cp-kafka-rest:latest rejects, so every
-        basic-auth user gets 401 after the upgrade. Pending a maintainer ruling.
-      scenarios: "^upgrade "
 
   - id: rest-proxy-rejects-bad-password
     description: The REST Proxy refuses a wrong basic-auth password (the control for the check above).
@@ -511,3 +505,58 @@ checks:
       stdout: '\A(LIST \[|SKIP no env provider)\s*\Z'
     retries: 8
     retryDelaySeconds: 30
+
+  # ─── 4.6.0: broker JMX on loopback only ────────────────────────────────────────────────────────────────────────
+  # Both checks exchange real bytes: an RMI handshake (JRMI, protocol version 2, StreamProtocol) is answered with
+  # ProtocolAck 'N' only by a live RMI listener, and a bare TCP connect always succeeds through the mesh.
+
+  - id: jmx-loopback-only
+    issue: "#5632"
+    since: 4.6.0
+    description: >-
+      Inside a broker, JMX port 5557 listens on loopback only and answers an RMI handshake there, and the jmx-exporter
+      sidecar, which reads it on 127.0.0.1, still serves kafka_server_ series on 5556.
+    exec:
+      workload: "{release}-cluster"
+      container: kafka
+      shell: bash
+      script: |
+        out=""
+        for a in $(awk 'FNR>1 && $4=="0A" { split($2, p, ":"); if (p[2]=="15B5") print p[1] }' /proc/net/tcp /proc/net/tcp6 | sort -u); do
+          case "$a" in
+            0100007F|0000000000000000FFFF00000100007F|00000000000000000000000001000000) out="$out LOOPBACK" ;;
+            *) out="$out OPEN:$a" ;;
+          esac
+        done
+        echo "LISTEN5557${out:- NONE}"
+        R=$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5557 && printf "JRMI\x00\x02\x4b" >&3 && head -c1 <&3' 2>/dev/null)
+        [ "$R" = N ] && echo "RMI-LOOPBACK ACK" || echo "RMI-LOOPBACK none"
+        echo "EXPORTER $(wget -qO- http://127.0.0.1:5556/metrics 2>/dev/null | grep -c '^kafka_server_')"
+    expect:
+      stdout: '\ALISTEN5557( LOOPBACK)+\nRMI-LOOPBACK ACK\nEXPORTER [1-9][0-9]*\s*\Z'
+    retries: 6
+    retryDelaySeconds: 30
+
+  - id: jmx-unreachable-from-gvc
+    issue: "#5632"
+    since: 4.6.0
+    description: >-
+      From another workload in the GVC, no broker answers an RMI handshake on JMX port 5557, while every broker answers a
+      Kafka ApiVersions request on 9092 (the control: the path to each broker works).
+    exec:
+      workload: "{release}-client"
+      container: kafka
+      shell: bash
+      script: |
+        rmi() { timeout 10 bash -c "exec 3<>/dev/tcp/$1/5557 && printf 'JRMI\x00\x02\x4b' >&3 && head -c1 <&3" 2>/dev/null; }
+        api() { timeout 10 bash -c "exec 3<>/dev/tcp/$1/9092 && printf '\x00\x00\x00\x0a\x00\x12\x00\x00\x00\x00\x00\x07\xff\xff' >&3 && head -c8 <&3" 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+        for i in 0 1 2; do
+          H={release}-cluster-$i.{release}-cluster
+          [ "$(rmi $H)" = N ] && j=ACK || j=none
+          echo "broker-$i kafka=$(api $H | cut -c9-16) jmx=$j"
+        done
+    expect:
+      stdout: '\Abroker-0 kafka=00000007 jmx=none\nbroker-1 kafka=00000007 jmx=none\nbroker-2 kafka=00000007 jmx=none\s*\Z'
+    retries: 6
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

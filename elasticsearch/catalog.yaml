@@ -10,8 +10,9 @@ summary: >-
   An Elasticsearch cluster of an odd number of nodes, three by default, each on its own persistent
   volume, with optional Kibana (on by default) for exploring data and managing the cluster.
   Optional snapshot lifecycle management backs indices up to S3 or GCS on a schedule. Security is
-  disabled, so it has no authentication and is reachable only from inside Control Plane. Pick it
-  for full-text search and analytics with Elastic's own engine, clients and Kibana.
+  always on: every request logs in (the elastic superuser or users you create) and nodes talk over
+  TLS signed by your own CA. Reachable only from inside Control Plane. Pick it for full-text search
+  and analytics with Elastic's own engine, clients and Kibana.
 
 keywords:
   - full-text search
@@ -57,6 +58,18 @@ pickInsteadIf:
     template: clickhouse
 
 prerequisites:
+  - kind: secret
+    valuesPath: security.credentialsSecretName
+    secretType: dictionary
+    keys: [password, kibanaPassword]
+    required: true
+    description: elastic superuser password, plus kibanaPassword for kibana_system (read only when kibana.enabled). Letters and digits, 6+ characters. Without it the nodes wait and never start.
+  - kind: secret
+    valuesPath: security.caSecretName
+    secretType: dictionary
+    keys: [keystore, passphrase]
+    required: true
+    description: Transport TLS certificate authority as a base64 PKCS#12 (keystore) and its passphrase; nodes sign their own certificates from it.
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false

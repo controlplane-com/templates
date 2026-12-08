@@ -1,9 +1,9 @@
 # Feature checks for the elasticsearch template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
-# Placeholders: {release} {gvc} {org} {version} {installed_version}.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline var {curl_auth}
+# (empty before 2.0.0, which had no login; `-u elastic:PASSWORD` from 2.0.0, which always has security on).
 #
-# The checks run in an Elasticsearch node. Security is off by design (the mesh secures the network), so
-# requests carry no credentials. The expected node count assumes the default three replicas.
+# The checks run in an Elasticsearch node. The expected node count assumes the default three replicas.
 checks:
   - id: cluster-green
     description: All three nodes joined one cluster and every shard is allocated.
@@ -11,10 +11,10 @@ checks:
       workload: "{release}-elasticsearch"
       container: elasticsearch
       script: |
-        h=$(curl -s -m 20 localhost:9200/_cluster/health 2>&1); rc=$?
+        h=$(curl -s -m 20 {curl_auth} localhost:9200/_cluster/health 2>&1); rc=$?
         if echo "$h" | grep -q '"status":"green"' && echo "$h" | grep -q '"number_of_nodes":3,'; then echo "GREEN 3"
         elif [ -z "$h" ]; then echo "NOT GREEN on $HOSTNAME: no response (curl exit $rc)"
-        else echo "NOT GREEN on $HOSTNAME: $(echo "$h" | grep -o '"status":"[a-z]*"\|"number_of_nodes":[0-9]*' | tr '\n' ' ')"
+        else echo "NOT GREEN on $HOSTNAME: $(echo "$h" | grep -o '"status":"[a-z]*"\|"number_of_nodes":[0-9]*\|"type":"[a-z_]*"' | tr '\n' ' ')"
         fi
     expect:
       stdout: "^GREEN 3$"
@@ -33,13 +33,13 @@ checks:
         set -e
         S="http://{release}-elasticsearch.{gvc}.cpln.local:9200"
         M="e2e-$(date +%s%N)"
-        curl -sf -XPUT localhost:9200/e2e -H 'Content-Type: application/json' \
+        curl -sf {curl_auth} -XPUT localhost:9200/e2e -H 'Content-Type: application/json' \
           -d '{"settings":{"number_of_replicas":2}}' >/dev/null 2>&1 || true
-        curl -sf -XPOST 'localhost:9200/e2e/_doc?refresh=wait_for' -H 'Content-Type: application/json' \
+        curl -sf {curl_auth} -XPOST 'localhost:9200/e2e/_doc?refresh=wait_for' -H 'Content-Type: application/json' \
           -d "{\"version\":\"{version}\",\"marker\":\"$M\"}" >/dev/null
-        curl -s "localhost:9200/_cluster/health/e2e?wait_for_status=green&timeout=60s" >/dev/null
-        echo "COPIES $(curl -s 'localhost:9200/_cat/shards/e2e?h=state' | grep -c STARTED)"
-        curl -sf "$S/e2e/_search?q=marker:$M" | grep -q "\"$M\"" && echo "READ $M"
+        curl -s {curl_auth} "localhost:9200/_cluster/health/e2e?wait_for_status=green&timeout=60s" >/dev/null
+        echo "COPIES $(curl -s {curl_auth} 'localhost:9200/_cat/shards/e2e?h=state' | grep -c STARTED)"
+        curl -sf {curl_auth} "$S/e2e/_search?q=marker:$M" | grep -q "\"$M\"" && echo "READ $M"
     expect:
       stdout: "^COPIES 3$(.|\\n)*^READ e2e-"
     retries: 6
@@ -50,17 +50,72 @@ checks:
     exec:
       workload: "{release}-elasticsearch"
       container: elasticsearch
-      script: curl -s -i localhost:9200/e2e-does-not-exist/_search | head -1
+      script: curl -s -i {curl_auth} localhost:9200/e2e-does-not-exist/_search | head -1
     expect:
       stdout: "^HTTP/1.1 404"
 
-  - id: kibana-available
-    description: Kibana is up and reports its connection to Elasticsearch as available.
+  - id: auth-required
+    description: >-
+      Security is on: a request without credentials and one with a wrong password both get 401, and the
+      elastic password from the credentials secret gets 200 on the same endpoint (the must-succeed control).
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-elasticsearch"
+      container: elasticsearch
+      script: |
+        echo "NOAUTH $(curl -s -m 20 -i localhost:9200/_cat/indices | head -1)"
+        echo "WRONG $(curl -s -m 20 -i -u elastic:e2e-wrong-password localhost:9200/_cat/indices | head -1)"
+        echo "ELASTIC $(curl -s -m 20 -i {curl_auth} localhost:9200/_cat/indices | head -1)"
+    expect:
+      stdout: "^NOAUTH HTTP/1.1 401(.|\\n)*^WRONG HTTP/1.1 401(.|\\n)*^ELASTIC HTTP/1.1 200"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: neighbour-needs-credentials
+    description: >-
+      Another workload in the GVC (Kibana's container) reaching the service without credentials gets 401,
+      and with the elastic password reads back the marker the index-replicates check wrote.
+    issue: "#5632"
+    since: 2.0.0
     exec:
       workload: "{release}-kibana"
       container: kibana
       script: |
-        curl -s localhost:5601/api/status | sed -n 's/.*"overall":{"level":"\([a-z]*\)".*/OVERALL \1/p'
+        S="http://{release}-elasticsearch.{gvc}.cpln.local:9200"
+        echo "NOAUTH $(curl -s -m 20 -i "$S/e2e/_search" | head -1)"
+        n=$(curl -s -m 20 {curl_auth} -G "$S/e2e/_count" --data-urlencode 'q=version:"{version}"' | sed -n 's/.*"count":\([0-9]*\).*/\1/p')
+        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo "READ {version}" || echo "NOT READ (count ${n:-none})"
+    expect:
+      stdout: "^NOAUTH HTTP/1.1 401(.|\\n)*^READ "
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: transport-tls
+    description: >-
+      Every node serves transport TLS with a certificate it signed from the CA secret at start (the
+      Elasticsearch SSL certificates API lists certs/transport.p12 with a node subject and its key).
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-elasticsearch"
+      container: elasticsearch
+      script: |
+        c=$(curl -s -m 20 {curl_auth} localhost:9200/_ssl/certificates)
+        echo "$c" | grep -q '"path":"certs/transport.p12"' && echo "$c" | grep -q '"subject_dn":"CN=node-' \
+          && echo "$c" | grep -q '"has_private_key":true' && echo "TRANSPORT TLS" || echo "NO TRANSPORT TLS: $(echo "$c" | head -c 300)"
+    expect:
+      stdout: "^TRANSPORT TLS$"
+
+  - id: kibana-available
+    description: >-
+      Kibana is up and reports its connection to Elasticsearch as available (from 2.0.0 that connection logs
+      in as kibana_system with the password from the credentials secret).
+    exec:
+      workload: "{release}-kibana"
+      container: kibana
+      script: |
+        curl -s {curl_auth} localhost:5601/api/status | sed -n 's/.*"overall":{"level":"\([a-z]*\)".*/OVERALL \1/p'
     expect:
       stdout: "^OVERALL available$"
     retries: 12
@@ -74,9 +129,9 @@ checks:
       workload: "{release}-elasticsearch"
       container: elasticsearch
       script: |
-        r=$(curl -s -m 30 -G localhost:9200/e2e/_count --data-urlencode 'q=version:"{installed_version}"' 2>&1)
+        r=$(curl -s -m 30 {curl_auth} -G localhost:9200/e2e/_count --data-urlencode 'q=version:"{installed_version}"' 2>&1)
         n=$(echo "$r" | sed -n 's/.*"count":\([0-9]*\).*/\1/p')
-        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (documents for {installed_version}: ${n:-none}) $r $(curl -s -m 10 'localhost:9200/_cat/indices/e2e?v' 2>&1)"
+        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (documents for {installed_version}: ${n:-none}) $r $(curl -s -m 10 {curl_auth} 'localhost:9200/_cat/indices/e2e?v' 2>&1)"
     expect:
       stdout: "^PERSISTED$"
     retries: 6

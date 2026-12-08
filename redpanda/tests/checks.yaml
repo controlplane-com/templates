@@ -32,7 +32,7 @@ checks:
       shell: bash
       script: |
         rpk topic list -X brokers={release}-cluster.{gvc}.cpln.local:9092 -X sasl.mechanism=SCRAM-SHA-256 \
-          -X user=admin -X pass=wrong-password 2>&1 && echo LISTED
+          -X user=admin -X pass=wrong-password 2>&1 && echo LISTED || true
     expect:
       stdout: "(?i)sasl|authenticat"
       notStdout: "LISTED"

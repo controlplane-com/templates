@@ -215,3 +215,34 @@ checks:
       stdout: "^SERVER_VERSION_NUM=17[0-9]{4}$"
     retries: 20
     retryDelaySeconds: 30
+
+  - id: bootstrap-keeps-secret-out-of-logs
+    description: >-
+      The bootstrap hands the root credentials to the admin tool in a file, so its output (what the platform
+      logs) never contains the client secret, while the bootstrap itself still succeeds against the realm.
+      Runs the workload's own mounted script in the bootstrap container with the same environment, stopping
+      where the workload would idle. On 2.1.0 run-java.sh's "INFO exec ... --credential=REALM,ID,SECRET" line
+      makes LEAKED non-zero. LEFTOVER proves the 0600 file is deleted once the admin tool exits.
+      run.py runs checks in file order, so this follows token-and-catalog, whose token proves the workload's
+      own bootstrap has finished; a concurrent run would still only loop until bootstrap reports completed.
+    issue: "#5631"
+    since: 2.2.0
+    exec:
+      workload: "{release}-polaris-bootstrap"
+      container: bootstrap
+      shell: bash
+      script: |
+        [ -n "$CLIENT_SECRET" ] && [ "$CLIENT_SECRET" = '{client_secret}' ] && echo "ENV_SECRET ok" || echo "ENV_SECRET missing"
+        sed 's/^exec sleep infinity$/exit 0/' /polaris/bootstrap.sh > /tmp/e2e-bootstrap.sh
+        timeout 240 bash /tmp/e2e-bootstrap.sh > /tmp/e2e-bootstrap.out 2>&1
+        echo "EXIT $?"
+        grep -q '^Bootstrap completed' /tmp/e2e-bootstrap.out && echo "BOOTSTRAP ok" || echo "BOOTSTRAP failed"
+        grep -q -- '--credentials-file=' /tmp/e2e-bootstrap.out && echo "FILE_FORM ok" || echo "FILE_FORM missing"
+        echo "LEAKED $(grep -cF -- "$CLIENT_SECRET" /tmp/e2e-bootstrap.out)"
+        echo "LEFTOVER $(ls /tmp/polaris-root-credentials.* 2>/dev/null | wc -l | tr -d ' ')"
+        rm -f /tmp/e2e-bootstrap.sh /tmp/e2e-bootstrap.out
+    expect:
+      stdout: "^ENV_SECRET ok$\\n^EXIT 0$\\n^BOOTSTRAP ok$\\n^FILE_FORM ok$\\n^LEAKED 0$\\n^LEFTOVER 0$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 300

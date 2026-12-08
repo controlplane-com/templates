@@ -70,8 +70,12 @@ spec:
           uri: cpln://secret/{{ include "elasticsearch.secret.startup.name" . }}.payload
   defaultOptions:
     autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ .Values.replicas }}
       metric: disabled
       minScale: {{ .Values.replicas }}
+      scaleToZeroDelay: 300
+      target: 95
     capacityAI: false
     debug: false
     multiZone:
@@ -96,9 +100,9 @@ spec:
     replicaDirect: true
   rolloutOptions:
     maxSurgeReplicas: 0%
-    maxUnavailableReplicas: '1'
     minReadySeconds: 60
     scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
   localOptions: []
   securityOptions:
     filesystemGroupId: 1000

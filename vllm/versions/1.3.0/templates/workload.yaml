@@ -20,8 +20,11 @@ spec:
       args:
         - serve
         - {{ .Values.model.name | quote }}
+        # Loopback only: clients reach vLLM through the auth-gate sidecar on :8000.
+        - --host
+        - 127.0.0.1
         - --port
-        - "8000"
+        - "8001"
         - --max-model-len
         - {{ .Values.model.maxModelLen | int | quote }}
         {{- if and (not (kindIs "invalid" .Values.model.gpuMemoryUtilization)) (ne (toString .Values.model.gpuMemoryUtilization) "") }}
@@ -71,39 +74,35 @@ spec:
         - name: HF_TOKEN
           value: cpln://secret/{{ .Values.huggingFace.tokenSecretName }}.payload
         {{- end }}
-        # Prerequisite opaque secret; vLLM guards /v1 with it (not /health, /metrics, /tokenize).
+        # Prerequisite opaque secret; vLLM checks it under /v1, /v2, /inference and /cohere, and the
+        # auth-gate sidecar checks it on every path except /health and /metrics.
         - name: VLLM_API_KEY
           value: cpln://secret/{{ .Values.apiKey.secretName }}.payload
         - name: VLLM_CACHE_ROOT
           value: /models/vllm
         - name: VLLM_NO_USAGE_STATS
           value: "1"
-      ports:
-        - number: 8000
-          protocol: http
-      # vLLM's Prometheus endpoint (queue depth, KV-cache usage, token throughput),
-      # unauthenticated upstream, scraped into the platform's built-in metrics.
-      metrics:
-        path: /metrics
-        port: 8000
+      # No port of its own: vLLM listens on loopback, so the probes run inside the container.
       # Startup window = initialDelaySeconds + 30 x periodSeconds = startupTimeoutSeconds
       # (failureThreshold does not count toward it); a hung server leaves rotation after
       # failureThreshold x periodSeconds.
       readinessProbe:
-        httpGet:
-          path: /health
-          port: 8000
-          scheme: HTTP
+        exec:
+          command:
+            - python3
+            - -c
+            - {{ include "vllm.healthProbe" . | quote }}
         initialDelaySeconds: {{ $delay }}
         periodSeconds: {{ $period }}
         failureThreshold: 3
         successThreshold: 1
         timeoutSeconds: 5
       livenessProbe:
-        httpGet:
-          path: /health
-          port: 8000
-          scheme: HTTP
+        exec:
+          command:
+            - python3
+            - -c
+            - {{ include "vllm.healthProbe" . | quote }}
         initialDelaySeconds: {{ $delay }}
         periodSeconds: {{ $period }}
         failureThreshold: 3
@@ -120,6 +119,44 @@ spec:
         - path: /models
           recoveryPolicy: retain
           uri: cpln://volumeset/{{ include "vllm.volume.name" . }}
+    - name: auth-gate
+      image: {{ .Values.authGate.image }}
+      # Requires the API key on every path except /health and /metrics, then proxies to vLLM on
+      # 127.0.0.1:8001 (see vllm.authGateScript).
+      command: /bin/sh
+      args:
+        - -c
+        - {{ include "vllm.inlineScript" (include "vllm.authGateScript" .) | quote }}
+      inheritEnv: false
+      cpu: {{ .Values.authGate.resources.cpu | quote }}
+      memory: {{ .Values.authGate.resources.memory | quote }}
+      env:
+        - name: VLLM_API_KEY
+          value: cpln://secret/{{ .Values.apiKey.secretName }}.payload
+      ports:
+        - number: 8000
+          protocol: http
+      # vLLM's Prometheus endpoint (queue depth, KV-cache usage, token throughput), passed through
+      # the gate without the key and scraped into the platform's built-in metrics.
+      metrics:
+        path: /metrics
+        port: 8000
+      readinessProbe:
+        tcpSocket:
+          port: 8000
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 3
+      livenessProbe:
+        tcpSocket:
+          port: 8000
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 3
   defaultOptions:
     autoscaling:
       maxConcurrency: 0

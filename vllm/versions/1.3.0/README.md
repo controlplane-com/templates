@@ -1,10 +1,11 @@
 # vLLM
 
-This template deploys [vLLM](https://github.com/vllm-project/vllm), a high-throughput LLM inference server, serving one Hugging Face model through an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions`, `/v1/models`, …) on an NVIDIA GPU. The GPU is either one of Control Plane's built-in A10G or T4 cards, or your own GPU cluster registered as a BYOK location. The API is protected by an API key you create first, and the model is cached on a persistent volume so restarts do not re-download it.
+This template deploys [vLLM](https://github.com/vllm-project/vllm), a high-throughput LLM inference server, serving one Hugging Face model through an OpenAI-compatible API (`/v1/chat/completions`, `/v1/completions`, `/v1/models`, …) on an NVIDIA GPU. The GPU is either one of Control Plane's built-in A10G or T4 cards, or your own GPU cluster registered as a BYOK location. Every path except `/health` and `/metrics` requires an API key you create first, and the model is cached on a persistent volume so restarts do not re-download it.
 
 ## Architecture
 
-- **vLLM server**: stateful workload on port 8000, one GPU set per replica (`replicas: 1` by default); replicas are independent servers behind the workload's load-balanced endpoint and are replaced one at a time.
+- **vLLM server**: stateful workload, one GPU set per replica (`replicas: 1` by default); replicas are independent servers behind the workload's load-balanced endpoint and are replaced one at a time. vLLM listens on `127.0.0.1:8001` only.
+- **Auth gate**: an nginx sidecar in each replica that owns port 8000. It requires `Authorization: Bearer <key>` on every path except `/health` and `/metrics` (vLLM itself checks the key only under `/v1`, `/v2`, `/inference` and `/cohere`) and streams responses through unbuffered.
 - **Model cache volume set**: one volume per replica at `/models` holding the downloaded weights and vLLM's compile cache. It is a re-downloadable cache, so scheduled snapshots are off by default and no final snapshot is taken on uninstall.
 - **Identity + policy**: `reveal` on exactly your API key secret, plus your Hugging Face token secret when set.
 - **Metrics**: vLLM's `/metrics` (queue depth, KV-cache usage, token throughput) is scraped into the platform's built-in metrics.
@@ -80,6 +81,16 @@ replicas: 1 # each replica runs its own GPU(s) and model cache; 2+ keeps serving
 startupTimeoutSeconds: 900 # seconds from container start to ready (download + load) before the platform restarts it; 300-1830
 ```
 
+### Auth Gate
+
+```yaml
+authGate:
+  image: nginx:1.30.8-alpine
+  resources:
+    cpu: 50m
+    memory: 64Mi
+```
+
 ### Model Cache
 
 ```yaml
@@ -96,7 +107,7 @@ The volume holds only downloaded models, so scheduled snapshots are off by defau
 
 ```yaml
 publicAccess:
-  enabled: false # true = the API is reachable from the internet (the API key still applies to /v1)
+  enabled: false # true = the API is reachable from the internet; every path except /health and /metrics needs the API key
 
 internalAccess:
   type: same-gvc # options: none, same-gvc, same-org, workload-list
@@ -153,13 +164,21 @@ curl http://localhost:8000/v1/chat/completions \
 
 Any OpenAI SDK works with `base_url` set to the `/v1` address and `api_key` set to the key. A browser page that calls the API directly from its own origin needs that origin allowed, since vLLM allows no cross-origin requests by default: `extraArgs: ["--allowed-origins", '["https://app.example.com"]']`. The `open-webui` and `litellm` templates can use it as an OpenAI-compatible backend; for a chat UI, install `open-webui` 1.3.0 or later in the same GVC with the values in its README's "Pairing with vLLM" section. Open WebUI offers tools on every chat, so keep `model.toolCallParser` set and matched to your model, or each message fails with `"auto" tool choice requires --enable-auto-tool-choice`. Open WebUI's Control Plane tools need a context of at least 64k tokens, more than the default `model.maxModelLen: 8192`; its README section "Connecting Control Plane tools (MCP)" gives `model` values that reach 64k on an A10G.
 
+## Upgrading from 1.2.0
+
+No values change, and clients that already send the API key see no difference: the URL and port stay `:8000`. What changes:
+
+- **Every path except `/health` and `/metrics` now needs the key.** In 1.2.0 vLLM checked it only under `/v1`, `/v2`, `/inference` and `/cohere`, so `/invocations` (which runs chat and completion requests), `/tokenize`, `/detokenize`, `/ping`, `/version` and, for pooling models, `/pooling`, `/score`, `/rerank` and `/classify` answered anyone who could reach the workload. A caller of those paths now gets `401` until it sends `Authorization: Bearer <key>`.
+- **Each replica runs one more container** (the auth gate, 50m CPU / 64Mi memory), and the upgrade restarts the replica, so with one replica the API is down for a few minutes.
+- **The API key secret must not be empty.** The gate refuses to start with an empty payload.
+
 ## Important Notes
 
-- **The API key protects only the API paths (`/v1`, `/v2`, `/inference`, `/cohere`).** vLLM leaves `/health`, `/metrics`, `/tokenize` and `/detokenize` unauthenticated, so with public access on anyone can read metrics and use the tokenizer.
+- **`/health` and `/metrics` answer without the key**, so with public access on anyone can read vLLM's metrics (queue depth, token counts, model name).
 - **A missing secret stalls the install with no logs.** Run `cpln workload get-deployments {release}-vllm --gvc {gvc} -o yaml` and read `status.versions[].message`, which names the missing secret; once the secret exists the deployment recovers by itself, which can take up to ~10 minutes; keep polling.
 - **The first start is slow:** a ~12 GB image pull, then the model download and load (3-5 minutes for the default model). A replica not ready within `startupTimeoutSeconds` is restarted, so raise it (up to 1830) for large models and keep it for slow first downloads.
 - **With one replica the API is down while it restarts** (any upgrade or setting change); set `replicas: 2` for zero-downtime restarts and upgrades — each replica needs its own GPU.
-- **Rotating the API key:** update the secret's payload, then run `cpln workload force-redeployment {release}-vllm --gvc {gvc}`; the running server keeps the old key until it restarts (about 4 minutes, with the API down for ~2.5 of them at one replica).
+- **Rotating the API key:** update the secret's payload, then run `cpln workload force-redeployment {release}-vllm --gvc {gvc}`; the running gate and server keep the old key until they restart (about 4 minutes, with the API down for ~2.5 of them at one replica).
 - **On a T4, size the replica at about `cpu: 3000m` / `memory: 12Gi`.** Larger requests the chart accepts (e.g. the 6000m / 16Gi default) did not schedule on Control Plane's T4 nodes in testing.
 - **On a BYOK location, `cpln port-forward` needs `internalAccess` other than `none`**; with `none` it returns `502 Unable to connect to upstream workload` there.
 - **Switching models leaves the old weights on the volume.** Delete them with `cpln workload exec {release}-vllm --gvc {gvc} --container vllm -- hf cache rm model/ORG/NAME -y` (deleting the model's folder frees nothing: the weights live in a shared blob store).

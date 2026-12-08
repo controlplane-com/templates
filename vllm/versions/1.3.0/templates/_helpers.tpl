@@ -34,6 +34,10 @@ long a hung server stays in rotation (3 x periodSeconds).
 */}}
 {{- define "vllm.probe.initialDelaySeconds" -}}30{{- end }}
 
+{{- define "vllm.healthProbe" -}}
+import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)
+{{- end }}
+
 {{- define "vllm.probe.periodSeconds" -}}
 {{- $budget := sub (int .Values.startupTimeoutSeconds) 30 -}}
 {{- div (add $budget 29) 30 -}}
@@ -75,6 +79,7 @@ long a hung server stays in rotation (3 x periodSeconds).
 {{- include "vllm.validateScale" . -}}
 {{- include "vllm.validateStorage" . -}}
 {{- include "vllm.validateAccess" . -}}
+{{- include "vllm.validateAuthGate" . -}}
 {{- end }}
 
 {{- define "vllm.validateCredentials" -}}
@@ -178,6 +183,15 @@ long a hung server stays in rotation (3 x periodSeconds).
 {{- end -}}
 {{- end }}
 
+{{- define "vllm.validateAuthGate" -}}
+{{- if not .Values.authGate.image -}}
+{{- fail "vllm: authGate.image is required — the nginx image of the auth-gate sidecar that guards every path with the API key" -}}
+{{- end -}}
+{{- if ge (int (include "vllm.memoryMi" .Values.authGate.resources.memory)) (mul 8 (int (include "vllm.cpuMillicores" .Values.authGate.resources.cpu))) -}}
+{{- fail (printf "vllm: authGate.resources.memory must be less than 8 MiB per millicore of authGate.resources.cpu (the platform rejects a higher ratio), got cpu '%v' and memory '%v'" .Values.authGate.resources.cpu .Values.authGate.resources.memory) -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 The platform rejects volume snapshot schedules more frequent than hourly, at
 apply time only -- the release would be left half-installed. A schedule runs at
@@ -190,4 +204,88 @@ most hourly when its minute field is a single fixed minute.
 {{- fail (printf "vllm: volumeset.snapshots.schedule %q must be a 5-field cron with a single fixed minute (snapshots cannot run more often than hourly), e.g. \"0 3 * * *\"; use \"\" to turn snapshots off" $s) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+
+
+{{/*
+Auth gate. vLLM checks its API key only under /v1, /v2, /inference and /cohere
+(GUARDED_PREFIX in vllm/entrypoints/serve/middleware/authenticate.py at v0.34.0);
+/invocations (SageMaker: chat, completions and pooling), /tokenize, /ping, /version
+and others answer without it. So vLLM listens on 127.0.0.1:8001 only, and this
+nginx sidecar owns :8000, the workload's only port: /health and /metrics pass
+through unauthenticated (probes and the platform's metrics scrape), OPTIONS passes
+(CORS preflight, which vLLM itself never authenticates), and every other request
+needs "Authorization: Bearer <key>" exactly as vLLM compares it (scheme in any
+case, then the key byte for byte). The key reaches the regex as \xHH escapes, one
+per byte, so no character in it can break the config or the pattern.
+Responses are streamed (no proxy buffering) for server-sent events.
+*/}}
+{{- define "vllm.authGateScript" -}}
+set -eu
+if [ -z "${VLLM_API_KEY:-}" ]; then
+  echo "vllm auth gate: the API key secret is empty; refusing to start" >&2
+  exit 1
+fi
+KEY_RE="$(printf '%s' "${VLLM_API_KEY}" | od -An -v -tx1 | tr -d ' \n' | sed 's/../\\x&/g')"
+{
+cat <<'NGINX'
+worker_processes 2;
+error_log /dev/stderr warn;
+pid /tmp/nginx.pid;
+events { worker_connections 1024; }
+http {
+  server_tokens off;
+  access_log /dev/stdout;
+  client_max_body_size 0;
+  map $http_authorization $vllm_key_ok {
+    default 0;
+NGINX
+printf '    "~^(?i:bearer) %s$" 1;\n' "${KEY_RE}"
+cat <<'NGINX'
+  }
+  map $request_method $vllm_preflight {
+    default 0;
+    OPTIONS 1;
+  }
+  map "$vllm_key_ok$vllm_preflight" $vllm_deny {
+    default 0;
+    00 1;
+  }
+  map $http_upgrade $vllm_connection {
+    default upgrade;
+    "" "";
+  }
+  upstream vllm {
+    server 127.0.0.1:8001;
+    keepalive 16;
+  }
+  server {
+    listen 8000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection $vllm_connection;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+    location = /health { access_log off; proxy_pass http://vllm/health; }
+    location = /metrics { access_log off; proxy_pass http://vllm/metrics; }
+    location / {
+      default_type application/json;
+      if ($vllm_deny) { return 401 '{"error":"Unauthorized"}\n'; }
+      proxy_pass http://vllm;
+    }
+  }
+}
+NGINX
+} > /etc/nginx/nginx.conf
+nginx -t -q
+exec nginx -g 'daemon off;'
+{{- end }}
+
+{{- define "vllm.inlineScript" -}}
+{{ . | replace "$" "$$" }}
 {{- end -}}

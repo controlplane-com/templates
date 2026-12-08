@@ -24,7 +24,7 @@ steps:
         required: true
         description: >-
           An opaque secret (encoding plain) holding the key clients send as a Bearer token. It
-          protects `/v1` only; `/health`, `/metrics` and `/tokenize` stay open.
+          protects every path except `/health` and `/metrics`.
         help: >-
           To rotate the key, update the secret's payload, then run
           `cpln workload force-redeployment <release>-vllm`: the running server keeps the old key
@@ -232,6 +232,23 @@ steps:
             required: true
             advanced: true
             description: A CUDA build of `vllm/vllm-openai`.
+          - path: authGate.image
+            type: string
+            format: image
+            label: Auth gate image
+            required: true
+            advanced: true
+            description: >-
+              The nginx image of the sidecar that requires the API key on every path except `/health`
+              and `/metrics`, in front of vLLM.
+          - path: authGate.resources
+            type: resources
+            label: Auth gate resources
+            required: true
+            advanced: true
+            description: The auth-gate sidecar, per replica, on top of the vLLM resources above.
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
     rules:
       - rule: self.gpu.type in ['builtin', 'byok']
         mirrors: vllm.validateGpu
@@ -305,6 +322,14 @@ steps:
         message: >-
           A 4-vCPU GPU node such as g5.xlarge or g6.xlarge cannot fit this much CPU, and the replica
           stays pending. Use about 2000m and 8Gi there.
+      - rule: self.authGate.image != ''
+        mirrors: vllm.validateAuthGate
+        paths: [authGate.image]
+        message: The auth gate image is required.
+      - rule: memoryBytes(self.authGate.resources.memory) < 8 * 1048576 * cpuMillicores(self.authGate.resources.cpu)
+        mirrors: vllm.validateAuthGate
+        paths: [authGate.resources]
+        message: The auth gate memory must stay below 8 MiB per millicore of CPU; raise the CPU or lower the memory.
       - rule: self.replicas >= 1
         mirrors: vllm.validateScale
         paths: [replicas]
@@ -389,8 +414,8 @@ steps:
         type: boolean
         label: Reachable from the internet
         description: >-
-          The API key still guards `/v1`, but `/metrics`, `/health` and `/tokenize` are open to
-          anyone. Firewall changes take up to a few minutes.
+          Every path needs the API key except `/health` and `/metrics`, which anyone can read.
+          Firewall changes take up to a few minutes.
       - path: internalAccess.type
         type: enum
         label: Workloads that can connect

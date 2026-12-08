@@ -37,6 +37,15 @@ resources:
 replicas: 1 # each replica runs its own GPU(s) and model cache; 2+ keeps serving through restarts and upgrades
 startupTimeoutSeconds: 900 # seconds from container start to ready (download + load) before the platform restarts it; 300-1830
 
+# ─── Auth gate ────────────────────────────────────────────────────────────────
+# nginx sidecar on port 8000 that requires the API key on every path except /health and /metrics
+# (vLLM itself checks it only under /v1, /v2, /inference and /cohere); vLLM listens on 127.0.0.1:8001.
+authGate:
+  image: nginx:1.30.8-alpine
+  resources:
+    cpu: 50m
+    memory: 64Mi
+
 # ─── Model cache ──────────────────────────────────────────────────────────────
 volumeset:
   capacity: 50 # GiB per replica for new volumes; at least 2x the model's weights plus 5 (minimum 10)
@@ -46,7 +55,7 @@ volumeset:
 
 # ─── Access ───────────────────────────────────────────────────────────────────
 publicAccess:
-  enabled: false # true = the API is reachable from the internet (the API key still applies to /v1)
+  enabled: false # true = the API is reachable from the internet; every path except /health and /metrics needs the API key
 
 internalAccess:
   type: same-gvc # options: none, same-gvc, same-org, workload-list

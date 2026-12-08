@@ -117,14 +117,54 @@ names a workload that does not exist (pml `pg-ml.ownWorkloadLinks` precedent).
 {{- end }}
 
 {{/*
-The bundled etcd admits only its own members (raft on 2380, client URLs between
-members) and this release's Patroni workload, sorted. An etcd write to the
-cluster's keys is equivalent to an unauthenticated `PATCH /config`.
+OVERRIDE of the etcd subchart's `etcd.validateReplicas` helper. The subchart
+(1.5.0, published) calls it on the FIRST line of its workload.yaml, before the
+workload's firewall is rendered. Helm keeps one namespace for named templates and
+parses the parent's after its subcharts', so this definition replaces the
+subchart's for this chart only, whatever order the files render in
+(postgres-multi-location 3.0.0 precedent, `etcd-ml.validateNoLegacyGvc`).
+
+Why an override: the etcd firewall must admit exactly etcd's own members (raft on
+2380, client URLs between members; 1.5.0 does not add itself) and this release's
+PostgreSQL workload. Both links contain the GVC and the release name, which a values
+file cannot compute, and 1.5.0 renders `internal_access` verbatim. Whatever the
+user puts in `etcd.internal_access` is overridden: nothing but Patroni talks to
+etcd, and an etcd write to the cluster's keys is as good as an unauthenticated
+PATCH /config. Rendered sorted, the order drift checks expect.
+
+It re-implements the subchart helper first, verbatim from etcd 1.5.0 (replica
+count: at least 3 and odd; with global.locations, replicas 1 and an odd count of
+at least 3 locations). Re-check this on every etcd bump.
+
+FAILS CLOSED: values.yaml sets etcd.internal_access to workload-list with an empty
+list, so if a future etcd renames this helper the override stops applying, etcd
+admits nobody, Patroni gets no DCS and every e2e check fails, rather than etcd
+silently reopening to the whole GVC.
 */}}
-{{- define "pg-ha.etcdAllowLinks" -}}
+{{- define "etcd.validateReplicas" -}}
+{{- if .Values.global.locations -}}
+  {{- if ne (int .Values.replicas) 1 -}}
+  {{- fail "Error: .Values.replicas must be 1 when global.locations is set (1 replica per location)" -}}
+  {{- end -}}
+  {{- $locCount := len .Values.global.locations -}}
+  {{- if lt $locCount 3 -}}
+  {{- fail "Error: global.locations must have at least 3 entries for etcd quorum" -}}
+  {{- end -}}
+  {{- if eq (mod $locCount 2) 0 -}}
+  {{- fail "Error: global.locations must have an odd number of entries for etcd quorum" -}}
+  {{- end -}}
+{{- else -}}
+  {{- if lt (int .Values.replicas) 3 -}}
+  {{- fail "Error: .Values.replicas must be at least 3" -}}
+  {{- end -}}
+  {{- if eq (mod (int .Values.replicas) 2) 0 -}}
+  {{- fail "Error: .Values.replicas must be an odd number" -}}
+  {{- end -}}
+{{- end -}}
 {{- $gvc := .Values.global.cpln.gvc -}}
-{{- list (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.etcd.name" .)) (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.name" .)) | sortAlpha | toJson -}}
-{{- end }}
+{{- $links := list (printf "//gvc/%s/workload/%s-etcd" $gvc .Release.Name) (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.name" .)) | sortAlpha -}}
+{{- $_ := set .Values "internal_access" (dict "type" "workload-list" "workloads" $links) -}}
+{{- end -}}
 
 {{/*
 HAProxy's list under `internal_access.type: workload-list`: the user's clients plus

@@ -46,7 +46,13 @@ spec:
                 set -uo pipefail
                 ROLE=$(curl -fs --max-time 2 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null || echo "")
                 if [ "$ROLE" = "master" ] || [ "$ROLE" = "primary" ]; then
-                  curl -fs --max-time 10 -u "patroni:${PGPASSWORD}" -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${HOSTNAME}\"}" || true
+                  # POST /switchover is an unsafe endpoint: Patroni answers 401 without the REST
+                  # credentials (user `patroni`, the credentials secret's password). They go to
+                  # curl on stdin (-K -), never on its command line, escaped for curl's
+                  # quoted-string syntax.
+                  PW_ESC=$(printf '%s' "${PGPASSWORD:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                  printf 'user = "patroni:%s"\n' "${PW_ESC}" \
+                    | curl -fs -K - --max-time 10 -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${HOSTNAME}\"}" || true
                   for i in $(seq 1 20); do
                     R=$(curl -fs --max-time 1 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null)
                     [ "$R" = "replica" ] && break
@@ -57,6 +63,9 @@ spec:
         httpGet:
           path: /liveness
           port: 8008
+          scheme: HTTP
+        initialDelaySeconds: 60
+        successThreshold: 1
         periodSeconds: 10
         timeoutSeconds: 5
         failureThreshold: 6
@@ -64,6 +73,9 @@ spec:
         httpGet:
           path: /readiness
           port: 8008
+          scheme: HTTP
+        initialDelaySeconds: 10
+        successThreshold: 1
         periodSeconds: 5
         timeoutSeconds: 3
         failureThreshold: 3

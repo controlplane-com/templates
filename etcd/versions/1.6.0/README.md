@@ -50,7 +50,7 @@ takes a final snapshot whatever the schedule.
 
 ### Storage growth and compaction
 
-etcd keeps every superseded revision until it is compacted, so the backend grows with **time alone** — a client that renews a lease on a timer (Patroni renews its leader lease every ~10 s) writes new revisions whether or not any application data changes, measured at ~151k revisions and ~19 MB per day on an otherwise idle cluster. Left uncompacted, the backend reaches etcd's 2 GiB default quota in roughly 110 days, at which point etcd raises a cluster-wide `NOSPACE` alarm and **every member goes read-only**.
+etcd keeps every superseded revision until it is compacted, so the backend grows with **time alone** — a client that renews a lease on a timer (Patroni renews its leader lease every ~10 s) writes new revisions whether or not any application data changes: roughly 150k revisions and 19 MB per day on an otherwise idle cluster. Left uncompacted, the backend reaches etcd's 2 GiB default quota in roughly 110 days, at which point etcd raises a cluster-wide `NOSPACE` alarm and **every member goes read-only**.
 
 ```yaml
 # etcd keeps every superseded revision until told otherwise, so compaction is

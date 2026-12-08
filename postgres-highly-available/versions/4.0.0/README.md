@@ -67,7 +67,7 @@ config:
 PostgreSQL members accept connections only from this release's own workloads (the members, HAProxy,
 PgBouncer and the logical backup), and the bundled etcd only from its own members and the PostgreSQL
 workload; `internal_access` now governs the HAProxy and PgBouncer endpoints only, and `etcd.internal_access`
-was removed. Anything that connected straight to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for
+is now fixed by the chart (any value you set is ignored). Anything that connected straight to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for
 example to read from a replica) or to etcd stops working: point it at the proxy or PgBouncer endpoint
 (see [Connecting](#connecting-to-postgresql)) before you upgrade. Patroni's REST API on port 8008 now
 requires basic auth for every change (user `patroni`, the `password` key of your credentials secret);
@@ -103,10 +103,11 @@ what it reads):
 
 ```bash
 cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres \
-  -- bash -c 'curl -s -u "patroni:$PGPASSWORD" -XPATCH -d "{\"postgresql\":{\"authentication\":null}}" localhost:8008/config'
+  -- patronictl -c /tmp/patroni_config.yml edit-config --force -s postgresql.authentication=null
 ```
 
-The response is the remaining shared configuration; it no longer contains a `password`.
+`patronictl` writes the shared configuration directly and prints the change; afterwards `show-config` lists
+no `password`.
 
 **Volume** — set the initial storage capacity (minimum 10 GiB). Optionally enable autoscaling to expand the volume as data grows:
 
@@ -353,7 +354,8 @@ leader restarts):
 
 ```bash
 cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres \
-  -- bash -c 'curl -s -u "patroni:$PGPASSWORD" -XPATCH -d "{\"postgresql\":{\"parameters\":{\"wal_level\":\"logical\"}},\"ignore_slots\":[{\"type\":\"logical\"}]}" localhost:8008/config'
+  -- patronictl -c /tmp/patroni_config.yml edit-config --force \
+     -s postgresql.parameters.wal_level=logical -s 'ignore_slots=[{type: logical}]'
 cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres \
   -- patronictl -c /tmp/patroni_config.yml list
 cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres \
@@ -480,7 +482,7 @@ connections only from this release's own workloads.
 ## Important Notes
 
 - **Upgrading from 3.x cuts off direct connections to the members and etcd.** Only this release's own workloads reach them from 4.0.0; move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 3.x" above).
-- **Patroni's REST API changes need the credentials secret's password** (`curl -u "patroni:$PGPASSWORD"` inside a member; `patronictl -c /tmp/patroni_config.yml` reads it from the configuration).
+- **Patroni's REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 3.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **`walLevel` sets `wal_level` only when the cluster is created** — on an existing release follow [WAL level and logical replication](#wal-level-and-logical-replication).

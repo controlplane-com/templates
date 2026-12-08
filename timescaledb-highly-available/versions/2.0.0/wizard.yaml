@@ -14,7 +14,7 @@ steps:
     description: The prerequisite secret with the database user, password and name.
     fields:
       # 2.0.0: workload-timescaledb.yaml firewall is always workload-list of the release's own workloads,
-      # templates/subchart-values/etcd/firewall/allow-list.yaml does the same for etcd, and secret-startup.yaml
+      # the etcd.validateReplicas override in _helpers.tpl does the same for etcd, and secret-startup.yaml
       # deletes postgresql.authentication from the shared config on every start. README "Upgrading from 1.x".
       - type: note
         severity: warning
@@ -1012,6 +1012,12 @@ steps:
         message: Same org already lets every workload of the org connect, so the listed workloads add nothing.
 
 rules:
+  # _helpers.tpl overrides the etcd subchart's etcd.validateReplicas (to set etcd's firewall) and keeps its check:
+  # at least 3 members and an odd count. global.locations is not a setting of this template.
+  - rule: self.etcd.replicas >= 3 && self.etcd.replicas % 2 == 1
+    mirrors: etcd.validateReplicas
+    paths: [etcd.replicas]
+    message: etcd needs an odd number of members, at least 3 (3, 5 or 7), to keep a quorum.
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
     paths: [multiZone]
     message: >-
@@ -1044,17 +1050,13 @@ rules:
       The backup workload would be named `<release>-timescaledb-ha-backup`, longer than the 49 characters a workload
       name may have. Back up from another release with a shorter name instead.
 
+yamlOnly:
+  - path: etcd.internal_access
+    reason: >-
+      Fixed by the chart: etcd admits only its own members and this release's TimescaleDB workload, whatever this
+      key says.
+
 migrations:
-  # 2.0.0 closed etcd to everything but its own members and the TimescaleDB workload.
-  - fromVersions: "<2.0.0"
-    from: etcd.internal_access.type
-    note: >-
-      etcd now accepts only its own members and this release's TimescaleDB workload; the setting was removed.
-      Connect to the database through the HAProxy or PgBouncer endpoint.
-  - fromVersions: "<2.0.0"
-    from: etcd.internal_access.workloads
-    note: >-
-      etcd now accepts only its own members and this release's TimescaleDB workload; the list was removed.
   # 1.1.0 moved the database credentials and the MinIO keys into prerequisite secrets.
   - fromVersions: "<1.1.0"
     from: postgres.username

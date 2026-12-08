@@ -61,7 +61,11 @@ etcd:
     snapshots:
       schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
       retentionDuration: 7d    # how long each snapshot is kept
-  # No internal_access here: etcd admits only its own members and this release's Patroni workload.
+  # Fixed, not a setting: etcd admits only its own members and this release's
+  # Patroni workload. The chart fills in the list and ignores changes here.
+  internal_access:
+    type: workload-list
+    workloads: []
 
 # ─── PgBouncer Connection Pooler (optional) ───────────────────────
 pgbouncer:

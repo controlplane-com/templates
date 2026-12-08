@@ -42,7 +42,7 @@ removes the cluster password from Patroni's shared configuration.
 - The PostgreSQL members accept connections only from this release's own workloads (the members, HAProxy,
   PgBouncer and the logical backup), and the bundled etcd only from its own members and the TimescaleDB
   workload. `internal_access` now governs the HAProxy and PgBouncer endpoints only, and
-  `etcd.internal_access` was removed. Anything that connected straight to a member
+  `etcd.internal_access` is now fixed by the chart (any value you set is ignored). Anything that connected straight to a member
   (`replica-N.RELEASE_NAME-timescaledb-ha…:5432`) or to etcd stops working: point it at the proxy or
   PgBouncer endpoint (see [Connecting](#connecting)) before you upgrade.
 - Patroni's REST API on port 8008 requires basic auth for every change (user `patroni`, the `password` key of
@@ -210,12 +210,11 @@ The cluster ships a fixed Patroni consensus configuration:
 | `retry_timeout` | 15s | how long the primary tolerates losing etcd before it demotes itself |
 | `loop_wait` | 10s | how often the HA loop runs |
 
-**What that means in practice, measured on a 3-member cluster:** a *planned* failover — a rolling restart,
-or anything that shuts Patroni down cleanly — releases the leader lock immediately and costs a few seconds
-of refused writes. Patroni's own handover took 185 milliseconds; what clients actually wait on is the
-HAProxy health check noticing the change. An *abrupt* loss, where the lock has to expire on its own, took
-about a minute to recover in testing. Lowering `ttl` did not measurably shorten that, so treat it as the
-lock-expiry bound rather than a dial for failover speed.
+**What that means in practice:** a *planned* failover — a rolling restart,
+or anything that shuts Patroni down cleanly — releases the leader lock immediately, so writes are refused
+for a few seconds, mostly while the HAProxy health check notices the new leader. After an *abrupt* loss
+the lock has to expire on its own, so recovery takes up to about a minute. Lowering `ttl` does not
+noticeably shorten that, so treat it as the lock-expiry bound rather than a dial for failover speed.
 
 These are not values you set at install, because Patroni reads them only while the data directory is empty
 — that is, once, when the cluster is first created. From then on they live in etcd, and `patronictl` is
@@ -403,7 +402,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 ## Important Notes
 
 - **Upgrading from 1.x cuts off direct connections to the members and etcd.** Only this release's own workloads reach them from 2.0.0; move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 1.x" above).
-- **Patroni's REST API changes need the credentials secret's password** (`curl -u "patroni:$PGPASSWORD"` inside a member; `patronictl -c /tmp/patroni_config.yml` reads it from the configuration).
+- **Patroni's REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 1.3.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **A replica that stays down does not fill the primary's disk** — Patroni keeps a replication slot per member, and `max_slot_wal_keep_size` caps the WAL those slots retain at a quarter of `volumeset.capacity`. A member offline long enough to exceed that has its slot invalidated and is re-cloned automatically when it returns.

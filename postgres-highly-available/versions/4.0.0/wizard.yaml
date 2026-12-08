@@ -35,7 +35,7 @@ steps:
           data directory. Moving an existing cluster to 18 is a copy into a new release; see
           "Upgrading an existing cluster to PostgreSQL 18" in the README.
       # 4.0.0: workload-patroni-postgres.yaml firewall is always workload-list of the release's own workloads,
-      # and templates/subchart-values/etcd/firewall/allow-list.yaml does the same for etcd. README "Upgrading from 3.x".
+      # and the etcd.validateReplicas override in _helpers.tpl does the same for etcd. README "Upgrading from 3.x".
       - type: note
         severity: warning
         when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
@@ -738,6 +738,12 @@ steps:
               MinIO credentials secret and remove them from the values.
 
 rules:
+  # _helpers.tpl overrides the etcd subchart's etcd.validateReplicas (to set etcd's firewall) and keeps its check:
+  # at least 3 members and an odd count. global.locations is not a setting of this template.
+  - rule: self.etcd.replicas >= 3 && self.etcd.replicas % 2 == 1
+    mirrors: etcd.validateReplicas
+    paths: [etcd.replicas]
+    message: etcd needs an odd number of members, at least 3 (3, 5 or 7), to keep a quorum.
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
     paths: [multiZone]
     message: >-
@@ -763,16 +769,13 @@ rules:
       Workload names are limited to 49 characters, so use a release name of at most 30 characters (31 without
       logical backups).
 
+yamlOnly:
+  - path: etcd.internal_access
+    reason: >-
+      Fixed by the chart: etcd admits only its own members and this release's PostgreSQL workload, whatever this
+      key says.
+
 migrations:
-  - fromVersions: "<4.0.0"
-    from: etcd.internal_access.type
-    note: >-
-      etcd now accepts only its own members and this release's PostgreSQL workload; the setting was removed.
-      Connect to PostgreSQL through the HAProxy or PgBouncer endpoint.
-  - fromVersions: "<4.0.0"
-    from: etcd.internal_access.workloads
-    note: >-
-      etcd now accepts only its own members and this release's PostgreSQL workload; the list was removed.
   - fromVersions: "<2.5.0"
     from: postgres
     note: >-

@@ -254,7 +254,7 @@ Follow progress with `curl -u "$AUTH" "$ES/_cat/recovery?v&active_only=true"`.
 
 2.0.0 turns security on, so every client changes:
 
-1. Create both [prerequisite secrets](#prerequisites) **before** you upgrade, and set `security.credentialsSecretName` and `security.caSecretName`. If they are missing, the first node to restart waits for them (a single-node cluster is down meanwhile), and the switch, with its outage, continues by itself once they exist.
+1. Create both [prerequisite secrets](#prerequisites) **before** you upgrade, and set `security.credentialsSecretName` and `security.caSecretName`. If they are missing, the rollout pauses and nothing restarts: the old cluster keeps serving, and the switch, with its outage, starts by itself a few minutes after both secrets exist.
 2. Give every client credentials (the `elastic` user, or a user or API key you create once the cluster is up). From the upgrade on, a request without credentials gets `401`, and Kibana shows a login page.
 3. Upgrade. Nodes with TLS transport and nodes without it cannot talk to each other, so switching is a full-cluster restart: the nodes restart one at a time, and the cluster accepts no reads or writes from the moment too few old nodes are left to hold the quorum until enough new nodes have joined. Your indices and Kibana saved objects are kept.
 4. If you cannot accept that outage, take a snapshot, install 2.0.0 as a new release, and [restore](#restoring) your indices into it instead.

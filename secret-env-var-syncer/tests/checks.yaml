@@ -1,0 +1,14 @@
+# Feature checks for the secret-env-var-syncer template. Placeholders: {release} {gvc} {org} {version}
+# {installed_version}.
+#
+# There are no exec checks: the chart's only workload is a cron job, and the runner execs into a running
+# replica of a release workload, which a cron job never has between ticks. The test report proves a sync run
+# writes the references and that the syncer is refused on an unlisted workload.
+#
+# What CI proves here is the 1.1.0 permission scope, through the drift gate (blocking below): after a fresh
+# install AND after the upgrade from 1.0.1, the stored GVC and workload policies must equal the render, i.e.
+# `targetLinks` exactly the baseline's two targets and no `target: all` (1.0.1 stored `target: all`; a
+# policy update that kept it would show as a backfilled `target` and fail).
+driftBlocks: true
+
+checks: []

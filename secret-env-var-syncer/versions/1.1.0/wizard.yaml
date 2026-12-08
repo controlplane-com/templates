@@ -38,12 +38,13 @@ steps:
           - type: note
             text: >-
               The syncer's identity can reveal every secret in the org (it reads whichever secret an entry
-              names), but it can edit only the GVCs and workloads named in these entries. Treat the release as
-              privileged, and restrict who can edit it and its `RELEASE_NAME-sevs-config` secret.
+              names), but it can edit only the GVCs and workloads named in these entries; to add a target later,
+              add its entry here and upgrade the release. Treat the release as privileged, and restrict who can
+              edit it and its `RELEASE_NAME-sevs-config` secret.
             textExpression: >-
               'The syncer' + "'" + 's identity can reveal every secret in the org (it reads whichever secret
-              an entry names), but it can edit only the GVCs and workloads named in these entries. Treat the
-              release as privileged, and restrict who can edit it and its `' + context.releaseName +
+              an entry names), but it can edit only the GVCs and workloads named in these entries; to add a
+              target later, add its entry here and upgrade the release. Treat the release as privileged, and restrict who can edit it and its `' + context.releaseName +
               '-sevs-config` secret.'
           - type: note
             when: context.mode == 'upgrade'

@@ -2048,107 +2048,187 @@ the EnvVarConfigProvider the references need.
 
 {{/*
 ================================================================================
-Example credentials (5.0.0)
+Published example passwords (5.0.0, #5630)
 
-The example passwords this chart and its README have shipped (4.x `your-…`, 5.0.0 `change-me-kafka-…`)
-are public. The brokers must never accept them, and the REST Proxy must never log in
-or let users in with them.
+Every password this chart, its values comments or its README has ever published. They
+are public, so a listener must never accept them and the REST Proxy must never let a
+user in with them. ONE list: the wizard rule copies it (kafka.validateNoExamplePasswords).
+
+Where each one is refused:
+- public listener (publicAddress / directReplicaRouting), inline: render (always; no
+  default has one). From the credentials secret: the broker start script (always).
+- REST Proxy password_properties (inline): render (always; no default has one).
+- REST Proxy with a credentials secret and no jaas_conf_secret while jaas_conf still
+  logs in with an example: render (always; the default install is inline).
+- every other broker password (internal listeners, inter-broker, controller), inline or
+  from the secret: render on `.Release.IsUpgrade` (plain `helm upgrade`), and the broker
+  start script: a broker with no formatted log dir (a new install) refuses to start; one
+  that already holds cluster data starts and logs a WARNING naming the keys, so an
+  upgrade never takes a running cluster down. `cpln helm upgrade` renders with
+  `helm template`, where IsUpgrade is false.
 ================================================================================
 */}}
-
-{{/* The example passwords, one per line. */}}
 {{- define "kafka.examplePasswords" -}}
 your-admin-password
 your-user-password
 your-public-user-password
 your-inter-broker-password
 your-controller-password
-change-me-kafka-admin-password
-change-me-kafka-user-password
-change-me-kafka-public-user-password
-change-me-kafka-inter-broker-password
-change-me-kafka-controller-password
 your-password
+tgtgtg
+HfcgCHp32e
+ayd8iJwqXe
+fkor3Dro52oodA
+password213
+password214
+adminPassword
 {{- end -}}
 
-{{/* The shipped placeholder name of the credentials secret (values.yaml default). */}}
-{{- define "kafka.credSecretPlaceholder" -}}my-kafka-credentials{{- end -}}
+{{/* A listener reachable from outside the GVC. Call with the listener map. */}}
+{{- define "kafka.isPublicListener" -}}
+{{- if or .publicAddress (and .directReplicaRouting .directReplicaRouting.enabled) -}}true{{- end -}}
+{{- end -}}
 
 {{/*
-Inline mode (credentialsSecretName ""): refuse any broker password that is still an
-example value. Names the key so the user knows what to set.
+Inline mode only: the value keys whose broker password is a published example, one per
+line, as "public|<key>" or "internal|<key>".
 */}}
-{{- define "kafka.validateNoExamplePasswords" -}}
+{{- define "kafka.exampleBrokerKeys" -}}
 {{- if not (include "kafka.credSecret" .) -}}
 {{- $examples := splitList "\n" (include "kafka.examplePasswords" .) -}}
-{{- $hint := "Set your own value, or name a credentials secret in kafka.credentialsSecretName. An existing cluster that runs on this example must keep its current passwords: move them into the credentials secret (README: Upgrading from 4.x)." -}}
 {{- range $key, $l := .Values.kafka.listeners -}}
-  {{- if $l.sasl -}}
-    {{- if and $l.sasl.admin (has (toString $l.sasl.admin.password) $examples) -}}
-      {{- fail (printf "Error: kafka.listeners.%s.sasl.admin.password is the published example '%s', which anyone can use to log in as the Kafka admin. %s" $key (toString $l.sasl.admin.password) $hint) -}}
-    {{- end -}}
-    {{- range splitList "," (toString ($l.sasl.passwords | default "")) -}}
-      {{- if has (trim .) $examples -}}
-        {{- fail (printf "Error: kafka.listeners.%s.sasl.passwords contains the published example '%s'. %s" $key (trim .) $hint) -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
+{{- if $l.sasl -}}
+{{- $scope := ternary "public" "internal" (eq (include "kafka.isPublicListener" $l) "true") -}}
+{{- if and $l.sasl.admin (has (toString $l.sasl.admin.password) $examples) }}
+{{ $scope }}|kafka.listeners.{{ $key }}.sasl.admin.password
+{{- end -}}
+{{- $hit := false -}}
+{{- range splitList "," (toString ($l.sasl.passwords | default "")) -}}{{- if has (trim .) $examples -}}{{- $hit = true -}}{{- end -}}{{- end -}}
+{{- if $hit }}
+{{ $scope }}|kafka.listeners.{{ $key }}.sasl.passwords
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- range $k := list "inter_broker_password" "controller_password" -}}
-  {{- $v := toString (index ($.Values.kafka.secrets | default dict) $k | default "") -}}
-  {{- if has $v $examples -}}
-    {{- fail (printf "Error: kafka.secrets.%s is the published example '%s'. %s" $k $v $hint) -}}
-  {{- end -}}
+{{- if has (toString (index ($.Values.kafka.secrets | default dict) $k | default "")) $examples }}
+internal|kafka.secrets.{{ $k }}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
+{{/* Inline mode: the internal-listener keys with an example password, space-separated ("" when none). */}}
+{{- define "kafka.exampleInternalKeys" -}}
+{{- $keys := list -}}
+{{- range splitList "\n" (include "kafka.exampleBrokerKeys" .) -}}
+{{- if hasPrefix "internal|" . -}}{{- $keys = append $keys (trimPrefix "internal|" .) -}}{{- end -}}
+{{- end -}}
+{{- join " " $keys -}}
+{{- end -}}
+
 {{/*
-5.0.0 reads the broker passwords from a credentials secret by default. A release that
-set its own inline passwords but not credentialsSecretName (every 4.x release that used
-inline passwords) would otherwise switch to a secret that does not exist on upgrade:
-refuse it and say how to keep the inline passwords.
+The REST Proxy JAAS file as rendered. With inline broker passwords, a jaas_conf that logs
+in with the shipped example admin password logs in with the broker admin password the
+values set instead (the first listener with a SASL admin, as the internal listener uses).
 */}}
-{{- define "kafka.validateCredentialsMode" -}}
-{{- if eq (include "kafka.credSecret" .) (include "kafka.credSecretPlaceholder" .) -}}
+{{- define "kafka.restJaasConf" -}}
+{{- $jaas := .Values.kafka_rest_proxy.jaas_conf | toString | replace "org.eclipse.jetty.jaas.spi." "org.eclipse.jetty.security.jaas.spi." -}}
+{{- if not (include "kafka.credSecret" .) -}}
+{{- range .Values.kafka.listeners -}}
+{{- if and .sasl .sasl.admin -}}
+{{- $jaas = replace "\"your-admin-password\"" (printf "%q" (toString .sasl.admin.password)) $jaas -}}
+{{- break -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $jaas -}}
+{{- end -}}
+
+{{/* Render-time refusals; mirrored by ONE wizard rule. */}}
+{{- define "kafka.validateNoExamplePasswords" -}}
 {{- $examples := splitList "\n" (include "kafka.examplePasswords" .) -}}
-{{- $own := list -}}
-{{- range $key, $l := .Values.kafka.listeners -}}
-  {{- if $l.sasl -}}
-    {{- if $l.sasl.admin -}}{{- $own = append $own (dict "k" (printf "kafka.listeners.%s.sasl.admin.password" $key) "v" (toString ($l.sasl.admin.password | default ""))) -}}{{- end -}}
-    {{- range splitList "," (toString ($l.sasl.passwords | default "")) -}}{{- $own = append $own (dict "k" (printf "kafka.listeners.%s.sasl.passwords" $key) "v" (trim .)) -}}{{- end -}}
-  {{- end -}}
+{{- $public := list -}}
+{{- range splitList "\n" (include "kafka.exampleBrokerKeys" .) -}}
+{{- if hasPrefix "public|" . -}}{{- $public = append $public (trimPrefix "public|" .) -}}{{- end -}}
 {{- end -}}
-{{- range $k := list "inter_broker_password" "controller_password" -}}
-  {{- $own = append $own (dict "k" (printf "kafka.secrets.%s" $k) "v" (toString (index ($.Values.kafka.secrets | default dict) $k | default ""))) -}}
+{{- if $public -}}
+{{- fail (printf "Error: %s on a public listener is a published example password, which anyone on the internet could log in with. Set your own (README: Upgrading from 4.x)." (join ", " $public)) -}}
 {{- end -}}
-{{- range $own -}}
-  {{- if and .v (not (has .v $examples)) -}}
-    {{- fail (printf "Error: %s is set, but kafka.credentialsSecretName is the default '%s', so the brokers would read their passwords from that secret and ignore it. 5.0.0 reads broker passwords from a credentials secret by default. To keep your inline passwords, set kafka.credentialsSecretName: \"\". To use a secret, name yours in kafka.credentialsSecretName (README: Upgrading from 4.x)." .k (include "kafka.credSecretPlaceholder" $)) -}}
-  {{- end -}}
+{{- if .Values.kafka_rest_proxy.enabled -}}
+{{- if not (trim (toString (.Values.kafka_rest_proxy.password_properties_secret | default ""))) -}}
+{{- range $user, $line := (.Values.kafka_rest_proxy.password_properties | default dict) -}}
+{{- if has (trim (first (splitList "," (toString $line)))) $examples -}}
+{{- fail (printf "Error: kafka_rest_proxy.password_properties.%s has a published example password, and the REST Proxy is public by default. Set your own, or use kafka_rest_proxy.password_properties_secret." $user) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (include "kafka.credSecret" .) (not (trim (toString (.Values.kafka_rest_proxy.jaas_conf_secret | default "")))) -}}
+{{- $jaas := include "kafka.restJaasConf" . -}}
+{{- range $examples -}}
+{{- if or (contains (printf "\"%s\"" .) $jaas) (contains (printf "'%s'" .) $jaas) -}}
+{{- fail "Error: kafka_rest_proxy.jaas_conf logs in with a published example password while the broker passwords come from kafka.credentialsSecretName. With a credentials secret, set kafka_rest_proxy.jaas_conf_secret (README: REST Proxy credentials) or turn the REST Proxy off." -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if .Release.IsUpgrade -}}
+{{- $internal := include "kafka.exampleInternalKeys" . -}}
+{{- if $internal -}}
+{{- fail (printf "Error: %s still hold published example passwords. The upgrade changes nothing: set your own, or move the passwords into kafka.credentialsSecretName (README: Upgrading from 4.x)." (replace " " ", " $internal)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
 {{/*
-REST Proxy (when enabled): refuse an inline JAAS file that still logs in with the 4.x
-example admin password, and inline basic-auth users with an example password.
+Broker start script: refuse or warn on example passwords (see the block comment above).
+The values are compared in the container and never printed.
 */}}
-{{- define "kafka.validateRestProxyCredentials" -}}
-{{- if .Values.kafka_rest_proxy.enabled -}}
-{{- if and (not (trim (toString (.Values.kafka_rest_proxy.jaas_conf_secret | default "")))) (contains "your-admin-password" (toString (.Values.kafka_rest_proxy.jaas_conf | default ""))) -}}
-  {{- fail "Error: kafka_rest_proxy.jaas_conf still logs in with the published example password 'your-admin-password'. Put the JAAS file with the real broker admin password in an opaque secret and name it in kafka_rest_proxy.jaas_conf_secret (README: REST Proxy credentials), or replace the password in jaas_conf." -}}
-{{- end -}}
-{{- if not (trim (toString (.Values.kafka_rest_proxy.password_properties_secret | default ""))) -}}
-{{- $examples := concat (splitList "\n" (include "kafka.examplePasswords" .)) (list "password213" "password214" "change-me-kafka-rest-password") -}}
-{{- range $user, $line := (.Values.kafka_rest_proxy.password_properties | default dict) -}}
-  {{- $pw := trim (first (splitList "," (toString $line))) -}}
-  {{- if has $pw $examples -}}
-    {{- fail (printf "Error: kafka_rest_proxy.password_properties.%s uses the published example password '%s'; the REST Proxy is public by default. Set your own, or use kafka_rest_proxy.password_properties_secret." $user $pw) -}}
-  {{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+{{- define "kafka.exampleStartCheck" -}}
+# 5.0.0: published example passwords (#5630). Values are compared here, never printed.
+EXAMPLE_INTERNAL={{ include "kafka.exampleInternalKeys" . | quote }}
+EXAMPLE_PUBLIC=""
+is_example_password() {
+    case "${1:-}" in
+{{- range splitList "\n" (include "kafka.examplePasswords" .) }}
+        {{ squote . }}) return 0 ;;
+{{- end }}
+    esac
+    return 1
+}
+{{- if include "kafka.credSecret" . }}
+{{- $secret := include "kafka.credSecret" . }}
+{{- range $key, $l := .Values.kafka.listeners }}
+{{- if $l.sasl }}
+{{- $scope := ternary "PUBLIC" "INTERNAL" (eq (include "kafka.isPublicListener" $l) "true") }}
+{{- if $l.sasl.admin }}
+if is_example_password "${ {{- include "kafka.credEnvName" (dict "listener" $l.name "role" "ADMIN") }}:-}"; then EXAMPLE_{{ $scope }}="${EXAMPLE_{{ $scope }}} {{ $secret }}.{{ include "kafka.credKey" (dict "listener" $l.name "user" $l.sasl.admin.username) }}"; fi
+{{- end }}
+{{- /* Same index form as kafka.credEnv (split gives _0, _1, …). */}}
+{{- range $i, $u := ($l.sasl.users | default "" | toString | split ",") }}
+{{- if trim $u }}
+if is_example_password "${ {{- include "kafka.credEnvName" (dict "listener" $l.name "role" (printf "USER%s" $i)) }}:-}"; then EXAMPLE_{{ $scope }}="${EXAMPLE_{{ $scope }}} {{ $secret }}.{{ include "kafka.credKey" (dict "listener" $l.name "user" $u) }}"; fi
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+if is_example_password "${KCRED_INTER_BROKER_PASSWORD:-}"; then EXAMPLE_INTERNAL="${EXAMPLE_INTERNAL} {{ $secret }}.inter-broker-password"; fi
+if is_example_password "${KCRED_CONTROLLER_PASSWORD:-}"; then EXAMPLE_INTERNAL="${EXAMPLE_INTERNAL} {{ $secret }}.controller-password"; fi
+{{- end }}
+if [ -n "${EXAMPLE_PUBLIC}" ]; then
+    echo "REFUSING TO START: published example password in${EXAMPLE_PUBLIC} (a public listener). Set your own and restart the brokers." >&2
+    exit 1
+fi
+if [ -n "${EXAMPLE_INTERNAL}" ]; then
+    FORMATTED=""
+    for d in {{ splitList "," .Values.kafka.logDirs | join " " }}; do
+        if [ -f "$d/meta.properties" ]; then FORMATTED="$d"; fi
+    done
+    if [ -z "${FORMATTED}" ]; then
+        echo "REFUSING TO START: published example password in ${EXAMPLE_INTERNAL# } (new cluster). Set your own (README: Credentials)." >&2
+        exit 1
+    fi
+    echo "WARNING: published example password in ${EXAMPLE_INTERNAL# }. This cluster already holds data, so it starts; change these passwords (README: Upgrading from 4.x)." >&2
+fi
 {{- end -}}
 
 {{/*

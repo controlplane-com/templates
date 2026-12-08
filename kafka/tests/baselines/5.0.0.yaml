@@ -251,14 +251,10 @@ values:
             offset-syncs.topic.replication.factor: "3"
             refresh.topics.interval.seconds: "30"
 
-# 5.0.0 refuses example passwords and reads broker passwords from a credentials secret by default.
-# 4.6.0 → 5.0.0 keeps its values (already on a credentials secret and a JAAS secret: no change needed).
-# 4.1.0 used inline passwords: its upgrade sets credentialsSecretName "" (README: Upgrading from 4.x), which is
-# also how a parent chart passes explicit passwords through.
+# 5.0.0 keeps every 4.x key and default and refuses the published example passwords (none here).
+# 4.6.0 → 5.0.0 keeps its values (credentials secret + JAAS secret). 4.1.0 keeps its inline values (real passwords):
+# the inline path upgrades without a change.
 upgradeFrom:
   - version: 4.6.0
   - version: 4.1.0
     name: inline
-    set:
-      kafka:
-        credentialsSecretName: ""

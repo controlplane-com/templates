@@ -1,4 +1,3 @@
-{{- include "kafka.validateRestProxyCredentials" . }}
 {{- if .Values.kafka_rest_proxy.enabled }}
 {{- $jaasSecret := .Values.kafka_rest_proxy.jaas_conf_secret | default "" | toString | trim }}
 {{- $passwordSecret := .Values.kafka_rest_proxy.password_properties_secret | default "" | toString | trim }}
@@ -37,7 +36,7 @@ type: opaque
 data:
   encoding: plain
   payload: >-
-    {{- .Values.kafka_rest_proxy.jaas_conf | toString | replace "org.eclipse.jetty.jaas.spi." "org.eclipse.jetty.security.jaas.spi." | nindent 4 }}
+    {{- include "kafka.restJaasConf" . | nindent 4 }}
 {{- end }}
 ---
 kind: identity

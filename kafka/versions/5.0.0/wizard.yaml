@@ -789,14 +789,16 @@ steps:
             required: true
             example: true
             when: ui.restProxyJaas == 'inline'
-            description: Its `KafkaClient` password must match a SASL user on the brokers.
+            description: >-
+              Its `KafkaClient` password must match a SASL user on the brokers. With passwords in values, the
+              example `your-admin-password` is replaced by the admin password set under Listeners.
           - type: note
             severity: warning
             when: ui.restProxyJaas == 'inline' && ui.kafkaPasswords == 'secret'
             text: >-
-              Replace `change-me-kafka-admin-password` in the JAAS file with the `client-admin-password` from the broker
-              credentials secret (or the password of whichever SASL user it logs in as). Choose From a secret
-              above to keep that password out of the release values.
+              With broker passwords from a secret, the JAAS file must come from a secret too: choose From a
+              secret above and put the `client-admin-password` from the broker credentials secret in it. The
+              example password in the inline file is refused.
           - id: restProxyUsers
             virtual: true
             type: enum
@@ -1620,30 +1622,6 @@ yamlOnly:
       The JMX exporter rule set. The shipped rules cover the broker metrics, and a wrong pattern
       silently drops metrics.
 
-migrations:
-  # 5.0.0 changed defaults a running release depends on: credentialsSecretName ("" became my-kafka-credentials)
-  # and the example passwords (your-… became change-me-kafka-…). Only changed values carry, so carry the installed
-  # ones whatever they are; the rules then show what an inline release must do. kafka.listeners is a map and
-  # carries whole when changed; one left at its default gets the new example passwords, which the rules refuse too.
-  - fromVersions: "<5.0.0"
-    to: kafka.credentialsSecretName
-    valueExpr: "!has(self.kafka.credentialsSecretName) || self.kafka.credentialsSecretName == null ? '' : self.kafka.credentialsSecretName"
-    note: >-
-      5.0.0 reads the broker passwords from a credentials secret by default. This release keeps where its passwords
-      come from today; an inline release must not run on the example passwords (README: Upgrading from 4.x).
-  - fromVersions: "<5.0.0"
-    to: kafka.secrets.inter_broker_password
-    valueExpr: self.kafka.secrets.inter_broker_password
-    note: The brokers keep the inter-broker password they run with.
-  - fromVersions: "<5.0.0"
-    to: kafka.secrets.controller_password
-    valueExpr: self.kafka.secrets.controller_password
-    note: The brokers keep the controller password they run with.
-  - fromVersions: "<5.0.0"
-    to: kafka_rest_proxy.jaas_conf
-    valueExpr: self.kafka_rest_proxy.jaas_conf
-    note: The REST Proxy keeps the JAAS file it runs with.
-
 rules:
   - rule: oldSelf == null || !oldSelf.kafka.multiZone || self.kafka.multiZone
     paths: [kafka.multiZone]
@@ -1674,70 +1652,50 @@ rules:
     paths: [kafka_connectors]
     message: >-
       Keep this on. The replicas' volumes are spread across zones, and with it off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it.
-  # ─── 5.0.0: the published example passwords (#5630) ───
+  # ─── 5.0.0: published example passwords (#5630) ───
+  # `ex` is the chart's kafka.examplePasswords (keep both copies below equal to it); tw has no let, so each rule binds
+  # the list once with [[…]].all(ex, …). The first rule mirrors what the chart refuses at render (public listener,
+  # REST Proxy) and blocks example broker passwords on a new install; the second warns on upgrade, where the chart
+  # cannot refuse them (cpln renders upgrades with IsUpgrade false) and a broker holding data starts with a WARNING.
   - rule: >-
-      (self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
-      self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null ||
-      ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null ||
-      !(self.kafka.listeners[k].sasl.admin.password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password'])) &&
-      (self.kafka.listeners[k].sasl.passwords == null ||
-      self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password'])))))
-    mirrors: kafka.validateNoExamplePasswords
-    paths: [kafka.listeners]
-    message: >-
-      A SASL password is still a published example (`your-…` from 4.x or `change-me-kafka-…`), which anyone can
-      use to log in. Set your own, or choose From a secret under Broker passwords. A running cluster on these
-      passwords keeps them: put them in the credentials secret (README: Upgrading from 4.x).
-  - rule: >-
-      (self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
-      self.kafka.secrets.inter_broker_password == null || !(self.kafka.secrets.inter_broker_password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password'])
-    mirrors: kafka.validateNoExamplePasswords
-    paths: [kafka.secrets.inter_broker_password]
-    message: >-
-      This is a published example password. Set your own, or choose From a secret under Broker passwords. A running
-      cluster on it keeps it: put it in the credentials secret (README: Upgrading from 4.x).
-  - rule: >-
-      (self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
-      self.kafka.secrets.controller_password == null || !(self.kafka.secrets.controller_password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password'])
-    mirrors: kafka.validateNoExamplePasswords
-    paths: [kafka.secrets.controller_password]
-    message: >-
-      This is a published example password. Set your own, or choose From a secret under Broker passwords. A running
-      cluster on it keeps it: put it in the credentials secret (README: Upgrading from 4.x).
-  - rule: >-
-      self.kafka.credentialsSecretName != 'my-kafka-credentials' ||
-      (self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null ||
-      ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null ||
-      self.kafka.listeners[k].sasl.admin.password == '' || self.kafka.listeners[k].sasl.admin.password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password']) &&
-      (self.kafka.listeners[k].sasl.passwords == null ||
-      self.kafka.listeners[k].sasl.passwords.split(',').all(p, p.trim() == '' || p.trim() in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password'])))) &&
-      (self.kafka.secrets.inter_broker_password == null || self.kafka.secrets.inter_broker_password == '' ||
-      self.kafka.secrets.inter_broker_password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password']) &&
-      (self.kafka.secrets.controller_password == null || self.kafka.secrets.controller_password == '' ||
-      self.kafka.secrets.controller_password in ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password']))
-    mirrors: kafka.validateCredentialsMode
-    paths: [kafka.credentialsSecretName]
-    message: >-
-      Passwords are set in values, but the brokers would read them from this secret and ignore them. To keep the
-      passwords in values, choose In values under Broker passwords; to use a secret, choose your own secret here.
-  - rule: >-
-      !self.kafka_rest_proxy.enabled ||
-      (self.kafka_rest_proxy.jaas_conf_secret != null && self.kafka_rest_proxy.jaas_conf_secret != '') ||
-      self.kafka_rest_proxy.jaas_conf == null || !self.kafka_rest_proxy.jaas_conf.contains('your-admin-password')
-    mirrors: kafka.validateRestProxyCredentials
-    paths: [kafka_rest_proxy.jaas_conf]
-    message: >-
-      The JAAS file still logs in with the published example password `your-admin-password`. Choose From a secret
-      above and put the JAAS file with the real broker admin password in it, or replace the password here.
-  - rule: >-
-      !self.kafka_rest_proxy.enabled ||
-      (self.kafka_rest_proxy.password_properties_secret != null && self.kafka_rest_proxy.password_properties_secret != '') ||
+      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword']].all(ex,
+      ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') || self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || !((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
+      ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null || !(self.kafka.listeners[k].sasl.admin.password in ex)) &&
+      (self.kafka.listeners[k].sasl.passwords == null || self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ex)))))) &&
+      (!self.kafka_rest_proxy.enabled ||
+      (((self.kafka_rest_proxy.password_properties_secret != null && self.kafka_rest_proxy.password_properties_secret != '') ||
       self.kafka_rest_proxy.password_properties == null ||
-      self.kafka_rest_proxy.password_properties.all(u,
-      !(string(self.kafka_rest_proxy.password_properties[u]).split(',')[0].trim() in
-      ['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'change-me-kafka-admin-password', 'change-me-kafka-user-password', 'change-me-kafka-public-user-password', 'change-me-kafka-inter-broker-password', 'change-me-kafka-controller-password', 'your-password', 'password213', 'password214', 'change-me-kafka-rest-password']))
-    mirrors: kafka.validateRestProxyCredentials
-    paths: [kafka_rest_proxy.password_properties]
+      self.kafka_rest_proxy.password_properties.all(u, !(string(self.kafka_rest_proxy.password_properties[u]).split(',')[0].trim() in ex))) &&
+      (!(self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
+      (self.kafka_rest_proxy.jaas_conf_secret != null && self.kafka_rest_proxy.jaas_conf_secret != '') ||
+      self.kafka_rest_proxy.jaas_conf == null ||
+      !ex.exists(e, self.kafka_rest_proxy.jaas_conf.contains('"' + e + '"') || self.kafka_rest_proxy.jaas_conf.contains("'" + e + "'"))))) &&
+      (context.mode != 'install' || ui.kafkaPasswords != 'inline' ||
+      ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
+      (self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || ((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
+      ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null || !(self.kafka.listeners[k].sasl.admin.password in ex)) &&
+      (self.kafka.listeners[k].sasl.passwords == null || self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ex))))) &&
+      (self.kafka.secrets.inter_broker_password == null || !(self.kafka.secrets.inter_broker_password in ex)) &&
+      (self.kafka.secrets.controller_password == null || !(self.kafka.secrets.controller_password in ex))))))
+    mirrors: kafka.validateNoExamplePasswords
+    paths: [kafka.listeners, kafka.secrets.inter_broker_password, kafka.secrets.controller_password, kafka_rest_proxy.password_properties, kafka_rest_proxy.jaas_conf]
     message: >-
-      A basic auth user has a published example password, and the REST Proxy is public by default. Set your own
-      password, or choose From a secret.
+      A password here is one this chart has published as an example (`your-admin-password`, `your-password`,
+      `tgtgtg` and others), so anyone who can reach Kafka could log in with it. Set your own, or take the broker
+      passwords from a secret under Broker passwords. With a broker credentials secret, the REST Proxy's JAAS file
+      must come from a secret too.
+  - when: context.mode == 'upgrade'
+    rule: >-
+      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword']].all(ex,
+      ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
+      (self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || ((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
+      ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null || !(self.kafka.listeners[k].sasl.admin.password in ex)) &&
+      (self.kafka.listeners[k].sasl.passwords == null || self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ex))))) &&
+      (self.kafka.secrets.inter_broker_password == null || !(self.kafka.secrets.inter_broker_password in ex)) &&
+      (self.kafka.secrets.controller_password == null || !(self.kafka.secrets.controller_password in ex)))))
+    severity: warning
+    paths: [kafka.listeners, kafka.secrets.inter_broker_password, kafka.secrets.controller_password]
+    message: >-
+      This cluster runs on passwords this chart published as examples, so anyone who can reach Kafka can log in as
+      its admin. The brokers keep starting, with a WARNING in their log. Change them, or move them into a
+      credentials secret first and change them after (README: Upgrading from 4.x).

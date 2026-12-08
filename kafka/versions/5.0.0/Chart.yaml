@@ -3,7 +3,7 @@ name: kafka
 description: Apache Kafka event-streaming cluster in KRaft mode with optional web UI and REST proxy
 type: application
 version: 5.0.0
-appVersion: "3.9"
+appVersion: "3.9.1"
 
 dependencies:
   - name: cpln-common

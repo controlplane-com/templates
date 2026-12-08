@@ -316,11 +316,14 @@ Cloud Account is not required.
 
 1. Create your bucket. Set `gcp.bucket` to its name.
 
-2. Navigate to Settings > Interoperability and click `Create a key for a service account`.
+2. Under **IAM & Admin > Service Accounts**, create a service account. Grant it **no** project role: a
+   project-level role reaches every bucket in the project.
 
-3. Click `Create new account` and name your service account.
+3. Open the bucket, go to **Permissions > Grant access**, enter the service account's email and assign the
+   role `Storage Object Admin`. Granted on the bucket, it covers only that bucket's objects.
 
-4. Under `Permissions`, assign the role `Storage Object Admin` and click `Done`.
+4. In Cloud Storage, go to **Settings > Interoperability**, click `Create a key for a service account` and
+   select the service account from step 2.
 
 5. Store the HMAC key in a `dictionary` secret and set `gcp.credentialsSecretName` to that secret's name:
 
@@ -341,11 +344,12 @@ gcloud storage buckets create gs://YOUR_BUCKET_NAME \
 
 gcloud iam service-accounts create clickhouse-storage
 
-gcloud projects add-iam-policy-binding $(gcloud config get-value project) \
+# Bucket-level binding: the key can reach this bucket's objects and nothing else in the project
+gcloud storage buckets add-iam-policy-binding gs://YOUR_BUCKET_NAME \
   --member="serviceAccount:clickhouse-storage@$(gcloud config get-value project).iam.gserviceaccount.com" \
   --role="roles/storage.objectAdmin"
 
-gsutil hmac create clickhouse-storage@$(gcloud config get-value project).iam.gserviceaccount.com
+gcloud storage hmac create clickhouse-storage@$(gcloud config get-value project).iam.gserviceaccount.com
 ```
 
 ### Azure Blob Storage

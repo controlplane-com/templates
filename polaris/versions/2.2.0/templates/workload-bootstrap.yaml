@@ -23,8 +23,9 @@ spec:
       env:
         {{- include "polaris.env.datasource" . | nindent 8 }}
         # ── Bootstrap target ──
-        # The root credentials are interpolated by the script, so they never
-        # appear in this workload spec — only the secret reference does.
+        # The root credentials reach the admin tool through a 0600 file the
+        # script writes and deletes, so they appear in neither this workload
+        # spec (only the secret reference does) nor a command line or log.
         - name: POLARIS_REALM
           value: {{ .Values.realm | quote }}
         - name: CLIENT_ID
@@ -33,6 +34,11 @@ spec:
           value: cpln://secret/{{ .Values.rootCredentials.secretName }}.CLIENT_SECRET
         - name: JAVA_MAX_MEM_RATIO
           value: {{ .Values.jvm.maxRAMPercentage | quote }}
+        # Changes whenever the mounted script does. A secret update alone does
+        # not restart a workload, so without this an upgrade that changes the
+        # script would leave the old one running until the next restart.
+        - name: BOOTSTRAP_SCRIPT_CHECKSUM
+          value: {{ include "polaris.bootstrap.script" . | sha256sum | trunc 16 | quote }}
       volumes:
         - path: /polaris/bootstrap.sh
           uri: cpln://secret/{{ include "polaris.secret.bootstrapScript.name" . }}.payload

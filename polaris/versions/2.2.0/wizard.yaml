@@ -159,11 +159,11 @@ steps:
             required: true
             docs: "#credentials"
             description: >-
-              A dictionary secret with the keys `CLIENT_ID` and `CLIENT_SECRET`, neither containing a comma. Trino,
-              Spark and other clients authenticate with them.
+              A dictionary secret with the keys `CLIENT_ID` and `CLIENT_SECRET`. Trino, Spark and other clients
+              authenticate with them.
             help: >-
-              Applied once, when the realm is first bootstrapped; changing them later has no effect. Rotate by
-              creating a new principal through the management API.
+              Applied once, when the realm is first bootstrapped; changing them later has no effect. To rotate
+              the secret, reset it through the management API and save the new value in this secret.
             ref:
               kind: secret
               format: name

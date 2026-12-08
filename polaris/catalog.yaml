@@ -74,7 +74,7 @@ prerequisites:
     keys: [CLIENT_ID, CLIENT_SECRET]
     valuesPath: rootCredentials.secretName
     required: true
-    description: Root principal credentials that engines authenticate with; no commas. Applied once at bootstrap. Without it the workloads wait.
+    description: Root principal credentials that engines authenticate with. Applied once at bootstrap. Without it the workloads wait.
   - kind: secret
     secretType: opaque
     valuesPath: tokenSigningKey.secretName

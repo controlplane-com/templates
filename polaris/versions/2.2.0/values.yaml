@@ -29,8 +29,8 @@ realm: POLARIS
 # ─── Root credentials (PREREQUISITE — MUST EXIST BEFORE INSTALL) ──
 # Dictionary secret with CLIENT_ID and CLIENT_SECRET. These become the realm's
 # root principal at bootstrap and are what Trino/Spark authenticate with.
-# Neither value may contain a comma. Write-once: changing them after the first
-# install has no effect (bootstrap is a no-op on a bootstrapped realm).
+# Write-once: changing them after the first install has no effect (bootstrap is
+# a no-op on a bootstrapped realm); rotate them as the README describes.
 #   cpln secret create-dictionary --name my-polaris-root-credentials \
 #     --entry CLIENT_ID=root --entry CLIENT_SECRET="$(openssl rand -hex 24)"
 rootCredentials:

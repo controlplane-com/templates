@@ -1,5 +1,8 @@
 # Apache Polaris
 
+> **Upgrading from 2.1.0 or earlier:** those versions printed the root client secret in the bootstrap
+> workload's logs. Rotate it after upgrading — see [Upgrading from 2.1.0 or earlier](#upgrading-from-210-or-earlier).
+>
 > **Upgrading from 1.x:** the single-instance metastore now installs PostgreSQL 19, and a 1.x release's data is
 > PostgreSQL 18: upgrade with `--set postgres.image=postgres:18`, or the database refuses to start (data untouched).
 > The HA metastore upgrades in place and keeps PostgreSQL 17. See [Upgrading from 1.x](#upgrading-from-1x).
@@ -32,7 +35,6 @@ cpln secret create-dictionary --name my-polaris-db-credentials \
   --entry database=polaris
 
 # Root principal credentials — what Trino, Spark and any Iceberg REST client authenticate with.
-# Neither value may contain a comma.
 cpln secret create-dictionary --name my-polaris-root-credentials \
   --entry CLIENT_ID=root --entry CLIENT_SECRET="$(openssl rand -hex 24)"
 
@@ -368,6 +370,22 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 2.1.0 or earlier
+
+Nothing to change in your values: the bootstrap workload re-runs, finds the realm already bootstrapped, and changes nothing. It now hands the root credentials to the admin tool in a private file instead of on its command line, so they no longer reach the logs. Versions 2.1.0 and earlier logged the root client secret on every bootstrap start, so anyone who can read this GVC's logs may have it. Once the upgrade is ready, rotate it:
+
+```bash
+POLARIS_URL=https://YOUR_POLARIS_ENDPOINT   # or http://localhost:8181 through cpln port-forward
+TOKEN=$(curl -s "$POLARIS_URL/api/catalog/v1/oauth/tokens" --user "CLIENT_ID:CLIENT_SECRET" \
+  -d grant_type=client_credentials -d scope=PRINCIPAL_ROLE:ALL | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+# Replaces the root principal's secret; the old one stops working at once. The response holds the new clientSecret.
+curl -s -X POST "$POLARIS_URL/api/management/v1/principals/root/reset" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
+```
+
+Use your `CLIENT_ID` in place of `root` in the path if it differs. Then put the new value in the `CLIENT_SECRET` key of your root credentials secret (`cpln secret edit my-polaris-root-credentials`), and run `cpln workload force-redeployment` on every workload that reads it, such as your Trino coordinator and workers. The bootstrap workload does not need it: bootstrap never changes an existing realm.
+
 ## Upgrading from 1.x
 
 **HA metastore (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
@@ -487,7 +505,7 @@ pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
 - **Create all three prerequisite secrets before installing** — without them the workloads wait on a secret that does not exist, with zero log lines; see Prerequisites for how to diagnose it.
 - **Expect a warm-up while the metastore comes up, and do not interrupt it.** The server may restart a few times and the bootstrap workload retries until PostgreSQL answers; both self-heal. The `postgresHA` metastore takes noticeably longer than the single instance.
 - **Use `replicas: 2` or more for rolling upgrades without downtime** — all replicas share the signing key and the metastore, so a token or catalog from one is valid on every other.
-- **Root credentials are write-once.** They are applied when the realm is first bootstrapped; changing them afterwards has no effect. Rotate by creating a new principal through the management API.
+- **Root credentials are write-once.** They are applied when the realm is first bootstrapped; changing them in the secret afterwards has no effect. Rotate the secret with the `reset` call in [Upgrading from 2.1.0 or earlier](#upgrading-from-210-or-earlier), then save the new value in the secret.
 - **Rotating `tokenSigningKey` invalidates every outstanding token** — clients must obtain a new one.
 - **`realm` is permanent.** Renaming it bootstraps a new, empty realm and hides the existing catalogs; changing it back makes them visible again.
 - **Rotating the metastore password needs `ALTER ROLE` plus a forced redeployment** — PostgreSQL keeps the password it was initialized with, and a running workload keeps the values it started with (see Prerequisites).

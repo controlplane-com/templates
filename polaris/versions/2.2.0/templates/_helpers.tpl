@@ -127,29 +127,57 @@ exiting would restart-loop the workload (cockroach / kafka init precedent).
 Bootstrap is idempotent at 1.7.0 ("Realm 'X' is already bootstrapped; skipping"),
 so restarts and upgrades re-run it harmlessly.
 
-The root credentials are read from the environment and interpolated HERE rather
-than in the workload spec, so they never appear in the rendered chart.
+The root credentials never reach a command line. run-java.sh logs its full exec
+line, so 2.1.0 and earlier, which passed them as --credential=realm,id,secret,
+printed the root client secret to the workload's logs on every boot. They are
+written instead to a 0600 file in /tmp, in the JSON form the admin tool's
+--credentials-file reads at 1.7.0 (RootCredentialsSet.fromUri:
+{"REALM": {"client-id": ..., "client-secret": ...}}), and the file is deleted
+as soon as the admin tool exits. With a file, the realm comes from the file's
+key, so --realm is not passed (the two options are mutually exclusive).
 */}}
 {{- define "polaris.bootstrap.script" -}}
 #!/bin/bash
 set -u
 
-case "${CLIENT_ID}${CLIENT_SECRET}" in
-*,*)
-  echo "FATAL: neither CLIENT_ID nor CLIENT_SECRET may contain a comma"
-  echo "       (the admin tool takes 'realm,clientId,clientSecret' as one argument)"
+fatal() {
+  echo "FATAL: $1"
   sleep 30
   exit 1
+}
+
+if [ -z "${CLIENT_ID}" ] || [ -z "${CLIENT_SECRET}" ]; then
+  fatal "CLIENT_ID and CLIENT_SECRET in the root credentials secret must not be empty"
+fi
+case "${CLIENT_ID}${CLIENT_SECRET}" in
+*[[:cntrl:]]*)
+  fatal "CLIENT_ID and CLIENT_SECRET must not contain control characters (newlines, tabs)"
   ;;
 esac
 
+# JSON string escaping: backslash first, then double quote. Control characters
+# were refused above, so these two are the only characters that need it.
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
+
+umask 077
+CRED_FILE=$(mktemp /tmp/polaris-root-credentials.XXXXXXXXXX) || fatal "cannot create the credentials file in /tmp"
+trap 'rm -f "$CRED_FILE"' EXIT
+printf '{"%s": {"client-id": "%s", "client-secret": "%s"}}\n' \
+  "${POLARIS_REALM}" "$(json_escape "${CLIENT_ID}")" "$(json_escape "${CLIENT_SECRET}")" > "$CRED_FILE" \
+  || fatal "cannot write the credentials file"
+
 echo "polaris-bootstrap: bootstrapping realm '${POLARIS_REALM}' ..."
 until /opt/jboss/container/java/run/run-java.sh \
-  bootstrap --realm="${POLARIS_REALM}" \
-  --credential="${POLARIS_REALM},${CLIENT_ID},${CLIENT_SECRET}"; do
+  bootstrap --credentials-file="$CRED_FILE"; do
   echo "polaris-bootstrap: attempt failed (metastore not ready yet?) - retrying in 10s"
   sleep 10
 done
+rm -f "$CRED_FILE"
 
 echo "polaris-bootstrap: bootstrap complete for realm '${POLARIS_REALM}'"
 echo "polaris-bootstrap: idling - this workload has done its job"
@@ -215,7 +243,7 @@ upgrade procedure. No compatibility shims — the version bump IS the migration 
 {{- include "polaris.validate.resources" (dict "block" "resources" "resources" .Values.resources) -}}
 {{- include "polaris.validate.resources" (dict "block" "bootstrap.resources" "resources" .Values.bootstrap.resources) -}}
 {{- if not (regexMatch "^[A-Za-z0-9_-]+$" (printf "%v" .Values.realm)) -}}
-{{- fail (printf "polaris: realm must be letters, digits, hyphens or underscores (it is passed inside a comma-separated bootstrap argument) — got '%v'" .Values.realm) -}}
+{{- fail (printf "polaris: realm must be letters, digits, hyphens or underscores (it names the realm in the bootstrap credentials file) — got '%v'" .Values.realm) -}}
 {{- end -}}
 {{- if not .Values.rootCredentials.secretName -}}
 {{- fail "polaris: rootCredentials.secretName is required — create the dictionary secret with CLIENT_ID and CLIENT_SECRET BEFORE install" -}}

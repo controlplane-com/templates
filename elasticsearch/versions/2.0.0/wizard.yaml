@@ -2,8 +2,9 @@
 apiVersion: template-wizard.controlplane.com/v1
 kind: TemplateWizard
 title: Elasticsearch
-# Every node builds its seed hosts and initial master nodes from its own location (secret-startup.yaml:13-16,
-# 29-34, 56-61), so each GVC location would run its own independent cluster with its own volumes.
+# Every node builds its node name, seed hosts and initial master nodes from its own location
+# (secret-startup.yaml, LOCATION from CPLN_LOCATION), so each GVC location would run its own independent
+# cluster with its own volumes.
 gvc:
   minLocations: 1
   maxLocations: 1
@@ -36,8 +37,8 @@ steps:
         label: Credentials secret
         required: true
         description: >-
-          A dictionary secret with the keys `password` (the `elastic` superuser) and `kibanaPassword` (the
-          `kibana_system` user Kibana connects as).
+          A dictionary secret with the keys `password` (the `elastic` superuser) and, with Kibana on,
+          `kibanaPassword` (the `kibana_system` user Kibana connects as).
         help: >-
           Generate each password with `openssl rand -hex 16` (letters and digits, at least 6 characters). Both are
           applied at every node start, so do not change them in Kibana; to rotate, update the secret and force a
@@ -49,7 +50,7 @@ steps:
           filter: { secretType: [dictionary] }
           mustExist: error
           allowCreate: true
-          requiredKeys: [password, kibanaPassword]
+          requiredKeysFrom: "['password'] + (self.kibana.enabled ? ['kibanaPassword'] : [])"
           create:
             suggestName: "context.releaseName + '-elasticsearch-credentials'"
             hint: "openssl rand -hex 16 for each password"
@@ -61,8 +62,8 @@ steps:
           A dictionary secret with the keys `keystore` (a base64 PKCS#12 holding the CA certificate and its
           private key) and `passphrase`. Every node signs its own transport certificate from it at start.
         help: >-
-          Create the CA with `openssl req -x509` and `openssl pkcs12 -export` (or `elasticsearch-certutil ca`),
-          then store `base64 < ca.p12` as `keystore`; the exact commands are under [Prerequisites](#prerequisites).
+          Create the CA with `openssl req -x509` and `openssl pkcs12 -export` (or `elasticsearch-certutil ca`
+          with a non-empty password), then store `base64 < ca.p12` as `keystore`; the exact commands are under [Prerequisites](#prerequisites).
           Clients do not need the CA: it secures only node-to-node traffic.
         ref:
           kind: secret
@@ -86,11 +87,12 @@ steps:
       - rule: >-
           oldSelf == null || !has(oldSelf.security) || oldSelf.security.caSecretName == null ||
           self.security.caSecretName == oldSelf.security.caSecretName
-        severity: info
+        severity: warning
         paths: [security.caSecretName]
         message: >-
           A different CA restarts every node with certificates the running nodes do not trust, so the cluster
-          is unavailable until all of them have restarted.
+          accepts no reads or writes from when too few old-CA nodes are left to hold the quorum until enough
+          new-CA nodes have joined. Force a redeployment of the Elasticsearch workload after the upgrade.
 
   - id: cluster
     title: Cluster
@@ -507,7 +509,7 @@ steps:
               Read the job's logs with
               `cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-backup-setup"}' --limit 50 --since 10m`.
         rules:
-          # workload-backup-setup.yaml:1-2 renders the job only while remove_setup_workload is off, and
+          # workload-backup-setup.yaml (its top-level if) renders the job only while remove_setup_workload is off, and
           # nothing else registers the repository or creates the SLM policy.
           - rule: >-
               !self.backup.remove_setup_workload ||
@@ -573,7 +575,7 @@ steps:
               - value: workload-list
                 label: Specific workloads
                 description: Only the workloads listed below.
-          # Shown for every type in use: workload-kibana.yaml:47-49 writes any non-empty list into
+          # Shown for every type in use: workload-kibana.yaml (firewallConfig.internal) writes any non-empty list into
           # inboundAllowWorkload; the platform applies it with same-gvc and workload-list.
           - path: kibana.internal_access.workloads
             when: self.kibana.internal_access.type in ['same-gvc', 'workload-list'] || size(self.kibana.internal_access.workloads) > 0
@@ -616,7 +618,7 @@ steps:
             message: >-
               The Kibana and Elasticsearch images have different tags. Kibana must run the same version as
               Elasticsearch, or it refuses to connect.
-          # workload-kibana.yaml:20 caps the Node.js heap at 1500 MB (NODE_OPTIONS --max-old-space-size=1500).
+          # workload-kibana.yaml caps the Node.js heap at 1500 MB (env NODE_OPTIONS --max-old-space-size=1500).
           - rule: memoryBytes(self.kibana.resources.memory) >= 2147483648
             severity: info
             paths: [kibana.resources]
@@ -667,7 +669,7 @@ steps:
               - value: workload-list
                 label: Specific workloads
                 description: Only the workloads listed below, including this release's own.
-          # Shown for every type in use: workload-elasticsearch.yaml:91-93 writes any non-empty list into
+          # Shown for every type in use: workload-elasticsearch.yaml (firewallConfig.internal) writes any non-empty list into
           # inboundAllowWorkload; the platform applies it with same-gvc and workload-list.
           - path: internal_access.workloads
             when: self.internal_access.type in ['same-gvc', 'workload-list'] || size(self.internal_access.workloads) > 0
@@ -688,8 +690,8 @@ steps:
                 excludeTargetGvcWhen: self.internal_access.type == 'same-gvc'
     rules:
       # The nodes reach each other on 9300 through this same firewall (as etcd's members do; measured on
-      # etcd-multi-location), Kibana connects on 9200 (workload-kibana.yaml:16) and so does the setup job
-      # (workload-backup-setup.yaml:27). The chart adds none of them to the list.
+      # etcd-multi-location), Kibana connects on 9200 (workload-kibana.yaml, ELASTICSEARCH_HOSTS) and so does
+      # the setup job (workload-backup-setup.yaml, ES_URL). The chart adds none of them to the list.
       - when: self.internal_access.type == 'workload-list' && context.gvc != null
         rule: >-
           ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-elasticsearch') in self.internal_access.workloads &&

@@ -18,8 +18,10 @@ gcp:
   scopes:
     - https://www.googleapis.com/auth/cloud-platform
 {{- end }}
+{{- if include "elasticsearch.clientIdentity.enabled" . }}
 ---
 kind: identity
 name: {{ include "elasticsearch.clientIdentity.name" . }}
 description: {{ include "elasticsearch.name" . }} client identity (Kibana and the backup setup job)
 tags: {{- include "elasticsearch.tags" . | nindent 2 }}
+{{- end }}

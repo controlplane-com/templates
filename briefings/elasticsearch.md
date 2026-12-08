@@ -16,7 +16,7 @@ already written against the Elasticsearch API rather than OpenSearch's.
 | secret `-startup` | node startup script: signs the transport cert from the user's CA, loads `bootstrap.password`, sets `kibana_system`'s password |
 | workload `-backup-setup` *(optional)* | one-time job registering the snapshot repository and SLM policy, as `elastic` |
 | identity + policy (nodes) | `reveal` on startup, credentials and CA secrets; bucket-scoped cloud binding when backups are on |
-| client identity + policy (2.0.0) | Kibana and the backup job; `reveal` on the credentials secret only, never the CA key |
+| client identity + policy (2.0.0) | Kibana and the backup job; `reveal` on the credentials secret only, never the CA key; rendered only while Kibana or the setup job is on |
 
 ## Key knobs (shipped defaults)
 
@@ -51,6 +51,10 @@ already written against the Elasticsearch API rather than OpenSearch's.
 - Security on with no escape hatch; two required prerequisite secrets; separate client identity; every internal caller (preStop shutdown call, backup setup, Kibana) authenticates.
 - README restructured to the seven sections; restore guidance now names indices instead of restoring `*`.
 - E2E: baseline `2.0.0` (CI-generated secrets), upgrades from 1.1.0 and 1.0.0 with new values; new checks `auth-required`, `neighbour-needs-credentials`, `transport-tls`; older baselines gained `curl_auth: ""`.
+
+## Follow-ups
+
+- Kibana encryption keys (`xpack.security.encryptionKey`, `xpack.encryptedSavedObjects.encryptionKey`) are not set, so sessions end on a Kibana restart and alerting/connectors stay limited; out of scope for 5632.
 
 ## Earlier versions
 

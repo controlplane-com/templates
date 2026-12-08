@@ -13,6 +13,7 @@ targetLinks:
   - //secret/{{ include "elasticsearch.secret.startup.name" . }}
   - //secret/{{ include "elasticsearch.secret.credentials.name" . }}
   - //secret/{{ include "elasticsearch.secret.ca.name" . }}
+{{- if include "elasticsearch.clientIdentity.enabled" . }}
 ---
 kind: policy
 name: {{ include "elasticsearch.clientPolicy.name" . }}
@@ -27,3 +28,4 @@ bindings:
 targetKind: secret
 targetLinks:
   - //secret/{{ include "elasticsearch.secret.credentials.name" . }}
+{{- end }}

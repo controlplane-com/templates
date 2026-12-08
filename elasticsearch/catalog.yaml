@@ -63,7 +63,7 @@ prerequisites:
     secretType: dictionary
     keys: [password, kibanaPassword]
     required: true
-    description: Passwords of the elastic superuser and of kibana_system (the user Kibana connects as), letters and digits, 6+ characters. Without it the nodes wait and never start.
+    description: elastic superuser password, plus kibanaPassword for kibana_system (read only when kibana.enabled). Letters and digits, 6+ characters. Without it the nodes wait and never start.
   - kind: secret
     valuesPath: security.caSecretName
     secretType: dictionary

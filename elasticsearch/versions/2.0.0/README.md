@@ -17,7 +17,7 @@ This template does not create a GVC. Deploy it into an existing one.
 
 Two dictionary secrets must exist **before** you install. If one is missing, the nodes never start and `cpln logs` shows nothing; read the reason with `cpln workload get-deployments RELEASE_NAME-elasticsearch --gvc GVC_NAME -o yaml` (`status.versions[].message`). It recovers on its own once the secret exists.
 
-**1. Credentials**: the password of the `elastic` superuser, and the password Kibana connects with (`kibana_system`). Use letters and digits only, at least 6 characters:
+**1. Credentials**: the password of the `elastic` superuser, and the password Kibana connects with (`kibana_system`, needed only with `kibana.enabled: true`). Use letters and digits only, at least 6 characters:
 
 ```bash
 cpln secret create-dictionary --name my-elasticsearch-credentials \
@@ -38,7 +38,7 @@ cpln secret create-dictionary --name my-elasticsearch-ca \
   --entry keystore="$(base64 < ca.p12 | tr -d '\n')" --entry passphrase="$P"
 ```
 
-Set `security.caSecretName` to its name. Clients do not need `ca.crt`: the CA secures only node-to-node traffic. Store `ca.key` safely or delete it; the secret holds the key. A CA made with `elasticsearch-certutil ca` works too.
+Set `security.caSecretName` to its name. Clients do not need `ca.crt`: the CA secures only node-to-node traffic. Store `ca.key` safely or delete it; the secret holds the key. A CA made with `elasticsearch-certutil ca` works too, but only with a non-empty password (the passphrase key cannot be empty).
 
 Backups also need a bucket and a Control Plane cloud account, see [Storage setup](#storage-setup).
 
@@ -254,10 +254,11 @@ Follow progress with `curl -u "$AUTH" "$ES/_cat/recovery?v&active_only=true"`.
 
 2.0.0 turns security on, so every client changes:
 
-1. Create both [prerequisite secrets](#prerequisites) and set `security.credentialsSecretName` and `security.caSecretName`.
+1. Create both [prerequisite secrets](#prerequisites) **before** you upgrade, and set `security.credentialsSecretName` and `security.caSecretName`. If they are missing, the first node to restart waits for them (a single-node cluster is down meanwhile), and the switch, with its outage, continues by itself once they exist.
 2. Give every client credentials (the `elastic` user, or a user or API key you create once the cluster is up). From the upgrade on, a request without credentials gets `401`, and Kibana shows a login page.
 3. Upgrade. Nodes with TLS transport and nodes without it cannot talk to each other, so switching is a full-cluster restart: the nodes restart one at a time, and the cluster accepts no reads or writes from the moment too few old nodes are left to hold the quorum until enough new nodes have joined. Your indices and Kibana saved objects are kept.
 4. If you cannot accept that outage, take a snapshot, install 2.0.0 as a new release, and [restore](#restoring) your indices into it instead.
+5. Upgrading from 1.0.1 or earlier also turns on daily volume snapshots. Set `volumeset.snapshots.schedule: ""` to keep them off.
 
 If a node or Kibana is still waiting a few minutes after the upgrade with a message that its identity may not reveal a secret, run `cpln workload force-redeployment WORKLOAD_NAME --gvc GVC_NAME`: new grants can take a few minutes to apply.
 
@@ -265,12 +266,11 @@ If a node or Kibana is still waiting a few minutes after the upgrade with a mess
 
 - **Both prerequisite secrets must exist before install.** A missing one leaves the nodes waiting with nothing in the logs; `cpln workload get-deployments RELEASE_NAME-elasticsearch --gvc GVC_NAME -o yaml` names it.
 - **The `elastic` and `kibana_system` passwords come from the credentials secret at every node start.** Do not change either through Kibana or the API: the secret then no longer applies, and Kibana, the backup setup job and node shutdowns stop authenticating. To rotate, update the secret, then run `cpln workload force-redeployment` on `RELEASE_NAME-elasticsearch` and `RELEASE_NAME-kibana`.
-- **Changing the CA restarts the whole cluster.** Old and new certificates do not trust each other, so the cluster is unavailable until every node has restarted with the new CA (`cpln workload force-redeployment RELEASE_NAME-elasticsearch`).
+- **Changing the CA restarts the whole cluster.** Old and new certificates do not trust each other, so after `cpln workload force-redeployment RELEASE_NAME-elasticsearch` the cluster accepts no reads or writes from when too few old-CA nodes are left to hold the quorum until enough new-CA nodes have joined.
 - **Never turn `multiZone.enabled` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment.
 - **`replicas` must be odd**, or the cluster cannot elect a master. Scaling down removes nodes without moving their shards off first: take a snapshot and check `GET /_cat/shards?v` before lowering it.
 - **`jvmHeap` is not derived from `resources`.** Raising the memory limit does not raise the heap, and a heap above about half the limit gets the node OOM-killed.
 - **Enabling backups on a running cluster fails for several minutes first.** Every node restarts to pick up the new identity and firewall; the setup job retries until then.
-- **Upgrading from 1.0.1 or earlier turns on daily volume snapshots.** Set `volumeset.snapshots.schedule: ""` to keep them off.
 
 ## Links
 

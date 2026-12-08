@@ -28,6 +28,11 @@ secret only, never the CA key.
 {{- printf "%s-elasticsearch-client-identity" .Release.Name }}
 {{- end }}
 
+{{/* The client identity exists only while something uses it: Kibana or the backup setup job. */}}
+{{- define "elasticsearch.clientIdentity.enabled" -}}
+{{- if or .Values.kibana.enabled (and .Values.backup.enabled (not .Values.backup.remove_setup_workload)) }}true{{- end }}
+{{- end }}
+
 {{- define "elasticsearch.clientPolicy.name" -}}
 {{- printf "%s-elasticsearch-client-policy" .Release.Name }}
 {{- end }}

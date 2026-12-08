@@ -214,8 +214,9 @@ Auth gate. vLLM checks its API key only under /v1, /v2, /inference and /cohere
 /invocations (SageMaker: chat, completions and pooling), /tokenize, /ping, /version
 and others answer without it. So vLLM listens on 127.0.0.1:8001 only, and this
 nginx sidecar owns :8000, the workload's only port: /health and /metrics pass
-through unauthenticated (probes and the platform's metrics scrape), OPTIONS passes
-(CORS preflight, which vLLM itself never authenticates), and every other request
+through unauthenticated (probes and the platform's metrics scrape), a CORS preflight
+(OPTIONS with an Access-Control-Request-Method header, which vLLM never authenticates)
+passes, and every other request, any other OPTIONS included,
 needs "Authorization: Bearer <key>" exactly as vLLM compares it (scheme in any
 case, then the key byte for byte). The key reaches the regex as \xHH escapes, one
 per byte, so no character in it can break the config or the pattern.
@@ -227,6 +228,8 @@ if [ -z "${VLLM_API_KEY:-}" ]; then
   echo "vllm auth gate: the API key secret is empty; refusing to start" >&2
   exit 1
 fi
+umask 077
+rm -f /etc/nginx/nginx.conf
 KEY_RE="$(printf '%s' "${VLLM_API_KEY}" | od -An -v -tx1 | tr -d ' \n' | sed 's/../\\x&/g')"
 {
 cat <<'NGINX'
@@ -244,9 +247,9 @@ NGINX
 printf '    "~^(?i:bearer) %s$" 1;\n' "${KEY_RE}"
 cat <<'NGINX'
   }
-  map $request_method $vllm_preflight {
+  map "$request_method:$http_access_control_request_method" $vllm_preflight {
     default 0;
-    OPTIONS 1;
+    "~^OPTIONS:." 1;
   }
   map "$vllm_key_ok$vllm_preflight" $vllm_deny {
     default 0;
@@ -271,8 +274,20 @@ cat <<'NGINX'
     proxy_request_buffering off;
     proxy_read_timeout 600s;
     proxy_send_timeout 600s;
-    location = /health { access_log off; proxy_pass http://vllm/health; }
-    location = /metrics { access_log off; proxy_pass http://vllm/metrics; }
+    location = /health {
+      access_log off;
+      proxy_set_header Host $host;
+      proxy_set_header Connection "";
+      proxy_set_header Upgrade "";
+      proxy_pass http://vllm/health;
+    }
+    location = /metrics {
+      access_log off;
+      proxy_set_header Host $host;
+      proxy_set_header Connection "";
+      proxy_set_header Upgrade "";
+      proxy_pass http://vllm/metrics;
+    }
     location / {
       default_type application/json;
       if ($vllm_deny) { return 401 '{"error":"Unauthorized"}\n'; }

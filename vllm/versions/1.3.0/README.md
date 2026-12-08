@@ -137,14 +137,14 @@ metadata:
 handler: nvidia # EKS: nvidia, GKE: runc, AKS: nvidia-container-runtime
 ```
 
-Tested per cluster type (each passed internal and public API checks):
+Supported cluster types:
 
 - **MK8s on AWS:** NVIDIA add-on with `taintGPUNodes: false`; an x86 NVIDIA-driver node image (DLAMI) plus the label `mk8s.cpln.io/accelerator: nvidia` — the recommended `+nvidia` images resolve to arm64, and with a custom image the device plugin only runs on nodes carrying that label; one instance type per GPU pool. The `nvidia` RuntimeClass is built in.
 - **MK8s on GCP:** NVIDIA add-on with `taintGPUNodes: false`; GPU pool `overrideImage.family` `deeplearning-platform-release/common-cu129-ubuntu-2404-nvidia-580` plus the label `mk8s.cpln.io/accelerator: nvidia`. Only machine types with a built-in GPU work (G2/L4, A2, A3) — GCP node pools have no accelerator field, so T4/V100 on N1 is not possible. The `nvidia` RuntimeClass is built in.
 - **EKS:** the AL2023 NVIDIA AMI (eksctl installs the device plugin); RuntimeClass `nvidia` with handler `nvidia`; the [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/) — BYOK's ingress service requests an `external` NLB and gets no address without it (Helm needs `--disable-openapi-validation` once BYOK is installed).
 - **GKE:** GPU pool with `gpu-driver-version=latest`; RuntimeClass `nvidia` with handler **`runc`** (GKE has no `nvidia` handler and injects the driver itself). BYOK's storage classes are Hyperdisk-only, which N1 machines (the only T4 family) cannot attach — on N1 set `byok.noDefaultStorageClasses: true` in `cluster.json` of ConfigMap `kube-system/cpln-byok-current`, restart `cpln-byok-agent`, and create your own `general-purpose-ssd-ext4` class on `pd-balanced`. If BYOK's install stalls with `istiod` never created, restart `deploy/cpln-byok-agent -n kube-system`.
 - **AKS:** GPU pool with the default `--gpu-driver Install` (driver 580) **in an availability zone** (`--zones 1`) — BYOK's storage classes are Premium SSD v2, which Azure attaches only to zonal VMs; the [NVIDIA device plugin](https://github.com/NVIDIA/k8s-device-plugin) (AKS does not install it), with the pool label `nvidia.com/gpu.present=true` so its chart schedules there; RuntimeClass `nvidia` with handler **`nvidia-container-runtime`**.
-- **MK8s on Azure:** not working yet — a GPU pool with a custom NVIDIA-driver image is never created, and the stock image has no driver.
+- **MK8s on Azure:** not supported — a GPU pool with a custom NVIDIA-driver image is never created, and the stock image has no driver.
 
 ## Connecting
 
@@ -175,11 +175,12 @@ No values change, and clients that already send the API key see no difference: t
 ## Important Notes
 
 - **`/health` and `/metrics` answer without the key**, so with public access on anyone can read vLLM's metrics (queue depth, token counts, model name).
+- **A browser page sees a missing or wrong key as a CORS error:** CORS preflights pass to vLLM, but the gate's own `401` carries no CORS headers.
 - **A missing secret stalls the install with no logs.** Run `cpln workload get-deployments {release}-vllm --gvc {gvc} -o yaml` and read `status.versions[].message`, which names the missing secret; once the secret exists the deployment recovers by itself, which can take up to ~10 minutes; keep polling.
 - **The first start is slow:** a ~12 GB image pull, then the model download and load (3-5 minutes for the default model). A replica not ready within `startupTimeoutSeconds` is restarted, so raise it (up to 1830) for large models and keep it for slow first downloads.
 - **With one replica the API is down while it restarts** (any upgrade or setting change); set `replicas: 2` for zero-downtime restarts and upgrades — each replica needs its own GPU.
-- **Rotating the API key:** update the secret's payload, then run `cpln workload force-redeployment {release}-vllm --gvc {gvc}`; the running gate and server keep the old key until they restart (about 4 minutes, with the API down for ~2.5 of them at one replica).
-- **On a T4, size the replica at about `cpu: 3000m` / `memory: 12Gi`.** Larger requests the chart accepts (e.g. the 6000m / 16Gi default) did not schedule on Control Plane's T4 nodes in testing.
+- **Rotating the API key:** update the secret's payload, then run `cpln workload force-redeployment {release}-vllm --gvc {gvc}`; the running gate and server keep the old key until they restart, and with one replica the API is down during the restart.
+- **T4 nodes fit about `cpu: 3000m` / `memory: 12Gi`;** larger requests the chart accepts (e.g. the 6000m / 16Gi default) can stay pending.
 - **On a BYOK location, `cpln port-forward` needs `internalAccess` other than `none`**; with `none` it returns `502 Unable to connect to upstream workload` there.
 - **Switching models leaves the old weights on the volume.** Delete them with `cpln workload exec {release}-vllm --gvc {gvc} --container vllm -- hf cache rm model/ORG/NAME -y` (deleting the model's folder frees nothing: the weights live in a shared blob store).
 - **Changing `volumeset.capacity` does not resize an existing volume** — it only sizes new ones. Grow a live volume with `cpln volumeset expand {release}-vllm-models --gvc {gvc} --location LOCATION --volume-index 0 --new-size 100` (online, no restart; one index per replica).

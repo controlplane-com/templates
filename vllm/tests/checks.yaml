@@ -131,7 +131,9 @@ checks:
       The auth gate requires the key on every path vLLM leaves open: /invocations (SageMaker, runs a chat
       request) and /tokenize answer 401 with no key or a wrong key, /invocations answers a chat request with
       the key, /v1/models answers 200 with the key (scheme in any case, as vLLM accepts), and /health and
-      /metrics stay open for the probes and the metrics scrape.
+      /metrics stay open for the probes and the metrics scrape. Bypass attempts (dot segments, percent-encoding,
+      a doubled slash, a case change, the key plus a suffix, an OPTIONS that is not a CORS preflight) all
+      answer 401, while a real CORS preflight passes through.
     since: 1.3.0
     exec:
       workload: "{release}-vllm"
@@ -141,14 +143,15 @@ checks:
         import json, os, urllib.request, urllib.error
         B = 'http://127.0.0.1:8000'
         K = os.environ['VLLM_API_KEY']
-        def call(path, auth=None, body=None):
+        def call(path, auth=None, body=None, method=None, extra=None):
             h = dict() if auth is None else dict(Authorization=auth)
+            h.update(extra or dict())
             data = None
             if body is not None:
                 data = json.dumps(body).encode()
                 h['Content-Type'] = 'application/json'
             try:
-                with urllib.request.urlopen(urllib.request.Request(B + path, data=data, headers=h), timeout=120) as r:
+                with urllib.request.urlopen(urllib.request.Request(B + path, data=data, headers=h, method=method), timeout=120) as r:
                     return r.status, r.read().decode()
             except urllib.error.HTTPError as e:
                 return e.code, e.read().decode()
@@ -159,7 +162,16 @@ checks:
             tok_nokey=call('/tokenize', None, dict(model='{model}', prompt='hello'))[0],
             health=call('/health')[0],
             models_lower=call('/v1/models', 'bearer ' + K)[0],
+            dotdot=call('/health/../invocations', None, chat)[0],
+            pct=call('/%69nvocations', None, chat)[0],
+            dslash=call('//invocations', None, chat)[0],
+            upper_health=call('/HEALTH')[0],
+            key_suffix=call('/invocations', 'Bearer ' + K + 'x', chat)[0],
+            options_body=call('/invocations', None, chat, 'OPTIONS')[0],
         )
+        pre = call('/v1/chat/completions', None, None, 'OPTIONS',
+                   dict([('Origin', 'https://example.com'), ('Access-Control-Request-Method', 'POST')]))[0]
+        res['preflight_passed'] = pre != 401
         s, body = call('/invocations', 'Bearer ' + K, chat)
         res['inv_key'] = s
         res['inv_key_choices'] = s == 200 and 'choices' in json.loads(body)
@@ -170,7 +182,9 @@ checks:
         res['metrics'] = s
         res['metrics_vllm'] = 'vllm:' in body
         want = dict(inv_nokey=401, inv_wrong=401, tok_nokey=401, health=200, models_lower=200, inv_key=200,
-                    inv_key_choices=True, models_key=200, models_has_model=True, metrics=200, metrics_vllm=True)
+                    inv_key_choices=True, models_key=200, models_has_model=True, metrics=200, metrics_vllm=True,
+                    dotdot=401, pct=401, dslash=401, upper_health=401, key_suffix=401, options_body=401,
+                    preflight_passed=True)
         print('GATE_OK' if res == want else 'GATE_BAD %s' % json.dumps(res, sort_keys=True))
         PY
     expect:

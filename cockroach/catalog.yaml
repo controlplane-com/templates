@@ -69,6 +69,7 @@ prerequisites:
     keys: [myuser]
     valuesPath: pgbouncer.usersSecretName
     required: true
+    when: pgbouncer.enabled (the default)
     description: SQL users and their passwords, one key per user, with at least the database.user key (myuser). PgBouncer does not start without it.
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]

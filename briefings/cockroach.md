@@ -29,7 +29,7 @@ region, and multi-region deployments needing a single logical database rather th
 | `multiZone` | `false` | **confirm the GVC's locations support multi-zone first** — an unsupported location accepts it and wedges with no error. Isolated 2026-08-27 to *stateful + block volumeset* in `aws-us-west-2`; standard workloads and volume-less stateful ones are fine there, and east-1/east-2 are unaffected |
 | `pgbouncer.enabled` | `true` | 2–4 replicas **per location** |
 | `pgbouncer.usersSecretName` | `my-cockroach-users` | **3.0.0, required while PgBouncer is on** (render `fail` when empty). Dictionary: key = SQL user, value = password, mounted whole as a directory; must hold a key for `database.user`, else PgBouncer exits 1 with a FATAL line |
-| `internal_access.type` | `workload-list` (was `same-gvc`) | only read with PgBouncer off; 3.0.0 refuses anything but `workload-list` there (`cockroach.validateAuth`), because the nodes trust every user |
+| `internal_access.type` / `.workloads` | `workload-list` (was `same-gvc`) / `[]` | only read with PgBouncer off; there 3.0.0 admits only the listed workloads and refuses at render anything but `workload-list` AND an empty list (`cockroach.validateAuth`), because the nodes trust every user. A 2.x PgBouncer-off release that relied on the old `same-gvc` default has no `internal_access` in its values, so its upgrade is refused until it lists its clients |
 | `pgbouncer.internal_access.type` | `same-gvc` | `same-org` kept: every client now needs a password |
 | `backup.enabled` / `.location` | `false` / `aws-us-east-1` | `.location` must be one of `locations` — **enforced at render** |
 
@@ -51,8 +51,10 @@ region, and multi-region deployments needing a single logical database rather th
 ## What 3.0.0 changed (ticket 5632, security)
 
 - **PgBouncer password gate.** 2.x wrote `"root" ""` and `"myuser" ""` with `auth_type = trust`: any workload that reached 5432 (same-gvc default, or the whole org) was root. 3.0.0 builds the userlist from the prerequisite users secret, `scram-sha-256` with plaintext passwords in `auth_file`; PgBouncer still logs in to the insecure nodes without a password.
-- **`root`, `node`, `admin` refused case-insensitively** (CockroachDB folds user names to lower case), and empty passwords refused; each logged. Admin = `cpln workload exec` into a node, `cockroach sql --insecure --host=localhost:26257`.
-- **PgBouncer off requires `workload-list`** (render fail + wizard rule + `<3.0.0` carry migration to `workload-list`). Every listed workload is root.
+- **`root`, `node`, `admin` refused case-insensitively** (CockroachDB folds user names to lower case), and empty passwords refused; each logged. The e2e baseline's users secret carries `root` and `Admin` keys so the refusal is exercised. Admin = `cpln workload exec` into a node, `cockroach sql --insecure --host=localhost:26257`.
+- **PgBouncer off requires a non-empty `workload-list`** (render fail + wizard error rules + `<3.0.0` carry migration to `workload-list`). Every listed workload is root. An empty list is refused rather than rendered, because it would silently cut every client off.
+- **`database.user` of root/node/admin (any case) is refused at render while PgBouncer is on** (wizard rule mirrors it); the start script also exits with its own FATAL line.
+- **The userlist loop skips the platform's `___cpln___*` file** present in every dictionary mount, and refuses (logs + skips) a password containing a line break.
 - **Readiness probe** runs `/tmp/ready.sh`, written at boot: `SELECT 1` through PgBouncer as `database.user` with a boot-time copy of its password.
 - **Backup** goes direct to the nodes (backup.sh's `--insecure` root would be refused by PgBouncer); no image change.
 - **Upgrade 2.x → 3.0.0:** no data migration, cockroach workload spec unchanged; only PgBouncer (and the backup cron) restart. Clients must add passwords; clients that used `root` must move to a named user.

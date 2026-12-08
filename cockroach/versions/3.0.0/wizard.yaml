@@ -103,9 +103,9 @@ steps:
           Spreads the nodes across the availability zones of each location. Confirm that every location
           of the GVC supports it first: one that does not wedges the workload with no error.
         help: >-
-          Measured on `aws-us-west-2`, where a stateful workload with a block volume set wedges, while
-          `aws-us-east-1` and `aws-us-east-2` were unaffected. Check with your Control Plane contact if
-          you are unsure, and leave it off if you are.
+          `aws-us-west-2` does not support it for this workload (a stateful workload with a block volume
+          set); `aws-us-east-1` and `aws-us-east-2` do. Check with your Control Plane contact if you are
+          unsure, and leave it off if you are.
         docs: "#image-and-multi-zone-placement"
     rules:
       - rule: size(self.locations) > 0
@@ -254,14 +254,21 @@ steps:
           Granted ALL on the database. Its password is the key of the same name in the PgBouncer users
           secret.
         rules:
-          # PgBouncer's start script writes the user into a single-quoted printf format (secret-pgbouncer-startup.yaml).
-          # A rule, not a `pattern`, for the same reason as the database name: only a new value is checked.
+          # PgBouncer's start script assigns the user single-quoted (DB_USER='...') and writes it into the
+          # readiness script (secret-pgbouncer-startup.yaml). A rule, not a `pattern`, for the same reason as the
+          # database name: only a new value is checked.
           - rule: >-
               (oldSelf != null && self.database.user == oldSelf.database.user) ||
               self.database.user.matches('^[a-z0-9_][a-z0-9_.-]*$')
             message: >-
               Use lowercase letters, digits, underscores, dots and hyphens, starting with a letter, a digit or
               an underscore.
+          - when: self.pgbouncer.enabled
+            rule: "!(self.database.user.lowerAscii() in ['root', 'node', 'admin'])"
+            mirrors: cockroach.validateAuth
+            message: >-
+              `root`, `node` and `admin` are reserved CockroachDB users that PgBouncer never accepts. Choose an
+              ordinary SQL user; administer the cluster with `cpln workload exec` into a node.
 
   - id: storage
     title: Storage
@@ -412,8 +419,8 @@ steps:
               - { value: same-org, label: Same org, description: Any workload in this org. }
               - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
             help: Every client still needs a user and password from the users secret.
-          # Shown with every type: workload-pgbouncer.yaml:93-94 writes a non-empty list into the firewall
-          # whatever the type, and the platform checks each entry also with Same org (guide 6.8).
+          # Shown with every type: workload-pgbouncer.yaml (firewallConfig.internal) writes a non-empty list into the
+          # firewall whatever the type, and the platform checks each entry also with Same org (guide 6.8).
           - path: pgbouncer.internal_access.workloads
             type: list
             label: Allowed workloads
@@ -610,8 +617,8 @@ steps:
             description: A firewall change can take a few minutes to take effect.
             options:
               - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
-          # Shown with every type: workload-cockroach.yaml:119-120 writes a non-empty list into the firewall
-          # whatever the type while PgBouncer is off, and the platform checks each entry also with Same org.
+          # While PgBouncer is off, workload-cockroach.yaml writes this release's own workloads plus this list into
+          # the nodes' firewall; cockroach.validateAuth refuses an empty list (3.0.0).
           - path: internal_access.workloads
             type: list
             label: Allowed workloads
@@ -632,10 +639,12 @@ steps:
             message: >-
               While PgBouncer is off only Specific workloads is accepted: the nodes accept any SQL user,
               `root` included, without a password.
-          - rule: self.internal_access.type != 'workload-list' || size(self.internal_access.workloads) > 0
-            severity: warning
+          - rule: size(self.internal_access.workloads) > 0
+            mirrors: cockroach.validateAuth
             paths: [internal_access.workloads]
-            message: With "Specific workloads" and an empty list, no client can connect to CockroachDB.
+            message: >-
+              List every client workload: with PgBouncer off only the workloads listed here reach the nodes,
+              and an empty list would leave no client able to connect.
     rules:
       - rule: oldSelf == null || self.pgbouncer.enabled == oldSelf.pgbouncer.enabled
         severity: info

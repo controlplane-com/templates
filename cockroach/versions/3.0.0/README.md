@@ -49,7 +49,7 @@ cpln secret create-dictionary --name my-cockroach-users --entry myuser="$(openss
 ```
 
 Set `pgbouncer.usersSecretName` to its name. The template grants its own identity `reveal` on it. Read a
-password back with `cpln secret reveal my-cockroach-users`.
+password back with `cpln secret reveal my-cockroach-users -o yaml`.
 
 Backups additionally need a bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) — see [Backing Up](#backing-up).
 
@@ -60,8 +60,10 @@ so any workload that could reach port 5432 had full control of the cluster. In 3
 
 - PgBouncer asks every client for a password and accepts only the users in `pgbouncer.usersSecretName`.
   `root`, `node` and `admin` are never accepted through it.
-- With PgBouncer off, `internal_access.type` must be `workload-list`; `same-gvc` and `same-org` are
-  refused at render.
+- With PgBouncer off, 3.0.0 admits only the workloads in `internal_access.workloads`; `same-gvc` and
+  `same-org` are refused at render. If your values file does not set `internal_access`, the 2.x default
+  (`same-gvc`) is gone and the list is empty, which the chart also refuses at render: list every client
+  before you upgrade.
 - The backup job connects to the nodes directly instead of through PgBouncer.
 
 The CockroachDB nodes, their data and the database user are unchanged; only PgBouncer and the backup job
@@ -84,7 +86,8 @@ restart. To upgrade:
    ```
 
    With PgBouncer off, also set `internal_access.type: workload-list` and list every client under
-   `internal_access.workloads`.
+   `internal_access.workloads`; an empty list is refused at render, because no client could reach the
+   nodes.
 
 Clients that still connect without a password are refused once the new PgBouncer replicas are serving.
 
@@ -203,7 +206,8 @@ internal_access:
 ```
 
 The nodes accept any SQL user, `root` included, without a password, so with PgBouncer off every workload
-you list can connect as `root`. The chart adds its own workloads to the list.
+you list can connect as `root`. The chart adds its own workloads to the list, and refuses an empty list
+at render, because no client could then reach the nodes.
 
 ### PgBouncer
 
@@ -314,9 +318,8 @@ overhead and protecting CockroachDB from connection exhaustion under high concur
 with every CockroachDB node across every location as a backend, so failover and load distribution are
 handled transparently.
 
-From 2.0.0 that backend list is built by PgBouncer's own startup script from the same topology the
-CockroachDB nodes build their `--join` list from, rather than being rendered separately by Helm. The two
-tiers therefore cannot disagree about which nodes exist.
+PgBouncer's startup script builds that backend list from the same topology the CockroachDB nodes build
+their `--join` list from, so the two tiers always agree about which nodes exist.
 
 **Pool modes:**
 - `transaction` — connection held only for the duration of a transaction. Best for most web and API workloads. Not compatible with session-level features like `SET` variables, temporary tables, or advisory locks.
@@ -353,8 +356,7 @@ SHOW REGIONS FROM CLUSTER;
 ```
 
 If the region setup does not complete, the startup log says so explicitly and prints
-`SHOW REGIONS FROM CLUSTER`; before 2.0.0 a failure at that step was silent and the database was left
-serving with the default zone survival goal.
+`SHOW REGIONS FROM CLUSTER`; the database then keeps the default zone survival goal until you fix it.
 
 **Note**: a production CockroachDB cluster can survive a location outage cleanly, but rolling out or
 restarting replicas in the remaining locations *during* that outage exceeds the cluster's fault tolerance
@@ -492,7 +494,7 @@ Running the second statement without the first fails with
 ## Important Notes
 
 - **Never turn `multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
-- **Before enabling `multiZone`, confirm every location in your GVC supports multi-zone placement.** A location that does not accepts the setting and then wedges — the workload never becomes ready and nothing explains why. Measured on `aws-us-west-2`, where a stateful workload with a block volumeset wedges while the same location works for standard workloads; `aws-us-east-1` and `aws-us-east-2` were unaffected. Check with your Control Plane contact if you are unsure, and leave it `false` if you are.
+- **Before enabling `multiZone`, confirm every location in your GVC supports multi-zone placement.** A location that does not accepts the setting and then wedges — the workload never becomes ready and nothing explains why. `aws-us-west-2` does not support it for this workload (a stateful workload with a block volume set); `aws-us-east-1` and `aws-us-east-2` do. Check with your Control Plane contact if you are unsure, and leave it `false` if you are.
 - **A one-node deployment is refused at render.** Each node joins every *other* replica, so a single node has nothing to join. Use at least 3 replicas in total — 3 in one location is the smallest supported shape.
 - **Never `helm upgrade` a 1.x release onto 2.0.0** — it deletes the GVC the 1.x release created, and everything in it. See [Migrating from 1.x](#migrating-from-1x).
 - **Every location in `locations` must already exist in the GVC.** A location the GVC lacks is accepted silently by the platform; the nodes catch it at boot and refuse to initialise rather than forming a cluster whose regions can never exist.
@@ -502,9 +504,9 @@ Running the second statement without the first fails with
 - **PgBouncer reads the users secret when it starts.** After adding a user or changing a password, run `cpln workload force-redeployment RELEASE_NAME-cockroach-pgbouncer --gvc GVC_NAME`.
 - **Surviving a region loss needs at least three locations.** The default of one location survives a node failure, not a region failure.
 - **A restore into the cluster you already have must use `RESTORE DATABASE ... WITH new_db_name`**, not a bare `RESTORE FROM LATEST IN` — see [Restoring a Backup](#restoring-a-backup).
-- **Upgrading from 2.0.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
+- **Volume snapshots run daily by default.** An upgrade from 2.0.0 or earlier starts taking them. Set `volumeset.snapshots.schedule: ""` to turn them off.
 - **Access-knob changes take up to a few minutes to propagate.** After changing `internal_access` or `pgbouncer.internal_access`, re-test for several minutes before concluding it did not work.
-- **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
+- **The cloud identity attaches only your own bucket-scoped AWS policy.** It is all the backup needs; nothing else is granted.
 
 ## Links
 

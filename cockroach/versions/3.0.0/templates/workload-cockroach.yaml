@@ -95,8 +95,11 @@ spec:
       inboundAllowWorkload:
         {{- include "cockroach.ownWorkloadLinks" . | nindent 8 }}
       {{- else }}
-      inboundAllowType: {{ .Values.internal_access.type }}
-      {{- if eq .Values.internal_access.type "workload-list" }}
+      {{- /*
+        PgBouncer off: cockroach.validateAuth (3.0.0) accepts only workload-list
+        with a non-empty list here, so the same-gvc / same-org branches are gone.
+      */}}
+      inboundAllowType: workload-list
       {{- /*
         This list governs ALL inbound internal traffic, INCLUDING node-to-node
         gossip and range replication between the replicas of THIS workload. The
@@ -116,11 +119,6 @@ spec:
         - {{ . }}
         {{- end }}
         {{- end }}
-      {{- else if .Values.internal_access.workloads }}
-      inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
-      {{- else }}
-      inboundAllowWorkload: []   # API backfill, declared so rendered == stored
-      {{- end }}
       {{- end }}
   identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "cockroach.identity.name" . }}
   loadBalancer:

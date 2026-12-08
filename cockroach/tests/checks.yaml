@@ -47,8 +47,9 @@ checks:
     since: 3.0.0
     description: >-
       Through PgBouncer's service endpoint, the database user with its password from the users secret
-      reads and writes a row; the same user with a wrong password, with no password, and root are all
-      refused. Through 2.1.0 the three refusals were accepted (auth_type = trust).
+      reads and writes a row; the same user with a wrong password or no password is refused, and so are
+      the root and Admin keys of the same secret with their real password. Through 2.1.0 every one of
+      these logins was accepted (auth_type = trust).
     exec:
       workload: "{release}-cockroach-pgbouncer"
       container: pgbouncer
@@ -65,10 +66,14 @@ checks:
         echo "$out" | grep -q LEAKED && echo "WRONG ACCEPTED" || { echo "$out" | grep -qiE 'authentication failed|SASL' && echo "WRONG REFUSED" || echo "WRONG OTHER: $out"; }
         out=$(unset PGPASSWORD; try {db_user} "select 'LEAKED'")
         echo "$out" | grep -q LEAKED && echo "NOPW ACCEPTED" || { echo "$out" | grep -qiE 'no password supplied|authentication failed|SASL' && echo "NOPW REFUSED" || echo "NOPW OTHER: $out"; }
-        out=$(PGPASSWORD='{db_password}' try root "select 'LEAKED'")
-        echo "$out" | grep -q LEAKED && echo "ROOT ACCEPTED" || { echo "$out" | grep -qiE 'authentication failed|SASL|not allowed|no such user' && echo "ROOT REFUSED" || echo "ROOT OTHER: $out"; }
+        # root and Admin are keys of the users secret, logged in with their own real password: only the
+        # start script's reserved-name filter (lower-cased) can refuse them.
+        for u in root Admin; do
+          out=$(PGPASSWORD='{forbidden_password}' try "$u" "select 'LEAKED'")
+          echo "$out" | grep -q LEAKED && echo "RESERVED-$u ACCEPTED" || { echo "$out" | grep -qiE 'authentication failed|SASL|not allowed|no such user' && echo "RESERVED-$u REFUSED" || echo "RESERVED-$u OTHER: $out"; }
+        done
     expect:
-      stdout: '(?s)^GOOD e2e-.*^WRONG REFUSED$.*^NOPW REFUSED$.*^ROOT REFUSED$'
+      stdout: '(?s)^GOOD e2e-.*^WRONG REFUSED$.*^NOPW REFUSED$.*^RESERVED-root REFUSED$.*^RESERVED-Admin REFUSED$'
     retries: 6
     retryDelaySeconds: 20
     timeoutSeconds: 180

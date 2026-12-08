@@ -1,19 +1,29 @@
 # cockroach 3.0.0 — the default install: three nodes in one location (CockroachDB's replication factor is 3),
 # PgBouncer in front, default sizes. PgBouncer now asks for a password, so the run creates the users
-# secret: a dictionary whose key is the database user and whose value is its (random) password.
+# secret: a dictionary whose key is the database user and whose value is its (random) password, plus
+# two keys PgBouncer must refuse.
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 
+generated:
+  forbidden: hex
+
+# root and Admin are keys PgBouncer must refuse (Admin also proves the comparison is case-insensitive):
+# pooled-login-password-gate logs in as each with its real password from this secret and must be refused.
 secrets:
   users:
     type: dictionary
     keys: [myuser]
+    entries:
+      root: "{gen.forbidden}"
+      Admin: "{gen.forbidden}"
 
 vars:
   nodes: "3"
   db_name: mydb
   db_user: myuser
   db_password: "{secrets.users.myuser}"
+  forbidden_password: "{gen.forbidden}"
 
 values:
   locations:

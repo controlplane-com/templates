@@ -84,10 +84,10 @@ The template creates these policies for its identity:
 | Policy | Resource Kind | Permission | Scope |
 |---|---|---|---|
 | `RELEASE_NAME-sevs-policy-secret` | `secret` | `reveal` | Every secret in the org, so an entry can name any dictionary secret |
-| `RELEASE_NAME-sevs-policy-gvc` | `gvc` | `edit` | Only the GVCs named by `type: gvc` entries (created only when there is one) |
-| `RELEASE_NAME-sevs-policy-workload` | `workload` | `edit` | Only the workloads named by `type: workload` entries, as `//gvc/GVC/workload/NAME` (created only when there is one) |
+| `RELEASE_NAME-sevs-policy-gvc-targets` | `gvc` | `edit` | Only the GVCs named by `type: gvc` entries (created only when there is one) |
+| `RELEASE_NAME-sevs-policy-workload-targets` | `workload` | `edit` | Only the workloads named by `type: workload` entries, as `//gvc/GVC/workload/NAME` (created only when there is one) |
 
-The GVC and workload policies are built from `sevsConfig.entries` when the chart renders. **To add a target, add its entry and run `cpln helm upgrade`**: the upgrade re-renders the policies together with the syncer configuration. Editing the `RELEASE_NAME-sevs-config` secret by hand does not grant access to a new target, and the run fails on that entry.
+The GVC and workload policies are built from `sevsConfig.entries` when the chart renders. **To add a target, add its entry and run `cpln helm upgrade`**: the upgrade re-renders the policies together with the syncer configuration. Editing the `RELEASE_NAME-sevs-config` secret by hand does not grant access to a new target: once the syncer is redeployed and reads the edited secret, its run fails on that entry.
 
 Because the identity can still reveal every secret, treat the release as privileged and restrict who can edit it and its `RELEASE_NAME-sevs-config` secret.
 
@@ -102,6 +102,7 @@ cpln helm upgrade RELEASE_NAME ./secret-env-var-syncer/versions/1.1.0 --gvc GVC_
 ```
 
 - Every target your entries name keeps working; nothing else needs to change.
+- The upgrade deletes the old `RELEASE_NAME-sevs-policy-gvc` and `RELEASE_NAME-sevs-policy-workload` policies and creates the scoped `-gvc-targets` and `-workload-targets` ones in their place.
 - A target that is not in your entries (for example one added by editing the config secret outside Helm) is no longer writable. Add it to `sevsConfig.entries` before you upgrade.
 - An entry whose target name is not an exact resource name (a wildcard such as `*`) now fails the render. Replace it with one entry per target.
 

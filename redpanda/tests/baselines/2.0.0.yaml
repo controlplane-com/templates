@@ -26,7 +26,7 @@ values:
         - credentialsSecretName: "{secrets.app.name}"
       superusers: [e2e-extra-admin]
     extra_configurations:
-      auto_create_topics_enabled: false
+      log_retention_ms: '86400000'          # not the default (604800000), so the check can fail
 
 upgradeFrom:
   - version: 1.2.0

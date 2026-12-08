@@ -145,9 +145,30 @@ checks:
         export RPK_USER=admin RPK_PASS='{admin_password}' RPK_SASL_MECHANISM=SCRAM-SHA-256
         export RPK_ADMIN_HOSTS={release}-cluster.{gvc}.cpln.local:9644
         echo "REQUIRE_AUTH=$(rpk cluster config get admin_api_require_auth)"
-        echo "AUTO_CREATE=$(rpk cluster config get auto_create_topics_enabled)"
+        echo "RETENTION=$(rpk cluster config get log_retention_ms)"
         echo "SUPERUSERS=$(rpk cluster config get superusers | tr -d ' \n')"
     expect:
-      stdout: "(?s)^REQUIRE_AUTH=true$.*^AUTO_CREATE=false$.*^SUPERUSERS=.*admin.*e2e-extra-admin"
+      stdout: "(?s)^REQUIRE_AUTH=true$.*^RETENTION=86400000$.*^SUPERUSERS=.*admin.*e2e-extra-admin"
     retries: 4
     retryDelaySeconds: 30
+
+  - id: console-reaches-admin-api
+    description: >-
+      The console reaches the Admin API with the superuser's credentials: its Redpanda info (read from the Admin API's
+      brokers and users endpoints) has a real version and user count, while the same Admin API refuses the console
+      container without credentials.
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-console"
+      container: redpanda-console
+      script: |
+        # GetRedpandaInfo (console v3.7.4, clusterstatus service) reports version "unknown" and userCount -1 when
+        # its Admin API calls fail, so a real version and a positive count only come from an authenticated client.
+        echo "INFO=$(wget -q -O- --header 'Content-Type: application/json' --header 'Connect-Protocol-Version: 1' \
+          --post-data '{}' http://127.0.0.1:8080/redpanda.api.console.v1alpha1.ClusterStatusService/GetRedpandaInfo 2>&1)"
+        echo "ANON=$(wget -q -O /dev/null http://{release}-cluster.{gvc}.cpln.local:9644/v1/security/users 2>&1 | grep -o 'HTTP/1.[01] [0-9]*')"
+    expect:
+      stdout: "(?s)^INFO=(?=[^\\n]*\"version\":\"v?[0-9])(?=[^\\n]*\"userCount\":[1-9])[^\\n]*$.*^ANON=HTTP/1.[01] 403$"
+    retries: 4
+    retryDelaySeconds: 20

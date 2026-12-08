@@ -51,11 +51,16 @@ spec:
                 SUPERUSERS="[$(json_str "$REDPANDA_USER_0_USERNAME")"
                 for u in{{ range .Values.redpanda.auth.superusers }} {{ include "redpanda.shQuote" . }}{{ end }}; do SUPERUSERS="${SUPERUSERS},$(json_str "$u")"; done
                 SUPERUSERS="${SUPERUSERS}]"
+                APPLIED=no
                 for attempt in $(seq 1 30); do
-                  rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true -X admin.hosts="${ADMIN_HOSTS}" && break
+                  if rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true -X admin.hosts="${ADMIN_HOSTS}"; then APPLIED=yes; break; fi
                   echo "postStart: applying cluster properties failed (attempt ${attempt}), retrying" >&2
                   sleep 5
                 done
+                # The hook still exits 0 on failure: a failed postStart kills the container, and
+                # the same failure on every restart would crash-loop broker 0 (and so the cluster's
+                # quorum member) instead of leaving a running broker with this error in its log.
+                [ "$APPLIED" = yes ] || echo "ERROR: cluster properties NOT applied (admin_api_require_auth) — Admin API may be unauthenticated. Check the first SASL user's credentials and run: rpk cluster config get admin_api_require_auth" >&2
                 {{- range $key, $value := .Values.redpanda.extra_configurations }}
                 rpk cluster config set --no-confirm {{ include "redpanda.shQuote" (printf "%s=%v" $key $value) }} -X admin.hosts="${ADMIN_HOSTS}" || echo "postStart: extra_configurations.{{ $key }} was not applied as a cluster property" >&2
                 {{- end }}

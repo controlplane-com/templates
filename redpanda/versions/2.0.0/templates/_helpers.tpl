@@ -71,10 +71,11 @@ acl.allowEveryoneIfNoAclFound was removed in 2.0.0. It wrote
 kafka_api_allow_everyone_if_no_acl_is_set_on_client_request, which is not a
 Redpanda property (an Apache Kafka broker setting): Redpanda ignored it, so a
 user with no matching ACL was always denied. false is accepted (it changes
-nothing); true is refused because it never did what it says.
+nothing); true is refused because it never did what it says. Compared as a
+string, so a quoted "true" / "false" behaves like the boolean, as in the wizard.
 */}}
 {{- define "redpanda.validateAcl" -}}
-{{- if ((.Values.redpanda).acl).allowEveryoneIfNoAclFound -}}
+{{- if eq (toString (((.Values.redpanda).acl).allowEveryoneIfNoAclFound)) "true" -}}
 {{- fail "redpanda: redpanda.acl.allowEveryoneIfNoAclFound was REMOVED in 2.0.0. Redpanda has no such setting and never applied it: a SASL user with no matching ACL is always denied. Remove the key and grant access with `rpk security acl create` (or list the user in redpanda.auth.superusers)." -}}
 {{- end -}}
 {{- end }}
@@ -101,9 +102,11 @@ Registry, so a whole-internet range is refused.
 Console public inbound. The console has no login of its own (an Enterprise
 feature), so redpanda_console.firewall.external_inboundAllowCIDR is its only
 protection: every entry must be a specific IPv4 or IPv6 range with a prefix,
-never a whole-internet range. Same checks as temporal's validateUiAccess.
+never a whole-internet range. Same checks as temporal's validateUiAccess. A
+disabled console has no firewall, so the list is not checked then.
 */}}
 {{- define "redpanda.validateConsoleAccess" -}}
+{{- if (.Values.redpanda_console).enabled -}}
 {{- $fw := (.Values.redpanda_console).firewall | default dict -}}
 {{- range (include "redpanda.cidrList" $fw.external_inboundAllowCIDR | fromJsonArray) -}}
 {{- $c := toString . -}}
@@ -126,6 +129,7 @@ never a whole-internet range. Same checks as temporal's validateUiAccess.
 {{- end -}}
 {{- if or (and (eq $family "v4") (lt $prefix 8)) (and (eq $family "v6") (lt $prefix 32)) -}}
 {{- fail (printf "redpanda: redpanda_console.firewall.external_inboundAllowCIDR entry %q is too broad for a console with no login (IPv4 ranges must be /8 or narrower, IPv6 /32 or narrower). List specific ranges, such as your office or VPN egress address (/32)." $c) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

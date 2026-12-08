@@ -590,7 +590,8 @@ steps:
         rules:
           # redpanda.validateConsoleAccess: the console has no login, so its public ranges must be specific.
           # Same checks as temporal's ui.allowedCIDRs; the chart trims each comma-separated entry first.
-          - rule: >-
+          - when: self.redpanda_console.enabled
+            rule: >-
               self.redpanda_console.firewall.external_inboundAllowCIDR.all(c, (size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))))
             mirrors: redpanda.validateConsoleAccess
             paths: [redpanda_console.firewall.external_inboundAllowCIDR]
@@ -599,13 +600,15 @@ steps:
               'Not an IP range with a prefix length: ' +
               self.redpanda_console.firewall.external_inboundAllowCIDR.filter(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128)))).join(', ') +
               '. Use a form such as 203.0.113.10/32 or 2001:db8::/48.'
-          - rule: "!self.redpanda_console.firewall.external_inboundAllowCIDR.exists(c, c.endsWith('/0'))"
+          - when: self.redpanda_console.enabled
+            rule: "!self.redpanda_console.firewall.external_inboundAllowCIDR.exists(c, c.endsWith('/0'))"
             mirrors: redpanda.validateConsoleAccess
             paths: [redpanda_console.firewall.external_inboundAllowCIDR]
             message: >-
               A /0 range (0.0.0.0/0 or ::/0) opens the console to the whole internet, and whoever opens it acts as the
               cluster superuser. List specific ranges, such as your office or VPN egress address (/32).
-          - rule: >-
+          - when: self.redpanda_console.enabled
+            rule: >-
               self.redpanda_console.firewall.external_inboundAllowCIDR.all(c, !(size(c.split('/')) == 2 && c.split('/')[1].matches('^[0-9]{1,3}$') && ((c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') && int(c.split('/')[1]) <= 32) || (c.split('/')[0].matches('^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:(:[0-9a-fA-F]{1,4}){1,6}|:((:[0-9a-fA-F]{1,4}){1,7}|:))$') && int(c.split('/')[1]) <= 128))) || c.endsWith('/0') || (c.split('/')[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$') ? int(c.split('/')[1]) >= 8 : int(c.split('/')[1]) >= 32))
             mirrors: redpanda.validateConsoleAccess
             paths: [redpanda_console.firewall.external_inboundAllowCIDR]
@@ -773,7 +776,7 @@ steps:
         docs: "#listeners"
         description: >-
           Kafka requires a SASL login; Schema Registry and the optional HTTP Proxy require HTTP basic with the same
-          credentials; the Admin API requires nothing.
+          credentials; the Admin API requires a superuser login (HTTP basic).
         fields:
           - path: redpanda.listeners.kafka.internal.port
             type: integer
@@ -877,7 +880,10 @@ steps:
             paths: [redpanda.listeners.kafka.external]
             message: External Kafka access needs a dedicated load balancer on the GVC. Enable it in the GVC settings first.
           # redpanda.validateBrokerAccess: without external Kafka the brokers' public list has no purpose.
-          - rule: "self.redpanda.listeners.kafka.external != null || !self.redpanda.firewall.external_inboundAllowCIDR.exists(c, c.endsWith('/0'))"
+          # The chart treats an empty external block ({}) as off, so the rule does too.
+          - rule: >-
+              (self.redpanda.listeners.kafka.external != null && size(dyn(self.redpanda.listeners.kafka.external)) > 0) ||
+              !self.redpanda.firewall.external_inboundAllowCIDR.exists(c, c.endsWith('/0'))
             mirrors: redpanda.validateBrokerAccess
             paths: [redpanda.firewall.external_inboundAllowCIDR]
             message: >-
@@ -1019,7 +1025,7 @@ migrations:
       denied. Grant access with rpk security acl create, or list the user as a superuser.
 
 rules:
-  - rule: "!has(self.redpanda.acl) || !has(self.redpanda.acl.allowEveryoneIfNoAclFound) || dyn(self.redpanda)['acl']['allowEveryoneIfNoAclFound'] != true"
+  - rule: "!has(self.redpanda.acl) || !has(self.redpanda.acl.allowEveryoneIfNoAclFound) || string(dyn(self.redpanda)['acl']['allowEveryoneIfNoAclFound']) != 'true'"
     mirrors: redpanda.validateAcl
     paths: [redpanda.auth.superusers]
     message: >-

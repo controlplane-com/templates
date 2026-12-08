@@ -1658,7 +1658,7 @@ rules:
   # REST Proxy) and blocks example broker passwords on a new install; the second warns on upgrade, where the chart
   # cannot refuse them (cpln renders upgrades with IsUpgrade false) and a broker holding data starts with a WARNING.
   - rule: >-
-      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword']].all(ex,
+      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword', 'THE_ADMIN_PASSWORD', 'THE_CLICKHOUSE_PASSWORD', 'THE_CLIENT_ADMIN_PASSWORD', 'THE_KAFKA_PASSWORD', 'THE_KAFKA_UI_PASSWORD', 'THE_KEYSTORE_PASSWORD', 'THE_PUBLIC_USER_PASSWORD']].all(ex,
       ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') || self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || !((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
       ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null || !(self.kafka.listeners[k].sasl.admin.password in ex)) &&
       (self.kafka.listeners[k].sasl.passwords == null || self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ex)))))) &&
@@ -1686,7 +1686,7 @@ rules:
       must come from a secret too.
   - when: context.mode == 'upgrade'
     rule: >-
-      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword']].all(ex,
+      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword', 'THE_ADMIN_PASSWORD', 'THE_CLICKHOUSE_PASSWORD', 'THE_CLIENT_ADMIN_PASSWORD', 'THE_KAFKA_PASSWORD', 'THE_KAFKA_UI_PASSWORD', 'THE_KEYSTORE_PASSWORD', 'THE_PUBLIC_USER_PASSWORD']].all(ex,
       ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
       (self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || ((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
       ((self.kafka.listeners[k].sasl.admin == null || self.kafka.listeners[k].sasl.admin.password == null || !(self.kafka.listeners[k].sasl.admin.password in ex)) &&

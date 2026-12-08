@@ -619,7 +619,7 @@ checks:
         R3=$(KCRED_CLIENT_ADMIN_PASSWORD=your-admin-password run)
         rm -rf /tmp/e2e-ld
         echo "real=$(echo "$R1" | grep -c '^STARTED$')/$(echo "$R1" | grep -c 'REFUSING\|WARNING')"
-        echo "example-new=$(echo "$R2" | grep -c 'REFUSING TO START: published example password in .*client-admin-password (new cluster)')/$(echo "$R2" | grep -c '^STARTED$')/$(echo "$R2" | grep -c 'your-admin-password')"
+        echo "example-new=$(echo "$R2" | grep -c 'REFUSING TO START: published example password in .*client-admin-password (new cluster')/$(echo "$R2" | grep -c '^STARTED$')/$(echo "$R2" | grep -c 'your-admin-password')"
         echo "example-existing=$(echo "$R3" | grep -c 'WARNING: published example password in .*client-admin-password')/$(echo "$R3" | grep -c '^STARTED$')"
     expect:
       stdout: '\Areal=1/0\nexample-new=1/0/0\nexample-existing=1/1\s*\Z'

@@ -17,7 +17,7 @@ This template does not create a GVC.
 
 - **Your own broker passwords:** the defaults are published examples, and a new cluster refuses to start on them (see [Credentials](#credentials)). Recommended: a credentials secret (`kafka.credentialsSecretName`); without it the passwords are plain values in the release.
 - **A KRaft cluster ID of your own** for a new cluster (`kafka.secrets.kraft_cluster_id`, see [Credentials](#credentials)).
-- **Recommended while the REST Proxy is on (the default): a JAAS file secret** (`kafka_rest_proxy.jaas_conf_secret`, see [REST Proxy credentials](#rest-proxy-credentials)).
+- **A JAAS file secret** (`kafka_rest_proxy.jaas_conf_secret`, see [REST Proxy credentials](#rest-proxy-credentials)): required when `kafka.credentialsSecretName` is set and the REST Proxy is on (the default); recommended otherwise.
 - The Kafbat UI (on by default) waits for its configuration secret; see [Kafbat configuration example](#kafbat-configuration-example).
 - **Recommended for each Kafka Connect group: a REST API users secret** (`rest_auth_secret`, see [Kafka Connect REST API authentication](#kafka-connect-rest-api-authentication)). Without it the REST API has no authentication.
 - **With `kafka_connectors[].secrets`: those secrets**, created before install (by hand or synced by the ESS template), and `rest_auth_secret`, which is then required. See [Connector credentials](#connector-credentials).
@@ -28,9 +28,9 @@ Public listener access needs a domain you control and a dedicated load balancer 
 
 The default broker passwords in `values.yaml` (`your-admin-password` and the others) are published examples: anyone who can reach a listener could log in with them. Set your own, inline or from a secret:
 
-- **A new cluster refuses to start on an example password.** The broker log shows `REFUSING TO START: published example password in …`, naming the value keys (never the values).
-- **A broker that already holds cluster data starts**, with a `WARNING: published example password in …` line, so an upgrade never takes a running cluster down. Change them: see [Upgrading from 4.x](#upgrading-from-4x).
-- **Refused when you install or upgrade:** an example password on a public listener, in REST Proxy `password_properties`, or in the REST Proxy `jaas_conf` while the broker passwords come from a secret. A plain `helm upgrade` also refuses every other example password; `cpln helm upgrade` does not, and the broker start check above applies instead.
+- **A new cluster refuses to start on an example password.** The broker log shows `REFUSING TO START: published example password in …`, naming the value keys (never the values). A broker counts as new when its log directories hold no cluster data, so a broker you add by raising `kafka.replicas`, or one whose volume set you replace (`externalVolumeSets`), also refuses while the cluster is on example passwords: change the passwords first.
+- **A broker that already holds cluster data starts**, with a `WARNING: published example password in …` line (a `WARNING: PUBLIC LISTENER …` line for a public listener's users), so an upgrade never takes a running cluster down. Change them: see [Upgrading from 4.x](#upgrading-from-4x).
+- **Refused when you install or upgrade:** an example password set inline on a public listener, in REST Proxy `password_properties`, or in the REST Proxy `jaas_conf` while the broker passwords come from a secret. A plain `helm upgrade` also refuses every other inline example password; `cpln helm upgrade` does not, and the broker start check above applies instead.
 
 Every broker password can come from one **dictionary** secret instead of values. Create it before you install: while it is missing the brokers wait and `cpln logs` shows nothing; `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-cluster --gvc GVC_NAME -o yaml` names it. Once the secret exists the brokers start on their own within about 10 minutes, or at once after `cpln workload force-redeployment RELEASE_NAME-cluster --gvc GVC_NAME`.
 
@@ -439,6 +439,7 @@ kafka:
 - Provide **exactly one entry per `kafka.logDirs` entry, in the same order**. Use an empty string (`""`) for any log dir you still want the chart to create and manage normally.
 - If the list length doesn't match the number of log dirs, rendering fails with an explicit error — this prevents a partial list from silently leaving a log dir chart-managed and mounting a new empty volume set for it.
 - Omit `externalVolumeSets` (the default empty list) to have the chart create and manage all log volume sets under the default `<release-name>-logs-<index>` names.
+- A broker that mounts an empty volume set counts as a new broker: on a published example password it refuses to start ([Credentials](#credentials)). Change the passwords first.
 
 ### Custom Tags for Kafka Connectors
 
@@ -501,11 +502,11 @@ kafka_connectors:
 
 ### Upgrading from 4.x
 
-5.0.0 keeps every key and default of 4.x and refuses the passwords this chart has published as examples (`your-admin-password`, `your-user-password`, `your-public-user-password`, `your-inter-broker-password`, `your-controller-password`, `your-password`, `tgtgtg`, `HfcgCHp32e`, `ayd8iJwqXe`, `fkor3Dro52oodA`, `password213`, `password214`, `adminPassword`). `cpln helm upgrade` does not reuse earlier values, so check what your values file sets:
+5.0.0 keeps every key and default of 4.x and refuses the passwords this chart has published as examples (`your-admin-password`, `your-user-password`, `your-public-user-password`, `your-inter-broker-password`, `your-controller-password`, `your-password`, `tgtgtg`, `HfcgCHp32e`, `ayd8iJwqXe`, `fkor3Dro52oodA`, `password213`, `password214`, `adminPassword`, and this README's `THE_…_PASSWORD` placeholders). `cpln helm upgrade` does not reuse earlier values, so check what your values file sets:
 
 - **Your own passwords (inline or in a credentials secret):** nothing to do.
 - **Some passwords set, some left out:** every key you left out runs on its example, for example an admin password you set while `inter_broker_password` and `controller_password` kept theirs. The brokers keep starting with a WARNING that names those keys. Do not "fix" it by adding new values in the same upgrade: a new inter-broker or controller password on one restarted broker splits it from the others. Keep the examples for now (they are what the cluster runs on), then change them as below.
-- **On the examples (you never set the passwords):** the cluster keeps running after the upgrade, with a WARNING, and anyone who can reach a listener can log in as its admin. To take them out of the release values first, put the passwords the cluster runs on in a credentials secret, then upgrade with `credentialsSecretName` set; for the default listener and users:
+- **On the examples (you never set the passwords):** with `cpln helm upgrade` the cluster keeps running after the upgrade, with a WARNING, and anyone who can reach a listener can log in as its admin. A plain `helm upgrade` refuses inline examples at render, before anything changes. To take them out of the release values first, put the passwords the cluster runs on in a credentials secret, then upgrade with `credentialsSecretName` set; for the default listener and users:
   ```bash
   cpln secret create-dictionary --name my-kafka-credentials \
     --entry inter-broker-password=your-inter-broker-password \
@@ -513,8 +514,10 @@ kafka_connectors:
     --entry client-admin-password=your-admin-password \
     --entry client-user-password=your-user-password
   ```
-  Changing the passwords of a running cluster (every client, the REST Proxy, Kafbat and Kafka Connect log in with them) is a separate operation: plan it, it is not part of this upgrade. Until then keep the listeners closed to clients you do not trust.
-- **A public listener must get its own passwords in the same upgrade**: the chart refuses an example password on it (inline), and a broker refuses to start on one from the credentials secret. Only that listener's users are affected; set the new passwords in your values (or update the secret's `<listener>-<username>-password` keys) before you upgrade, and give them to its clients.
+  With the REST Proxy on, the same upgrade must also set `kafka_rest_proxy.jaas_conf_secret`: create it as in [REST Proxy credentials](#rest-proxy-credentials) with `THE_CLIENT_ADMIN_PASSWORD` replaced by the admin password the cluster runs on (`your-admin-password` here). The chart refuses a `jaas_conf` with an example password while the broker passwords come from a secret.
+
+  These are still the published examples, so change them afterwards. Changing the passwords of a running cluster (every client, the REST Proxy, Kafbat and Kafka Connect log in with them) is a separate operation: plan it, it is not part of this upgrade. Until then keep the listeners closed to clients you do not trust, and do not add brokers (`kafka.replicas`) or replace volume sets: a broker with an empty log directory refuses to start on an example password.
+- **A public listener should get its own passwords in the same upgrade**: the chart refuses an example password set inline on it. One from the credentials secret does not stop a broker that holds data; it starts and logs `WARNING: PUBLIC LISTENER …`, and anyone on the internet can log in with that password until you change it. Only that listener's users are affected; set the new passwords in your values (or update the secret's `<listener>-<username>-password` keys) before you upgrade, and give them to its clients.
 - **REST Proxy:** inline `password_properties` with an example password is refused (the proxy is public by default). With broker passwords from a secret, a `jaas_conf` with an example password is refused: set `jaas_conf_secret`.
 - **KRaft cluster ID:** keep the ID the cluster was formatted with; `your-kraft-cluster-id` stays the default.
 

@@ -2056,15 +2056,16 @@ user in with them. ONE list: the wizard rule copies it (kafka.validateNoExampleP
 
 Where each one is refused:
 - public listener (publicAddress / directReplicaRouting), inline: render (always; no
-  default has one). From the credentials secret: the broker start script (always).
+  default has one). From the credentials secret: the broker start script, as below,
+  with a WARNING that says the listener is public.
 - REST Proxy password_properties (inline): render (always; no default has one).
 - REST Proxy with a credentials secret and no jaas_conf_secret while jaas_conf still
   logs in with an example: render (always; the default install is inline).
 - every other broker password (internal listeners, inter-broker, controller), inline or
   from the secret: render on `.Release.IsUpgrade` (plain `helm upgrade`), and the broker
-  start script: a broker with no formatted log dir (a new install) refuses to start; one
-  that already holds cluster data starts and logs a WARNING naming the keys, so an
-  upgrade never takes a running cluster down. `cpln helm upgrade` renders with
+  start script: a broker with no formatted log dir (a new install, an added replica, a
+  fresh volume) refuses to start; one that already holds cluster data starts and logs a
+  WARNING naming the keys, so an upgrade never takes a running cluster down. `cpln helm upgrade` renders with
   `helm template`, where IsUpgrade is false.
 ================================================================================
 */}}
@@ -2082,6 +2083,13 @@ fkor3Dro52oodA
 password213
 password214
 adminPassword
+THE_ADMIN_PASSWORD
+THE_CLICKHOUSE_PASSWORD
+THE_CLIENT_ADMIN_PASSWORD
+THE_KAFKA_PASSWORD
+THE_KAFKA_UI_PASSWORD
+THE_KEYSTORE_PASSWORD
+THE_PUBLIC_USER_PASSWORD
 {{- end -}}
 
 {{/* A listener reachable from outside the GVC. Call with the listener map. */}}
@@ -2214,20 +2222,22 @@ if is_example_password "${ {{- include "kafka.credEnvName" (dict "listener" $l.n
 if is_example_password "${KCRED_INTER_BROKER_PASSWORD:-}"; then EXAMPLE_INTERNAL="${EXAMPLE_INTERNAL} {{ $secret }}.inter-broker-password"; fi
 if is_example_password "${KCRED_CONTROLLER_PASSWORD:-}"; then EXAMPLE_INTERNAL="${EXAMPLE_INTERNAL} {{ $secret }}.controller-password"; fi
 {{- end }}
-if [ -n "${EXAMPLE_PUBLIC}" ]; then
-    echo "REFUSING TO START: published example password in${EXAMPLE_PUBLIC} (a public listener). Set your own and restart the brokers." >&2
-    exit 1
-fi
-if [ -n "${EXAMPLE_INTERNAL}" ]; then
+if [ -n "${EXAMPLE_PUBLIC}${EXAMPLE_INTERNAL}" ]; then
     FORMATTED=""
     for d in {{ splitList "," .Values.kafka.logDirs | join " " }}; do
         if [ -f "$d/meta.properties" ]; then FORMATTED="$d"; fi
     done
     if [ -z "${FORMATTED}" ]; then
-        echo "REFUSING TO START: published example password in ${EXAMPLE_INTERNAL# } (new cluster). Set your own (README: Credentials)." >&2
+        EXAMPLE_ALL="${EXAMPLE_PUBLIC:+${EXAMPLE_PUBLIC} (public listener)}${EXAMPLE_INTERNAL}"
+        echo "REFUSING TO START: published example password in ${EXAMPLE_ALL# } (new cluster or empty log directory). Set your own (README: Credentials)." >&2
         exit 1
     fi
-    echo "WARNING: published example password in ${EXAMPLE_INTERNAL# }. This cluster already holds data, so it starts; change these passwords (README: Upgrading from 4.x)." >&2
+    if [ -n "${EXAMPLE_PUBLIC}" ]; then
+        echo "WARNING: PUBLIC LISTENER on a published example password: ${EXAMPLE_PUBLIC# }. Anyone on the internet can log in with it. This broker holds data, so it starts; change it now (README: Upgrading from 4.x)." >&2
+    fi
+    if [ -n "${EXAMPLE_INTERNAL}" ]; then
+        echo "WARNING: published example password in ${EXAMPLE_INTERNAL# }. This broker holds data, so it starts; change these passwords (README: Upgrading from 4.x)." >&2
+    fi
 fi
 {{- end -}}
 

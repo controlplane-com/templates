@@ -55,7 +55,7 @@ to published `your-…` examples that a new cluster refuses to start on (5.0.0).
   admin password in clear. Bumping it to 4.4.0 would let it drop that scaffolding and turn the health sidecar
   and exporter back on; not done (separate change, its own test round).
 - **Uninstalling deletes the volumesets**, and with them every topic's log.
-- Known, not fixed: `appVersion: "3.9"` vs image `3.9.1` (display only); a connector with neither `listener` nor `bootstrap.servers` fails to render (`kafka.bootstrapAddress`
+- Known, not fixed: a connector with neither `listener` nor `bootstrap.servers` fails to render (`kafka.bootstrapAddress`
   is missing).
 
 ## Example passwords refused (5.0.0, #5630)
@@ -65,15 +65,16 @@ default install ran SASL listeners anyone in reach could log into as superuser `
 2026-12-08: keep every key and default (ruling 2026-10-21), refuse only the published examples.
 - **One list:** `kafka.examplePasswords` in `_helpers.tpl` (every password the chart, its comments or README ever
   published: `your-…`, `your-password`, `tgtgtg`, `HfcgCHp32e`, `ayd8iJwqXe`, `fkor3Dro52oodA`, `password213/214`,
-  `adminPassword`). The wizard copies it twice (tw has no `let`; each rule binds it with `[[…]].all(ex, …)`).
+  `adminPassword`, and the README's `THE_*` password placeholders). The wizard copies it twice (tw has no `let`; each rule binds it with `[[…]].all(ex, …)`).
 - **`cpln helm upgrade` renders with `helm template` and no `--is-upgrade`** (read in cpln CLI 3.11.0,
   `helm/functions.js` `runHelmTemplate`), so `.Release.IsUpgrade` is always false there; the chart cannot tell an
   install from an upgrade at render. Hence the split:
   - render, always: public listener (inline), REST `password_properties`, REST `jaas_conf` in secret mode;
   - render on IsUpgrade (plain helm only): every other inline example;
   - broker start script: example (inline flag rendered from values, or the secret's `KCRED_` env) + no
-    `meta.properties` in any log dir → `REFUSING TO START` exit 1; with data → `WARNING` and start; public
-    listener from the secret → refuse always.
+    `meta.properties` in any log dir → `REFUSING TO START` exit 1 (also an added replica or a replaced/empty
+    volume set); with data → `WARNING` and start (public listener: `WARNING: PUBLIC LISTENER`). An upgrade
+    never takes a running cluster down.
 - **Wizard:** install error when the user picks inline with examples; always error for public/REST; upgrade
   keeping internal examples is a WARNING (an error would fail on the chart defaults, `DEFAULT_RULE_FAILED`).
 - **REST `jaas_conf` derivation (inline mode):** `"your-admin-password"` in it becomes the first SASL admin's

@@ -119,7 +119,7 @@ Langfuse and ClickHouse reach GCS over its S3-compatible endpoint, so this path 
 
 1. Create your bucket and set `objectStore.gcp.bucket` to its name.
 
-2. Create a service account, grant it `roles/storage.objectAdmin` on the bucket, and create an HMAC key for it:
+2. Create a service account, grant it `roles/storage.objectAdmin` on the bucket only (no project-level role, which would reach every bucket in the project), and create an HMAC key for it:
 
 ```bash
 gcloud config set project YOUR_PROJECT_ID
@@ -128,7 +128,7 @@ gcloud storage buckets create gs://YOUR_BUCKET_NAME
 
 gcloud iam service-accounts create langfuse-storage
 
-gcloud projects add-iam-policy-binding $(gcloud config get-value project) \
+gcloud storage buckets add-iam-policy-binding gs://YOUR_BUCKET_NAME \
   --member="serviceAccount:langfuse-storage@$(gcloud config get-value project).iam.gserviceaccount.com" \
   --role="roles/storage.objectAdmin"
 

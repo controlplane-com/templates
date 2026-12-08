@@ -1,0 +1,11 @@
+# coraza 1.2.1 — the default install: one WAF workload (autoscaling 1-3 on CPU) in one location, audit log
+# parts ABDEFHIJZ (no knob). The template protects a workload the user already runs; CI has none, so the target is
+# an internal address nothing answers at. Blocked requests never reach it, which is all the checks need, and a
+# clean request gets the proxy's own error instead of a 403.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+values:
+  targetWorkload: "{release}-e2e-target.{gvc}.cpln.local"
+  targetPort: 8080
+

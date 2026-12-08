@@ -29,6 +29,10 @@ spec:
       env:
         - name: CONFIG_FILEPATH
           value: /tmp/redpanda-console/config.yaml
+        # A changed startup script does not restart the console on its own (a
+        # mounted secret's content is not part of the workload spec), so its hash is.
+        - name: REDPANDA_CONSOLE_INIT_CHECKSUM
+          value: {{ include (print $.Template.BasePath "/secret-console-init.yaml") . | sha256sum | trunc 16 | quote }}
         - name: REDPANDA_CONSOLE_USERNAME
           value: 'cpln://secret/{{ $adminUser.credentialsSecretName }}.username'
         - name: REDPANDA_CONSOLE_PASSWORD
@@ -60,7 +64,8 @@ spec:
   firewallConfig:
     {{- if or (hasKey .Values.redpanda_console.firewall "external_inboundAllowCIDR") (hasKey .Values.redpanda_console.firewall "external_outboundAllowCIDR") }}
     external:
-      inboundAllowCIDR: {{- if .Values.redpanda_console.firewall.external_inboundAllowCIDR }}{{ .Values.redpanda_console.firewall.external_inboundAllowCIDR | splitList "," | toYaml | nindent 8 }}{{- else }} []{{- end }}
+      {{- $inbound := include "redpanda.cidrList" .Values.redpanda_console.firewall.external_inboundAllowCIDR | fromJsonArray }}
+      inboundAllowCIDR: {{- if $inbound }}{{ $inbound | toYaml | nindent 8 }}{{- else }} []{{- end }}
       outboundAllowCIDR: {{- if .Values.redpanda_console.firewall.external_outboundAllowCIDR }}{{ .Values.redpanda_console.firewall.external_outboundAllowCIDR | splitList "," | toYaml | nindent 8 }}{{- else }} []{{- end }}
     {{- end }}
     {{- if hasKey .Values.redpanda_console.firewall "internal_inboundAllowType" }}

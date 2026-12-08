@@ -1,10 +1,7 @@
 # Redpanda
 
-> **Upgrading from 1.1.0:** resource blocks that expose both a floor and a ceiling now name the
-> ceiling `maxCpu`/`maxMemory` instead of `cpu`/`memory`, so it is no longer ambiguous which number
-> is the limit. Rename those two keys in your values; an upgrade that still carries the old names is
-> refused at render. Blocks that expose only a limit keep the bare `cpu`/`memory` names.
-
+> **Upgrading from 1.x:** the Admin API now requires a superuser login, and the public firewall
+> lists refuse whole-internet ranges. See [Upgrading from 1.x](#upgrading-from-1x) before you upgrade.
 
 Redpanda is a Kafka-compatible streaming platform written in C++. It implements the Kafka wire protocol natively, so any Kafka client, SDK, or tool works with it without modification. This template deploys a stateful Redpanda broker cluster with SASL authentication, Schema Registry, an optional HTTP Proxy, and an optional web console.
 
@@ -12,7 +9,7 @@ Redpanda is a Kafka-compatible streaming platform written in C++. It implements 
 
 - **Broker cluster** — a `stateful` workload of 1, 3, or 5 Redpanda brokers forming a Raft quorum, each with its own persistent volume
 - **Volume set** — one block volume per broker, holding the topic data directory
-- **Startup-script secret** — assembles `redpanda.yaml` inside the container from the injected SASL credentials
+- **Startup-script secret** — assembles `redpanda.yaml` and the first-boot cluster properties inside the container from the injected SASL credentials
 - **Console** (optional, on by default) — Redpanda Console web UI, closed to the internet by default
 - **Console startup-script secret** (optional) — assembles the console config inside the container
 - **Identity + policy** — grants the workloads `reveal` on exactly the secrets they mount
@@ -22,7 +19,7 @@ Redpanda is a Kafka-compatible streaming platform written in C++. It implements 
 
 **Create the SASL credential secrets BEFORE you install.** Every entry in `redpanda.auth.users` names a `dictionary` secret holding the keys `username` and `password`. If a named secret does not exist, the deployment wedges silently — see Important Notes for how to diagnose that.
 
-The first entry is the cluster superuser: the console, the Schema Registry client and (when enabled) the HTTP Proxy all authenticate to the brokers as it.
+The first entry is the cluster superuser: the console, the Schema Registry client, (when enabled) the HTTP Proxy and the brokers' own hooks authenticate as it, to the Kafka API and to the Admin API.
 
 ```sh
 cpln secret create-dictionary \
@@ -90,7 +87,9 @@ redpanda:
     superusers: []                        # extra usernames created outside this chart
 ```
 
-**Listeners** — the Kafka, Admin API, Schema Registry and (optional) HTTP Proxy ports:
+A user that is not a superuser is denied on every topic until you grant it ACLs with `rpk security acl create`.
+
+**Listeners** — the Kafka, Admin API, Schema Registry and (optional) HTTP Proxy ports. The Admin API requires HTTP basic auth as a superuser:
 
 ```yaml
 redpanda:
@@ -111,15 +110,7 @@ redpanda:
       port: 8082
 ```
 
-**ACLs** — with `allowEveryoneIfNoAclFound: false`, a client with no matching ACL is denied:
-
-```yaml
-redpanda:
-  acl:
-    allowEveryoneIfNoAclFound: false
-```
-
-**Cluster identity and extra broker properties**:
+**Cluster identity and extra cluster properties** — `extra_configurations` and the chart's own cluster properties (superusers, SASL, the Admin API login, default replication) are re-applied on every start of broker 0, so a value you change takes effect on upgrade, and a change made with `rpk cluster config set` to one of them is reset:
 
 ```yaml
 redpanda:
@@ -127,16 +118,16 @@ redpanda:
     cluster_id: ""                         # empty = generated on first boot
   extra_configurations: {}
     # auto_create_topics_enabled: false
-    # log_retention_ms: 604800000
+    # log_retention_ms: '604800000'        # quote numbers of a million or more
 ```
 
-**Broker firewall** — comment a rule out to disable that traffic entirely:
+**Broker firewall** — comment a rule out to disable that traffic entirely. `external_inboundAllowCIDR` is for external Kafka access only; without it, a `/0` range is refused:
 
 ```yaml
 redpanda:
   firewall:
     internal_inboundAllowType: "same-gvc"  # same-org / same-gvc / workload-list / none
-    # external_inboundAllowCIDR: 0.0.0.0/0
+    # external_inboundAllowCIDR: "203.0.113.10/32"   # your Kafka clients' ranges, comma-separated
     # inboundAllowWorkload:
     #   - //gvc/my-gvc/workload/my-app
     # external_outboundAllowCIDR: "0.0.0.0/0"
@@ -158,7 +149,7 @@ redpanda_console:
   # domain: console.example.com               # requires opening external inbound below
   firewall:
     # internal_inboundAllowType: "same-gvc"
-    # external_inboundAllowCIDR: "0.0.0.0/0"  # publishes an unauthenticated admin UI
+    # external_inboundAllowCIDR: "203.0.113.10/32"  # specific ranges only; see Redpanda Console
     external_outboundAllowCIDR: "0.0.0.0/0"
 ```
 
@@ -167,7 +158,7 @@ redpanda_console:
 | What | Address | Credentials |
 |---|---|---|
 | Kafka API | `{release}-cluster.{gvc}.cpln.local:9092` | SASL, from your credentials secret |
-| Admin API | `{release}-cluster.{gvc}.cpln.local:9644` | none — unauthenticated inside the GVC, for **reads and writes** |
+| Admin API | `{release}-cluster.{gvc}.cpln.local:9644` | HTTP basic as a superuser (the first SASL user); `/v1/cluster/health_overview`, `/v1/status/ready` and `/public_metrics` stay open |
 | Schema Registry | `{release}-cluster.{gvc}.cpln.local:8081` | HTTP basic, same SASL credentials |
 | HTTP Proxy (if enabled) | `{release}-cluster.{gvc}.cpln.local:8082` | HTTP basic, same SASL credentials |
 | Console (if enabled) | tunnel with `cpln port-forward` — see below | none — see Redpanda Console |
@@ -189,6 +180,8 @@ rpk topic list \
   -X pass=YOUR-PASSWORD
 ```
 
+`rpk` sends the same `-X user` / `-X pass` to the Admin API as HTTP basic auth, so admin commands take them too (`rpk cluster health -X admin.hosts={release}-cluster.{gvc}.cpln.local:9644 -X user=admin -X pass=YOUR-PASSWORD`). Any other client of the Admin API sends an `Authorization: Basic` header for a superuser.
+
 ## Redpanda Console
 
 Console has **no login of its own in this build**: authentication (OIDC and basic login) and role-based authorization are Redpanda Enterprise features, so an unlicensed console runs in "static service account" mode — there is no login screen, all users share the same access level, and that session carries the cluster superuser's SASL credentials. Anyone who can reach the console can browse and publish messages, create and delete topics, and manage consumer groups and ACLs.
@@ -200,7 +193,7 @@ cpln port-forward {release}-console 8080:8080 --gvc {gvc}
 # then open http://localhost:8080
 ```
 
-To publish it anyway — only behind your own authenticating proxy, or to an IP range you control — uncomment `redpanda_console.firewall.external_inboundAllowCIDR`, narrowed to your own CIDR rather than `0.0.0.0/0`. Setting `redpanda_console.domain` also requires external inbound to be open. Firewall changes take roughly 30 seconds to a few minutes to propagate.
+To publish it to addresses you control, list them in `redpanda_console.firewall.external_inboundAllowCIDR` (comma-separated, such as your office or VPN egress `/32`). Because the console has no login, that list is its only protection: a `/0` range, an IPv4 range broader than `/8`, an IPv6 range broader than `/32` or an entry without a prefix length is refused at install. Setting `redpanda_console.domain` also needs that list. Firewall changes take up to a few minutes to apply.
 
 ## External Kafka Access
 
@@ -230,6 +223,8 @@ redpanda:
         directReplicaRouting:
           containerPort: 9094
           publicAddress: your-domain.com
+  firewall:
+    external_inboundAllowCIDR: "203.0.113.0/24"   # your Kafka clients; any range is accepted here (SASL over TLS)
 ```
 
 Each broker advertises `{release}-cluster-{ordinal}-{location}.{domain}`; use them all as the bootstrap list:
@@ -245,21 +240,24 @@ rpk topic list \
 
 For Kafka clients: `security.protocol=SASL_SSL`, `sasl.mechanism=SCRAM-SHA-256`, and the same bootstrap list.
 
-## Upgrading from 1.0.x
+## Upgrading from 1.x
 
-Two behaviours change, both deliberately:
+`cpln helm upgrade` does not reuse earlier values: pass your values file on every upgrade. The checks below run against the values you pass.
 
-- **SASL credentials moved out of values.** `redpanda.auth.users[].username` and `.password` no longer exist; each entry now takes a `credentialsSecretName` naming a `dictionary` secret with `username` and `password`. An install that still sets the old keys fails immediately with a message naming the replacement. Create the secret with the username and password the cluster already uses — SASL users live in the cluster's own metadata on disk, so changing this value does **not** change the password of an existing cluster.
-- **The console is no longer published to the internet.** 1.0.x defaulted `redpanda_console.firewall.external_inboundAllowCIDR` to `0.0.0.0/0`; 1.1.0 leaves it commented out. If you were reaching the console at its public URL, that URL now returns 403 — use `cpln port-forward`, or set the value back explicitly, knowing the UI has no login.
+- **The Admin API requires a login.** 2.0.0 turns on `admin_api_require_auth`: every Admin API request (port 9644) needs HTTP basic auth as a superuser, except the health and readiness status endpoints and `/public_metrics`. The brokers' hooks and the console already send the first SASL user's credentials. Your own tools that call the Admin API from other workloads — `rpk` with `-X admin.hosts`, scripts, operators — must add `-X user=… -X pass=…` (or an `Authorization: Basic` header) for a superuser, or they get `403`. The login is turned on by broker 0 as it restarts during the upgrade; there is no data migration.
+- **Public firewall ranges are checked.** An upgrade is refused at render when the values you pass list `0.0.0.0/0`, `::/0` or a too-broad range in `redpanda_console.firewall.external_inboundAllowCIDR`, or a `/0` range in `redpanda.firewall.external_inboundAllowCIDR` without external Kafka access. Replace them with specific ranges, or remove them and use `cpln port-forward` for the console.
+- **Cluster properties now follow your values.** Before 2.0.0, `auth.superusers`, `extra_configurations` and the other cluster properties were read only when the cluster first formed, so later changes did nothing. From 2.0.0 broker 0 re-applies them on every start, which also resets them if they were changed with `rpk`. Before upgrading, add any superuser you granted with `rpk cluster config set superusers` to `auth.superusers`, or it loses superuser rights.
+- **`redpanda.acl.allowEveryoneIfNoAclFound` was removed.** It was never a Redpanda setting, so it had no effect: a user without a matching ACL has always been denied. `false` is still accepted; `true` is refused. Grant access with `rpk security acl create`.
+- **From 1.0.x:** each `auth.users[]` entry takes a `credentialsSecretName` naming a `dictionary` secret with `username` and `password` (the plaintext keys are refused), created with the credentials the cluster already uses. From 1.1.x: the resource limits are `maxCpu`/`maxMemory` (the old `cpu`/`memory` keys are refused).
 
 ## Important Notes
 
 - **Never turn `redpanda.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - A missing prerequisite secret wedges the deployment **silently**: `cpln logs` returns zero lines because the container never starts. The only diagnostic is `cpln workload get-deployments {release}-cluster --gvc {gvc} -o yaml` → `status.versions[].message`, which names the missing secret. After creating it, recovery takes 5.5–8.5 minutes, or run `cpln workload force-redeployment {release}-cluster --gvc {gvc}` to cut that to about 90 seconds.
 - Anyone who can reach the console acts as the cluster superuser — there is no login. Keep external inbound closed unless the console sits behind your own authenticating proxy.
-- **Console crash-loops for roughly 34 seconds on a cold install**, logging a red `Invalid credentials`. Broker-0's `postStart` hook has not created the SASL users yet; it self-heals with no action needed.
-- **The broker Admin API (port 9644) is unauthenticated for reads *and writes*, and is reachable from the whole GVC under the default `same-gvc` firewall.** Verified: a neighbouring workload with no credentials created and then deleted a SASL user through it. Any workload in the GVC can therefore administer the cluster. To narrow it, set `redpanda.firewall.internal_inboundAllowType: workload-list` and list every workload that needs the brokers in `inboundAllowWorkload`, including `RELEASE_NAME-console` when the console is on (under `same-gvc` that list only adds workloads, it narrows nothing). Until you do, treat GVC membership as equivalent to cluster admin.
-- SASL users are created on first boot of broker 0 and then live in the cluster's metadata. Editing a credentials secret afterwards does not rotate the user — update the user with `rpk security user update` and change the secret to match.
+- The console may restart a few times on a cold install, logging `Invalid credentials`, until the brokers are up; it recovers with no action needed.
+- The Admin API login is the first SASL user's credentials. If that user's username or password contains `:`, a new cluster turns the login on from broker 0's start hook shortly after it forms, rather than from its first start; choose credentials without `:` to avoid that window.
+- SASL users are created by broker 0 when it starts and then live in the cluster's metadata. Editing a credentials secret afterwards does not rotate the user — update the user with `rpk security user update` and change the secret to match.
 - `replicas` must be 1, 3, or 5; an even count cannot form a Raft quorum and is rejected at install. Changing it changes broker membership, so treat it as a deliberate cluster operation.
 - The topic-data volume set is snapshotted daily by default (`volume.snapshots.schedule: 0 0 * * *`), kept 7 days, with a final snapshot on delete. Set `schedule: ""` to keep only the final-on-delete snapshot.
 - A rolling upgrade is not serialized by the platform for a stateful workload, so brokers may restart together. Configure producers and consumers to retry.

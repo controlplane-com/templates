@@ -16,6 +16,11 @@ spec:
       command: /bin/bash
       args:
         - /scripts/redpanda-init.sh
+      # The Admin API requires a superuser login (admin_api_require_auth), so both
+      # hooks log in as users[0]: rpk reads RPK_USER / RPK_PASS / RPK_SASL_MECHANISM
+      # for Admin API basic auth, which keeps the password off the command line.
+      # /v1/cluster/health_overview is one of the Admin API's unauthenticated
+      # status endpoints, so the wait loop and the readiness probe need no login.
       lifecycle:
         postStart:
           exec:
@@ -23,6 +28,7 @@ spec:
               - /bin/bash
               - '-c'
               - |
+                export RPK_USER="$REDPANDA_USER_0_USERNAME" RPK_PASS="$REDPANDA_USER_0_PASSWORD" RPK_SASL_MECHANISM={{ .Values.redpanda.auth.saslMechanism }}
                 ORDINAL=$(echo "$HOSTNAME" | awk -F'-' '{print $NF}')
                 CLUSTER_NAME=$(echo "$HOSTNAME" | sed 's/-[0-9]*$//')
                 ADMIN="localhost:{{ .Values.redpanda.listeners.adminApi.port }}"
@@ -35,6 +41,25 @@ spec:
                 {{- range $i, $u := .Values.redpanda.auth.users }}
                 rpk security user create "$REDPANDA_USER_{{ $i }}_USERNAME" --password "$REDPANDA_USER_{{ $i }}_PASSWORD" --mechanism {{ $.Values.redpanda.auth.saslMechanism }} -X admin.hosts="${ADMIN_HOSTS}" || true
                 {{- end }}
+                # Cluster properties in a local file apply only when the cluster
+                # first forms, so the chart-managed ones are re-applied here on every
+                # start: a changed value takes effect on upgrade, and a 1.x cluster
+                # gets the Admin API login. superusers and admin_api_require_auth go
+                # in one request, so the login is never required before users[0]
+                # is a superuser.
+                json_str() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
+                SUPERUSERS="[$(json_str "$REDPANDA_USER_0_USERNAME")"
+                for u in{{ range .Values.redpanda.auth.superusers }} {{ include "redpanda.shQuote" . }}{{ end }}; do SUPERUSERS="${SUPERUSERS},$(json_str "$u")"; done
+                SUPERUSERS="${SUPERUSERS}]"
+                for attempt in $(seq 1 30); do
+                  rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true -X admin.hosts="${ADMIN_HOSTS}" && break
+                  echo "postStart: applying cluster properties failed (attempt ${attempt}), retrying" >&2
+                  sleep 5
+                done
+                {{- range $key, $value := .Values.redpanda.extra_configurations }}
+                rpk cluster config set --no-confirm {{ include "redpanda.shQuote" (printf "%s=%v" $key $value) }} -X admin.hosts="${ADMIN_HOSTS}" || echo "postStart: extra_configurations.{{ $key }} was not applied as a cluster property" >&2
+                {{- end }}
+                exit 0
         # Transfer all partition leadership off this broker before Kubernetes sends
         # SIGTERM. By the time SIGTERM arrives the broker holds no leadership, so
         # shutdown is near-instant and clients see no dropped messages.
@@ -43,7 +68,7 @@ spec:
             command:
               - /bin/bash
               - '-c'
-              - rpk cluster maintenance enable --wait -X admin.hosts=localhost:{{ .Values.redpanda.listeners.adminApi.port }} || true
+              - RPK_USER="$REDPANDA_USER_0_USERNAME" RPK_PASS="$REDPANDA_USER_0_PASSWORD" RPK_SASL_MECHANISM={{ .Values.redpanda.auth.saslMechanism }} rpk cluster maintenance enable --wait -X admin.hosts=localhost:{{ .Values.redpanda.listeners.adminApi.port }} || true
       cpu: '{{ .Values.redpanda.maxCpu }}'
       {{- if .Values.redpanda.minCpu }}
       minCpu: '{{ .Values.redpanda.minCpu }}'
@@ -128,7 +153,8 @@ spec:
   firewallConfig:
     {{- if or (hasKey .Values.redpanda.firewall "external_inboundAllowCIDR") (hasKey .Values.redpanda.firewall "external_outboundAllowCIDR") }}
     external:
-      inboundAllowCIDR: {{- if .Values.redpanda.firewall.external_inboundAllowCIDR }}{{ .Values.redpanda.firewall.external_inboundAllowCIDR | splitList "," | toYaml | nindent 8 }}{{- else }} []{{- end }}
+      {{- $inbound := include "redpanda.cidrList" .Values.redpanda.firewall.external_inboundAllowCIDR | fromJsonArray }}
+      inboundAllowCIDR: {{- if $inbound }}{{ $inbound | toYaml | nindent 8 }}{{- else }} []{{- end }}
       outboundAllowCIDR: {{- if .Values.redpanda.firewall.external_outboundAllowCIDR }}{{ .Values.redpanda.firewall.external_outboundAllowCIDR | splitList "," | toYaml | nindent 8 }}{{- else }} []{{- end }}
     {{- end }}
     {{- if hasKey .Values.redpanda.firewall "internal_inboundAllowType" }}

@@ -33,7 +33,8 @@ redpanda:
   # To disable all traffic, comment out the corresponding rule. Docs: https://docs.controlplane.com/concepts/security#firewall
   firewall:
     internal_inboundAllowType: "same-gvc" # Options: same-org / same-gvc / workload-list / none
-    # external_inboundAllowCIDR: 0.0.0.0/0
+    # Only for external Kafka access (listeners.kafka.external): your clients' ranges. /0 is refused without it.
+    # external_inboundAllowCIDR: "203.0.113.10/32"
     # inboundAllowWorkload:
     #   - //gvc/my-gvc/workload/my-app
     # external_outboundAllowCIDR: "0.0.0.0/0"
@@ -48,6 +49,7 @@ redpanda:
       #     publicAddress: redpanda.example.com
       # Uncomment to enable external Kafka access over TLS via a public domain.
 
+    # Requires HTTP basic auth as a superuser (the first SASL user); health and metrics stay open.
     adminApi:
       port: 9644
 
@@ -75,18 +77,15 @@ redpanda:
     # Extra usernames to grant superuser rights, for users created outside this chart.
     superusers: []
 
-  acl:
-    allowEveryoneIfNoAclFound: false
-
   secrets:
     # Leave empty to auto-generate on first boot. Set explicitly to preserve identity across reinstalls.
     cluster_id: ""
 
+  # Cluster properties, re-applied on every start of broker 0 (a value changed with rpk is reset).
   extra_configurations: {}
     # auto_create_topics_enabled: false
-    # log_retention_ms: 604800000
-    # log_segment_size: 134217728
-    # log_retention_bytes: -1
+    # log_retention_ms: '604800000'
+    # log_segment_size: '134217728'
 
 redpanda_console:
   enabled: true
@@ -103,9 +102,10 @@ redpanda_console:
   # Enterprise features, so in this build every visitor shares the console's own
   # SASL superuser session. External inbound is therefore CLOSED by default; reach
   # the UI with `cpln port-forward <console-workload> 8080:8080 --gvc <gvc>`.
-  # Uncommenting external_inboundAllowCIDR publishes an unauthenticated Kafka admin
-  # UI to the whole internet. Docs: https://docs.controlplane.com/concepts/security#firewall
+  # external_inboundAllowCIDR publishes that UI to the listed ranges only: each must be a
+  # specific range (no /0, IPv4 /8 or narrower, IPv6 /32 or narrower), or the install is refused.
+  # Docs: https://docs.controlplane.com/concepts/security#firewall
   firewall:
     # internal_inboundAllowType: "same-gvc"
-    # external_inboundAllowCIDR: "0.0.0.0/0"
+    # external_inboundAllowCIDR: "203.0.113.10/32"
     external_outboundAllowCIDR: "0.0.0.0/0"

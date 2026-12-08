@@ -1,0 +1,153 @@
+# Feature checks for the redpanda template. Each runs after install (and after each upgrade) on every version in
+# its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars admin_password and
+# app_password (the passwords of the SASL users admin and e2e-app).
+# Every check runs in a broker container (it has rpk and curl) and reaches the cluster by its service address,
+# the path any other workload in the GVC takes.
+checks:
+  - id: produce-consume
+    description: A message produced over SASL reaches a consumer, on a topic replicated to all three brokers.
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        set -e
+        export RPK_BROKERS={release}-cluster.{gvc}.cpln.local:9092 RPK_SASL_MECHANISM=SCRAM-SHA-256 RPK_USER=admin RPK_PASS='{admin_password}'
+        rpk topic create e2e -p 3 -r 3 >/dev/null 2>&1 || true
+        MSG="e2e-$(date +%s%N)"
+        echo "$MSG" | rpk topic produce e2e >/dev/null
+        timeout 20 rpk topic consume e2e -o start -f '%v\n' 2>/dev/null || true
+    expect:
+      stdout: "^e2e-[0-9]+$"
+    retries: 4
+    retryDelaySeconds: 30
+    timeoutSeconds: 120
+
+  - id: sasl-rejects-bad-password
+    description: The Kafka API refuses a wrong SASL password (the control for the check above).
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        rpk topic list -X brokers={release}-cluster.{gvc}.cpln.local:9092 -X sasl.mechanism=SCRAM-SHA-256 \
+          -X user=admin -X pass=wrong-password 2>&1 && echo LISTED
+    expect:
+      stdout: "(?i)sasl|authenticat"
+      notStdout: "LISTED"
+
+  - id: data-survives-upgrade-write
+    description: Writes a message tagged with the running version to a replicated topic (read back below).
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        set -e
+        export RPK_BROKERS={release}-cluster.{gvc}.cpln.local:9092 RPK_SASL_MECHANISM=SCRAM-SHA-256 RPK_USER=admin RPK_PASS='{admin_password}'
+        rpk topic create e2e-keep -p 1 -r 3 >/dev/null 2>&1 || true
+        echo "keep-{version}" | rpk topic produce e2e-keep >/dev/null && echo "WROTE keep-{version}"
+    expect:
+      stdout: "^WROTE keep-"
+
+  - id: data-survives-upgrade-read
+    description: The message written by the version this scenario installed first is still in the topic.
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        export RPK_BROKERS={release}-cluster.{gvc}.cpln.local:9092 RPK_SASL_MECHANISM=SCRAM-SHA-256 RPK_USER=admin RPK_PASS='{admin_password}'
+        # expect has no placeholders: print the wanted line, then match it again with a backreference.
+        echo "WANT=keep-{installed_version}"
+        timeout 20 rpk topic consume e2e-keep -o start -f '%v\n' 2>/dev/null || true
+    expect:
+      stdout: "(?s)^WANT=(keep-\\S+)$.*^\\1$"
+    retries: 4
+    retryDelaySeconds: 30
+    timeoutSeconds: 120
+
+  - id: app-user-created
+    description: Every SASL user in auth.users exists, and the application user can log in to the Kafka API.
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        B={release}-cluster.{gvc}.cpln.local
+        rpk security user list -X admin.hosts=$B:9644 -X sasl.mechanism=SCRAM-SHA-256 -X user=admin -X pass='{admin_password}'
+        rpk cluster info -X brokers=$B:9092 -X sasl.mechanism=SCRAM-SHA-256 -X user=e2e-app -X pass='{app_password}' \
+          >/dev/null 2>&1 && echo APP_LOGIN_OK
+    expect:
+      stdout: "(?s)^e2e-app$.*^APP_LOGIN_OK$"
+    retries: 3
+    retryDelaySeconds: 20
+
+  - id: admin-api-requires-login
+    description: >-
+      The Admin API refuses a request with no login (list users, and creating a user), refuses a wrong password,
+      and answers the superuser.
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        A=http://{release}-cluster.{gvc}.cpln.local:9644
+        # The runner fills brace placeholders, so curl's write-out variable is spelled in two parts.
+        FMT='%{'"http_code}"
+        code() { curl -s -o /dev/null -w "$FMT" "$@"; }
+        echo "ANON_LIST=$(code $A/v1/security/users)"
+        echo "ANON_CREATE=$(code -X POST -H 'Content-Type: application/json' \
+          -d '{"username":"e2e-intruder","password":"e2e-intruder-pw-123","algorithm":"SCRAM-SHA-256"}' $A/v1/security/users)"
+        echo "BAD_LIST=$(code -u admin:wrong-password $A/v1/security/users)"
+        echo "ADMIN_LIST=$(code -u 'admin:{admin_password}' $A/v1/security/users)"
+        curl -s -u 'admin:{admin_password}' $A/v1/security/users | grep -q '"e2e-intruder"' && echo INTRUDER_EXISTS || echo NO_INTRUDER
+    expect:
+      stdout: "(?s)^ANON_LIST=403$.*^ANON_CREATE=403$.*^BAD_LIST=401$.*^ADMIN_LIST=200$.*^NO_INTRUDER$"
+    retries: 3
+    retryDelaySeconds: 20
+
+  - id: admin-api-open-endpoints
+    description: >-
+      The endpoints the readiness probe and the platform's metrics scrape use stay open without a login while the
+      rest of the Admin API requires one.
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        A=http://{release}-cluster.{gvc}.cpln.local:9644
+        curl -sf $A/v1/cluster/health_overview | grep -qE '"is_healthy"\s*:\s*true' && echo HEALTH_OPEN
+        curl -sf $A/public_metrics | grep -q '^redpanda_' && echo METRICS_OPEN
+        FMT='%{'"http_code}"
+        echo "BROKERS=$(curl -s -o /dev/null -w "$FMT" $A/v1/brokers)"
+    expect:
+      stdout: "(?s)^HEALTH_OPEN$.*^METRICS_OPEN$.*^BROKERS=40[13]$"
+    retries: 3
+    retryDelaySeconds: 20
+
+  - id: cluster-properties-applied
+    description: >-
+      The chart's cluster properties are in force, including on a cluster that formed under 1.x: the Admin API
+      login is on, and the superusers and the extra property from the values are applied.
+    issue: "#5632"
+    since: 2.0.0
+    exec:
+      workload: "{release}-cluster"
+      container: redpanda
+      shell: bash
+      script: |
+        export RPK_USER=admin RPK_PASS='{admin_password}' RPK_SASL_MECHANISM=SCRAM-SHA-256
+        export RPK_ADMIN_HOSTS={release}-cluster.{gvc}.cpln.local:9644
+        echo "REQUIRE_AUTH=$(rpk cluster config get admin_api_require_auth)"
+        echo "AUTO_CREATE=$(rpk cluster config get auto_create_topics_enabled)"
+        echo "SUPERUSERS=$(rpk cluster config get superusers | tr -d ' \n')"
+    expect:
+      stdout: "(?s)^REQUIRE_AUTH=true$.*^AUTO_CREATE=false$.*^SUPERUSERS=.*admin.*e2e-extra-admin"
+    retries: 4
+    retryDelaySeconds: 30

@@ -562,7 +562,7 @@ steps:
             required: true
             min: 1
             max: 500
-            suggestions: [5, 10, 20]
+            suggestions: [4, 6, 10]
             description: They share the worker's memory, so size the worker for this many runs plus 256 MiB.
           - path: executionSandbox.scaleToZeroDelay
             type: integer
@@ -600,6 +600,14 @@ steps:
             mirrors: langflow.validateSandbox
             paths: [executionSandbox.memoryMb]
             message: Use at least 128 MB.
+          - rule: >-
+              !self.executionSandbox.enabled ||
+              (self.executionSandbox.memoryMb + 256) * 1048576 <= memoryBytes(self.executionSandbox.worker.memory)
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.memoryMb]
+            message: >-
+              A run's memory plus 256 MB must fit in the worker's memory, which the worker keeps for itself; raise the
+              worker's memory (Advanced) or lower this.
           - rule: "!self.executionSandbox.enabled || (self.executionSandbox.maxConcurrent >= 1 && self.executionSandbox.maxConcurrent <= 500)"
             mirrors: langflow.validateSandbox
             paths: [executionSandbox.maxConcurrent]
@@ -796,13 +804,25 @@ steps:
           'LANGFLOW_REDIS_QUEUE_PORT', 'LANGFLOW_RATE_LIMIT_STORAGE_URI', 'LANGFLOW_RATE_LIMIT_TRUST_PROXY',
           'LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT', 'LANGFLOW_PROMETHEUS_PORT',
           'LANGFLOW_DANGEROUSLY_ALLOW_MULTI_WORKER_WITHOUT_SHARED_QUEUE', 'LF_DB_USER', 'LF_DB_PASSWORD',
-          'LF_DB_NAME', 'LF_REDIS_PASSWORD', 'LF_CPLN_MCP_KEY', 'LF_CPLN_MCP_URL']))
+          'LF_DB_NAME', 'LF_REDIS_PASSWORD', 'LF_CPLN_MCP_KEY', 'LF_CPLN_MCP_URL', 'LF_SANDBOX_GVC', 'LF_SANDBOX_WORKER',
+          'LF_SANDBOX_RUNTIME', 'LF_SANDBOX_EGRESS', 'LF_SANDBOX_IMAGE']))
         mirrors: langflow.validateEnvNames
         paths: [variableSecrets.keys, langflow.extraEnv]
         message: >-
           The chart sets the server, database, login, secret key, Redis queue and rate-limit settings itself
           (LANGFLOW_HOST, LANGFLOW_DATABASE_URL, LANGFLOW_AUTO_LOGIN, LANGFLOW_SECRET_KEY, LANGFLOW_REDIS_QUEUE_URL
-          and others, plus LF_DB_*, LF_REDIS_PASSWORD and LF_CPLN_MCP_*); remove them from the keys and extra variables.
+          and others, plus LF_DB_*, LF_REDIS_PASSWORD, LF_CPLN_MCP_* and LF_SANDBOX_*); remove them from the keys and extra variables.
+      - rule: >-
+          !self.executionSandbox.enabled ||
+          (self.variableSecrets.keys + self.langflow.extraEnv.map(e, e.name)).all(n,
+          !(n.upperAscii() in ['LANGFLOW_SANDBOX_BACKEND', 'LANGFLOW_SANDBOX_BACKEND_PLUGINS',
+          'LANGFLOW_SANDBOX_TIMEOUT_SECONDS', 'LANGFLOW_SANDBOX_MEMORY_MB', 'LANGFLOW_SANDBOX_ALLOW_NETWORK',
+          'LANGFLOW_SANDBOX_ALLOWED_DOMAINS']))
+        mirrors: langflow.validateEnvNames
+        paths: [variableSecrets.keys, langflow.extraEnv]
+        message: >-
+          With the execution sandbox on, the chart sets Langflow's LANGFLOW_SANDBOX_* settings from the Execution
+          sandbox section; remove them from the keys and extra variables.
       - rule: (self.variableSecrets.keys + self.langflow.extraEnv.map(e, e.name)).all(n, !n.startsWith('CPLN_'))
         mirrors: langflow.validateEnvNames
         paths: [variableSecrets.keys, langflow.extraEnv]

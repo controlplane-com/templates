@@ -57,7 +57,7 @@ executionSandbox:
   image: ""                     # image each run uses, e.g. python:3.12-slim (needs egress: open); "" = the worker's Debian python3
   timeoutSeconds: 30            # per run (1-300); waking an idle worker is not counted
   memoryMb: 256                 # per run (128 or more)
-  maxConcurrent: 10             # runs at once (1-500); they share the worker's memory
+  maxConcurrent: 6              # runs at once (1-500); they share the worker's memory
   scaleToZeroDelay: 900         # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
   worker:
     cpu: 1000m

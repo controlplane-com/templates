@@ -192,7 +192,7 @@ done("error", "not registered: Langflow answered HTTP %d to the registration" % 
 
 {{/*
 Writes the "cpln" sandbox backend (files/) under /tmp/lf-sandbox-plugin, which is on PYTHONPATH: Langflow finds
-it through its lfx.sandbox_backends entry point. Nothing is installed or downloaded. Langflow refuses to start
+it through its lfx.sandbox_backends entry point (prepended, so a PYTHONPATH from the image or extraEnv still applies). Nothing is installed or downloaded. Langflow refuses to start
 when the backend it is told to use cannot be loaded, so code never falls back to running in-process.
 */}}
 {{- define "langflow.sandboxPluginScript" -}}
@@ -207,6 +207,7 @@ LF_SANDBOX_EOF
 cat > /tmp/lf-sandbox-plugin/cpln_sandbox_langflow-1.0.0.dist-info/entry_points.txt <<'LF_SANDBOX_EOF'
 {{ .Files.Get "files/entry_points.txt" }}
 LF_SANDBOX_EOF
+export PYTHONPATH="/tmp/lf-sandbox-plugin${PYTHONPATH:+:${PYTHONPATH}}"
 {{- end }}
 
 {{/* Double every $ (container args expand $(VAR) and collapse $$). */}}
@@ -221,7 +222,7 @@ langflow.extraEnv and variableSecrets.keys, with the CPLN_ prefix. Authenticatio
 switched off: the AUTO_LOGIN names are on this list.
 */}}
 {{- define "langflow.reservedEnv" -}}
-LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_DB_IN_CONFIG_DIR LANGFLOW_KNOWLEDGE_BASES_DIR LANGFLOW_DATABASE_URL LANGFLOW_DB_CONNECTION_SETTINGS LANGFLOW_POOL_SIZE LANGFLOW_MAX_OVERFLOW LANGFLOW_AUTO_LOGIN LANGFLOW_SKIP_AUTH_AUTO_LOGIN LANGFLOW_NEW_USER_IS_ACTIVE LANGFLOW_SUPERUSER LANGFLOW_SUPERUSER_PASSWORD LANGFLOW_SECRET_KEY LANGFLOW_JOB_QUEUE_TYPE LANGFLOW_REDIS_QUEUE_URL LANGFLOW_REDIS_QUEUE_HOST LANGFLOW_REDIS_QUEUE_PORT LANGFLOW_RATE_LIMIT_STORAGE_URI LANGFLOW_RATE_LIMIT_TRUST_PROXY LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT LANGFLOW_PROMETHEUS_PORT LANGFLOW_DANGEROUSLY_ALLOW_MULTI_WORKER_WITHOUT_SHARED_QUEUE LF_DB_USER LF_DB_PASSWORD LF_DB_NAME LF_REDIS_PASSWORD LF_CPLN_MCP_KEY LF_CPLN_MCP_URL PYTHONPATH LF_SANDBOX_GVC LF_SANDBOX_WORKER LF_SANDBOX_RUNTIME LF_SANDBOX_EGRESS LF_SANDBOX_IMAGE
+LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_DB_IN_CONFIG_DIR LANGFLOW_KNOWLEDGE_BASES_DIR LANGFLOW_DATABASE_URL LANGFLOW_DB_CONNECTION_SETTINGS LANGFLOW_POOL_SIZE LANGFLOW_MAX_OVERFLOW LANGFLOW_AUTO_LOGIN LANGFLOW_SKIP_AUTH_AUTO_LOGIN LANGFLOW_NEW_USER_IS_ACTIVE LANGFLOW_SUPERUSER LANGFLOW_SUPERUSER_PASSWORD LANGFLOW_SECRET_KEY LANGFLOW_JOB_QUEUE_TYPE LANGFLOW_REDIS_QUEUE_URL LANGFLOW_REDIS_QUEUE_HOST LANGFLOW_REDIS_QUEUE_PORT LANGFLOW_RATE_LIMIT_STORAGE_URI LANGFLOW_RATE_LIMIT_TRUST_PROXY LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT LANGFLOW_PROMETHEUS_PORT LANGFLOW_DANGEROUSLY_ALLOW_MULTI_WORKER_WITHOUT_SHARED_QUEUE LF_DB_USER LF_DB_PASSWORD LF_DB_NAME LF_REDIS_PASSWORD LF_CPLN_MCP_KEY LF_CPLN_MCP_URL LF_SANDBOX_GVC LF_SANDBOX_WORKER LF_SANDBOX_RUNTIME LF_SANDBOX_EGRESS LF_SANDBOX_IMAGE
 {{- end }}
 
 {{/* Langflow's own sandbox settings: set by the chart, so refused in extraEnv, while executionSandbox.enabled. */}}
@@ -421,6 +422,14 @@ point at :6379 inside the GVC. Runs from templates/validate/redis/auth.yaml too.
 {{- end -}}
 {{- if lt (int $s.memoryMb) 128 -}}
 {{- fail (printf "langflow: executionSandbox.memoryMb must be at least 128 (got %v)" $s.memoryMb) -}}
+{{- end -}}
+{{- $wm := toString $s.worker.memory -}}
+{{- $wmMi := 0 -}}
+{{- if regexMatch "^[0-9]+Gi$" $wm -}}{{- $wmMi = mul (int (trimSuffix "Gi" $wm)) 1024 -}}
+{{- else if regexMatch "^[0-9]+Mi$" $wm -}}{{- $wmMi = int (trimSuffix "Mi" $wm) -}}
+{{- end -}}
+{{- if and (gt $wmMi 0) (gt (add (int $s.memoryMb) 256) $wmMi) -}}
+{{- fail (printf "langflow: executionSandbox.memoryMb (%v) plus 256 must fit in executionSandbox.worker.memory (%s) — the worker keeps that much for itself, so every run would be refused. Raise worker.memory or lower memoryMb." $s.memoryMb $wm) -}}
 {{- end -}}
 {{- $c := int $s.maxConcurrent -}}
 {{- if or (lt $c 1) (gt $c 500) -}}

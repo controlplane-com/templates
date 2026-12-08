@@ -78,8 +78,6 @@ spec:
         {{- end }}
         {{- with .Values.executionSandbox }}{{ if .enabled }}
         # Python Interpreter code runs in the Control Plane sandbox worker (templates/sandbox.yaml), never in-process.
-        - name: PYTHONPATH
-          value: /tmp/lf-sandbox-plugin
         - name: LANGFLOW_SANDBOX_BACKEND
           value: cpln
         - name: LANGFLOW_SANDBOX_BACKEND_PLUGINS

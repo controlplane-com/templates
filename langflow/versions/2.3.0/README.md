@@ -48,6 +48,7 @@ Secret names are org-wide, so give each release its own secrets. Langflow refuse
 - Provider keys: a dictionary secret whose keys (such as `OPENAI_API_KEY`) you list in `variableSecrets.keys`.
 - A Redis password: a dictionary secret with a URL-safe `password` key.
 - Backups: a bucket and a Control Plane cloud account, set up as in the [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) template. On AWS you also need a bucket-scoped IAM policy.
+- The execution sandbox: your org's sandbox GVC (placed on `oci-us-ashburn-1`), named in `executionSandbox.gvc`; see **Execution sandbox**.
 - The Control Plane MCP server: an opaque secret holding a service-account key, named in `cplnMcp.keySecretName`. Langflow's MCP client cannot sign in with OAuth, so every flow that uses the server acts as this service account. Give it only what your flows need. This example lets it view one GVC:
 
 ```bash
@@ -116,14 +117,14 @@ executionSandbox:
   image: ""                     # image each run uses, e.g. python:3.12-slim (needs egress: open); "" = the worker's Debian python3
   timeoutSeconds: 30            # per run (1-300); waking an idle worker is not counted
   memoryMb: 256                 # per run (128 or more)
-  maxConcurrent: 10             # runs at once (1-500); they share the worker's memory
+  maxConcurrent: 6              # runs at once (1-500); they share the worker's memory
   scaleToZeroDelay: 900         # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
   worker:
     cpu: 1000m
     memory: 2Gi
 ```
 
-Each run of a **Python Interpreter** component (or the legacy **Python REPL** tool, including when an agent calls it as a tool) opens a session on the worker, runs the code with `python3` and deletes the session. The code sees none of Langflow's environment, secrets or files, and its output, errors and exit code come back to the flow. Size `worker.memory` for `maxConcurrent` runs of `memoryMb` each, plus 256 MiB.
+Each run of a **Python Interpreter** component (or the legacy **Python REPL** tool, including when an agent calls it as a tool) opens a session on the worker, runs the code with `python3` and deletes the session. The code sees none of Langflow's environment, secrets or files, and its output, errors and exit code come back to the flow. Size `worker.memory` for `maxConcurrent` runs of `memoryMb` each, plus 256 MiB; a run is refused while the worker has no room for it.
 
 Every sandbox in an org lives in its sandbox GVC, placed on `oci-us-ashburn-1`. Find its name before you install and set `executionSandbox.gvc` to it:
 

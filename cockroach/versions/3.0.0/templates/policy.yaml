@@ -14,4 +14,5 @@ targetLinks:
   - //secret/{{ include "cockroach.secretDatabase.name" . }}
   {{- if .Values.pgbouncer.enabled }}
   - //secret/{{ include "cockroach.pgbouncer.secretStartup.name" . }}
+  - //secret/{{ .Values.pgbouncer.usersSecretName }}
   {{- end }}

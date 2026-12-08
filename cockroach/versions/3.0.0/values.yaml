@@ -22,7 +22,7 @@ resources:
 
 database:
   name: mydb
-  user: myuser
+  user: myuser   # created on first deploy; its password lives in pgbouncer.usersSecretName
 
 volumeset:
   capacity: 10 # Initial capacity in GiB (minimum is 10)
@@ -35,13 +35,27 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
+# Who can reach the CockroachDB nodes (SQL on 26257, admin UI on 8080) while PgBouncer is DISABLED.
+# The nodes run in insecure mode and accept any SQL user, root included, WITHOUT a password, so
+# with PgBouncer off the chart accepts only `workload-list` and refuses same-gvc / same-org at
+# render. Every workload you list here can connect as root. With PgBouncer on (the default) this
+# block is ignored: the nodes then accept this release's own workloads and nothing else.
 internal_access:
-  type: same-gvc # options: same-gvc, same-org, workload-list; used for CockroachDB when pgbouncer is disabled
-  workloads:  # Note: can only be used if type is workload-list
+  type: workload-list # the only value accepted while pgbouncer.enabled is false
+  workloads:
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 pgbouncer:
   enabled: true
+  # REQUIRED PREREQUISITE SECRET while PgBouncer is on — CREATE IT BEFORE YOU INSTALL.
+  # A `dictionary` secret whose keys are SQL user names and whose values are their passwords.
+  # It must hold a key named after `database.user` (myuser by default); add a key for every
+  # other SQL user you create yourself. PgBouncer accepts only the users in this secret, each
+  # with its password (scram-sha-256). `root`, `node` and `admin` are never accepted, even if
+  # listed: administer the cluster with `cpln workload exec` (see the README).
+  # If the secret is missing, PgBouncer never starts. Create it with:
+  #   cpln secret create-dictionary --name my-cockroach-users --entry myuser="$(openssl rand -hex 24)"
+  usersSecretName: my-cockroach-users
   image: edoburu/pgbouncer:v1.25.1-p0
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # number of real CockroachDB connections PgBouncer maintains per pod
@@ -55,7 +69,7 @@ pgbouncer:
   clientLoginTimeout: 10    # seconds before rejecting a client waiting for login (default 60)
   queryWaitTimeout: 10      # seconds before rejecting a logged-in client waiting for a server connection (default 120)
   internal_access:
-    type: same-gvc # options: same-gvc, same-org, workload-list; controls who can connect to PgBouncer
+    type: same-gvc # options: same-gvc, same-org, workload-list; who can reach PgBouncer (every client still needs a password)
     workloads:  # Note: can only be used if type is workload-list
       #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
   resources:

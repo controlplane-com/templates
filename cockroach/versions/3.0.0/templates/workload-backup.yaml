@@ -15,18 +15,15 @@ spec:
       env:
         - name: BACKUP_PROVIDER
           value: {{ .Values.backup.provider }}
+        {{- /*
+          Straight to the nodes on 26257, PgBouncer or not (3.0.0). backup.sh runs
+          `cockroach sql --insecure` as root, which PgBouncer no longer accepts;
+          the nodes' firewall admits this cron (cockroach.ownWorkloadLinks).
+        */}}
         - name: COCKROACH_HOST
-          {{- if .Values.pgbouncer.enabled }}
-          value: {{ include "cockroach.pgbouncer.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-          {{- else }}
           value: {{ include "cockroach.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-          {{- end }}
         - name: COCKROACH_PORT
-          {{- if .Values.pgbouncer.enabled }}
-          value: "5432"
-          {{- else }}
           value: "26257"
-          {{- end }}
         - name: COCKROACH_DB
           value: {{ .Values.database.name | quote }}
       {{- if eq .Values.backup.provider "aws" }}

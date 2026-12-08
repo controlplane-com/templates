@@ -305,6 +305,30 @@ same omission that broke pgedge's backups (measured 2026-08-28: ten consecutive
 {{- end }}
 {{- end -}}
 
+{{/*
+3.0.0 (ticket 5632). The nodes run in insecure mode: any SQL user, root included,
+logs in without a password. Two things therefore keep that port closed to anyone
+who is not this release:
+
+- With PgBouncer ON, clients authenticate to PgBouncer with a password from the
+  prerequisite users secret, and the nodes' firewall admits this release's own
+  workloads only. The secret name is required.
+- With PgBouncer OFF, clients reach the nodes directly, so only an explicit
+  workload-list is accepted: same-gvc / same-org would hand root to every
+  workload in the GVC / org.
+*/}}
+{{- define "cockroach.validateAuth" -}}
+{{- if .Values.pgbouncer.enabled -}}
+{{- if not (trim (toString (.Values.pgbouncer.usersSecretName | default ""))) -}}
+{{- fail "cockroach 3.0.0: pgbouncer.usersSecretName is required while PgBouncer is on. Create a dictionary secret whose keys are SQL user names and whose values are their passwords, with at least a key named after database.user, e.g. `cpln secret create-dictionary --name my-cockroach-users --entry myuser=\"$(openssl rand -hex 24)\"`, and set pgbouncer.usersSecretName to its name. See `Upgrading from 2.x` in the README." -}}
+{{- end -}}
+{{- else -}}
+{{- if ne (toString .Values.internal_access.type) "workload-list" -}}
+{{- fail (printf "cockroach 3.0.0: internal_access.type '%s' is refused while PgBouncer is off. The nodes run in insecure mode and accept any SQL user, root included, without a password, so direct access must be limited to the workloads you list: set internal_access.type to workload-list and list your clients in internal_access.workloads (each of them can connect as root), or keep pgbouncer.enabled true so clients authenticate with a password." (toString .Values.internal_access.type)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "cockroach.validate" -}}
 {{- include "cockroach.validateNoLegacyGvc" . -}}
 {{- include "cockroach.validateLocations" . -}}
@@ -314,6 +338,7 @@ same omission that broke pgedge's backups (measured 2026-08-28: ten consecutive
 {{- include "cockroach.validateBackupLocation" . -}}
 {{- include "cockroach.validateBackupConfig" . -}}
 {{- include "cockroach.validateResourceKnobs" . -}}
+{{- include "cockroach.validateAuth" . -}}
 {{- end -}}
 
 

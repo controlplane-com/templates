@@ -31,12 +31,26 @@ spec:
         - path: /pgbouncer/start.sh
           recoveryPolicy: retain
           uri: cpln://secret/{{ include "cockroach.pgbouncer.secretStartup.name" . }}
+        {{- /*
+          The prerequisite users secret (3.0.0), a dictionary mounted whole as a
+          directory: one file per key, file name = SQL user, content = password.
+          start.sh builds PgBouncer's auth_file from it.
+        */}}
+        - path: /secrets/pgbouncer-users
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ .Values.pgbouncer.usersSecretName }}
       readinessProbe:
         exec:
           command:
             - /bin/sh
             - -c
-            - "psql -h 127.0.0.1 -p 5432 -U root -d {{ .Values.database.name }} -c 'SELECT 1' -q 2>/dev/null"
+            {{- /*
+              start.sh writes /tmp/ready.sh: a SELECT 1 through PgBouncer as
+              database.user with its password, so the probe proves both the
+              password gate and the path to the nodes. Before 3.0.0 it logged
+              in as root with no password, which the gate now refuses.
+            */}}
+            - "/bin/sh /tmp/ready.sh >/dev/null 2>&1"
         initialDelaySeconds: 10
         periodSeconds: 5
         timeoutSeconds: 3

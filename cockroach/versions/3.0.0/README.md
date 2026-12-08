@@ -2,15 +2,16 @@
 
 CockroachDB is a distributed SQL database with PostgreSQL wire compatibility, automatic replication and
 survivability across locations. This template deploys a CockroachDB cluster with a PgBouncer connection
-pooler in front of it and optional scheduled backups to S3 or GCS. From 2.0.0 the chart deploys into the
-GVC you install into and creates none of its own.
+pooler in front of it and optional scheduled backups to S3 or GCS. Clients log in to PgBouncer with a
+user and password from a secret you create; the nodes accept this release's own workloads and nothing
+else. The chart deploys into the GVC you install into and creates none of its own.
 
 ## Architecture
 
 - **Stateful CockroachDB workload** — nodes per location, each with its own persistent volume, draining gracefully on shutdown.
-- **PgBouncer workload** *(optional, on by default)* — a connection pooler in front of the cluster, autoscaling per location.
+- **PgBouncer workload** *(optional, on by default)* — a connection pooler in front of the cluster, autoscaling per location. It is the password check: it accepts only the users in your users secret, each with its password (`scram-sha-256`), and never `root`.
 - **Volume set** — one `ext4` volume per node, with daily snapshots retained for 7 days.
-- **Secrets** — the CockroachDB and PgBouncer startup scripts, and a small database-config secret.
+- **Secrets** — the CockroachDB and PgBouncer startup scripts and a small database-config secret, plus the users secret you create (see [Prerequisites](#prerequisites)).
 - **Identity and two policies** — `reveal` on this release's secrets, `view` on the one GVC you install into so each node can confirm at boot that the GVC really has every location you listed, and cloud storage access when backups are on.
 - **Backup cron workload** *(optional)* — a scheduled `BACKUP INTO` to S3 or GCS, unsuspended in exactly one location.
 
@@ -39,7 +40,53 @@ containers then refuse to initialise with a named error in `cpln logs`:
 That refusal applies only to a node with no data yet. A node that already holds data logs a WARNING and
 keeps serving instead, so this check can never take a live cluster down.
 
+**A users secret, while PgBouncer is on (the default).** A `dictionary` secret whose keys are SQL user
+names and whose values are their passwords. It must have a key named after `database.user` (`myuser` by
+default). Create it before you install; without it PgBouncer never starts:
+
+```bash
+cpln secret create-dictionary --name my-cockroach-users --entry myuser="$(openssl rand -hex 24)"
+```
+
+Set `pgbouncer.usersSecretName` to its name. The template grants its own identity `reveal` on it. Read a
+password back with `cpln secret reveal my-cockroach-users`.
+
 Backups additionally need a bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) — see [Backing Up](#backing-up).
+
+## Upgrading from 2.x
+
+3.0.0 closes passwordless access. In 2.x PgBouncer accepted `root` and the database user with no password,
+so any workload that could reach port 5432 had full control of the cluster. In 3.0.0:
+
+- PgBouncer asks every client for a password and accepts only the users in `pgbouncer.usersSecretName`.
+  `root`, `node` and `admin` are never accepted through it.
+- With PgBouncer off, `internal_access.type` must be `workload-list`; `same-gvc` and `same-org` are
+  refused at render.
+- The backup job connects to the nodes directly instead of through PgBouncer.
+
+The CockroachDB nodes, their data and the database user are unchanged; only PgBouncer and the backup job
+restart. To upgrade:
+
+1. Create the users secret with a key for `database.user` (see [Prerequisites](#prerequisites)), and one
+   key for every other SQL user your applications log in as. 2.x clients that connected as `root` must
+   move to a named user: create it first (see [Connecting](#connecting)).
+2. Give each application its user's password, for example as `cpln://secret/my-cockroach-users.myuser`
+   in its environment, and add the password to its connection string.
+3. Upgrade with your values file plus the new key. `cpln helm upgrade` does not reuse earlier values, so
+   pass the whole file every time:
+
+   ```bash
+   cpln helm get values RELEASE_NAME -o yaml > values.yaml
+   # add to values.yaml:
+   #   pgbouncer:
+   #     usersSecretName: my-cockroach-users
+   cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/cockroach --version 3.0.0 --gvc GVC_NAME -f values.yaml
+   ```
+
+   With PgBouncer off, also set `internal_access.type: workload-list` and list every client under
+   `internal_access.workloads`.
+
+Clients that still connect without a password are refused once the new PgBouncer replicas are serving.
 
 ## Migrating from 1.x
 
@@ -121,7 +168,7 @@ resources:
   memory: 4Gi
 database:
   name: mydb       # created on first deploy only
-  user: myuser     # created on first deploy only
+  user: myuser     # created on first deploy only; its password is the `myuser` key of the users secret
 ```
 
 ### Volume Storage
@@ -146,20 +193,24 @@ takes a final snapshot whatever the schedule.
 ### Internal Access
 
 Used for the CockroachDB workload only when PgBouncer is disabled; with PgBouncer on, the cluster
-accepts connections from PgBouncer and itself and nothing else.
+accepts connections from this release's own workloads and nothing else.
 
 ```yaml
 internal_access:
-  type: same-gvc # options: same-gvc, same-org, workload-list
-  workloads:     # only used when type is workload-list
+  type: workload-list # the only value accepted while pgbouncer.enabled is false
+  workloads:
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 ```
+
+The nodes accept any SQL user, `root` included, without a password, so with PgBouncer off every workload
+you list can connect as `root`. The chart adds its own workloads to the list.
 
 ### PgBouncer
 
 ```yaml
 pgbouncer:
   enabled: true
+  usersSecretName: my-cockroach-users  # dictionary: SQL user -> password; required while enabled
   image: edoburu/pgbouncer:v1.25.1-p0
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # real CockroachDB connections per PgBouncer pod
@@ -173,7 +224,7 @@ pgbouncer:
   clientLoginTimeout: 10    # seconds before rejecting a client waiting for login
   queryWaitTimeout: 10      # seconds before rejecting a logged-in client waiting for a server connection
   internal_access:
-    type: same-gvc # options: same-gvc, same-org, workload-list
+    type: same-gvc # options: same-gvc, same-org, workload-list; every client still needs a password
     workloads:     # only used when type is workload-list
       #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
   resources:
@@ -210,30 +261,51 @@ backup:
 
 ## Connecting
 
-The cluster runs in `--insecure` mode — Control Plane provides mTLS for all inter-workload
-communication — so there are no SQL credentials. Access is governed by `internal_access` and the GVC
-boundary and nothing else.
+Applications connect to PgBouncer with a user and password from the users secret. The CockroachDB nodes
+themselves run in insecure mode: they accept any SQL user without a password, so they admit only this
+release's own workloads (PgBouncer, the backup job and each other).
 
 | What | Where |
 |---|---|
-| PgBouncer (the default endpoint) | `RELEASE_NAME-cockroach-pgbouncer.GVC_NAME.cpln.local:5432` |
-| CockroachDB SQL, direct | `RELEASE_NAME-cockroach.GVC_NAME.cpln.local:26257` |
-| One specific node | `replica-N.RELEASE_NAME-cockroach.LOCATION.GVC_NAME.cpln.local:26257` |
+| PgBouncer (the client endpoint) | `RELEASE_NAME-cockroach-pgbouncer.GVC_NAME.cpln.local:5432` |
+| Database | `mydb` (`database.name`); PgBouncer serves this database only |
+| User and password | a key of the users secret and its value |
+| CockroachDB SQL, direct | `RELEASE_NAME-cockroach.GVC_NAME.cpln.local:26257`, only with PgBouncer off and from a listed workload |
 | Admin UI | port 8080, not exposed — reach it with `cpln port-forward` |
-| Credentials | none; the cluster is insecure-mode and network-isolated |
 
-From another workload in the GVC:
+From another workload in the GVC, with the password in its environment as
+`PGPASSWORD=cpln://secret/my-cockroach-users.myuser` (the workload's identity needs `reveal` on the
+secret):
 
 ```bash
-cockroach sql --insecure --host=RELEASE_NAME-cockroach-pgbouncer.GVC_NAME.cpln.local:5432 --database=mydb
+psql "host=RELEASE_NAME-cockroach-pgbouncer.GVC_NAME.cpln.local port=5432 dbname=mydb user=myuser"
 ```
 
 Use the fully-qualified `.GVC_NAME.cpln.local` form. The bare workload short name is not reliable on
 this platform and resolves for some workload types and not others.
 
+**Administering the cluster.** `root` is never accepted through PgBouncer. Run admin SQL from inside a
+node with `cpln workload exec`:
+
+```bash
+cpln workload exec RELEASE_NAME-cockroach --gvc GVC_NAME --container cockroach -- \
+  cockroach sql --insecure --host=localhost:26257 --execute="SHOW USERS;"
+```
+
+To add a user: create it there (`CREATE USER reporting; GRANT SELECT ON TABLE mydb.* TO reporting;`), add a
+`reporting` key with its password to the users secret (`cpln secret edit my-cockroach-users`), then
+restart PgBouncer, which reads the secret when it starts:
+
+```bash
+cpln workload force-redeployment RELEASE_NAME-cockroach-pgbouncer --gvc GVC_NAME
+```
+
+The same applies when you change a password. PgBouncer logs each user it accepts and each key it refuses
+(`root`, `node`, `admin`, or an empty password).
+
 The admin UI is not exposed publicly. Reach it in a browser by forwarding port 8080 of the CockroachDB
 workload with the top-level `cpln port-forward` command (not a `cpln workload` subcommand), then open
-`http://localhost:8080`.
+`http://localhost:8080`. In insecure mode it has no login.
 
 ## PgBouncer Connection Pooling
 
@@ -380,9 +452,9 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ### Restoring a Backup
 
-Backups are written as a **full-cluster** backup collection at `BUCKET/PREFIX/`. Run the restore from a
-workload inside the GVC, or through a forwarded port to a CockroachDB node — the cluster is not
-reachable from outside.
+Backups are written as a **full-cluster** backup collection at `BUCKET/PREFIX/`. Run the restore as
+`root` from inside a CockroachDB node with `cpln workload exec`: the nodes admit only this release's own
+workloads, and PgBouncer never accepts `root`.
 
 Which statement you use depends on what you are restoring into, and getting this wrong is the common
 failure:
@@ -392,7 +464,8 @@ cannot be used here, because CockroachDB refuses one on any cluster that already
 this template creates `mydb` and `myuser` on first deploy:
 
 ```sh
-cockroach sql --insecure --host="RELEASE_NAME-cockroach.GVC_NAME.cpln.local:26257" \
+cpln workload exec RELEASE_NAME-cockroach --gvc GVC_NAME --container cockroach -- \
+  cockroach sql --insecure --host=localhost:26257 \
   --execute="RESTORE DATABASE mydb FROM LATEST IN 's3://BUCKET_NAME/PREFIX?AUTH=implicit&AWS_REGION=BUCKET_REGION' WITH new_db_name = 'mydb_restored';"
 ```
 
@@ -404,10 +477,12 @@ It requires the target to have **no user databases at all**, so drop the ones th
 first:
 
 ```sh
-cockroach sql --insecure --host="RELEASE_NAME-cockroach.GVC_NAME.cpln.local:26257" \
+cpln workload exec RELEASE_NAME-cockroach --gvc GVC_NAME --container cockroach -- \
+  cockroach sql --insecure --host=localhost:26257 \
   --execute="DROP DATABASE mydb CASCADE; DROP USER myuser;"
 
-cockroach sql --insecure --host="RELEASE_NAME-cockroach.GVC_NAME.cpln.local:26257" \
+cpln workload exec RELEASE_NAME-cockroach --gvc GVC_NAME --container cockroach -- \
+  cockroach sql --insecure --host=localhost:26257 \
   --execute="RESTORE FROM LATEST IN 's3://BUCKET_NAME/PREFIX?AUTH=implicit&AWS_REGION=BUCKET_REGION';"
 ```
 
@@ -422,11 +497,13 @@ Running the second statement without the first fails with
 - **Never `helm upgrade` a 1.x release onto 2.0.0** — it deletes the GVC the 1.x release created, and everything in it. See [Migrating from 1.x](#migrating-from-1x).
 - **Every location in `locations` must already exist in the GVC.** A location the GVC lacks is accepted silently by the platform; the nodes catch it at boot and refuse to initialise rather than forming a cluster whose regions can never exist.
 - **Removing a location from `locations` does not drain its nodes.** They refuse to start rather than rejoining from a region the database was not told about. Decommission those nodes first if they hold data.
-- **The cluster runs in insecure mode.** There are no SQL credentials, so access is governed by `internal_access` and the GVC boundary and nothing else.
+- **Passwords are checked by PgBouncer, not by CockroachDB.** The nodes run in insecure mode: certificate-based secure mode is not part of this version, and traffic between nodes stays inside the release's own workloads. So anyone who can `cpln workload exec` into a CockroachDB node, a PgBouncer replica or the backup job, or `cpln port-forward` to a node, has `root`; grant those permissions accordingly. A pooled user that is a member of the `admin` role is an administrator too.
+- **With PgBouncer off, every workload in `internal_access.workloads` can connect as `root`.** `same-gvc` and `same-org` are refused at render for that reason.
+- **PgBouncer reads the users secret when it starts.** After adding a user or changing a password, run `cpln workload force-redeployment RELEASE_NAME-cockroach-pgbouncer --gvc GVC_NAME`.
 - **Surviving a region loss needs at least three locations.** The default of one location survives a node failure, not a region failure.
 - **A restore into the cluster you already have must use `RESTORE DATABASE ... WITH new_db_name`**, not a bare `RESTORE FROM LATEST IN` — see [Restoring a Backup](#restoring-a-backup).
 - **Upgrading from 2.0.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
-- **Access-knob changes take up to a few minutes to propagate.** After changing `internal_access`, re-test for several minutes before concluding it did not work.
+- **Access-knob changes take up to a few minutes to propagate.** After changing `internal_access` or `pgbouncer.internal_access`, re-test for several minutes before concluding it did not work.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 
 ## Links

@@ -9,10 +9,10 @@ topology: multi-location
 summary: >-
   A CockroachDB distributed SQL cluster of at least three nodes, each on its own volume, in the
   locations of an existing GVC, with a PgBouncer pooler per location and optional scheduled
-  BACKUP INTO S3 or GCS. The default, three nodes in one location, survives a node loss; with
-  three or more locations the database gets a REGION survival goal and keeps serving when a
-  location is lost. Clients use PostgreSQL drivers; it runs in insecure mode with no SQL
-  passwords. Pick it for consistent SQL that scales out across nodes and regions.
+  BACKUP INTO S3 or GCS. Three nodes in one location survive a node loss; three or more
+  locations get a REGION survival goal. Clients use PostgreSQL drivers and log in to PgBouncer
+  with passwords from a users secret; the insecure-mode nodes admit only the release's own
+  workloads. Pick it for consistent SQL that scales out across nodes and regions.
 
 keywords:
   - distributed sql
@@ -64,6 +64,12 @@ prerequisites:
     valuesPath: locations
     required: true
     description: An existing GVC that contains every location listed in locations; a missing one makes the CockroachDB nodes refuse to initialise.
+  - kind: secret
+    secretType: dictionary
+    keys: [myuser]
+    valuesPath: pgbouncer.usersSecretName
+    required: true
+    description: SQL users and their passwords, one key per user, with at least the database.user key (myuser). PgBouncer does not start without it.
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false

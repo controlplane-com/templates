@@ -38,6 +38,17 @@ steps:
           context.gvcLocations.filter(g, !(g in self.locations.map(l, l.name))).join(', ') + '.'
       - type: note
         severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '3.0.0') < 0
+        text: >-
+          3.0.0 closes passwordless access. PgBouncer now asks every client for a password from the users
+          secret you name under Access and pooling, and no longer accepts `root`; with PgBouncer off, only
+          the workloads you list can reach the nodes. Create the secret first and give your applications
+          their passwords, or they cannot connect after this upgrade. See
+          [Upgrading from 2.x](#upgrading-from-2-x).
+      - type: note
+        severity: warning
         when: context.mode == 'upgrade'
         text: >-
           Check that every node is live first, with `cockroach node status --insecure` from a node: if the
@@ -179,8 +190,9 @@ steps:
     fields:
       - type: note
         text: >-
-          The cluster runs in insecure mode: there are no SQL passwords, and the firewall settings under
-          Access and pooling are the only access control. See [Connecting](#connecting).
+          The nodes run in insecure mode and accept any SQL user without a password, so clients go through
+          PgBouncer, which asks each user for the password in the users secret. With PgBouncer off, only the
+          workloads you list reach the nodes, as `root`. See [Connecting](#connecting).
       - type: note
         text: >-
           Your application must retry transient errors: they reach clients during failover events, such
@@ -238,7 +250,9 @@ steps:
         label: Database user
         required: true
         immutable: CockroachDB creates this user on the first deploy only.
-        description: Granted ALL on the database. Like `root`, it has no password.
+        description: >-
+          Granted ALL on the database. Its password is the key of the same name in the PgBouncer users
+          secret.
         rules:
           # PgBouncer's start script writes the user into a single-quoted printf format (secret-pgbouncer-startup.yaml).
           # A rule, not a `pattern`, for the same reason as the database name: only a new value is checked.
@@ -359,6 +373,34 @@ steps:
             textExpression: >-
               'Clients connect to `' + context.releaseName + '-cockroach-pgbouncer.' +
               (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 5432.'
+          - type: note
+            severity: warning
+            text: >-
+              The users secret must exist **before** you install. If it is missing, PgBouncer never
+              starts.
+          - path: pgbouncer.usersSecretName
+            type: ref
+            label: Users secret
+            required: true
+            description: >-
+              A dictionary secret: each key is a SQL user and its value that user's password. It needs a key
+              named after the database user; add one for every other SQL user you create.
+            help: >-
+              PgBouncer accepts only the users in this secret, each with its password. `root`, `node` and
+              `admin` are never accepted, even if listed: administer the cluster with `cpln workload exec`
+              into a node. PgBouncer reads the secret when it starts, so after editing it force a
+              redeployment of the PgBouncer workload.
+            docs: "#connecting"
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeysFrom: "[self.database.user]"
+              create:
+                suggestName: "context.releaseName + '-cockroach-users'"
+                hint: openssl rand -hex 24
           - path: pgbouncer.internal_access.type
             type: enum
             label: Who can connect to PgBouncer
@@ -369,6 +411,7 @@ steps:
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
               - { value: same-org, label: Same org, description: Any workload in this org. }
               - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
+            help: Every client still needs a user and password from the users secret.
           # Shown with every type: workload-pgbouncer.yaml:93-94 writes a non-empty list into the firewall
           # whatever the type, and the platform checks each entry also with Same org (guide 6.8).
           - path: pgbouncer.internal_access.workloads
@@ -553,6 +596,12 @@ steps:
             textExpression: >-
               'Clients connect to `' + context.releaseName + '-cockroach.' +
               (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 26257.'
+          - type: note
+            severity: warning
+            text: >-
+              The nodes accept any SQL user without a password, so every workload listed below can connect
+              as `root`. Same GVC and Same org are refused while PgBouncer is off.
+          # cockroach.validateAuth refuses any other type while PgBouncer is off (3.0.0).
           - path: internal_access.type
             type: enum
             label: Who can connect
@@ -560,8 +609,6 @@ steps:
             required: true
             description: A firewall change can take a few minutes to take effect.
             options:
-              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
-              - { value: same-org, label: Same org, description: Any workload in this org. }
               - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
           # Shown with every type: workload-cockroach.yaml:119-120 writes a non-empty list into the firewall
           # whatever the type while PgBouncer is off, and the platform checks each entry also with Same org.
@@ -570,8 +617,7 @@ steps:
             label: Allowed workloads
             widget: tags
             description: >-
-              With Same GVC, workloads in other GVCs to allow as well; with Specific workloads, every client.
-              The chart adds this release's own workloads to a Specific workloads list itself.
+              Every client. The chart adds this release's own workloads to the list itself.
             item:
               type: ref
               ref:
@@ -579,24 +625,13 @@ steps:
                 gvc: any
                 format: relativeLink
                 mustExist: warning
-                excludeTargetGvcWhen: self.internal_access.type == 'same-gvc'
         rules:
-          - when: self.internal_access.type == 'same-gvc' && context.gvc != null
-            rule: "!self.internal_access.workloads.exists(w, w.startsWith('//gvc/' + context.gvc + '/workload/'))"
-            severity: info
-            paths: [internal_access.workloads]
-            messageExpression: >-
-              'Same GVC already allows every workload in this GVC: ' +
-              self.internal_access.workloads.filter(w, w.startsWith('//gvc/' + context.gvc + '/workload/')).map(w, context.gvc + '/' + w.substring(size('//gvc/' + context.gvc + '/workload/'))).join(', ') +
-              ' can be removed from the list.'
-            message: Same GVC already allows every workload in this GVC, so those entries can be removed from the list.
-          - when: self.internal_access.type == 'same-org'
-            rule: size(self.internal_access.workloads) == 0
-            severity: info
-            paths: [internal_access.workloads]
+          - rule: self.internal_access.type == 'workload-list'
+            mirrors: cockroach.validateAuth
+            paths: [internal_access.type]
             message: >-
-              Same org already lets every workload of the org connect to CockroachDB, so the workloads listed
-              for CockroachDB add nothing.
+              While PgBouncer is off only Specific workloads is accepted: the nodes accept any SQL user,
+              `root` included, without a password.
           - rule: self.internal_access.type != 'workload-list' || size(self.internal_access.workloads) > 0
             severity: warning
             paths: [internal_access.workloads]
@@ -835,6 +870,14 @@ rules:
       `gvc.locations` moved to `locations`. Remove `gvc` from the values.
 
 migrations:
+  # 3.0.0 accepts only workload-list for direct access (cockroach.validateAuth), and changed the default to it.
+  - fromVersions: "<3.0.0"
+    to: internal_access.type
+    valueExpr: "'workload-list'"
+    note: >-
+      From 3.0.0 direct access to the nodes (PgBouncer off) is limited to the workloads you list, because
+      the nodes accept any SQL user without a password. With PgBouncer off, list every client under Direct
+      access.
   - fromVersions: "<2.0.0"
     from: gvc.locations
     to: locations

@@ -11,7 +11,7 @@ summary: >-
   One Redis or Valkey primary-replica cluster stretched across two or more locations of an
   existing GVC, with replicas in every location and one Sentinel per location that promotes a
   replica in a surviving location when the primary's location is lost; automatic failover needs
-  three or more locations. Options include password auth, public TCP access through your own
+  three or more locations. Options include password auth, password-protected public TCP access through your own
   domain and scheduled RDB backups to Amazon S3 or Google Cloud Storage. Pick it for a cache or
   session store that must keep serving through a regional outage.
 
@@ -66,14 +66,14 @@ prerequisites:
     secretType: opaque
     valuesPath: redis.passwordSecretName
     required: false
-    when: redis.passwordSecretName is set
-    description: Plain opaque secret whose payload is the Redis password. When it is named but missing, the workloads wait.
+    when: redis.passwordSecretName is set or redis.publicAccess.enabled
+    description: Plain opaque secret whose payload is the Redis password; required for Redis public access. When it is named but missing, the workloads wait.
   - kind: secret
     secretType: opaque
     valuesPath: sentinel.passwordSecretName
     required: false
-    when: sentinel.passwordSecretName is set
-    description: Plain opaque secret whose payload is the Sentinel password, independent of the Redis one. When it is named but missing, the workloads wait.
+    when: sentinel.passwordSecretName is set or sentinel.publicAccess.enabled
+    description: Plain opaque secret whose payload is the Sentinel password, independent of the Redis one; required for Sentinel public access. Named but missing, the workloads wait.
   - kind: domain
     valuesPath: [redis.publicAccess.address, sentinel.publicAccess.address]
     required: false

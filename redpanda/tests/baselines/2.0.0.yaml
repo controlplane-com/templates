@@ -1,0 +1,33 @@
+# redpanda 2.0.0 — the default shape: three brokers in one location at the chart's default size, the console on
+# (closed to the internet), the superuser and one application user from prerequisite secrets, plus one extra
+# superuser name and one extra cluster property so the per-start re-apply of cluster properties is exercised.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password]
+    entries: {username: admin}
+  app:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e-app}
+
+vars:
+  admin_password: "{secrets.creds.password}"
+  app_password: "{secrets.app.password}"
+
+values:
+  redpanda:
+    auth:
+      users:
+        - credentialsSecretName: "{secrets.creds.name}"
+        - credentialsSecretName: "{secrets.app.name}"
+      superusers: [e2e-extra-admin]
+    extra_configurations:
+      log_retention_ms: '86400000'          # not the default (604800000), so the check can fail
+
+upgradeFrom:
+  - version: 1.2.0
+    values: new

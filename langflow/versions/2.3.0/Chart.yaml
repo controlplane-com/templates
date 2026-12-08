@@ -2,12 +2,12 @@ apiVersion: v2
 name: langflow
 description: Langflow visual builder for AI agents and flows, with PostgreSQL
 type: application
-version: 2.2.0
+version: 2.3.0
 appVersion: "1.13.1"
 
 annotations:
   created: "2026-11-06"
-  lastModified: "2026-12-04"
+  lastModified: "2026-12-08"
   createsGvc: false
 
 dependencies:

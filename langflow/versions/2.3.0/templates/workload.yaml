@@ -76,6 +76,33 @@ spec:
         - name: LF_CPLN_MCP_URL
           value: {{ $.Values.cplnMcp.url | quote }}
         {{- end }}
+        {{- with .Values.executionSandbox }}{{ if .enabled }}
+        # Python Interpreter code runs in the Control Plane sandbox worker (templates/sandbox.yaml), never in-process.
+        - name: PYTHONPATH
+          value: /tmp/lf-sandbox-plugin
+        - name: LANGFLOW_SANDBOX_BACKEND
+          value: cpln
+        - name: LANGFLOW_SANDBOX_BACKEND_PLUGINS
+          value: cpln
+        - name: LANGFLOW_SANDBOX_TIMEOUT_SECONDS
+          value: {{ .timeoutSeconds | quote }}
+        - name: LANGFLOW_SANDBOX_MEMORY_MB
+          value: {{ .memoryMb | quote }}
+        - name: LANGFLOW_SANDBOX_ALLOW_NETWORK
+          value: {{ eq .egress "open" | quote }}
+        - name: LF_SANDBOX_GVC
+          value: {{ .gvc | quote }}
+        - name: LF_SANDBOX_WORKER
+          value: {{ include "langflow.sandbox.name" $ | quote }}
+        - name: LF_SANDBOX_RUNTIME
+          value: {{ .runtime | quote }}
+        - name: LF_SANDBOX_EGRESS
+          value: {{ .egress | quote }}
+        {{- with .image }}
+        - name: LF_SANDBOX_IMAGE
+          value: {{ . | quote }}
+        {{- end }}
+        {{- end }}{{ end }}
         {{- with .Values.variableSecrets.keys }}
         - name: LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT
           value: {{ join "," . | quote }}

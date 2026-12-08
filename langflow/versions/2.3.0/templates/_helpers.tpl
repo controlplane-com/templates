@@ -16,6 +16,15 @@
 {{- printf "%s-langflow-policy" .Release.Name }}
 {{- end }}
 
+{{/* Execution sandbox: the worker and its identity live in the org's sandbox GVC (executionSandbox.gvc). */}}
+{{- define "langflow.sandbox.name" -}}
+{{- printf "%s-langflow-sandbox" .Release.Name }}
+{{- end }}
+
+{{- define "langflow.sandbox.policy.name" -}}
+{{- printf "%s-langflow-sandbox-policy" .Release.Name }}
+{{- end }}
+
 
 {{/* Mode-aware Database Helpers */}}
 
@@ -95,6 +104,9 @@ if not ok:
 {{- if .Values.publicAccess.enabled }}
 # MCP connection URLs shown in the UI: the public endpoint unless extraEnv sets LANGFLOW_MCP_BASE_URL.
 if [ -z "${LANGFLOW_MCP_BASE_URL:-}" ]; then export LANGFLOW_MCP_BASE_URL="${CPLN_GLOBAL_ENDPOINT}"; fi
+{{- end }}
+{{- if .Values.executionSandbox.enabled }}
+{{ include "langflow.sandboxPluginScript" . }}
 {{- end }}
 {{- if .Values.cplnMcp.keySecretName }}
 # Register the Control Plane MCP server for the superuser in the background: it never blocks startup or
@@ -178,6 +190,25 @@ done("error", "not registered: Langflow answered HTTP %d to the registration" % 
 '
 {{- end }}
 
+{{/*
+Writes the "cpln" sandbox backend (files/) under /tmp/lf-sandbox-plugin, which is on PYTHONPATH: Langflow finds
+it through its lfx.sandbox_backends entry point. Nothing is installed or downloaded. Langflow refuses to start
+when the backend it is told to use cannot be loaded, so code never falls back to running in-process.
+*/}}
+{{- define "langflow.sandboxPluginScript" -}}
+# Execution sandbox backend (executionSandbox.enabled): written at every start, never installed.
+mkdir -p /tmp/lf-sandbox-plugin/cpln_sandbox_langflow-1.0.0.dist-info || exit 1
+cat > /tmp/lf-sandbox-plugin/cpln_sandbox_langflow.py <<'LF_SANDBOX_EOF'
+{{ .Files.Get "files/cpln_sandbox_langflow.py" }}
+LF_SANDBOX_EOF
+cat > /tmp/lf-sandbox-plugin/cpln_sandbox_langflow-1.0.0.dist-info/METADATA <<'LF_SANDBOX_EOF'
+{{ .Files.Get "files/METADATA" }}
+LF_SANDBOX_EOF
+cat > /tmp/lf-sandbox-plugin/cpln_sandbox_langflow-1.0.0.dist-info/entry_points.txt <<'LF_SANDBOX_EOF'
+{{ .Files.Get "files/entry_points.txt" }}
+LF_SANDBOX_EOF
+{{- end }}
+
 {{/* Double every $ (container args expand $(VAR) and collapse $$). */}}
 {{- define "langflow.inlineScript" -}}
 {{ . | replace "$" "$$" }}
@@ -190,7 +221,12 @@ langflow.extraEnv and variableSecrets.keys, with the CPLN_ prefix. Authenticatio
 switched off: the AUTO_LOGIN names are on this list.
 */}}
 {{- define "langflow.reservedEnv" -}}
-LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_DB_IN_CONFIG_DIR LANGFLOW_KNOWLEDGE_BASES_DIR LANGFLOW_DATABASE_URL LANGFLOW_DB_CONNECTION_SETTINGS LANGFLOW_POOL_SIZE LANGFLOW_MAX_OVERFLOW LANGFLOW_AUTO_LOGIN LANGFLOW_SKIP_AUTH_AUTO_LOGIN LANGFLOW_NEW_USER_IS_ACTIVE LANGFLOW_SUPERUSER LANGFLOW_SUPERUSER_PASSWORD LANGFLOW_SECRET_KEY LANGFLOW_JOB_QUEUE_TYPE LANGFLOW_REDIS_QUEUE_URL LANGFLOW_REDIS_QUEUE_HOST LANGFLOW_REDIS_QUEUE_PORT LANGFLOW_RATE_LIMIT_STORAGE_URI LANGFLOW_RATE_LIMIT_TRUST_PROXY LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT LANGFLOW_PROMETHEUS_PORT LANGFLOW_DANGEROUSLY_ALLOW_MULTI_WORKER_WITHOUT_SHARED_QUEUE LF_DB_USER LF_DB_PASSWORD LF_DB_NAME LF_REDIS_PASSWORD LF_CPLN_MCP_KEY LF_CPLN_MCP_URL
+LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_DB_IN_CONFIG_DIR LANGFLOW_KNOWLEDGE_BASES_DIR LANGFLOW_DATABASE_URL LANGFLOW_DB_CONNECTION_SETTINGS LANGFLOW_POOL_SIZE LANGFLOW_MAX_OVERFLOW LANGFLOW_AUTO_LOGIN LANGFLOW_SKIP_AUTH_AUTO_LOGIN LANGFLOW_NEW_USER_IS_ACTIVE LANGFLOW_SUPERUSER LANGFLOW_SUPERUSER_PASSWORD LANGFLOW_SECRET_KEY LANGFLOW_JOB_QUEUE_TYPE LANGFLOW_REDIS_QUEUE_URL LANGFLOW_REDIS_QUEUE_HOST LANGFLOW_REDIS_QUEUE_PORT LANGFLOW_RATE_LIMIT_STORAGE_URI LANGFLOW_RATE_LIMIT_TRUST_PROXY LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT LANGFLOW_PROMETHEUS_PORT LANGFLOW_DANGEROUSLY_ALLOW_MULTI_WORKER_WITHOUT_SHARED_QUEUE LF_DB_USER LF_DB_PASSWORD LF_DB_NAME LF_REDIS_PASSWORD LF_CPLN_MCP_KEY LF_CPLN_MCP_URL PYTHONPATH LF_SANDBOX_GVC LF_SANDBOX_WORKER LF_SANDBOX_RUNTIME LF_SANDBOX_EGRESS LF_SANDBOX_IMAGE
+{{- end }}
+
+{{/* Langflow's own sandbox settings: set by the chart, so refused in extraEnv, while executionSandbox.enabled. */}}
+{{- define "langflow.reservedSandboxEnv" -}}
+LANGFLOW_SANDBOX_BACKEND LANGFLOW_SANDBOX_BACKEND_PLUGINS LANGFLOW_SANDBOX_TIMEOUT_SECONDS LANGFLOW_SANDBOX_MEMORY_MB LANGFLOW_SANDBOX_ALLOW_NETWORK LANGFLOW_SANDBOX_ALLOWED_DOMAINS
 {{- end }}
 
 
@@ -212,6 +248,7 @@ LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_D
 {{- include "langflow.validateRedisSecret" . -}}
 {{- include "langflow.validateRedisPublic" . -}}
 {{- include "langflow.validateCplnMcp" . -}}
+{{- include "langflow.validateSandbox" . -}}
 {{- end }}
 
 {{- define "langflow.validateDatabase" -}}
@@ -288,6 +325,9 @@ LANGFLOW_HOST LANGFLOW_PORT LANGFLOW_WORKERS LANGFLOW_CONFIG_DIR LANGFLOW_SAVE_D
 
 {{- define "langflow.validateEnvNames" -}}
 {{- $reserved := splitList " " (include "langflow.reservedEnv" .) -}}
+{{- if .Values.executionSandbox.enabled -}}
+{{- $reserved = concat $reserved (splitList " " (include "langflow.reservedSandboxEnv" .)) -}}
+{{- end -}}
 {{- $names := list -}}
 {{- range .Values.variableSecrets.keys -}}
 {{- $names = append $names (toString .) -}}
@@ -357,6 +397,39 @@ point at :6379 inside the GVC. Runs from templates/validate/redis/auth.yaml too.
 {{- end -}}
 {{- if and .Values.cplnMcp.keySecretName (not (hasPrefix "https://" (toString .Values.cplnMcp.url))) -}}
 {{- fail "langflow: cplnMcp.url must be an https:// URL, for example https://mcp.cpln.io/mcp" -}}
+{{- end -}}
+{{- end }}
+
+{{- define "langflow.validateSandbox" -}}
+{{- $s := .Values.executionSandbox -}}
+{{- if $s.enabled -}}
+{{- if not $s.gvc -}}
+{{- fail "langflow: executionSandbox.gvc is required when executionSandbox.enabled is true — the name of your org's sandbox GVC (cpln rest get /org/ORG_NAME/gvc/-sandbox prints it). See Execution sandbox in the README." -}}
+{{- end -}}
+{{- if not (has (toString $s.runtime) (list "runsc" "runc")) -}}
+{{- fail (printf "langflow: executionSandbox.runtime must be runsc or runc (got %q)" (toString $s.runtime)) -}}
+{{- end -}}
+{{- if not (has (toString $s.egress) (list "closed" "open")) -}}
+{{- fail (printf "langflow: executionSandbox.egress must be closed or open (got %q)" (toString $s.egress)) -}}
+{{- end -}}
+{{- if and $s.image (ne (toString $s.egress) "open") -}}
+{{- fail "langflow: executionSandbox.image needs executionSandbox.egress: open — the worker pulls the image through the same firewall as the code, so with egress closed every run fails with \"image pull failed\". Leave image empty to use the worker's own Python." -}}
+{{- end -}}
+{{- $t := int $s.timeoutSeconds -}}
+{{- if or (lt $t 1) (gt $t 300) -}}
+{{- fail (printf "langflow: executionSandbox.timeoutSeconds must be between 1 and 300 (got %v)" $s.timeoutSeconds) -}}
+{{- end -}}
+{{- if lt (int $s.memoryMb) 128 -}}
+{{- fail (printf "langflow: executionSandbox.memoryMb must be at least 128 (got %v)" $s.memoryMb) -}}
+{{- end -}}
+{{- $c := int $s.maxConcurrent -}}
+{{- if or (lt $c 1) (gt $c 500) -}}
+{{- fail (printf "langflow: executionSandbox.maxConcurrent must be between 1 and 500 (got %v)" $s.maxConcurrent) -}}
+{{- end -}}
+{{- $z := int $s.scaleToZeroDelay -}}
+{{- if or (lt $z 30) (gt $z 3600) -}}
+{{- fail (printf "langflow: executionSandbox.scaleToZeroDelay must be between 30 and 3600 seconds (got %v)" $s.scaleToZeroDelay) -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 

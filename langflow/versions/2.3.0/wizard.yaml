@@ -488,6 +488,134 @@ steps:
             mirrors: langflow.validateVolumeset
             paths: [langflow.volumeset.capacity]
             message: Use at least 10 GiB.
+      - id: execution-sandbox
+        title: Execution sandbox
+        toggle: executionSandbox.enabled
+        docs: "#execution-sandbox"
+        description: >-
+          Runs the code of the Python Interpreter components in a Control Plane worker sandbox instead of the
+          Langflow container, so it sees none of Langflow's environment, secrets or files. The template creates the
+          worker in your org's sandbox GVC. Custom components still run inside Langflow.
+        fields:
+          - path: executionSandbox.gvc
+            type: string
+            label: Sandbox GVC
+            required: true
+            pattern: '^[a-z][a-z0-9-]*$'
+            patternMessage: Use the GVC name only, lowercase letters, digits and dashes.
+            description: >-
+              Your org's sandbox GVC, where every sandbox runs. `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints
+              its name.
+          - path: executionSandbox.runtime
+            type: enum
+            label: Isolation
+            required: true
+            widget: cards
+            options:
+              - value: runsc
+                label: gVisor (runsc)
+                description: Each run gets its own kernel, separating different users' code on the shared worker.
+              - value: runc
+                label: Container (runc)
+                description: Faster; runs share the worker's kernel.
+          - path: executionSandbox.egress
+            type: enum
+            label: Network access
+            required: true
+            widget: cards
+            options:
+              - value: closed
+                label: Closed
+                description: Sandboxed code cannot reach the network and has the Python standard library only.
+              - value: open
+                label: Open
+                description: Sandboxed code can reach the internet, and runs can use an image of your choice.
+          - type: note
+            severity: info
+            when: context.mode == 'upgrade' && oldSelf != null && oldSelf.executionSandbox.enabled && oldSelf.executionSandbox.egress != self.executionSandbox.egress
+            text: A change of network access takes a few minutes to apply to the worker.
+          - path: executionSandbox.image
+            type: string
+            format: image
+            label: Image
+            suggestions: ["python:3.12-slim", "python:3.13-slim"]
+            description: >-
+              The image each run uses, with the packages your code imports; it must contain `/bin/sh` and
+              `python3`, and needs Open network access. Empty uses the worker's own Debian Python.
+          - path: executionSandbox.timeoutSeconds
+            type: integer
+            label: Time limit per run (seconds)
+            required: true
+            min: 1
+            max: 300
+            suggestions: [30, 60, 120]
+            description: Waking an idle worker is not counted.
+          - path: executionSandbox.memoryMb
+            type: integer
+            label: Memory per run (MB)
+            required: true
+            min: 128
+            suggestions: [256, 512, 1024]
+          - path: executionSandbox.maxConcurrent
+            type: integer
+            label: Runs at once
+            required: true
+            min: 1
+            max: 500
+            suggestions: [5, 10, 20]
+            description: They share the worker's memory, so size the worker for this many runs plus 256 MiB.
+          - path: executionSandbox.scaleToZeroDelay
+            type: integer
+            label: Idle time before the worker sleeps (seconds)
+            required: true
+            min: 30
+            max: 3600
+            advanced: true
+            suggestions: [300, 900, 3600]
+            description: The worker is billed while awake; the first run after it sleeps waits about 30 seconds.
+          - path: executionSandbox.worker
+            type: resources
+            label: Worker resources
+            required: true
+            advanced: true
+            description: One worker holds every run at once.
+            cpu: { min: 250m }
+            memory: { min: 512Mi }
+        rules:
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.gvc != ''"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.gvc]
+            message: Name your org's sandbox GVC.
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.image == '' || self.executionSandbox.egress == 'open'"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.image]
+            message: >-
+              A run image needs Open network access: the worker pulls it through the same firewall as the code.
+              Set network access to Open, or clear the image to use the worker's own Python.
+          - rule: "!self.executionSandbox.enabled || (self.executionSandbox.timeoutSeconds >= 1 && self.executionSandbox.timeoutSeconds <= 300)"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.timeoutSeconds]
+            message: Use between 1 and 300 seconds.
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.memoryMb >= 128"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.memoryMb]
+            message: Use at least 128 MB.
+          - rule: "!self.executionSandbox.enabled || (self.executionSandbox.maxConcurrent >= 1 && self.executionSandbox.maxConcurrent <= 500)"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.maxConcurrent]
+            message: Use between 1 and 500 runs.
+          - rule: "!self.executionSandbox.enabled || (self.executionSandbox.scaleToZeroDelay >= 30 && self.executionSandbox.scaleToZeroDelay <= 3600)"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.scaleToZeroDelay]
+            message: Use between 30 and 3600 seconds.
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.runtime in ['runsc', 'runc']"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.runtime]
+            message: Use runsc or runc.
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.egress in ['closed', 'open']"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.egress]
+            message: Use closed or open.
       - id: redis
         title: Redis job queue
         toggle: redis.enabled

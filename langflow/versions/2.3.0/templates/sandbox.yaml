@@ -1,0 +1,99 @@
+{{- if .Values.executionSandbox.enabled }}
+{{- $s := .Values.executionSandbox }}
+# The worker runs in the org's sandbox GVC, not the install GVC: every sandbox must live there.
+kind: identity
+name: {{ include "langflow.sandbox.name" . }}
+description: Langflow execution sandbox worker (keeps the worker out of the org's unbound sandbox pool)
+gvc: {{ $s.gvc }}
+tags: {{- include "langflow.tags" . | nindent 4 }}
+---
+kind: workload
+name: {{ include "langflow.sandbox.name" . }}
+description: Langflow execution sandbox (Python Interpreter code runs here)
+gvc: {{ $s.gvc }}
+tags: {{- include "langflow.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  identityLink: //gvc/{{ $s.gvc }}/identity/{{ include "langflow.sandbox.name" . }}
+  containers:
+    - name: dev
+      image: build.cpln.io/public/agentbox-base:v1
+      cpu: {{ $s.worker.cpu | quote }}
+      memory: {{ $s.worker.memory | quote }}
+      # Filled in by the platform for every worker sandbox; declared so the stored spec matches the chart.
+      # DEVBOXD_TOKEN (from the server-generated spec.sandbox.token) is left to the server.
+      env:
+        - name: APP_PORT
+          value: "8080"
+        - name: DEVBOXD_MAX_SESSIONS
+          value: {{ int $s.maxConcurrent | quote }}
+      ports:
+        - number: 49983
+          protocol: http
+      metrics:
+        path: /metrics
+        port: 49984
+      readinessProbe:
+        httpGet:
+          path: /_health
+          port: 49983
+          scheme: HTTP
+        initialDelaySeconds: 1
+        periodSeconds: 5
+        failureThreshold: 20
+        successThreshold: 1
+        timeoutSeconds: 1
+      volumes:
+        - path: /home/devuser
+          uri: cpln://volumeset/{{ include "langflow.sandbox.name" . }}-state
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: concurrency
+      minScale: 1
+      scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
+      target: 95
+    capacityAI: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      # Inbound: the worker API is reachable only with the session token Langflow gets per run.
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+      inboundBlockedCIDR: []
+      {{- if eq $s.egress "open" }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      outboundAllowCIDR: []
+      {{- end }}
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+  sandbox:
+    type: worker
+    appPort: 8080
+    scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
+    volume:
+      initialCapacity: 10
+    scaling:
+      maxSessions: {{ int $s.maxConcurrent }}
+      minWorkers: 1
+      maxWorkers: 1
+      idleDeleteDelay: 300
+---
+# Langflow may open, use and delete sessions on exactly this worker; nothing else in the sandbox GVC.
+kind: policy
+name: {{ include "langflow.sandbox.policy.name" . }}
+description: Langflow sessions on its execution sandbox
+tags: {{- include "langflow.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - connect
+      - view
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "langflow.identity.name" . }}
+targetKind: workload
+targetLinks:
+  - //gvc/{{ $s.gvc }}/workload/{{ include "langflow.sandbox.name" . }}
+{{- end }}

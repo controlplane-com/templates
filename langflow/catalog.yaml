@@ -9,8 +9,8 @@ topology: single
 summary: >-
   Langflow visual low-code builder for AI agents, RAG pipelines and MCP servers: drag components onto a canvas,
   test the flow in the editor, then call it through the REST API or as MCP tools. Runs on a bundled PostgreSQL
-  with a persistent file volume, and always requires a login. Up to four replicas with a Redis job queue and a
-  highly available PostgreSQL are optional. Pick it to build and serve LLM flows without writing the plumbing code.
+  with a persistent file volume, and always requires a login. Up to four replicas with a Redis job queue, a
+  highly available PostgreSQL, and running Python Interpreter code in a Control Plane sandbox are optional. Pick it to build and serve LLM flows without writing the plumbing code.
 
 keywords:
   - visual flow builder
@@ -28,6 +28,8 @@ keywords:
   - chatbot builder
   - knowledge base
   - python components
+  - code sandbox
+  - sandboxed code execution
   - flow api
   - openai
   - anthropic
@@ -111,6 +113,11 @@ prerequisites:
     required: false
     when: cplnMcp.keySecretName is set
     description: A Control Plane service-account key for the pre-registered Control Plane MCP server. Every flow using it acts as that service account.
+  - kind: other
+    valuesPath: executionSandbox.gvc
+    required: false
+    when: executionSandbox.enabled
+    description: The name of the org's sandbox GVC (cpln rest get /org/ORG_NAME/gvc/-sandbox prints it); the template creates its sandbox worker there.
   - kind: other
     valuesPath: langflow.image
     required: false

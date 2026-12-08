@@ -52,7 +52,22 @@ spec:
       outboundBlockedCIDR: []
     internal:
       inboundAllowType: {{ .Values.internal_access.type }}
-      {{- if .Values.internal_access.workloads }}
+      {{- if eq .Values.internal_access.type "workload-list" }}
+      {{- /*
+        This list governs ALL inbound internal traffic, INCLUDING raft peer traffic
+        on 2380 between the members of THIS workload. A list that omits this
+        workload blocks the members from each other and quorum is lost while Helm
+        prints `upgraded successfully` (measured on etcd-multi-location 2026-08-27).
+        No legitimate configuration denies the members to each other, so the chart
+        appends itself. Rendered sorted and de-duplicated so the stored order never
+        differs from the render.
+      */}}
+      {{- $self := printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "etcd.name" .) }}
+      inboundAllowWorkload:
+        {{- range (append (.Values.internal_access.workloads | default list) $self | uniq | sortAlpha) }}
+        - {{ . | quote }}
+        {{- end }}
+      {{- else if .Values.internal_access.workloads }}
       inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
       {{- end }}
   loadBalancer:

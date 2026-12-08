@@ -34,7 +34,7 @@ Update the `values.yaml` file with your settings:
 
 Note: Default resources can be lowered for lighter usage. Refer to the [etcd docs](https://etcd.io/docs/v3.6/op-guide/hardware/) for recommended resources.
 - **`internal_access.type`**: Internal firewall access (`same-gvc`, `same-org`, or `workload-list`)
-- **`internal_access.workloads`**: Specific workloads (when using `workload-list` or `same-gvc`)
+- **`internal_access.workloads`**: Specific workloads (when using `workload-list` or `same-gvc`). With `workload-list` the chart adds the etcd workload itself, because the members reach each other on port 2380 through the same firewall; list only your clients.
 - **`multiZone`**: Distributes replicas equally across available zones
 
 Note: Confirm your location supports multi-zone
@@ -91,4 +91,5 @@ A `DB SIZE` near 2.1 GB on every member, plus `NOSPACE` in `alarm list`, confirm
 - **Compaction is required, not optional.** etcd retains every superseded revision until told otherwise, so a cluster left uncompacted will fill its backend quota and go read-only. The `tuning` values control this and cannot switch it off.
 - **A full backend quota puts the cluster into a read-only alarm** that survives restarts — it must be cleared explicitly after compacting and defragmenting.
 - **Upgrading from 1.4.2 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
+- **The client API has no authentication.** Anything the internal firewall admits can read and write the whole keyspace, so prefer `workload-list` naming only the workloads that use etcd. From 1.6.0 the chart adds the etcd workload itself to that list; on earlier versions a list without it splits the cluster.
 - **Uninstalling deletes the volume sets**, and with them the entire keyspace.

@@ -407,8 +407,10 @@ steps:
                 description: Any workload in this org.
               - value: workload-list
                 label: Specific workloads
-                description: Only the workloads listed below.
-          # Shown with every type: workload.yaml:55-57 writes a non-empty list into the firewall whatever the type,
+                description: Only the workloads listed below. The etcd members are added automatically.
+          # workload.yaml (1.6.0): with workload-list the chart appends its own workload, so the members keep
+          # reaching each other on 2380 (etcd-multi-location 2.0.0 precedent: quorum loss when it was missing).
+          # Shown with every type: workload.yaml writes a non-empty list into the firewall whatever the type,
           # and the platform checks each entry (LocalLink) also with Same org (guide 6.8).
           - path: internal_access.workloads
             type: list
@@ -439,24 +441,6 @@ steps:
                 rule: size(self.internal_access.workloads) == 0
                 severity: info
                 message: Same org already lets every workload of the org connect, so these entries add nothing.
-    rules:
-      # The internal firewall also governs the members' peer traffic on 2380: etcd-multi-location 2.0.0
-      # templates/workload.yaml:90-98 (measured quorum loss when the list omits the workload itself), its README
-      # (Internal access: "The members reach each other over the same internal firewall") and its CHANGELOG
-      # entry (2026-08). This chart does not add its own workload (workload.yaml:54-57).
-      - when: self.internal_access.type == 'workload-list' && context.gvc != null
-        rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-etcd') in self.internal_access.workloads
-        severity: warning
-        paths: [internal_access.workloads]
-        messageExpression: >-
-          'The members also reach each other through Allowed workloads. Add //gvc/' + context.gvc + '/workload/' +
-          context.releaseName + '-etcd, or they cannot form a quorum.'
-        message: >-
-          The members also reach each other through Allowed workloads. Add the etcd workload itself, or they
-          cannot form a quorum.
-        fix:
-          path: internal_access.workloads
-          items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-etcd']"
 
 rules:
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone

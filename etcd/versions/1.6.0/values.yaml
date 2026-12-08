@@ -23,6 +23,6 @@ volumeset:
 
 internal_access:
   type: same-gvc # options: same-gvc, same-org, workload-list
-  workloads:  # Note: can only be used if type is same-gvc or workload-list
+  workloads:  # used with same-gvc or workload-list; with workload-list the etcd workload itself is added automatically
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME

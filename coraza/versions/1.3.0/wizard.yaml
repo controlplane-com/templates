@@ -262,8 +262,9 @@ steps:
                 message: >-
                   Start with A, end with Z and use only the letters B to K in between, for example AHZ. Coraza
                   refuses any other value and the WAF does not start.
+              # info, not warning: a warning blocks Install, and these parts are a legitimate (if risky) choice.
               - rule: "!self.auditLog.parts.matches('[BCEFIJK]')"
-                severity: warning
+                severity: info
                 message: >-
                   These parts write request or response headers and bodies to the log, including cookies,
                   Authorization headers and passwords sent to the protected workload. Keep them off unless you

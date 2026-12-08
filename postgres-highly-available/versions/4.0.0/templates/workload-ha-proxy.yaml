@@ -57,13 +57,15 @@ spec:
   firewallConfig:
     internal:
       inboundAllowType: {{ .Values.internal_access.type }}
-      {{- if eq .Values.internal_access.type "workload-list" }}
-      {{- /* the user's clients plus PgBouncer and the logical backup (pg-ha.proxyAllowLinks) */}}
+      {{- $proxyLinks := include "pg-ha.proxyAllowLinks" . | fromJsonArray }}
+      {{- if and (eq .Values.internal_access.type "workload-list") $proxyLinks }}
+      {{- /* the user's clients plus PgBouncer and the logical backup (pg-ha.proxyAllowLinks);
+             omitted when empty, as 3.x rendered it */}}
       inboundAllowWorkload:
-        {{- range (include "pg-ha.proxyAllowLinks" . | fromJsonArray) }}
+        {{- range $proxyLinks }}
         - {{ . }}
         {{- end }}
-      {{- else if .Values.internal_access.workloads }}
+      {{- else if and (ne .Values.internal_access.type "workload-list") .Values.internal_access.workloads }}
       inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
       {{- end }}
     external:

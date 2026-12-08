@@ -63,10 +63,11 @@ config:
   credentialsSecretName: my-postgres-ha-credentials
 ```
 
-<b>Upgrading from 3.x:</b> 4.0.0 closes the cluster's internals to everything outside the release. The
-PostgreSQL members accept connections only from this release's own workloads (the members, HAProxy,
-PgBouncer and the logical backup), and the bundled etcd only from its own members and the PostgreSQL
-workload; `internal_access` now governs the HAProxy and PgBouncer endpoints only, and `etcd.internal_access`
+<b>Upgrading from 3.x:</b> 4.0.0 closes the cluster's internals to everything outside the release. While
+HAProxy or PgBouncer is on (the default), the PostgreSQL members accept connections only from this release's
+own workloads (the members, HAProxy, PgBouncer and the logical backup) and `internal_access` governs those
+endpoints; with both off, the members are the entry point and keep `internal_access`. The bundled etcd
+always accepts only its own members and the PostgreSQL workload, and `etcd.internal_access`
 is now fixed by the chart (any value you set is ignored). Anything that connected straight to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for
 example to read from a replica) or to etcd stops working: point it at the proxy or PgBouncer endpoint
 (see [Connecting](#connecting-to-postgresql)) before you upgrade. Patroni's REST API on port 8008 now
@@ -143,8 +144,10 @@ internal_access:
 - `same-org`: Allow access from all workloads in the org
 - `workload-list`: Allow access only from specified workloads
 
-The PostgreSQL members and etcd are not governed by this setting: they always accept only this release's
-own workloads, so clients always connect through the proxy or PgBouncer.
+While the proxy or PgBouncer is on, the PostgreSQL members are not governed by this setting: they accept
+only this release's own workloads, so clients connect through the proxy or PgBouncer. With both off, this
+setting applies to the members themselves. etcd always accepts only its own members and the PostgreSQL
+workload.
 
 ### etcd Configuration
 
@@ -399,7 +402,7 @@ with (17). PostgreSQL cannot change major version in place inside a running Patr
 to 18 is a copy into a new release. Applications cannot write while the copy runs, so plan a maintenance
 window about as long as a `pg_dumpall` of your data takes.
 
-1. **Install a second release of this template** (3.0.0 or later) in the same GVC, with the same values as
+1. **Install a second release of this template** (4.0.0 or later) in the same GVC, with the same values as
    the old one and the same `config.credentialsSecretName`, but without a pinned `image` (or with the `0.9`
    tag): a new release on that image starts on PostgreSQL 18, while `0.8` starts it on 17.
    If the old release has WAL-G backups, give the new one a different `backup.*.prefix`.
@@ -476,12 +479,12 @@ Password: the `password` key of your credentials secret
 The credentials never pass through Helm values, so they do not appear in the
 release. Read them back with `cpln secret reveal SECRET_NAME -o yaml`.
 
-These two endpoints are the only way in. The PostgreSQL members (`replica-N.…:5432`) and etcd accept
-connections only from this release's own workloads.
+These two endpoints are the only way in: while either is on, the PostgreSQL members (`replica-N.…:5432`)
+accept connections only from this release's own workloads, and etcd always does.
 
 ## Important Notes
 
-- **Upgrading from 3.x cuts off direct connections to the members and etcd.** Only this release's own workloads reach them from 4.0.0; move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 3.x" above).
+- **Upgrading from 3.x cuts off direct connections to etcd, and to the members while the proxy or PgBouncer is on.** Move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 3.x" above).
 - **Patroni's REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 3.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
@@ -748,7 +751,7 @@ A WAL-G restore creates a new cluster from the backups: install a second release
          targetTime: "" # optional, e.g. "2026-11-23 15:30:00+00"; empty replays all archived WAL
    ```
    ```sh
-   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/3.0.0 --gvc GVC_NAME --dependency-update -f restore-values.yaml
+   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/4.0.0 --gvc GVC_NAME --dependency-update -f restore-values.yaml
    ```
    The first member restores and promotes (on the PostgreSQL major the backup was taken on); the others copy it from that member. The restore setting is used only when the cluster is created, so later upgrades of the new release ignore it.
 3. Wait for one leader and two streaming replicas:

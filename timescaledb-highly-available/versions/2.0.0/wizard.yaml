@@ -20,9 +20,10 @@ steps:
         severity: warning
         when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '2.0.0') < 0
         text: >-
-          From 2.0.0 the TimescaleDB members and etcd accept connections only from this release's own workloads,
-          and Patroni's REST API needs the credentials secret's password for changes. Anything that connected to
-          a member or to etcd directly stops working: connect through the HAProxy or PgBouncer endpoint instead.
+          From 2.0.0 etcd accepts connections only from this release's own workloads, the TimescaleDB members
+          too while HAProxy or PgBouncer is on, and Patroni's REST API needs the credentials secret's password for changes. Anything that connected to
+          etcd directly stops working, and so does anything that connected to a member directly while HAProxy or
+          PgBouncer is on: connect through that endpoint instead. With both off, the members keep Who can connect.
           The members also delete the password copy that earlier versions left in Patroni's shared
           configuration; nothing to do.
       - type: note
@@ -365,6 +366,16 @@ steps:
               Each etcd member builds its peer list from the member count when the cluster first starts, and the
               etcd template never adds or removes members.
             description: Each member on its own volume. Fixed once the cluster is created.
+          # The etcd subchart's etcd.validateReplicas (overridden in _helpers.tpl, check kept): a non-empty
+          # global.locations switches etcd to one member per location. Declared only so the root rule can read it.
+          - path: global.locations
+            type: list
+            label: Locations (multi-location)
+            readOnly: true
+            absent: true
+            when: size(self.global.locations) > 0
+            description: Set in YAML mode.
+            item: { type: string }
           - path: etcd.resources
             type: resources
             label: etcd resources
@@ -811,9 +822,9 @@ steps:
             widget: cards
             required: true
             description: >-
-              Applies to the HAProxy and PgBouncer endpoints. The TimescaleDB members and etcd accept only this
-              release's own workloads. The cluster is never published to the internet. Firewall changes can take
-              several minutes to take effect.
+              Applies to the HAProxy and PgBouncer endpoints, or to the TimescaleDB members when both are off. etcd,
+              and the members while an endpoint is on, accept only this release's own workloads. The cluster is never
+              published to the internet. Firewall changes can take several minutes to take effect.
             options:
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
               - { value: same-org, label: Same org, description: Any workload in this org. }
@@ -842,7 +853,8 @@ steps:
         toggle: proxy.enabled
         description: >-
           An endpoint that always routes to the current leader. Applications, PgBouncer and the backup job connect
-          through it; keep it on unless your clients follow the leader themselves.
+          through it. While it (or PgBouncer) is on, the members accept only this release's own workloads; with both
+          off, clients connect to the members directly under Who can connect and must follow the leader themselves.
         docs: "#haproxy-leader-endpoint"
         fields:
           - type: note
@@ -1018,6 +1030,12 @@ rules:
     mirrors: etcd.validateReplicas
     paths: [etcd.replicas]
     message: etcd needs an odd number of members, at least 3 (3, 5 or 7), to keep a quorum.
+  - rule: size(self.global.locations) == 0
+    mirrors: etcd.validateReplicas
+    paths: [global.locations]
+    message: >-
+      `global.locations` puts one etcd member in each listed location, but this template runs all its members in
+      the one location of its GVC. Remove `global.locations` in YAML mode.
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
     paths: [multiZone]
     message: >-
@@ -1057,6 +1075,14 @@ yamlOnly:
       key says.
 
 migrations:
+  # etcd.internal_access is fixed by the chart from 2.0.0; reset an older release's value to the fail-closed
+  # default so a carried same-gvc/same-org never sits under the override.
+  - fromVersions: "<2.0.0"
+    to: etcd.internal_access
+    valueExpr: "{'type': 'workload-list', 'workloads': []}"
+    note: >-
+      etcd now admits only its own members and this release's TimescaleDB workload; the chart sets this and
+      ignores any other value.
   # 1.1.0 moved the database credentials and the MinIO keys into prerequisite secrets.
   - fromVersions: "<1.1.0"
     from: postgres.username

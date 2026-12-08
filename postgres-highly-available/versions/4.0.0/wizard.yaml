@@ -40,9 +40,10 @@ steps:
         severity: warning
         when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
         text: >-
-          From 4.0.0 the PostgreSQL members and etcd accept connections only from this release's own workloads,
-          and Patroni's REST API needs the credentials secret's password for changes. Anything that connected to
-          a member or to etcd directly stops working: connect through the HAProxy or PgBouncer endpoint instead.
+          From 4.0.0 etcd accepts connections only from this release's own workloads, the PostgreSQL members too
+          while HAProxy or PgBouncer is on, and Patroni's REST API needs the credentials secret's password for changes. Anything that connected to
+          etcd directly stops working, and so does anything that connected to a member directly while HAProxy or
+          PgBouncer is on: connect through that endpoint instead. With both off, the members keep Who can connect.
       - path: replicas
         type: integer
         label: PostgreSQL members
@@ -284,6 +285,16 @@ steps:
             required: true
             min: 3
             suggestions: [3, 5, 7]
+          # The etcd subchart's etcd.validateReplicas (overridden in _helpers.tpl, check kept): a non-empty
+          # global.locations switches etcd to one member per location. Declared only so the root rule can read it.
+          - path: global.locations
+            type: list
+            label: Locations (multi-location)
+            readOnly: true
+            absent: true
+            when: size(self.global.locations) > 0
+            description: Set in YAML mode.
+            item: { type: string }
           - path: etcd.resources
             type: resources
             label: etcd resources
@@ -391,8 +402,8 @@ steps:
             widget: cards
             required: true
             description: >-
-              Applies to the HAProxy and PgBouncer endpoints. The PostgreSQL members and etcd accept only this
-              release's own workloads.
+              Applies to the HAProxy and PgBouncer endpoints, or to the PostgreSQL members when both are off. etcd,
+              and the members while an endpoint is on, accept only this release's own workloads.
             options:
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
               - { value: same-org, label: Same org, description: Any workload in this org. }
@@ -744,6 +755,12 @@ rules:
     mirrors: etcd.validateReplicas
     paths: [etcd.replicas]
     message: etcd needs an odd number of members, at least 3 (3, 5 or 7), to keep a quorum.
+  - rule: size(self.global.locations) == 0
+    mirrors: etcd.validateReplicas
+    paths: [global.locations]
+    message: >-
+      `global.locations` puts one etcd member in each listed location, but this template runs all its members in
+      the one location of its GVC. Remove `global.locations` in YAML mode.
   - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
     paths: [multiZone]
     message: >-
@@ -776,6 +793,14 @@ yamlOnly:
       key says.
 
 migrations:
+  # etcd.internal_access is fixed by the chart from 4.0.0; reset an older release's value to the fail-closed
+  # default so a carried same-gvc/same-org never sits under the override.
+  - fromVersions: "<4.0.0"
+    to: etcd.internal_access
+    valueExpr: "{'type': 'workload-list', 'workloads': []}"
+    note: >-
+      etcd now admits only its own members and this release's PostgreSQL workload; the chart sets this and
+      ignores any other value.
   - fromVersions: "<2.5.0"
     from: postgres
     note: >-

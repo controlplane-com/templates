@@ -106,10 +106,11 @@ spec:
       outboundAllowPort: []
       outboundBlockedCIDR: []
     internal:
+      {{- if or .Values.proxy.enabled .Values.pgbouncer.enabled }}
       {{- /*
-        Always this release's own workloads only (tsdb-ha.patroniAllowLinks), whatever
-        internal_access says: clients reach the cluster through HAProxy or PgBouncer,
-        which internal_access governs. The firewall is per workload, not per port, so
+        Clients reach the cluster through HAProxy or PgBouncer, which internal_access
+        governs, so the members admit ONLY this release's own workloads
+        (tsdb-ha.patroniAllowLinks). The firewall is per workload, not per port, so
         this also closes the Patroni REST API on 8008.
       */}}
       inboundAllowType: workload-list
@@ -117,6 +118,25 @@ spec:
         {{- range (include "tsdb-ha.patroniAllowLinks" . | fromJsonArray) }}
         - {{ . }}
         {{- end }}
+      {{- else }}
+      {{- /*
+        No HAProxy and no PgBouncer: clients connect to the members directly, so the
+        members are the entry point and keep internal_access (postgres-multi-location
+        3.0.0 shape). Unsafe REST calls still need the Patroni REST credentials, and
+        etcd stays locked to its members and this workload. Under workload-list the
+        chart adds its own workloads, since the list also governs replication and
+        member-to-member REST.
+      */}}
+      inboundAllowType: {{ .Values.internal_access.type }}
+      {{- if eq .Values.internal_access.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range (concat (include "tsdb-ha.patroniAllowLinks" . | fromJsonArray) (.Values.internal_access.workloads | default list) | uniq | sortAlpha) }}
+        - {{ . }}
+        {{- end }}
+      {{- else if .Values.internal_access.workloads }}
+      inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
+      {{- end }}
+      {{- end }}
   loadBalancer:
     direct:
       enabled: false

@@ -437,6 +437,12 @@ steps:
                 message: >-
                   Same GVC already allows every workload in this GVC, so those entries can be removed from the
                   list.
+              - when: self.internal_access.type == 'workload-list'
+                rule: size(self.internal_access.workloads) > 0
+                severity: warning
+                message: >-
+                  With Specific workloads and an empty list, only the etcd members reach each other; no client can
+                  connect.
               - when: self.internal_access.type == 'same-org'
                 rule: size(self.internal_access.workloads) == 0
                 severity: info

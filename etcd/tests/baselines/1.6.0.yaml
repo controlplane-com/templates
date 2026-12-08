@@ -1,7 +1,7 @@
 # etcd 1.6.0 — the default install: three members in one location (the chart's minimum, an odd quorum),
 # no client auth, so no prerequisite secrets. Resources are cut to 500m / 512Mi, the size the
-# etcd-multi-location template ships by default with the same image. Daily volume snapshots are on by
-# default from this version.
+# etcd-multi-location template ships by default with the same image. With internal_access.type workload-list
+# the chart adds the etcd workload itself from this version (variant wlist).
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 

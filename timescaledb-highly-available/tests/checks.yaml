@@ -202,3 +202,21 @@ checks:
       stdout: "^PATRONI=OK ETCD=BLOCKED$"
     retries: 20
     retryDelaySeconds: 30
+
+  - id: patroni-reaches-etcd
+    description: >-
+      The positive side of the etcd firewall: from the Patroni container, GET :2379/version on an etcd member
+      answers (etcd admits this workload), so the parent's override listed the right workload.
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-timescaledb-ha"
+      container: patroni-timescaledb
+      shell: bash
+      script: |
+        out=$(curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version)
+        case "$out" in *etcdserver*) echo "ETCD=REACHED" ;; *) echo "ETCD=BLOCKED ($out)" ;; esac
+    expect:
+      stdout: "^ETCD=REACHED$"
+    retries: 20
+    retryDelaySeconds: 30

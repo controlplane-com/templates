@@ -39,9 +39,10 @@ cpln workload get-deployments RELEASE_NAME-timescaledb-ha --gvc GVC_NAME -o yaml
 <b>Upgrading from 1.x:</b> 2.0.0 closes the cluster's internals to everything outside the release, and
 removes the cluster password from Patroni's shared configuration.
 
-- The PostgreSQL members accept connections only from this release's own workloads (the members, HAProxy,
-  PgBouncer and the logical backup), and the bundled etcd only from its own members and the TimescaleDB
-  workload. `internal_access` now governs the HAProxy and PgBouncer endpoints only, and
+- While HAProxy or PgBouncer is on (the default), the TimescaleDB members accept connections only from this
+  release's own workloads (the members, HAProxy, PgBouncer and the logical backup) and `internal_access`
+  governs those endpoints; with both off, the members are the entry point and keep `internal_access`. The
+  bundled etcd always accepts only its own members and the TimescaleDB workload, and
   `etcd.internal_access` is now fixed by the chart (any value you set is ignored). Anything that connected straight to a member
   (`replica-N.RELEASE_NAME-timescaledb-ha…:5432`) or to etcd stops working: point it at the proxy or
   PgBouncer endpoint (see [Connecting](#connecting)) before you upgrade.
@@ -119,8 +120,9 @@ internal_access:
   workloads: # used with same-gvc or workload-list; PgBouncer and the logical backup are added automatically
 ```
 
-The PostgreSQL members and etcd are not governed by this setting: they always accept only this release's
-own workloads, so clients always connect through the proxy or PgBouncer.
+While the proxy or PgBouncer is on, the members are not governed by this setting: they accept only this
+release's own workloads, so clients connect through the proxy or PgBouncer. With both off, this setting
+applies to the members themselves. etcd always accepts only its own members and the TimescaleDB workload.
 
 ### etcd (consensus store)
 
@@ -247,11 +249,10 @@ a replica, the primary demotes as it would have before.
 three move together: raising `ttl` on its own leaves `retry_timeout` clamped, and raising `retry_timeout`
 on its own does nothing at all.
 
-**1.2.0 corrects a defect here.** Versions through 1.1.x shipped `ttl: 30` alongside `retry_timeout: 30`,
-which breaks the rule above, so Patroni ran those clusters at `loop_wait: 1` and `retry_timeout: 14`. The
-chart asked for a 30-second tolerance and delivered 14. An etcd outage longer than that demoted a healthy
-primary, and the shutdown, restart-as-standby and re-promote that followed cost roughly 12 seconds of
-refused writes.
+**Clusters created by 1.1.x or earlier run with a shorter etcd tolerance than they asked for.** Those
+versions set `ttl: 30` with `retry_timeout: 30`, which breaks the rule above, so Patroni runs them at
+`loop_wait: 1` and `retry_timeout: 14`: an etcd outage longer than 14 seconds can demote a healthy primary,
+and the restart as a standby and re-promotion that follow refuse writes for several seconds.
 
 **Upgrading does not fix a cluster that already exists** — its configuration was written to etcd when it
 was created, and the chart is never consulted again. Run the `edit-config` command above to move an
@@ -291,7 +292,7 @@ cpln workload exec RELEASE_NAME-timescaledb-ha --gvc GVC_NAME --replica LEADER_M
 
 ## Connecting
 
-Always connect through the proxy (or PgBouncer). The members (`replica-N.…:5432`) and etcd accept connections only from this release's own workloads, and the leader moves on failover.
+Always connect through the proxy (or PgBouncer): the leader moves on failover, and while either is on the members (`replica-N.…:5432`) accept connections only from this release's own workloads. etcd always does.
 
 | What | Value |
 |---|---|
@@ -401,7 +402,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ## Important Notes
 
-- **Upgrading from 1.x cuts off direct connections to the members and etcd.** Only this release's own workloads reach them from 2.0.0; move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 1.x" above).
+- **Upgrading from 1.x cuts off direct connections to etcd, and to the members while the proxy or PgBouncer is on.** Move such clients to the proxy or PgBouncer endpoint first (see "Upgrading from 1.x" above).
 - **Patroni's REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 1.3.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `multiZone` or `etcd.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.

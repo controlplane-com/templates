@@ -1,0 +1,56 @@
+# infisical 3.0.0 default install: Infisical v0.167.21, PostgreSQL 19, Redis + Sentinel (3 + 3, no Redis
+# password), no SMTP. Private (no public endpoint): the checks create the admin account from inside the app
+# container, with the setup token.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  adminpw: hex
+
+secrets:
+  # The 2.0.0 keys secret (ENCRYPTION_KEY, AUTH_SECRET). Same name as in the older baselines, so an upgrade
+  # keeps it with its values.
+  keys:
+    type: dictionary
+    # Each generated key is 32 hex characters (run.py: token_hex(16)): exactly the 16-byte hex
+    # ENCRYPTION_KEY Infisical requires; AUTH_SECRET takes any random string.
+    keys: [ENCRYPTION_KEY, AUTH_SECRET]
+  # The secret 3.0.0 reads: the same two keys plus INSTANCE_SETUP_TOKEN (32 hex characters, inside the 6-32
+  # Infisical accepts). CI cannot add a key to an existing secret, so this copy stands in for the user adding
+  # INSTANCE_SETUP_TOKEN to theirs (README, Upgrading from 2.0.0); the copied ENCRYPTION_KEY is what keeps the
+  # secrets written before the upgrade readable.
+  setup:
+    type: dictionary
+    keys: [INSTANCE_SETUP_TOKEN]
+    entries:
+      ENCRYPTION_KEY: "{secrets.keys.ENCRYPTION_KEY}"
+      AUTH_SECRET: "{secrets.keys.AUTH_SECRET}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: infisical, database: infisical}
+
+vars:
+  admin_password: "{gen.adminpw}"
+  setup_token: "{secrets.setup.INSTANCE_SETUP_TOKEN}"
+
+values:
+  secrets:
+    name: "{secrets.setup.name}"
+  publicAccess:
+    enabled: false
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# Both upgrades switch to these values (`values: new`): the user's step of adding INSTANCE_SETUP_TOKEN to the
+# keys secret. The admin was created on the old version, so signup-closed and the secret checks run there.
+upgradeFrom:
+  - version: 2.0.0
+    values: new
+  # 1.2.1's data is PostgreSQL 18: the plain upgrade is refused by the postgres boot guard, then succeeds
+  # pinned to postgres:18 (see the 2.0.0 baseline).
+  - version: 1.2.1
+    values: new
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}

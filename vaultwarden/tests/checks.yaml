@@ -1,0 +1,127 @@
+# Feature checks for the vaultwarden template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}, and
+# the baseline var admin_token (2.0.0 and later).
+#
+# Status lines come from `curl -i` (the runner's placeholder syntax rules out curl's -w format).
+# Every check runs in the Vaultwarden container itself (the image carries curl) against port 80 on
+# localhost, so it needs no internal firewall opening. The registration body is the one the Bitwarden
+# clients send to the legacy endpoint (/identity/accounts/register); the server only stores the key and
+# hashes the master-password hash, so dummy values register a real (unusable) account.
+checks:
+  - id: app-alive
+    description: Vaultwarden answers /alive with the current server time (its database is open).
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        curl -s -m 10 http://localhost:80/alive 2>&1
+    expect:
+      stdout: '^"20[0-9]{2}-[0-9]{2}-[0-9]{2}T'
+    retries: 6
+    retryDelaySeconds: 10
+
+  - id: registration-closed
+    description: >-
+      A stranger cannot claim an account on a default install: registering an address nobody invited is
+      refused (security ticket 5618; 1.x accepted it).
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        E="e2e-stranger-$(date +%s)@example.com"
+        curl -s -i -m 15 -H 'Content-Type: application/json' \
+          -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+          http://localhost:80/identity/accounts/register 2>&1
+    expect:
+      stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
+      notStdout: '"object"\s*:\s*"register"'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
+
+  - id: admin-invite-registers
+    description: >-
+      The first-user path works without SMTP, with ONE /admin login per run (the admin login is rate-limited
+      to a burst of 3): the admin invites an address; send-verification-email (the web vault's path) then
+      returns 200 with a registration token for it, and the address registers while registration is closed.
+      The control for registration-closed and verification-email-refused. A retry reuses the saved admin
+      session cookie instead of logging in again, and invites a fresh address.
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        B=http://localhost:80
+        E="e2e-invited-$(date +%s)@example.com"
+        J=/tmp/e2e-vw-admin-cookie
+        if [ -s "$J" ]; then
+          echo ADMIN_SESSION_REUSED
+        else
+          curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
+            | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p' > "$J"
+        fi
+        C=$(cat "$J")
+        [ -n "$C" ] && echo ADMIN_LOGIN_OK || echo ADMIN_LOGIN_FAILED
+        echo INVITE
+        I=$(curl -s -i -m 15 -H "Cookie: $C" -H 'Content-Type: application/json' -d "{\"email\":\"$E\"}" \
+          $B/admin/invite 2>&1)
+        echo "$I"
+        # an expired session (or a failed login) is dropped, so only then does a retry log in again
+        echo "$I" | head -1 | grep -q ' 200' || rm -f "$J"
+        echo; echo VERIFY
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
+          $B/identity/accounts/register/send-verification-email 2>&1
+        echo; echo REGISTER
+        curl -s -i -m 15 -H 'Content-Type: application/json' \
+          -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+          $B/identity/accounts/register 2>&1
+    expect:
+      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\..*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
+      notStdout: 'Registration not allowed'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
+
+  - id: verification-email-refused
+    description: >-
+      The newer registration flow (send-verification-email, which the current web vault uses) refuses an
+      address nobody invited too, instead of handing back a registration token.
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        E="e2e-stranger2-$(date +%s)@example.com"
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
+          http://localhost:80/identity/accounts/register/send-verification-email 2>&1
+    expect:
+      stdout: '(?s)^HTTP/\S+ 400\b.*Registration not allowed or user already exists'
+      notStdout: '^HTTP/\S+ 20[04]\b'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
+
+  - id: account-survives-upgrade
+    description: >-
+      An account registered on the installed version (registration was open on 1.x) still exists after the
+      upgrade: prelogin returns the account's own KDF iterations (654321), not the server default (600000)
+      that an unknown address gets. Runs only in upgrade scenarios, where the starting version registers it.
+    issue: "#5618"
+    scenarios: "^upgrade "
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        B=http://localhost:80
+        E="e2e-keep-{installed_version}@example.com"
+        pre() { curl -s -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$1\"}" $B/identity/accounts/prelogin; }
+        if [ "{version}" = "{installed_version}" ]; then
+          curl -s -m 15 -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":654321,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+            $B/identity/accounts/register >/dev/null 2>&1
+        fi
+        echo "ACCOUNT $(pre "$E")"
+        echo "CONTROL $(pre "e2e-never-registered@example.com")"
+    expect:
+      stdout: '(?s)^ACCOUNT .*"kdfIterations"\s*:\s*654321.*^CONTROL .*"kdfIterations"\s*:\s*600000'

@@ -8,9 +8,10 @@ topology: single
 
 summary: >-
   An Ollama model server on an NVIDIA GPU, one T4 by default, with Open WebUI as a sidecar chat
-  interface on the public endpoint, keeping models and chat data on one persistent volume. Models are
-  pulled once by hand after install, and the Ollama API, including its OpenAI-compatible endpoints,
-  is reachable from other workloads in the GVC. Pick it to run open-weight models such as Llama,
+  interface on the public endpoint, keeping models and chat data on one persistent volume. The Open
+  WebUI admin comes from a secret you create and sign-up stays off. Models are pulled once by hand
+  after install, and the Ollama API, including its OpenAI-compatible endpoints, is reachable from
+  other workloads in the GVC. Pick it to run open-weight models such as Llama,
   Mistral or Gemma yourself instead of calling a hosted API.
 
 keywords:
@@ -65,6 +66,17 @@ related:
     note: Traces and evaluates the LLM calls your applications make
 
 prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [email, password]
+    valuesPath: admin.secretName
+    required: true
+    description: The Open WebUI admin account, created at first boot before the UI serves. Create it before installing; when it is missing the deployment waits with no logs.
+  - kind: secret
+    secretType: opaque
+    valuesPath: auth.secretKeyName
+    required: true
+    description: Opaque secret whose payload signs every Open WebUI session. Create it before installing; when it is missing the deployment waits. Changing it logs everyone out.
   - kind: other
     required: true
     description: GPU access for the org (one NVIDIA T4 by default) and CPU and memory quota above the defaults. Ask Control Plane support; without them the workload cannot run.

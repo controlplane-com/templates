@@ -1,0 +1,138 @@
+# Feature checks for the ollama template. Each runs after install (and after each upgrade) on every version
+# in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
+# admin_password).
+#
+# The checks are Python (standard library only) run in the Open WebUI container (ollama-ui) against its own
+# port on 127.0.0.1:8080. The runner reads any {word} as a placeholder, so the scripts build JSON with
+# dict(...) and % formatting, never braces. The baselines need a built-in NVIDIA T4 in the CI location.
+# Open WebUI rate-limits sign-in to 15 attempts per email per 3 minutes. Each check signs in at most twice per
+# email per attempt, and 4 attempts 45 s apart stay under the limit even when every attempt fails; a 429 prints
+# RATE_LIMITED so it is never mistaken for the behaviour under test.
+checks:
+  - id: existing-admin
+    description: >-
+      Sets up the account an upgrade must keep. 1.3.0 seeds no admin, so the first sign-up becomes the
+      administrator (the hole 2.0.0 closes); the upgrade check signs in with this account afterwards.
+    until: 1.3.0
+    exec:
+      workload: "{release}-ollama"
+      container: ollama-ui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        cred = dict(email='e2e-existing@example.com', password='E2e-existing-admin-1')
+        s, out = post('signup', dict(name='Existing', **cred))
+        if s != 200:
+            s, out = post('signin', cred)
+        if s == 429: print('RATE_LIMITED signin'); raise SystemExit
+        print('EXISTING_ADMIN' if s == 200 and out.get('role') == 'admin' else 'EXISTING_BAD %s %s' % (s, out.get('role')))
+        PY
+    expect:
+      stdout: "^EXISTING_ADMIN$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: signup-refused
+    description: >-
+      Self-service sign-up is closed: POST /api/v1/auths/signup for a new email is refused with 403 and the
+      account does not exist afterwards (its sign-in fails). On 1.3.0 the same request created an account.
+    issue: "#5618"
+    since: 2.0.0
+    exec:
+      workload: "{release}-ollama"
+      container: ollama-ui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        cred = dict(email='e2e-stranger@example.com', password='E2e-stranger-pw-1')
+        s1 = post('signup', dict(name='Stranger', **cred))
+        s2 = post('signin', cred)
+        if 429 in (s1, s2): print('RATE_LIMITED signup=%s signin=%s' % (s1, s2)); raise SystemExit
+        print('SIGNUP_REFUSED' if (s1, s2) == (403, 400) else 'SIGNUP_OPEN signup=%s signin=%s' % (s1, s2))
+        PY
+    expect:
+      stdout: "^SIGNUP_REFUSED$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: seeded-admin
+    description: >-
+      On a fresh install the admin from admin.secretName exists before anyone signs up: signing in with the
+      secret's email and password returns a token for an admin, and a wrong password is refused (400).
+    issue: "#5618"
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-ollama"
+      container: ollama-ui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        s1, out = post('signin', dict(email='{admin_email}', password='{admin_password}'))
+        s2, _ = post('signin', dict(email='{admin_email}', password='wrong-password'))
+        if 429 in (s1, s2): print('RATE_LIMITED signin=%s wrong=%s' % (s1, s2)); raise SystemExit
+        ok = s1 == 200 and len(out.get('token') or '') > 20 and out.get('role') == 'admin' and s2 == 400
+        print('ADMIN_OK' if ok else 'ADMIN_BAD signin=%s role=%s token=%s wrong=%s' % (s1, out.get('role'), bool(out.get('token')), s2))
+        PY
+    expect:
+      stdout: "^ADMIN_OK$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: upgrade-keeps-admin
+    description: >-
+      After the upgrade from 1.3.0 the administrator who already existed still signs in as admin, and the
+      admin secret created no second account (its sign-in is refused), because Open WebUI seeds the admin
+      only while the database has no users.
+    issue: "#5618"
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.3\\.0 "
+    exec:
+      workload: "{release}-ollama"
+      container: ollama-ui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        s1, out = post('signin', dict(email='e2e-existing@example.com', password='E2e-existing-admin-1'))
+        s2, _ = post('signin', dict(email='{admin_email}', password='{admin_password}'))
+        if 429 in (s1, s2): print('RATE_LIMITED existing=%s seeded=%s' % (s1, s2)); raise SystemExit
+        ok = s1 == 200 and out.get('role') == 'admin' and bool(out.get('token')) and s2 == 400
+        print('KEPT_OK' if ok else 'KEPT_BAD existing=%s role=%s seeded=%s' % (s1, out.get('role'), s2))
+        PY
+    expect:
+      stdout: "^KEPT_OK$"
+    retries: 4
+    retryDelaySeconds: 45

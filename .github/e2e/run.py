@@ -266,8 +266,8 @@ class Target:
         checks = load_yaml(os.path.join(ROOT, service, "tests", "checks.yaml"))
         self.checks = checks.get("checks", [])
         for c in self.checks:
-            if c.get("phase", "ready") not in ("ready", "refused"):
-                raise ValueError(f"check {c.get('id')}: phase must be ready or refused, not {c['phase']!r}")
+            if c.get("phase", "ready") not in ("ready", "refused", "setup"):
+                raise ValueError(f"check {c.get('id')}: phase must be ready, refused or setup, not {c['phase']!r}")
         # driftBlocks: true opts a template in to a FAILING drift check (it has no drift left to warn about).
         self.drift_blocks = checks.get("driftBlocks") is True
 
@@ -691,6 +691,12 @@ def run_checks(t, scenario, version, ctx, new_version, warn=False, phase="ready"
         t.record(scenario, label, ok, detail, new=is_new, warn=warn or is_known)
 
 
+def has_setup(t, scenario, version):
+    """True when a `phase: setup` check covers this version and scenario: it must run before the readiness wait."""
+    return any(c.get("phase") == "setup" and in_range(version, c) and
+               (not c.get("scenarios") or re.search(c["scenarios"], scenario)) for c in t.checks)
+
+
 def exec_check(t, c, ctx):
     e = fill(c["exec"], ctx)
     expect = c.get("expect") or {}
@@ -784,7 +790,16 @@ def scenario_fresh(t, timeout_s, variant=None):
         if variant and variant.get("timeoutSeconds"):
             timeout_s = int(variant["timeoutSeconds"])
         t.installed = t.release
-        code, out = helm(t, "install", t.version, vfile, timeout_s)
+        if has_setup(t, sc, t.version):
+            # A chart that is never ready until the user acts (openbao: `bao operator init`): install as a
+            # user would, with no --wait, run the `phase: setup` checks that act, then wait for readiness.
+            code, out = helm(t, "install", t.version, vfile, timeout_s, wait=False)
+            if code == 0:
+                run_checks(t, sc, t.version, ctx, t.version, phase="setup")
+                if not wait_all_replicas(t, timeout_s):
+                    code, out = 1, f"not every replica was ready within {timeout_s}s of the setup checks"
+        else:
+            code, out = helm(t, "install", t.version, vfile, timeout_s)
         if t.record(sc, "install + every workload ready", code == 0,
                     "" if code == 0 else (out.strip()[-500:] + " | " + " | ".join(deployments_summary(t)))[:1500]):
             check_drift(t, sc, t.version, vfile)

@@ -72,5 +72,5 @@ prerequisites:
     keys: [username, password]
     valuesPath: auth.credentialsSecretName
     required: false
-    when: auth.credentialsSecretName is set
-    description: Username and password every client, WebSocket client, route and gateway must present. Create it before installing; when it is missing the deployment waits on it and looks broken.
+    when: auth.credentialsSecretName is set (required for public access through allowCIDR)
+    description: Username and password every client, WebSocket client, route and gateway must present; required for public access. Create it before installing, or the deployment waits on it.

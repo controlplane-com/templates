@@ -1,0 +1,83 @@
+# Feature checks for the nats template. Each runs after install (and after each upgrade) on every version
+# in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {locations.N} {version} {installed_version}, and the baseline vars
+# nats_user, nats_password and nats_servers (servers in locations.0).
+#
+# The image (nats:*-alpine) has no NATS client, so the checks speak the NATS text protocol over busybox
+# `nc`: the server answers CONNECT + PING with PONG, delivers a subscribed message as `MSG <subject> <sid>
+# <bytes>` followed by the payload, and refuses bad credentials with `-ERR 'Authorization Violation'`.
+# Lines end in \r\n, so every output is passed through `tr -d '\r'` before it is matched.
+# Avoid `${NAME}` in scripts: run.py fills every `{NAME}` as a placeholder.
+
+checks:
+  - id: authenticated-pubsub
+    description: >-
+      With authentication on, a client presenting the credentials publishes on one server and a subscriber
+      on another server receives the message, so client auth and the authenticated routes both work.
+    since: 3.1.0
+    scenarios: "^(?!.*\\[noauth\\])"
+    exec:
+      workload: "{release}-nats"
+      container: nats
+      script: |
+        U='{nats_user}'
+        P='{nats_password}'
+        C="CONNECT {\"verbose\":false,\"pedantic\":false,\"user\":\"$U\",\"pass\":\"$P\"}"
+        M="e2e-$$-$(date +%s)"
+        I=$HOSTNAME; I=${I##*-}
+        O=$(( (I + 1) % {nats_servers} ))
+        PEER="replica-$O.{release}-nats.{locations.0}.{gvc}.cpln.local"
+        rm -f /tmp/e2e-sub.out
+        ( printf '%s\r\nSUB e2e.check 1\r\nPING\r\n' "$C"; sleep 10 ) | nc -w 12 127.0.0.1 4222 > /tmp/e2e-sub.out 2>&1 &
+        sleep 4
+        echo "PUBLISH via $PEER"
+        ( printf '%s\r\nPUB e2e.check %d\r\n%s\r\nPING\r\n' "$C" "${#M}" "$M"; sleep 2 ) | nc -w 4 "$PEER" 4222 | tr -d '\r' | grep -E '^(PONG|-ERR)' | sed 's/^/PUB /'
+        wait
+        tr -d '\r' < /tmp/e2e-sub.out | grep -E '^(PONG|-ERR|MSG )' | sed 's/^/SUB /'
+        tr -d '\r' < /tmp/e2e-sub.out | grep -qx "$M" && echo "RECEIVED $M"
+        rm -f /tmp/e2e-sub.out
+    expect:
+      stdout: "^PUB PONG$(.|\\n)*^SUB MSG e2e\\.check 1 (.|\\n)*^RECEIVED e2e-"
+      notStdout: "-ERR"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 60
+
+  - id: anonymous-refused
+    description: >-
+      With authentication on, a client that sends no credentials, or a wrong password, is refused, while
+      the same CONNECT with the right credentials gets PONG (the must-succeed control in the same run).
+    since: 3.1.0
+    scenarios: "^(?!.*\\[noauth\\])"
+    exec:
+      workload: "{release}-nats"
+      container: nats
+      script: |
+        U='{nats_user}'
+        P='{nats_password}'
+        try() { ( printf '%s\r\nPING\r\n' "$2"; sleep 2 ) | nc -w 4 127.0.0.1 4222 | tr -d '\r' | grep -E '^(PONG|-ERR)' | sed "s/^/$1 /"; }
+        try ANON 'CONNECT {"verbose":false,"pedantic":false}'
+        try WRONG "CONNECT {\"verbose\":false,\"pedantic\":false,\"user\":\"$U\",\"pass\":\"wrong-$P\"}"
+        try GOOD "CONNECT {\"verbose\":false,\"pedantic\":false,\"user\":\"$U\",\"pass\":\"$P\"}"
+    expect:
+      stdout: "^ANON -ERR 'Authorization Violation'$(.|\\n)*^WRONG -ERR 'Authorization Violation'$(.|\\n)*^GOOD PONG$"
+      notStdout: "^(ANON|WRONG) PONG"
+
+  - id: noauth-default-open-internally
+    description: >-
+      The default shape (no authentication, no public access) still serves internal clients: an anonymous
+      client subscribes and receives its own published message.
+    since: 4.0.0
+    scenarios: "\\[noauth\\]"
+    exec:
+      workload: "{release}-nats"
+      container: nats
+      script: |
+        M="e2e-$$-$(date +%s)"
+        ( printf 'CONNECT {"verbose":false,"pedantic":false}\r\nSUB e2e.open 1\r\nPUB e2e.open %d\r\n%s\r\nPING\r\n' "${#M}" "$M"; sleep 2 ) | nc -w 4 127.0.0.1 4222 | tr -d '\r' > /tmp/e2e-open.out
+        grep -E '^(PONG|-ERR|MSG )' /tmp/e2e-open.out
+        grep -qx "$M" /tmp/e2e-open.out && echo "RECEIVED $M"
+        rm -f /tmp/e2e-open.out
+    expect:
+      stdout: "^MSG e2e\\.open 1 (.|\\n)*^RECEIVED e2e-"
+      notStdout: "-ERR"

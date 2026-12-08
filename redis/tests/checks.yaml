@@ -65,3 +65,26 @@ checks:
         [ "$n" = 1 ] && echo PERSISTED || echo "MISSING (EXISTS e2e:{installed_version} = $n)"
     expect:
       stdout: "^PERSISTED$"
+
+  - id: auth-required
+    description: >-
+      The authenticated path works and an unauthenticated client is refused on both tiers: the master and
+      Sentinel answer PING with the password and NOAUTH without it (4.0.0 refuses public access without a
+      password; this proves the password it requires is enforced).
+    issue: "#5622"
+    since: 4.0.0
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        P='{redis_password}'
+        M=$(redis-cli -p 26379 --no-auth-warning -a "$P" SENTINEL get-master-addr-by-name mymaster | head -1)
+        echo "REDIS_AUTH=$(redis-cli -h "$M" -p 6379 --no-auth-warning -a "$P" PING 2>&1)"
+        echo "REDIS_NOAUTH=$(redis-cli -h "$M" -p 6379 PING 2>&1)"
+        echo "SENTINEL_AUTH=$(redis-cli -p 26379 --no-auth-warning -a "$P" PING 2>&1)"
+        echo "SENTINEL_NOAUTH=$(redis-cli -p 26379 PING 2>&1)"
+    expect:
+      stdout: "^REDIS_AUTH=PONG$(.|\\n)*^REDIS_NOAUTH=.*NOAUTH(.|\\n)*^SENTINEL_AUTH=PONG$(.|\\n)*^SENTINEL_NOAUTH=.*NOAUTH"
+      notStdout: "_NOAUTH=PONG"
+    retries: 6
+    retryDelaySeconds: 15

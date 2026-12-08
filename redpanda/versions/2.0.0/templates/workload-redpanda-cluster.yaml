@@ -1,0 +1,193 @@
+kind: workload
+name: {{ include "redpanda.clusterName" . }}
+description: Redpanda broker cluster
+gvc: {{ .Values.global.cpln.gvc }}
+tags:
+  # Brokers must resolve peer FQDNs for Raft consensus before they are Ready.
+  # This tag sets publishNotReadyAddresses=true on the headless service so DNS
+  # includes not-yet-Ready pods. Without it, cold starts deadlock — pods can't
+  # form a quorum because they can't resolve each other.
+  cpln/publishNotReadyAddresses: "true"
+  {{- include "redpanda.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: redpanda
+      command: /bin/bash
+      args:
+        - /scripts/redpanda-init.sh
+      # The Admin API requires a superuser login (admin_api_require_auth), so every
+      # rpk call in both hooks passes users[0] explicitly with -X user/-X pass, which
+      # rpk sends to the Admin API as HTTP basic auth. Explicit -X matters for
+      # `rpk security user create`: its --password (the NEW user's password) is also
+      # rpk's legacy global SASL password flag, which overrides RPK_PASS from the
+      # environment; a later -X pass overrides it again.
+      # /v1/cluster/health_overview is one of the Admin API's unauthenticated
+      # status endpoints, so the wait loop and the readiness probe need no login.
+      lifecycle:
+        postStart:
+          exec:
+            command:
+              - /bin/bash
+              - '-c'
+              - |
+                AUTH=(-X "user=$REDPANDA_USER_0_USERNAME" -X "pass=$REDPANDA_USER_0_PASSWORD" -X sasl.mechanism={{ .Values.redpanda.auth.saslMechanism }})
+                ORDINAL=$(echo "$HOSTNAME" | awk -F'-' '{print $NF}')
+                CLUSTER_NAME=$(echo "$HOSTNAME" | sed 's/-[0-9]*$//')
+                ADMIN="localhost:{{ .Values.redpanda.listeners.adminApi.port }}"
+                ADMIN_HOSTS=""
+                for i in $(seq 0 $(( {{ .Values.redpanda.replicas }} - 1 ))); do
+                  ADMIN_HOSTS="${ADMIN_HOSTS:+${ADMIN_HOSTS},}${CLUSTER_NAME}-${i}.${CLUSTER_NAME}:{{ .Values.redpanda.listeners.adminApi.port }}"
+                done
+                until curl -sf "http://${ADMIN}/v1/cluster/health_overview" 2>/dev/null | grep -qE '"is_healthy"\s*:\s*true'; do sleep 2; done
+                [ "$ORDINAL" != "0" ] && exit 0
+                {{- range $i, $u := .Values.redpanda.auth.users }}
+                rpk security user create "$REDPANDA_USER_{{ $i }}_USERNAME" --password "$REDPANDA_USER_{{ $i }}_PASSWORD" --mechanism {{ $.Values.redpanda.auth.saslMechanism }} "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}" \
+                  || echo "ERROR: SASL user from redpanda.auth.users[{{ $i }}] ('{{ $u.credentialsSecretName }}') was not created: the Admin API refused the request, or a user with that name already exists with a different password" >&2
+                {{- end }}
+                # Cluster properties in a local file apply only when the cluster
+                # first forms, so the chart-managed ones are re-applied here on every
+                # start: a changed value takes effect on upgrade, and a 1.x cluster
+                # gets the Admin API login. superusers and admin_api_require_auth go
+                # in one request, so the login is never required before users[0]
+                # is a superuser.
+                json_str() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
+                SUPERUSERS="[$(json_str "$REDPANDA_USER_0_USERNAME")"
+                for u in{{ range .Values.redpanda.auth.superusers }} {{ include "redpanda.shQuote" . }}{{ end }}; do SUPERUSERS="${SUPERUSERS},$(json_str "$u")"; done
+                SUPERUSERS="${SUPERUSERS}]"
+                APPLIED=no
+                for attempt in $(seq 1 30); do
+                  if rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}"; then APPLIED=yes; break; fi
+                  echo "postStart: applying cluster properties failed (attempt ${attempt}), retrying" >&2
+                  sleep 5
+                done
+                # The hook still exits 0 on failure: a failed postStart kills the container, and
+                # the same failure on every restart would crash-loop broker 0 (and so the cluster's
+                # quorum member) instead of leaving a running broker with this error in its log.
+                [ "$APPLIED" = yes ] || echo "ERROR: cluster properties NOT applied (admin_api_require_auth) — Admin API may be unauthenticated. Check the first SASL user's credentials and run: rpk cluster config get admin_api_require_auth" >&2
+                {{- range $key, $value := .Values.redpanda.extra_configurations }}
+                rpk cluster config set --no-confirm {{ include "redpanda.shQuote" (printf "%s=%v" $key $value) }} "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}" || echo "postStart: extra_configurations.{{ $key }} was not applied as a cluster property" >&2
+                {{- end }}
+                exit 0
+        # Transfer all partition leadership off this broker before Kubernetes sends
+        # SIGTERM. By the time SIGTERM arrives the broker holds no leadership, so
+        # shutdown is near-instant and clients see no dropped messages.
+        preStop:
+          exec:
+            command:
+              - /bin/bash
+              - '-c'
+              - rpk cluster maintenance enable --wait -X "user=$REDPANDA_USER_0_USERNAME" -X "pass=$REDPANDA_USER_0_PASSWORD" -X sasl.mechanism={{ .Values.redpanda.auth.saslMechanism }} -X admin.hosts=localhost:{{ .Values.redpanda.listeners.adminApi.port }} || true
+      cpu: '{{ .Values.redpanda.maxCpu }}'
+      {{- if .Values.redpanda.minCpu }}
+      minCpu: '{{ .Values.redpanda.minCpu }}'
+      {{- end }}
+      memory: {{ .Values.redpanda.maxMemory }}
+      {{- if .Values.redpanda.minMemory }}
+      minMemory: {{ .Values.redpanda.minMemory }}
+      {{- end }}
+      image: {{ .Values.redpanda.image }}
+      inheritEnv: false
+      env:
+        {{- if .Values.redpanda.env }}
+{{ toYaml .Values.redpanda.env | indent 8 }}
+        {{- end }}
+        {{- range $i, $u := .Values.redpanda.auth.users }}
+        - name: REDPANDA_USER_{{ $i }}_USERNAME
+          value: 'cpln://secret/{{ $u.credentialsSecretName }}.username'
+        - name: REDPANDA_USER_{{ $i }}_PASSWORD
+          value: 'cpln://secret/{{ $u.credentialsSecretName }}.password'
+        {{- end }}
+      ports:
+        - number: {{ .Values.redpanda.listeners.kafka.internal.port }}
+          protocol: tcp
+        {{- if .Values.redpanda.listeners.kafka.external }}
+        - number: {{ .Values.redpanda.listeners.kafka.external.directReplicaRouting.containerPort }}
+          protocol: tcp
+        {{- end }}
+        - number: {{ .Values.redpanda.listeners.adminApi.port }}
+          protocol: http
+        - number: {{ .Values.redpanda.listeners.schemaRegistry.port }}
+          protocol: http
+        {{- if .Values.redpanda.listeners.pandaproxy.enabled }}
+        - number: {{ .Values.redpanda.listeners.pandaproxy.port }}
+          protocol: http
+        {{- end }}
+        - number: 33145
+          protocol: tcp
+      metrics:
+        path: /public_metrics
+        port: {{ .Values.redpanda.listeners.adminApi.port }}
+      livenessProbe:
+        failureThreshold: 5
+        initialDelaySeconds: 60
+        periodSeconds: 15
+        successThreshold: 1
+        tcpSocket:
+          port: {{ .Values.redpanda.listeners.kafka.internal.port }}
+        timeoutSeconds: 15
+      readinessProbe:
+        failureThreshold: 20
+        initialDelaySeconds: 20
+        periodSeconds: 10
+        successThreshold: 1
+        exec:
+          command:
+            - /bin/bash
+            - '-c'
+            - curl -sf http://localhost:{{ .Values.redpanda.listeners.adminApi.port }}/v1/cluster/health_overview | grep -qE '"is_healthy"\s*:\s*true'
+        timeoutSeconds: 5
+      volumes:
+        - path: /var/lib/redpanda/data
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "redpanda.name" . }}-data'
+        - path: /scripts/redpanda-init.sh
+          recoveryPolicy: retain
+          uri: 'cpln://secret/{{ include "redpanda.name" . }}-init'
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ .Values.redpanda.replicas }}
+      metric: disabled
+      minScale: {{ .Values.redpanda.replicas }}
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.redpanda.multiZone }}
+    suspend: false
+    timeoutSeconds: 600
+  {{- if .Values.redpanda.firewall }}
+  firewallConfig:
+    {{- if or (hasKey .Values.redpanda.firewall "external_inboundAllowCIDR") (hasKey .Values.redpanda.firewall "external_outboundAllowCIDR") }}
+    external:
+      {{- $inbound := include "redpanda.cidrList" .Values.redpanda.firewall.external_inboundAllowCIDR | fromJsonArray }}
+      inboundAllowCIDR: {{- if $inbound }}{{ $inbound | toYaml | nindent 8 }}{{- else }} []{{- end }}
+      outboundAllowCIDR: {{- if .Values.redpanda.firewall.external_outboundAllowCIDR }}{{ .Values.redpanda.firewall.external_outboundAllowCIDR | splitList "," | toYaml | nindent 8 }}{{- else }} []{{- end }}
+    {{- end }}
+    {{- if hasKey .Values.redpanda.firewall "internal_inboundAllowType" }}
+    internal:
+      inboundAllowType: {{ default "[]" .Values.redpanda.firewall.internal_inboundAllowType }}
+      {{- if .Values.redpanda.firewall.inboundAllowWorkload }}
+      inboundAllowWorkload: {{ .Values.redpanda.firewall.inboundAllowWorkload | toYaml | nindent 8 }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true
+  identityLink: //identity/{{ include "redpanda.name" . }}
+  # maxUnavailableReplicas is deliberately absent: the API silently DROPS it on a
+  # stateful workload, so sending it produced permanent rendered-vs-stored drift and
+  # implied a serialized rolling restart that was never in force.
+  rolloutOptions:
+    maxSurgeReplicas: 25%
+    minReadySeconds: 0
+    scalingPolicy: Parallel
+    terminationGracePeriodSeconds: 90 # the API stores 90 when it is omitted
+  securityOptions:
+    filesystemGroupId: 101
+  supportDynamicTags: false

@@ -1,0 +1,51 @@
+# Feature checks for the manticore template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# CI has no S3 bucket or cloud account, so no table is imported: the checks prove the parts that work
+# without data. The Web UI has no login and attaches the agent token to every request it proxies to the
+# orchestrator API, so the checks prove three things: the UI proxies with the token (the API itself refuses
+# a token-less call), the UI answers inside the GVC, and its public endpoint refuses an address that is not
+# in orchestrator.ui.publicAccess.allowedCIDRs. (Inside scripts, write $VAR rather than the braced form:
+# the runner fills {name} placeholders.)
+checks:
+  - id: ui-proxies-api-with-token
+    description: >-
+      The UI's /api proxy reaches the orchestrator API with the agent token (config names the Manticore
+      workload), while the same call made straight to the API without the token is refused with 401.
+    exec:
+      workload: "{release}-ui"
+      container: ui
+      shell: sh
+      script: |
+        P=$(wget -q -T 15 -O - http://127.0.0.1:3000/api/config 2>&1)
+        D=$(wget -T 15 -O - http://{release}-orchestrator-api.{gvc}.cpln.local:8080/api/config 2>&1)
+        echo "PROXY $(echo "$P" | grep -o '"workloadName":"[^"]*"')"
+        echo "DIRECT $(echo "$D" | grep -o 'HTTP/1\.[01] [0-9]*' | head -1)"
+    expect:
+      stdout: "(?s)^PROXY \"workloadName\":\"\\S+-manticore\"$.*^DIRECT HTTP/1\\.[01] 401$"
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: ui-public-endpoint-refuses-unlisted
+    description: >-
+      The UI answers inside the GVC (200), and its public endpoint refuses this workload's own internet
+      egress address (403), which is never in allowedCIDRs: the default list is empty, and the [allowlist]
+      variant lists only 203.0.113.10/32. A UI opened to 0.0.0.0/0, as 2.x's publicAccess.enabled did,
+      answers 200 and fails this check. The endpoint is the API container's own CPLN_GLOBAL_ENDPOINT with
+      the workload-name prefix rewritten to the UI's; URL_REWRITTEN guards against probing the API's own.
+    issue: "#5622"
+    since: 3.0.0
+    exec:
+      workload: "{release}-orchestrator-api"
+      container: api
+      shell: bash
+      script: |
+        SELF="${CPLN_GLOBAL_ENDPOINT%/}"
+        UI_URL=$(echo "$SELF" | sed 's#^https://{release}-orchestrator-api-#https://{release}-ui-#')
+        code() { wget -S -O /dev/null -T 15 -t 1 "$1" 2>&1 | awk '/^  HTTP\//{c=$2} END{print c+0}'; }
+        [ "$UI_URL" != "$SELF" ] && RW=yes || RW=no
+        echo "INTERNAL $(code http://{release}-ui.{gvc}.cpln.local:3000/) PUBLIC $(code "$UI_URL/") URL_REWRITTEN $RW"
+    expect:
+      stdout: "^INTERNAL 200 PUBLIC 403 URL_REWRITTEN yes$"
+    retries: 10
+    retryDelaySeconds: 20

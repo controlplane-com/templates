@@ -1,3 +1,10 @@
+# Release Notes - Version 4.0.0
+
+## What's New
+
+- **Security: public access requires a password**: turning on `redis.publicAccess` or `sentinel.publicAccess` now needs a password on that tier (`auth.fromSecret`, or `auth.password` with a value of your own). Without one, or with the shipped `change-me-…` example, the chart refuses to render. Releases without public access, or with a password on every public tier, upgrade with no change; see the README's Upgrading section for a public release that has no password. Traffic on the public ports is not encrypted.
+
+
 # Release Notes - Version 3.9.2
 
 ## What's New

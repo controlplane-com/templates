@@ -334,7 +334,10 @@ In the values file, set `enabled` to `true` and add the proper `region` and `key
 Kafbat UI reads its configuration from the **opaque** secret named by `kafbat_ui.configuration_secret` (default `kafka-kafbat-ui-config`), which the chart mounts as the file `/etc/config.yaml`. This is Kafbat's own configuration file, not chart values, and the secret must exist before you install. Full configuration docs: https://ui.docs.kafbat.io/configuration/configuration-file
 
 ```bash
-cat > kafbat-config.yaml <<'EOF'
+KAFBAT_PASSWORD="$(openssl rand -hex 16)"
+echo "Kafbat UI login: admin / ${KAFBAT_PASSWORD}"   # keep this; it is your UI login
+
+cat > kafbat-config.yaml <<EOF
 kafka:
   clusters:
     - name: "apache-kafka"
@@ -358,7 +361,7 @@ spring:
   security:
     user:
       name: "admin"
-      password: "adminPassword"
+      password: "${KAFBAT_PASSWORD}"
 
 server:
   port: 8080
@@ -366,6 +369,8 @@ EOF
 
 cpln secret create-opaque --name kafka-kafbat-ui-config --encoding plain -f kafbat-config.yaml
 ```
+
+**Keep the `auth:` block while Kafbat is public** (`kafbat_ui.firewall.external_inboundAllowCIDR` is `0.0.0.0/0` by default): without it Kafbat serves the console, which holds the admin SASL login, to anyone with no login at all.
 
 ### Rack Awareness (reduce cross-zone traffic)
 

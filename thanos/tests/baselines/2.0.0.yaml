@@ -1,0 +1,19 @@
+# thanos 2.0.0 — Query only, the default install: one replica, no stores, storage tier off, internal-only
+# (publicAccess.allowedCIDRs empty). The storage tier (Store Gateway, Compactor) needs a bucket and a cloud
+# account, which CI does not have; it is proven in the test round.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+values: {}
+
+# Public access through the 2.0.0 IP allowlist. 203.0.113.10/32 is a documentation address (TEST-NET-3):
+# the canonical endpoint exists, but no real client, the runner's own container included, is on the list.
+variants:
+  - name: cidr
+    values:
+      publicAccess:
+        allowedCIDRs:
+          - 203.0.113.10/32
+
+upgradeFrom:
+  - version: 1.3.0

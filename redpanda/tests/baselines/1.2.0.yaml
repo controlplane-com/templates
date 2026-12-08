@@ -1,0 +1,26 @@
+# redpanda 1.2.0 — the shipped default shape: three brokers in one location at the chart's default size, the
+# console on (closed to the internet), the superuser and one application user from prerequisite secrets.
+# Kept as the starting point of the 1.2.0 → 2.0.0 upgrade (Admin API login turned on by the hook).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password]
+    entries: {username: admin}
+  app:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e-app}
+
+vars:
+  admin_password: "{secrets.creds.password}"
+  app_password: "{secrets.app.password}"
+
+values:
+  redpanda:
+    auth:
+      users:
+        - credentialsSecretName: "{secrets.creds.name}"
+        - credentialsSecretName: "{secrets.app.name}"

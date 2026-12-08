@@ -1,0 +1,104 @@
+{{- include "thanos.validate" . }}
+{{- include "thanos.validatePublicAccess" . }}
+kind: workload
+name: {{ include "thanos.name" . }}
+{{- if .Values.publicAccess.allowedCIDRs }}
+description: Thanos Query — global PromQL fan-out; reachable from publicAccess.allowedCIDRs only (no built-in authentication)
+{{- else }}
+description: Thanos Query — global PromQL fan-out with HA deduplication
+{{- end }}
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "thanos.tags" . | nindent 4 }}
+spec:
+  type: standard
+  identityLink: //identity/{{ include "thanos.identity.name" . }}
+  containers:
+    - name: thanos-query
+      image: {{ .Values.image }}
+      inheritEnv: false
+      # Endpoints ride as args on purpose: changing stores: on helm upgrade
+      # changes the workload spec and guarantees a redeploy with the new
+      # fan-out list (a config-file mount would leave running replicas stale).
+      args:
+        - query
+        - --http-address=0.0.0.0:10902
+        - --grpc-address=0.0.0.0:10901
+        - --query.auto-downsampling
+        {{- range .Values.queryReplicaLabels }}
+        - --query.replica-label={{ . }}
+        {{- end }}
+        {{- range .Values.stores }}
+        - --endpoint={{ . }}
+        {{- end }}
+        {{- if .Values.storeGateway.enabled }}
+        - --endpoint={{ include "thanos.store.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:10901
+        {{- end }}
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      ports:
+        - number: 10902
+          protocol: http
+        - number: 10901
+          protocol: tcp
+      readinessProbe:
+        httpGet:
+          path: /-/ready
+          port: 10902
+          scheme: HTTP
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        failureThreshold: 12
+        successThreshold: 1
+        timeoutSeconds: 3
+      # Liveness is /-/healthy (static "server up") — deliberately NOT
+      # /-/ready, which can flap on store hiccups and cause restart loops.
+      livenessProbe:
+        httpGet:
+          path: /-/healthy
+          port: 10902
+          scheme: HTTP
+        initialDelaySeconds: 15
+        periodSeconds: 15
+        failureThreshold: 5
+        successThreshold: 1
+        timeoutSeconds: 5
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ .Values.replicas }}
+      metric: disabled
+      minScale: {{ .Values.replicas }}
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 30
+  firewallConfig:
+    external:
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- if .Values.publicAccess.allowedCIDRs }}
+      # Only the listed ranges reach Query's canonical endpoint. Query has no
+      # login, so this list is its only protection; 0.0.0.0/0 and ::/0 are
+      # refused at render. Remote Query/Grafana inside Control Plane use the
+      # internal firewall below, never this list.
+      inboundAllowCIDR:
+        {{- range .Values.publicAccess.allowedCIDRs }}
+        - {{ . | quote }}
+        {{- end }}
+      {{- else }}
+      # Internal-only, fail-closed: Query has no built-in authentication. Reach
+      # the UI with `cpln port-forward` (see README).
+      inboundAllowCIDR: []
+      {{- end }}
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- end }}

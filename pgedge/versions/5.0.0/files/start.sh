@@ -509,13 +509,23 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
 
       log "join: copying the cluster from ${SRC_NODE} with Spock add_node (Z0DAN) -- this takes as long as the copy"
       JOIN_LOG="${RUN_DIR}/join.log"
-      psql -X -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" -d "${PG_DATABASE}" > "${JOIN_LOG}" 2>&1 <<SQL
+      # add_node first connects back to this node through its replica address;
+      # right after a restart that route can drop connections for a few
+      # seconds. A failure before Phase 2 has created nothing, so retry it.
+      for attempt in 1 2 3 4 5 6; do
+        psql -X -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" -d "${PG_DATABASE}" > "${JOIN_LOG}" 2>&1 <<SQL
 SET spock.enable_ddl_replication = off;
 SET client_min_messages = notice;
 \i /pgedge/zodan.sql
 CALL spock.add_node('${SRC_NODE}', '$(dsn "${SRC}")', '${NODE_NAME}', '$(dsn "${SELF_FQDN}")', true, '${LOCATION}', 'cpln', '{}'::jsonb);
 SQL
-      rc=$?
+        rc=$?
+        [ "${rc}" -eq 0 ] && break
+        grep -q 'Phase 2' "${JOIN_LOG}" && break
+        grep -q 'could not establish connection' "${JOIN_LOG}" || break
+        log "join: a node was not reachable yet (attempt ${attempt}); retrying in 15 s"
+        sleep 15
+      done
       exec 7>&-   # releases the join lock
       grep -E '✓|✗|ERROR|Phase|FAILED' "${JOIN_LOG}" | sed "s/^/${P} join: /" | tail -n 60
       if [ "${rc}" -ne 0 ]; then

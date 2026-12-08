@@ -1,0 +1,27 @@
+# secret-env-var-syncer 1.0.1: the same install as 1.1.0 (its edit policies are `target: all`), the upgrade source.
+# The targets are the CI GVC itself and the release's own cron workload: the only resources CI can count on.
+# The schedule is one that never fires during a run (00:00 on 29 February), because a sync into the
+# release's own workload would add env vars the chart does not render (drift) and the no-op upgrade would
+# remove them again (churn). A real sync run is a test-report row.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+secrets:
+  source:
+    type: dictionary
+    keys: [E2E_TOKEN]
+
+values:
+  schedule: "0 0 29 2 *"
+  sevsConfig:
+    entries:
+      - target:
+          type: gvc
+          name: "{gvc}"
+        secret: "{secrets.source.name}"
+      - target:
+          type: workload
+          name: "{release}-sevs"
+          gvc: "{gvc}"
+          container: syncer
+        secret: "{secrets.source.name}"

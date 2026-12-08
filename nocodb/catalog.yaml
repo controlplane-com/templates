@@ -10,8 +10,9 @@ summary: >-
   NocoDB Community Edition no-code database: spreadsheet-style grid, kanban, gallery,
   calendar and form views over tables, with a REST API and webhooks, backed by a single-instance
   or highly available PostgreSQL for its metadata and a bundled Redis. Attachments live on a
-  local volume or in AWS S3 or an S3-compatible bucket, which also allows more replicas; SMTP,
-  a bootstrapped super admin and database backups are optional. Pick it as a self-hosted
+  local volume or in AWS S3 or an S3-compatible bucket, which also allows more replicas. A
+  super admin from a prerequisite secret is created at boot, so the signup page cannot claim the
+  instance; SMTP and database backups are optional. Pick it as a self-hosted
   spreadsheet database for team data and simple apps.
 
 keywords:
@@ -85,9 +86,8 @@ prerequisites:
     secretType: dictionary
     keys: [NC_ADMIN_EMAIL, NC_ADMIN_PASSWORD]
     valuesPath: admin.secretName
-    required: false
-    when: admin.secretName set
-    description: Super admin bootstrapped on every boot. Without it the first browser signup becomes super admin.
+    required: true
+    description: Super admin NocoDB creates at boot and re-applies at every start (password of 8+ characters). When it is missing the deployment waits with no logs.
   - kind: bucket
     valuesPath: storage.s3.bucket
     required: false

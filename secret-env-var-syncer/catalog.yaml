@@ -27,7 +27,7 @@ useCases:
   - Keep workload environment variables in step with a dictionary secret
   - Apply the same set of environment variables to every workload in a GVC
   - Push secret keys into a container's env for apps that cannot read secret references
-  - Refresh environment variables on a schedule after a secret changes
+  - Re-add secret references to targets on a schedule if someone removes them
 
 pickInsteadIf:
   - need: pull secrets from Vault, AWS, GCP, Doppler, 1Password or Infisical into Control Plane secrets

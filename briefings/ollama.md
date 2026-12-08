@@ -13,7 +13,7 @@ hosted provider, and low-latency serving by deploying the same template to sever
 | workload (stateful) | two containers — Open WebUI on `8080` (exposed) and Ollama on `11434` (internal) |
 | volumeset | pulled models; these are large |
 | secret | startup script that starts `ollama serve` (its model-pull block never fires — see trap below) |
-| identity + policy | `reveal` on the startup secret |
+| identity + policy | `reveal` on the startup secret and the two prerequisite secrets (2.0.0) |
 
 Does not create a GVC.
 
@@ -21,6 +21,8 @@ Does not create a GVC.
 
 | Knob | Default | Notes |
 |---|---|---|
+| `admin.secretName` | `my-ollama-admin` | REQUIRED prerequisite dictionary (`email`, `password`): Open WebUI admin, seeded at first boot (2.0.0) |
+| `auth.secretKeyName` | `my-ollama-secret-key` | REQUIRED prerequisite opaque secret: `WEBUI_SECRET_KEY` (2.0.0) |
 | `defaultModel` | `llama3` | the model Open WebUI preselects; NOT downloaded — the user pulls it once by hand |
 | UI image | `ghcr.io/open-webui/open-webui:v0.12.4` | pinned in 1.1.2 (`v0.11.0`), bumped in 1.2.0; was the moving `main` branch build. `ollama.validateImage` refuses official tags below `v0.12.4` |
 | API image | `ollama/ollama:0.32.15` | pinned in 1.1.2; was **untagged**, so it resolved to `latest` |
@@ -29,6 +31,21 @@ Does not create a GVC.
 
 ## Troubleshooting traps
 
+- **Open WebUI's admin comes from `admin.secretName` (2.0.0, ticket 5618).** Before 2.0.0 Open WebUI started with
+  no account on a public endpoint, so the first visitor to sign up became its administrator. Now
+  `WEBUI_ADMIN_EMAIL`/`WEBUI_ADMIN_PASSWORD` (cpln://secret env on the `ollama-ui` container, which has
+  `inheritEnv: false`) seed the admin at startup before serving, and `ENABLE_SIGNUP=false`. Upstream
+  `create_admin_user` (`utils/auth.py` at v0.12.4) returns early when `Users.has_users()`, so an upgraded install
+  keeps its accounts and ignores the secret; the admin secret is first-boot only. `ENABLE_SIGNUP` is a persistent
+  config: a value already stored in the database (the first sign-up stores `false`; an admin may have opened it)
+  wins over the env, so the upgrade does not change the sign-up setting.
+- **A missing prerequisite secret wedges silently** — empty `cpln logs`, only `secret-does-not-exist` in
+  `get-deployments`; self-heals ~10 min after the secret exists. The 1.3.0 → 2.0.0 upgrade adds two reveal
+  targets to the policy, so it can stall on the authorization edge cache; remedy: wait ~5 min, then
+  `cpln workload force-redeployment`.
+- **Before 2.0.0 every container restart signed users out:** with no `WEBUI_SECRET_KEY`, the image's `start.sh`
+  generated a key into `/app/backend/.webui_secret_key`, which is not on the volume. 2.0.0 reads it from
+  `auth.secretKeyName`, so the upgrade signs everyone out once and sessions then survive restarts.
 - **Quotas are the usual first blocker.** CPU and memory beyond org defaults need an increase, and GPU access
   must be enabled explicitly by Control Plane support.
 - **`defaultModel` is never pulled automatically (open chart item; read from the chart, not observed live).** The script lives in `entrypoint.payload` and reads `$DEFAULT_MODELS`, but `workload.yaml` sets `DEFAULT_MODELS` only on the Open WebUI container — the `ollama` container has `inheritEnv: false` and no env; the pull body is also single-quoted, so `$DEFAULT_MODELS` would be sent literally; and the `MODEL_DIR` check matches untagged names only. The README and docs page say plainly that the model is not downloaded and give the manual `ollama pull` (maintainer ruling 2026-10-02: do not claim an auto-download while it is broken). Fixing it changes the render → needs a new version; tracked as GitLab #5212.
@@ -65,4 +82,11 @@ Does not create a GVC.
   being used until Direct Integrations is turned on (v0.12.4), pip-installing custom functions need Python
   3.12 builds. `ENABLE_REALTIME_CHAT_SAVE` is now a no-op (the chart does not set it).
 
-- **1.3.0 (2026-11-25, work item 5219):** `volumeset.snapshots.schedule` added, default `"0 3 * * *"` (`""` = off). 1.2.0 and earlier rendered `retentionDuration` with no schedule, so no snapshot was ever taken. The volume holds Open WebUI users/chats as well as models, hence daily. A schedule more frequent than hourly fails at render (`ollama.validateSnapshots`, mirrored in the wizard). No `tests/` (the default shape needs a GPU).
+- **1.3.0 (2026-11-25, work item 5219):** `volumeset.snapshots.schedule` added, default `"0 3 * * *"` (`""` = off). 1.2.0 and earlier rendered `retentionDuration` with no schedule, so no snapshot was ever taken. The volume holds Open WebUI users/chats as well as models, hence daily. A schedule more frequent than hourly fails at render (`ollama.validateSnapshots`, mirrored in the wizard).
+- **2.0.0 (2026-12-03, security ticket 5618):** MAJOR — two new REQUIRED prerequisite secrets: `admin.secretName`
+  (dictionary `email`/`password`, seeds the Open WebUI admin) and `auth.secretKeyName` (opaque, `WEBUI_SECRET_KEY`),
+  copying open-webui 1.4.0; `ENABLE_SIGNUP=false`, `WEBUI_AUTH=true`; policy reveals both; render-time `fail`
+  on either name empty (`ollama.validateAuth`, mirrored in the wizard's new Open WebUI sign-in step). README
+  restructured to the seven sections with "Upgrading from 1.3.0". Onboarded to e2e CI (`tests/`, T4 baselines
+  for 1.3.0 and 2.0.0, upgrade with `values: new`): sign-up refused (403), seeded admin signs in, and an admin
+  created on 1.3.0 survives the upgrade while the secret creates no second account.

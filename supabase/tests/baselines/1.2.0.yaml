@@ -1,0 +1,46 @@
+# supabase 1.2.0 — the default shape at the chart's default sizes (sign-up open, as 1.2.0 shipped it).
+# Storage uses the local volume backend: the default AWS S3 backend needs a cloud account and a bucket CI does
+# not have. Postgres, Kong, PostgREST, Auth, Realtime, Storage and Studio all run; PgBouncer and backups stay
+# off as shipped. The JWT set (signing secret plus anon and service_role keys signed by it) and every other
+# credential are generated per run.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  jwt: jwt-set
+  pgpw: hex
+  studiopw: hex
+  skb1: hex
+  skb2: hex
+
+secrets:
+  jwt:
+    type: dictionary
+    entries:
+      secret: "{gen.jwt}"
+      anonKey: "{gen.jwt.anon}"
+      serviceRoleKey: "{gen.jwt.service}"
+      secretKeyBase: "{gen.skb1}{gen.skb2}"   # 64 hex characters
+  pg:
+    type: dictionary
+    entries:
+      password: "{gen.pgpw}"
+      database: postgres
+  studio:
+    type: opaque
+    payload: "{gen.studiopw}"
+
+vars:
+  anon_key: "{gen.jwt.anon}"
+  service_key: "{gen.jwt.service}"
+
+values:
+  jwt:
+    secretName: "{secrets.jwt.name}"
+  postgres:
+    credentialsSecretName: "{secrets.pg.name}"
+  studio:
+    passwordSecretName: "{secrets.studio.name}"
+  storage:
+    backend: local
+

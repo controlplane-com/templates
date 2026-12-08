@@ -13,7 +13,7 @@ key added to the secret appears as an env var without hand-editing every workloa
 |---|---|
 | workload `-sevs` (cron, `concurrencyPolicy: Forbid`) | runs on `schedule`, resolves each entry, patches the targets |
 | secret `-sevs-config` | the generated syncer configuration |
-| identity + 3 policies | `reveal` on every secret, `edit` on every GVC, `edit` on every workload — all `target: all`, whatever the entries say |
+| identity + up to 3 policies | `reveal` on every secret (`target: all`, ruled acceptable); since 1.1.0 `edit` only on the GVCs and workloads the entries name (`targetLinks`; a policy is omitted when no entry has its kind) |
 
 Does not create a GVC. Creates no secrets of its own beyond its configuration.
 
@@ -26,6 +26,8 @@ Does not create a GVC. Creates no secrets of its own beyond its configuration.
 | `sevsConfig.entries[]` | one example entry | each maps a source secret to a target |
 | `image` | `secret-env-var-syncer:v1.3.1` | pinned |
 
+Shipped version: 1.1.0 (2026-12-07, ticket 5631: GVC/workload `edit` scoped to the entries; same image and values as 1.0.1).
+
 Each entry names a `target` (by `type` and `name` — a GVC or a specific workload) and the `secret` to read.
 Workload targets require both `gvc` and `container`; the image rejects the entry otherwise.
 
@@ -34,9 +36,11 @@ Workload targets require both `gvc` and `container`; the image rejects the entry
 - **The secrets and the target workloads must already exist.** The syncer resolves both at each run and
   creates neither; a typo in either name fails that entry (and the rest of the run), visible only in
   the job's logs.
-- **The grants are org-wide, not per target.** The chart renders `target: all` on all three policies, so
-  the syncer can reveal every secret and edit every GVC and workload in the org however narrow the entries
-  are. Scoping them needs a new chart version (open maintainer ruling).
+- **Edit is per target (1.1.0); reveal is still org-wide.** The GVC and workload policies list exactly the
+  entries' targets (`//gvc/G`, `//gvc/G/workload/W`), rendered at install/upgrade time. A target added by
+  hand-editing the `-sevs-config` secret is refused (403 on the PUT, `entry.error`); the fix is to add the
+  entry to values and `helm upgrade`. Names must be exact (the chart refuses `*` and any non-resource name;
+  the image never supported patterns). 1.0.x still grants `edit` on every GVC and workload.
 - **It writes references, so rotation does not propagate.** A rotated value leaves the reference unchanged;
   the syncer sees no diff and does not patch, and a running replica keeps the old value until the target is
   force-redeployed. Only a changed KEY SET patches the target (which then redeploys).

@@ -1,0 +1,75 @@
+# Feature checks for the coraza template. Each runs after install (and after each upgrade) on every version in its
+# since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# The checks exec in the WAF container itself (alpine: sh, busybox wget, awk, the caddy binary) and send requests
+# to 127.0.0.1 on the WAF port, so they exercise the deployed Coraza + CRS configuration without a public endpoint.
+# The baseline's target workload does not exist: a blocked request never reaches it, and a clean one gets the
+# proxy's own 502 rather than a 403. (Inside scripts, write $VAR rather than the braced form: the runner fills
+# {name} placeholders.)
+checks:
+  - id: waf-blocks
+    description: >-
+      The WAF blocks a CRS-detected XSS probe and the chart's example custom rule (URI containing "attack") with 403,
+      and lets a clean request through to the proxy (anything but 403). The clean request is the control: a WAF that
+      answered 403 to everything would fail it.
+    exec:
+      workload: "{release}-coraza-waf"
+      container: coraza-crs
+      script: |
+        st() { wget -q -S -O /dev/null "$1" 2>&1 | awk '/HTTP\//{print $2; exit}'; }
+        echo "XSS $(st "http://127.0.0.1:$PORT/search?q=<script>alert(1)</script>")"
+        echo "CUSTOM $(st "http://127.0.0.1:$PORT/attack")"
+        echo "CLEAN $(st "http://127.0.0.1:$PORT/hello")"
+    expect:
+      stdout: "^XSS 403$\\n^CUSTOM 403$\\n^CLEAN (?!403$)[0-9]{3}$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: audit-log-omits-credentials
+    description: >-
+      The audit log records a blocked request's line and matched rules but none of its credentials. The WAF's own
+      audit log goes to stdout, which a check cannot read, so a second Caddy in the same container runs the SAME
+      generated Coraza configuration (audit parts and engine from the chart's env, CRS, custom rules) with only the
+      audit log path changed to a file. Two blocked requests carry marker Authorization and Cookie headers and a
+      marker form body. Must succeed: an audit entry with the request URI (part A) and the CRS XSS rule id (part H).
+      Must fail on 1.2.1's ABDEFHIJZ: the marker headers appear (LEAKED 2). Caddy's own access log is counted too.
+    issue: "#5631"
+    since: 1.3.0
+    exec:
+      workload: "{release}-coraza-waf"
+      container: coraza-crs
+      script: |
+        W=/tmp/e2e-waf
+        rm -rf "$W"; mkdir -p "$W"
+        echo "PARTS $CORAZA_AUDIT_LOG_PARTS"
+        code=$(wget -q -S -O /dev/null --header "Authorization: Bearer E2EAUTHMARKER" --header "Cookie: e2e=E2ECOOKIEMARKER" \
+          "http://127.0.0.1:$PORT/e2e-audit?q=<script>alert(1)</script>" 2>&1 | awk '/HTTP\//{print $2; exit}')
+        echo "WAF $code"
+        sed "s#^SecAuditLog .*#SecAuditLog $W/audit.log#" /opt/coraza/config/coraza.conf > "$W/coraza.conf"
+        awk -v w="$W" '
+          !g && /^\{/ { print; print "\tadmin off"; g=1; next }
+          /^:[0-9]+ \{/ { print ":18080 {"; next }
+          { sub("include /opt/coraza/config/coraza.conf", "include " w "/coraza.conf"); print }
+        ' /etc/caddy/Caddyfile > "$W/Caddyfile"
+        caddy run --config "$W/Caddyfile" --adapter caddyfile > "$W/caddy.out" 2>&1 &
+        pid=$!
+        i=0
+        until wget -S -O /dev/null http://127.0.0.1:18080/ 2>&1 | grep -q 'HTTP/' || [ $i -ge 60 ]; do i=$((i+1)); sleep 1; done
+        wget -q -S -O /dev/null --header "Authorization: Bearer E2EAUTHMARKER" --header "Cookie: e2e=E2ECOOKIEMARKER" \
+          "http://127.0.0.1:18080/e2e-audit?q=<script>alert(1)</script>" 2>&1 | awk '/HTTP\//{print "PROBE " $2; exit}'
+        wget -q -S -O /dev/null --header "Authorization: Bearer E2EAUTHMARKER" --header "Content-Type: application/x-www-form-urlencoded" \
+          --post-data "password=E2EBODYMARKER&q=<script>alert(1)</script>" "http://127.0.0.1:18080/e2e-audit-post" 2>&1 | awk '/HTTP\//{print "PROBE " $2; exit}'
+        sleep 2
+        kill "$pid" 2>/dev/null
+        A="$W/audit.log"
+        echo "AUDIT_ENTRIES $(cat "$A" 2>/dev/null | grep -c '"transaction"')"
+        grep -q '"uri":"/e2e-audit?q=' "$A" 2>/dev/null && echo "REQUEST_LINE yes" || echo "REQUEST_LINE no"
+        grep -q 'id \\"941' "$A" 2>/dev/null && echo "RULE_MATCH yes" || echo "RULE_MATCH no"
+        echo "LEAKED $(cat "$A" "$W/caddy.out" 2>/dev/null | grep -c -E 'E2EAUTHMARKER|E2ECOOKIEMARKER|E2EBODYMARKER')"
+        rm -rf "$W"
+    expect:
+      stdout: "^PARTS AHZ$\\n^WAF 403$\\n^PROBE 403$\\n^PROBE 403$\\n^AUDIT_ENTRIES [1-9][0-9]*$\\n^REQUEST_LINE yes$\\n^RULE_MATCH yes$\\n^LEAKED 0$"
+    retries: 3
+    retryDelaySeconds: 15
+    timeoutSeconds: 180

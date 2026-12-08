@@ -326,3 +326,24 @@ checks:
     expect:
       stdout: "^NEVER_CALLED$"
     timeoutSeconds: 240
+
+  - id: refuses-app-functions-in-copied-code
+    description: >-
+      A CHECK constraint that calls a function the application defined is refused (a joining node's copy
+      would run it as the superuser), while one using only built-in functions is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="chk_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create or replace function public.e2e_ok(int) returns bool language sql immutable as 'select \$1 > 0'" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table ${T}_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table ${T}_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
+    expect:
+      stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*^BUILTIN_ACCEPTED$"

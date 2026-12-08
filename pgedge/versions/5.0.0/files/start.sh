@@ -93,18 +93,19 @@ export PGPASSFILE="${RUN_DIR}/pgpass"
 TOPOLOGY_FILE=/pgedge/topology
 ALL_NODES=()      # "fqdn|node_name"
 TOPO_LOCATIONS=""
-load_topology() {
-  ALL_NODES=(); TOPO_LOCATIONS=""
+load_topology() {   # leaves the previous topology in place if the file cannot be read
+  local loc n i nodes=() locs=""
   [ -s "${TOPOLOGY_FILE}" ] || return 1
-  local loc n i
   while read -r loc n || [ -n "${loc}" ]; do   # the last line has no newline
     [ -n "${loc}" ] || continue
-    TOPO_LOCATIONS="${TOPO_LOCATIONS}${loc} "
+    [[ "${n}" =~ ^[0-9]+$ ]] || return 1
+    locs="${locs}${loc} "
     for ((i = 0; i < n; i++)); do
-      ALL_NODES+=("replica-${i}.${WORKLOAD_NAME}.${loc}.${GVC}.cpln.local|$(node_name "${loc}" "${i}")")
+      nodes+=("replica-${i}.${WORKLOAD_NAME}.${loc}.${GVC}.cpln.local|$(node_name "${loc}" "${i}")")
     done
-  done < "${TOPOLOGY_FILE}"
-  [ "${#ALL_NODES[@]}" -gt 0 ]
+  done < "${TOPOLOGY_FILE}" || return 1
+  [ "${#nodes[@]}" -gt 0 ] || return 1
+  ALL_NODES=("${nodes[@]}"); TOPO_LOCATIONS="${locs}"
 }
 load_topology || fatal "the topology file ${TOPOLOGY_FILE} is missing or empty"
 MESH_ID=$(tr '\n' ' ' < "${TOPOLOGY_FILE}")
@@ -289,7 +290,7 @@ SERVER_OPTS=(
 # Runs against a temporary server bound to the unix socket only, on every start,
 # so password changes in the secrets take effect (README, "Rotating passwords").
 # Nothing here is replicated: DDL replication is switched off in the session.
-lpsql() { psql -X -q -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" "$@"; }
+lpsql() { PGOPTIONS="-c search_path=pg_catalog,pgedge" psql -X -q -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" "$@"; }
 "${PG_BIN}/pg_ctl" -D "${PGDATA}" -l "${RUN_DIR}/setup.log" -w -t 240 \
   -o "-c listen_addresses='' ${SERVER_OPTS[*]}" start >/dev/null \
   || { cat "${RUN_DIR}/setup.log" >&2; fatal "PostgreSQL failed to start for local setup"; }
@@ -305,10 +306,10 @@ SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEROLE NOREPLICATION', :'a
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app') \gexec
 ALTER ROLE :"app" WITH LOGIN NOSUPERUSER NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'apppw';
 ALTER ROLE CURRENT_USER WITH PASSWORD :'adminpw';
--- Every admin session, including Spock's and dblink's, resolves names in
--- pg_catalog and the admin-only schema pgedge, never in a schema the
--- application can create objects in.
-ALTER ROLE CURRENT_USER SET search_path = pg_catalog, pgedge;
+-- Admin sessions pin search_path themselves (PGOPTIONS here, options= in the
+-- node DSNs that Spock and add_node's dblink use). Not a role setting: Spock's
+-- apply workers log in as this role and run application code as its owner.
+ALTER ROLE CURRENT_USER RESET search_path;
 SELECT format('CREATE DATABASE %I', :'db')
   WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
 ALTER DATABASE :"db" OWNER TO CURRENT_USER;
@@ -342,11 +343,91 @@ CREATE OR REPLACE FUNCTION pgedge.cluster_formed() RETURNS boolean
   AS $$ SELECT pg_catalog.pg_read_file('pgedge-cluster-formed', 0, 1, true) IS NOT NULL $$;
 REVOKE ALL ON FUNCTION pgedge.cluster_formed() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pgedge.cluster_formed() TO :"app";
+
+-- Code the application wrote must never run as the superuser. Spock copies a
+-- joining node's data with plain COPY as the superuser, which evaluates CHECK
+-- constraints (also a domain's), index expressions and predicates, partition
+-- keys and generated columns, and fires ENABLE ALWAYS/REPLICA triggers. So
+-- the application may not put a function of its own (not built in, not from
+-- an extension) in any of those places (README, "Functions in constraints,
+-- indexes and generated columns").
+CREATE OR REPLACE FUNCTION pgedge.untrusted_code_uses(rels oid[] DEFAULT NULL)
+  RETURNS TABLE (obj text, fn text)
+  LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+  WITH userfn AS (
+    SELECT p.oid FROM pg_proc p
+     WHERE p.pronamespace NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
+       AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
+                         AND e.objid = p.oid AND e.deptype = 'e')),
+  -- expression objects, with the table (or domain) they belong to
+  expr(classid, objid, label, rel) AS (
+    SELECT 'pg_constraint'::regclass, c.oid,
+           format('constraint %s on %s', quote_ident(c.conname),
+                  coalesce(nullif(c.conrelid, 0)::regclass::text, 'domain ' || c.contypid::regtype::text)),
+           coalesce(nullif(c.conrelid, 0), c.contypid)
+      FROM pg_constraint c WHERE c.contype IN ('c','x')
+    UNION ALL
+    SELECT 'pg_class'::regclass, i.indexrelid, format('index %s', i.indexrelid::regclass), i.indrelid
+      FROM pg_index i
+    UNION ALL
+    SELECT 'pg_class'::regclass, pt.partrelid, format('partition key of %s', pt.partrelid::regclass), pt.partrelid
+      FROM pg_partitioned_table pt
+    UNION ALL
+    SELECT 'pg_attrdef'::regclass, d.oid, format('generated column %s.%s', d.adrelid::regclass, quote_ident(a.attname)), d.adrelid
+      FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+     WHERE a.attgenerated <> ''),
+  refs AS (
+    SELECT x.label, x.rel, coalesce(o.oprcode::oid, d.refobjid) AS fn
+      FROM expr x JOIN pg_depend d ON d.classid = x.classid AND d.objid = x.objid
+      LEFT JOIN pg_operator o ON d.refclassid = 'pg_operator'::regclass AND o.oid = d.refobjid
+     WHERE d.refclassid IN ('pg_proc'::regclass, 'pg_operator'::regclass))
+  SELECT r.label, r.fn::regprocedure::text FROM refs r
+   WHERE r.fn IN (SELECT oid FROM userfn) AND (rels IS NULL OR r.rel = ANY (rels))
+  UNION ALL
+  SELECT format('trigger %s on %s (ENABLE %s)', quote_ident(t.tgname), t.tgrelid::regclass,
+                CASE t.tgenabled WHEN 'A' THEN 'ALWAYS' ELSE 'REPLICA' END), t.tgfoid::regprocedure::text
+    FROM pg_trigger t
+   WHERE NOT t.tgisinternal AND t.tgenabled IN ('A','R')
+     AND (rels IS NULL OR t.tgrelid = ANY (rels))
+$$;
+-- Runs as whoever does the DDL (event triggers do), so the application must be
+-- able to call it: it only reads catalogs, under a fixed search_path.
+GRANT EXECUTE ON FUNCTION pgedge.untrusted_code_uses(oid[]) TO PUBLIC;
+
+CREATE OR REPLACE FUNCTION pgedge.refuse_untrusted_code() RETURNS event_trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE rels oid[]; bad record;
+BEGIN
+  IF current_setting('is_superuser') = 'on' THEN RETURN; END IF;
+  SELECT array_agg(DISTINCT r) INTO rels FROM (
+    SELECT CASE
+             WHEN c.classid = 'pg_class'::regclass THEN
+               coalesce((SELECT indrelid FROM pg_index WHERE indexrelid = c.objid), c.objid)
+             WHEN c.classid = 'pg_constraint'::regclass THEN
+               (SELECT coalesce(nullif(conrelid, 0), contypid) FROM pg_constraint WHERE oid = c.objid)
+             WHEN c.classid = 'pg_trigger'::regclass THEN (SELECT tgrelid FROM pg_trigger WHERE oid = c.objid)
+             WHEN c.classid = 'pg_attrdef'::regclass THEN (SELECT adrelid FROM pg_attrdef WHERE oid = c.objid)
+             WHEN c.classid = 'pg_type'::regclass THEN c.objid
+           END AS r
+      FROM pg_event_trigger_ddl_commands() c) x WHERE r IS NOT NULL;
+  IF rels IS NULL THEN RETURN; END IF;
+  SELECT * INTO bad FROM pgedge.untrusted_code_uses(rels) LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'pgedge: % calls %, a function defined in this database', bad.obj, bad.fn
+      USING DETAIL = 'A node that joins the cluster copies the data as the database superuser, which runs CHECK constraints, index expressions, partition keys, generated columns and ENABLE ALWAYS/REPLICA triggers. Only built-in functions and functions from extensions may appear there.',
+            HINT = 'Move the check into a BEFORE INSERT OR UPDATE trigger (ordinary triggers run as the table owner), or use built-in functions only.';
+  END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION pgedge.refuse_untrusted_code() TO PUBLIC;
+DROP EVENT TRIGGER IF EXISTS pgedge_refuse_untrusted_code;
+CREATE EVENT TRIGGER pgedge_refuse_untrusted_code ON ddl_command_end
+  EXECUTE FUNCTION pgedge.refuse_untrusted_code();
 SQL
 "${PG_BIN}/pg_ctl" -D "${PGDATA}" -w -m fast stop >/dev/null
 log "local setup done (roles, database '${PG_DATABASE}', extensions)"
 
 FORMED_FLAG="${PGDATA}/pgedge-cluster-formed"
+JOINING_FLAG="${PGDATA}/pgedge-joining"
 MESH_MARKER="${PGDATA}/pgedge-mesh-ready"
 PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
 
@@ -356,8 +437,8 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
 (
   set +e
   export PGCONNECT_TIMEOUT=5
-  # Also set on the admin role; repeated here so it holds before that setting
-  # exists on a peer (a node still on an older start script).
+  # Every admin session resolves names only in pg_catalog and the admin-only
+  # schema pgedge, never in a schema the application can create objects in.
   export PGOPTIONS="-c search_path=pg_catalog,pgedge"
   until pg_isready -q -U "${ADMIN_USER}" -d postgres; do sleep 1; done
 
@@ -372,7 +453,9 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
     fi
   }
   up() { pg_isready -q -t 5 -h "$1" -p 5432 -U "${ADMIN_USER}" -d postgres 2>/dev/null && q "$1" "SELECT 1" >/dev/null; }
-  dsn() { echo "host=$1 port=5432 dbname=${PG_DATABASE} user=${ADMIN_USER}"; }
+  # options=: the same pin for every session opened from a node DSN (add_node's
+  # dblink calls, Spock's copy and replication connections).
+  dsn() { echo "host=$1 port=5432 dbname=${PG_DATABASE} user=${ADMIN_USER} options=-csearch_path=pg_catalog,pgedge"; }
   reload() { [ "$(q "" "SELECT pg_reload_conf()")" = t ]; }
   set_gate() {  # open|closed reason
     local cur; cur=$(cat "${GATE_STATE}" 2>/dev/null)
@@ -389,16 +472,18 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
       warn "app access CLOSED -- $2"
     fi
   }
-  # In-sync epoch: a counter this node raises while it is in sync, and records
-  # on every peer after raising it locally. A peer holding a higher value than
-  # the node's own volume means the volume went back in time (restored from a
-  # snapshot): the node's data is missing changes its peers will never resend.
+  # In-sync epoch: the time this node was last in sync, written to its own
+  # volume first and then recorded on every peer, once a minute. A peer holding
+  # a time well past the one on the node's volume means the volume went back
+  # in time (restored from a snapshot): the node's data is missing changes its
+  # peers will never send again.
   EPOCH_FILE="${PGDATA}/pgedge-epoch"
-  my_epoch() { cat "${EPOCH_FILE}" 2>/dev/null || echo 0; }
+  EPOCH_SLACK=300
+  my_epoch() { local e; e=$(cat "${EPOCH_FILE}" 2>/dev/null); [[ "${e}" =~ ^[0-9]+$ ]] && echo "${e}" || echo 0; }
   peer_epoch_of_me() { q "$1" "SELECT coalesce(rtrim(pg_catalog.pg_read_file('pgedge-epoch-${NODE_NAME}', 0, 20, true), E'\\n'), '0')"; }
   raise_epoch() {
-    local e h ni; e=$(( $(my_epoch) + 1 ))
-    printf '%s\n' "${e}" > "${EPOCH_FILE}.tmp" && mv "${EPOCH_FILE}.tmp" "${EPOCH_FILE}" && sync "${EPOCH_FILE}" 2>/dev/null
+    local e h ni; e=$(date +%s)
+    { printf '%s\n' "${e}" > "${EPOCH_FILE}.tmp" && mv "${EPOCH_FILE}.tmp" "${EPOCH_FILE}" && sync "${EPOCH_FILE}"; } 2>/dev/null || return 0
     for ni in "${ALL_NODES[@]}"; do
       h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
       q "${h}" "COPY (SELECT ${e}) TO '$(q "${h}" "SELECT current_setting('data_directory')")/pgedge-epoch-${NODE_NAME}'" >/dev/null 2>&1 || true
@@ -433,6 +518,12 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
     if [ "$(q "${SELF_FQDN}" "SELECT 1")" = 1 ]; then OK=$((OK + 1)); else OK=0; fi
     sleep 3
   done
+
+  # A join cut short (restart, eviction, OOM) leaves a half-made node whose
+  # subscriptions never start: copy again from a clean data directory.
+  if [ -f "${JOINING_FLAG}" ] && [ ! -f "${FORMED_FLAG}" ]; then
+    request_reseed "an earlier join ($(cat "${JOINING_FLAG}" 2>/dev/null)) did not finish"
+  fi
 
   # ---------- 1. form or join ----------
   if [ -z "${LOCAL_NODE}" ]; then
@@ -507,12 +598,25 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
       # for that BEFORE taking the lock, so a down location does not hold up
       # every other join behind this one.
       members_up() {
+        local rows
         DOWN=""
-        for row in $(q "${SRC}" "SELECT n.node_name || '|' || regexp_replace(i.if_dsn, '.*host=([^ ]+).*', '\1') FROM spock.node n JOIN spock.node_interface i ON i.if_nodeid = n.node_id WHERE n.node_name <> '${NODE_NAME}'"); do
+        rows=$(q "${SRC}" "SELECT n.node_name || '|' || regexp_replace(i.if_dsn, '.*host=([^ ]+).*', '\1') FROM spock.node n JOIN spock.node_interface i ON i.if_nodeid = n.node_id WHERE n.node_name <> '${NODE_NAME}'") \
+          || { DOWN=" ${SRC_NODE} (the source)"; return 1; }
+        for row in ${rows}; do
           up "${row##*|}" || DOWN="${DOWN} ${row%%|*}"
         done
         [ -z "${DOWN}" ]
       }
+      # The copy below runs as the superuser. Never copy a database in which the
+      # application put its own functions where COPY runs them.
+      LAST_LOG=0
+      while :; do
+        BAD=$(q "${SRC}" "SELECT string_agg(obj || ' calls ' || fn, '; ') FROM pgedge.untrusted_code_uses()")
+        [ $? -eq 0 ] && [ -z "${BAD}" ] && break
+        now=$(date +%s)
+        if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "join: refusing to copy the cluster while it holds application functions that the copy would run as the superuser: ${BAD:-cannot check ${SRC_NODE}} (README, \"Functions in constraints, indexes and generated columns\")"; fi
+        sleep 30
+      done
       LAST_LOG=0
       until members_up; do
         now=$(date +%s)
@@ -530,7 +634,8 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
       for ni in "${ALL_NODES[@]}"; do
         h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
         up "${h}" || continue
-        [ "$(q "${h}" "SELECT count(*) FROM spock.local_node")" = 1 ] || continue
+        # a formed member: a node in the middle of its own join is not one yet
+        peer_formed "${h}" || continue
         LOCK_HOST="${h}"; break
       done
       LOCK_HOST="${LOCK_HOST:-${SRC}}"
@@ -553,7 +658,8 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
           hn="${holder##*|}"; hs="${holder#*|}"; hs="${hs%%|*}"; hh=""
           for ni in "${ALL_NODES[@]}"; do [ "${ni##*|}" = "${hn}" ] && hh="${ni%%|*}"; done
           [ "${hn}" = "${NODE_NAME}" ] && hh="${SELF_FQDN}"
-          if [ -n "${holder}" ] && { [ -z "${hh}" ] || ! up "${hh}" \
+          if [ -n "${hh}" ] && ! up "${hh}"; then HOLDER_DOWN=$(( ${HOLDER_DOWN:-0} + 1 )); else HOLDER_DOWN=0; fi
+          if [ -n "${holder}" ] && [ -n "${hh}" ] && { [ "${HOLDER_DOWN}" -ge 3 ] \
                || [ "$(q "${hh}" "SELECT extract(epoch FROM pg_postmaster_start_time())::bigint")" -gt "${hs}" ] 2>/dev/null; }; then
             warn "join: the lock holder ${hn} is gone or finished; releasing its stale lock"
             q "${LOCK_HOST}" "SELECT pg_terminate_backend(${holder%%|*})" >/dev/null
@@ -603,7 +709,12 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
       # Forget a previous incarnation of this node.
       forget_node "${NODE_NAME}"
 
+      # add_node copies the source's schema with pg_dump, which carries the
+      # (schema-less) guard event trigger: drop the local one so the copy can
+      # create it. App access is closed on this node until the join completes.
+      q "" "DROP EVENT TRIGGER IF EXISTS pgedge_refuse_untrusted_code" >/dev/null
       log "join: copying the cluster from ${SRC_NODE} with Spock add_node (Z0DAN) -- this takes as long as the copy"
+      printf 'from %s, started %s' "${SRC_NODE}" "$(date -u +%FT%TZ)" > "${JOINING_FLAG}"; sync
       JOIN_LOG="${RUN_DIR}/join.log"
       # add_node first connects back to this node through its replica address;
       # right after a restart that route can drop connections for a few
@@ -630,15 +741,19 @@ SQL
         request_reseed "join from ${SRC_NODE} failed"
       fi
       LOCAL_NODE="${NODE_NAME}"
-      printf '%s' "${MESH_ID}" > "${MESH_MARKER}"
-      # Peers may remember a previous incarnation's epoch: start above it.
-      e=0
-      for ni in "${ALL_NODES[@]}"; do
-        h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
-        pe=$(peer_epoch_of_me "${h}" 2>/dev/null); [ "${pe:-0}" -gt "${e}" ] 2>/dev/null && e=${pe}
+      q "" "SELECT 1 FROM pg_event_trigger WHERE evtname = 'pgedge_refuse_untrusted_code'" | grep -q 1 \
+        || q "" "CREATE EVENT TRIGGER pgedge_refuse_untrusted_code ON ddl_command_end EXECUTE FUNCTION pgedge.refuse_untrusted_code()" >/dev/null \
+        || warn "join: could not recreate the pgedge_refuse_untrusted_code event trigger"
+      # add_node copies tables, not the contents of materialized views. REFRESH
+      # runs each view's query as the view's owner.
+      for mv in $(q "" "SELECT format('%I.%I', schemaname, matviewname) FROM pg_matviews WHERE NOT ispopulated"); do
+        q "" "SET spock.enable_ddl_replication = off; REFRESH MATERIALIZED VIEW ${mv}" >/dev/null \
+          && log "join: refreshed materialized view ${mv}" || warn "join: could not refresh materialized view ${mv}"
       done
-      printf '%s\n' "${e}" > "${EPOCH_FILE}"; raise_epoch
-      printf 'joined from %s' "${SRC_NODE}" > "${FORMED_FLAG}"
+      printf '%s' "${MESH_ID}" > "${MESH_MARKER}"
+      raise_epoch
+      printf 'joined from %s' "${SRC_NODE}" > "${FORMED_FLAG}"; sync
+      rm -f "${JOINING_FLAG}"
       rm -rf "${OLD_PGDATA}"
       log "join: complete"
     fi
@@ -696,8 +811,8 @@ SQL
   # ALTER ROLE does not replicate. A node restarted after the credentials
   # secret changed carries the new password; it sets it on every peer that
   # still has another, so all nodes accept the same password at once and only
-  # PgBouncer needs a restart (README, "Rotating passwords"). Peers that cannot
-  # be reached now are retried every 5 minutes.
+  # PgBouncer needs a restart (README, "Rotating passwords"). Only at boot: a
+  # node still on the previous secret must never push the old password back.
   push_app_pw() {
     local ni h
     for ni in "${ALL_NODES[@]}"; do
@@ -729,18 +844,19 @@ SQL
   STALE_MAX=1800
   INSYNC_FILE="${PGDATA}/pgedge-last-in-sync"
   LAST_EXC=$(q "" "SELECT count(*) FROM spock.exception_log" || echo 0)
-  LAST_LOG=0; LAST_PW=$(date +%s); LAST_EPOCH=0; DOWN_PASSES=0
+  LAST_LOG=0; LAST_EPOCH=0
   GONE_SINCE=""
   while :; do
-    REASON=""; MISSING_SLOT=0; REACHED=0; SUB_DOWN=""
+    REASON=""; MISSING_SLOT=0; REACHED=0
     : > "${RUN_DIR}/daemon.err"
-    # Fail closed: a status query that errors is not "nothing to wait for".
-    if ! SUBS=$(q "" "SELECT subscription_name, status, slot_name, provider_dsn FROM spock.sub_show_status()"); then
-      REASON="cannot read this node's subscription status: $(tail -n 1 "${RUN_DIR}/daemon.err")"
-      SUBS=""
-    elif [ -z "${SUBS}" ] && [ "${PEER_COUNT}" -gt 0 ] && [ "$(cat "${GATE_STATE}")" != open ]; then
-      # (An open node with none is the first node of a cluster being scaled up.)
-      REASON="this node has no subscriptions"
+    # Fail closed: a status query that errors twice in a row is not "nothing
+    # to wait for".
+    if SUBS=$(q "" "SELECT subscription_name, status, slot_name, provider_dsn FROM spock.sub_show_status()"); then
+      STATUS_FAILS=0
+    else
+      STATUS_FAILS=$(( ${STATUS_FAILS:-0} + 1 )); SUBS=""
+      [ "${STATUS_FAILS}" -ge 2 ] && REASON="cannot read this node's subscription status: $(tail -n 1 "${RUN_DIR}/daemon.err")"
+      [ "${STATUS_FAILS}" -lt 2 ] && { sleep 15; continue; }
     fi
     while IFS='|' read -r sub status slot pdsn; do
       [ -n "${sub}" ] || continue
@@ -760,10 +876,10 @@ SQL
       # The volume went back in time (restored from a snapshot): changes this
       # node already confirmed are missing and will never be sent again.
       pe=$(peer_epoch_of_me "${ph}")
-      if [ "${pe:-0}" -gt "$(my_epoch)" ] 2>/dev/null; then
-        REASON="${ph} has seen this node at in-sync epoch ${pe}, but its volume holds epoch $(my_epoch): the volume was restored from an older state"; MISSING_SLOT=1; break
+      if [ "$(my_epoch)" -gt 0 ] && [ "${pe:-0}" -gt $(( $(my_epoch) + EPOCH_SLACK )) ] 2>/dev/null; then
+        REASON="${ph} saw this node in sync at $(date -u -d "@${pe}" +%FT%TZ 2>/dev/null || echo "${pe}"), but its volume was last in sync at $(date -u -d "@$(my_epoch)" +%FT%TZ 2>/dev/null || my_epoch): the volume was restored from an older state"; MISSING_SLOT=1; break
       fi
-      if [ "${status}" != replicating ]; then REASON="${REASON:-subscription ${sub} is ${status}}"; SUB_DOWN="${sub}"; fi
+      if [ "${status}" != replicating ]; then REASON="${REASON:-subscription ${sub} is ${status}}"; fi
       [ "${lag}" -ge 0 ] 2>/dev/null && [ "${lag}" -gt "${LAG_MAX}" ] && REASON="${REASON:-${lag} bytes behind ${ph}}"
     done <<< "${SUBS}"
 
@@ -775,6 +891,7 @@ SQL
     fi
 
     if [ "${MISSING_SLOT}" = 1 ]; then
+      printf '%s' "${REASON}" > "${PGDATA}/pgedge-needs-rebuild"
       set_gate closed "${REASON}; this node can no longer receive those changes"
       # Rebuild only from a peer that is in sync: never discard the last copy.
       OPEN_PEER=""
@@ -784,25 +901,30 @@ SQL
         [ "$(q "${h}" "SELECT pg_catalog.pg_read_file('pgedge-gate-state', 0, 4, true)")" = open ] && { OPEN_PEER="${ni##*|}"; break; }
       done
       if [ -z "${OPEN_PEER}" ]; then
-        # No node is in sync. If every reachable formed node is in the same
-        # state, the first of them in topology order becomes the copy the
-        # others rebuild from, so the cluster does not stay closed forever.
-        FIRST=""
+        # No node is in sync. Only if EVERY node in the topology answers and
+        # every one of them also needs a rebuild (a partition that outlived the
+        # retained WAL on both sides), the first in topology order becomes the
+        # copy the others rebuild from, so the cluster does not stay closed
+        # forever. Anything else (a node unreachable, one still catching up)
+        # keeps waiting: never two copies serving apart.
+        ALL_NEED=1
         for ni in "${ALL_NODES[@]}"; do
-          h="${ni%%|*}"
-          if [ "${h}" = "${SELF_FQDN}" ]; then FIRST=self; break; fi
-          up "${h}" && peer_formed "${h}" && { FIRST="${ni##*|}"; break; }
+          h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
+          up "${h}" || { ALL_NEED=0; break; }
+          [ -n "$(q "${h}" "SELECT pg_catalog.pg_read_file('pgedge-needs-rebuild', 0, 1, true)")" ] || { ALL_NEED=0; break; }
         done
+        FIRST="${ALL_NODES[0]%%|*}"
         now=$(date +%s)
-        if [ "${FIRST}" = self ] && [ -n "${NONE_OPEN_SINCE:-}" ] && [ $((now - NONE_OPEN_SINCE)) -ge 300 ]; then
+        if [ "${ALL_NEED}" = 1 ] && [ "${FIRST}" = "${SELF_FQDN}" ] && [ -n "${NONE_OPEN_SINCE:-}" ] && [ $((now - NONE_OPEN_SINCE)) -ge 300 ]; then
           warn "no node has been in sync for 5 minutes (${REASON}): this node is the first in the topology and serves again; the others rebuild from it, and changes only they held since they lost contact are lost"
           q "" "SET spock.enable_ddl_replication = off; SELECT spock.sub_drop(sub_name, true) FROM spock.subscription" >/dev/null
+          rm -f "${PGDATA}/pgedge-needs-rebuild"
           set_gate open "serving as the copy the other nodes rebuild from"
           NONE_OPEN_SINCE=""
           sleep 15; continue
         fi
         NONE_OPEN_SINCE="${NONE_OPEN_SINCE:-${now}}"
-        if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "this node needs a rebuild (${REASON}), but no peer is in sync to copy from: keeping its data and waiting"; fi
+        if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "this node needs a rebuild (${REASON}), but no peer is in sync to copy from: keeping its data and waiting (README, \"Rebuilding a node\")"; fi
       else
         NONE_OPEN_SINCE=""
         # Let every known peer receive what only this node has, then rebuild
@@ -810,7 +932,12 @@ SQL
         # has not received); a slot that is already lost cannot be drained.
         DRAINED=0
         for _ in $(seq 1 60); do
-          BEHIND=$(q "" "SELECT string_agg(slot_name, ' ') FROM pg_replication_slots WHERE plugin = 'spock_output' AND coalesce(wal_status, '') <> 'lost' AND pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) > 1048576")
+          BEHIND=$(q "" "SELECT string_agg(s.slot_name, ' ') FROM pg_replication_slots s
+                         JOIN spock.node me ON me.node_id = (SELECT node_id FROM spock.local_node)
+                         JOIN spock.node n ON n.node_id <> me.node_id
+                         WHERE s.slot_name = spock.spock_gen_slot_name(current_database()::name, me.node_name::name, ('sub_' || me.node_name || '_' || n.node_name)::name)
+                           AND coalesce(s.wal_status, '') <> 'lost'
+                           AND pg_wal_lsn_diff(pg_current_wal_lsn(), s.confirmed_flush_lsn) > 1048576")
           [ $? -eq 0 ] && [ -z "${BEHIND}" ] && { DRAINED=1; break; }
           sleep 10
         done
@@ -823,7 +950,7 @@ SQL
 
     if [ -z "${REASON}" ]; then
       set_gate open "in sync with every reachable peer"
-      DOWN_PASSES=0
+      rm -f "${PGDATA}/pgedge-needs-rebuild"
       date +%s > "${INSYNC_FILE}"
       # Record the in-sync epoch on the peers once a minute.
       if [ $(( $(date +%s) - LAST_EPOCH )) -ge 60 ]; then raise_epoch; LAST_EPOCH=$(date +%s); fi
@@ -831,22 +958,13 @@ SQL
       now=$(date +%s)
       if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; log "app access stays closed until caught up: ${REASON}"; fi
     else
-      # Open, but not in sync. A subscription that stays down for 2 minutes
-      # closes the gate while another node is open to take the traffic; lag
-      # alone only warns (one large transaction would otherwise close them all).
-      [ -n "${SUB_DOWN}" ] && DOWN_PASSES=$((DOWN_PASSES + 1)) || DOWN_PASSES=0
-      if [ "${DOWN_PASSES}" -ge 8 ]; then
-        for ni in "${ALL_NODES[@]}"; do
-          h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
-          up "${h}" && [ "$(q "${h}" "SELECT pg_catalog.pg_read_file('pgedge-gate-state', 0, 4, true)")" = open ] \
-            && { set_gate closed "${REASON} for 2 minutes"; break; }
-        done
-      fi
+      # Open, but not in sync (a subscription down, or lag): warn, keep serving.
+      # Closing here could close every node at once (one large transaction
+      # lags them all), and nothing would reopen them in a coordinated way.
       now=$(date +%s)
       if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "serving, but not in sync: ${REASON}"; fi
     fi
 
-    if [ $(( $(date +%s) - LAST_PW )) -ge 300 ]; then push_app_pw; LAST_PW=$(date +%s); fi
 
     # Visible conflicts: rows the subscription could not apply.
     EXC=$(q "" "SELECT count(*) FROM spock.exception_log")

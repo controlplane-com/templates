@@ -192,7 +192,8 @@ fi
 # (every node already has them). Materialized view contents are refreshed at
 # the end, once the data is on every node -- not during the schema pass,
 # where the tables are still empty.
-grep -v -E ' (SCHEMA - spock|SCHEMA - pgedge|FUNCTION pgedge |EVENT TRIGGER - spock_auto_replicate|FUNCTION public spock_auto_add_table\(\))( |$)' \
+# Event triggers are the nodes' own (the chart's guard; 4.x's auto-replicate).
+grep -v -E '^[0-9]+; [0-9]+ [0-9]+ EVENT TRIGGER | (SCHEMA - spock|SCHEMA - pgedge|FUNCTION pgedge |FUNCTION public spock_auto_add_table\(\))( |$)' \
   "${WORK}/toc.all" > "${WORK}/toc.base"
 # Extensions are created as the superuser; everything else as the application
 # user, so the restored objects belong to it. Entries are picked by their TOC
@@ -297,7 +298,7 @@ counts() {
 PRIMARY="${NODES[0]}"
 TRIGGERS_SQL="SELECT format('%s|%s|%s', c.oid::regclass, quote_ident(t.tgname), t.tgenabled)
   FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE NOT t.tgisinternal AND t.tgenabled <> 'D'
+  WHERE NOT t.tgisinternal AND t.tgenabled <> 'D' AND c.relkind IN ('r','p','f')
     AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')"
 STEP="data on ${PRIMARY}"
 TRIGGERS="$(q "${PRIMARY}" "${TRIGGERS_SQL}")"
@@ -316,8 +317,24 @@ set_triggers() {   # disable | restore  (on every node)
 }
 TRIGGERS_OFF=1
 set_triggers disable
+# Rows of an extension's own configuration tables (they belong to the
+# extension, not the application) are loaded by the superuser.
+EXT_TABLES="$(q "${PRIMARY}" "SELECT n.nspname || ' ' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e' WHERE c.relkind IN ('r','p')")"
+: > "${WORK}/toc.extdata"
+cp "${WORK}/toc.restore" "${WORK}/toc.appdata"
+while read -r es et; do
+  [ -n "${et}" ] || continue
+  grep -E "^[0-9]+; [0-9]+ [0-9]+ TABLE DATA ${es} ${et} " "${WORK}/toc.restore" >> "${WORK}/toc.extdata" || true
+  grep -v -E "^[0-9]+; [0-9]+ [0-9]+ TABLE DATA ${es} ${et} " "${WORK}/toc.appdata" > "${WORK}/toc.tmp" || true
+  mv "${WORK}/toc.tmp" "${WORK}/toc.appdata"
+done <<< "${EXT_TABLES}"
 log "data -> ${PRIMARY} (Spock replicates it to the other nodes)"
-pg_restore -h "${PRIMARY}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.restore" --role="${PG_APP_USER}" \
+if [ -s "${WORK}/toc.extdata" ]; then
+  pg_restore -h "${PRIMARY}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.extdata" \
+    --no-owner --no-privileges --exit-on-error "${WORK}/backup.dump"
+fi
+pg_restore -h "${PRIMARY}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.appdata" --role="${PG_APP_USER}" \
   --no-owner --no-privileges --exit-on-error "${WORK}/backup.dump"
 
 # 3b. Foreign keys, on every node, now that the data is there.
@@ -379,6 +396,7 @@ SEQ_ALIGN_SQL="SET ROLE \"${PG_APP_USER}\"; DO \$\$ DECLARE r record; m bigint; 
       JOIN pg_namespace n ON n.oid = c.relnamespace
       LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
       WHERE c.relkind IN ('r','p') AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped
+        AND pg_has_role(c.relowner, 'USAGE')   -- the application's own tables
         AND n.nspname NOT IN ('pg_catalog','information_schema','spock')
         AND (a.attidentity <> '' OR pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%')
     LOOP

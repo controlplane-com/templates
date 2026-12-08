@@ -43,6 +43,13 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
   
+# Adopt an existing PostgreSQL data volume instead of creating an empty cluster (README: Adopting an
+# existing database). Replica 0 takes over the data directory on volume 0 of the named volume set and
+# becomes the leader; the other replicas copy from it. Applies only when the cluster is first created.
+adopt:
+  volumeset: "" # name of an existing ext4/xfs volume set in this GVC; "" creates a new volume set
+  dataDirectory: "" # data directory on that volume, relative to its root (e.g. pgdata); "" = the root itself
+
 internal_access:
   type: same-gvc # options: same-gvc, same-org, workload-list
   workloads:  # Note: can only be used if type is same-gvc or workload-list

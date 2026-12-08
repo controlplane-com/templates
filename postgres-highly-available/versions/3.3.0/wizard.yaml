@@ -189,6 +189,40 @@ steps:
               Uninstalling the release deletes the volume set, so the data does not survive a
               reinstall.
             docs: "/reference/volumeset#capacity-and-billing"
+      - id: adopt
+        title: Adopt an existing database
+        description: >-
+          Mount an existing volume set whose volume 0 holds a PostgreSQL 14-18 data directory, instead of
+          creating an empty cluster. Replica 0 becomes the leader on that data; the other replicas copy it.
+        docs: "#adopting-an-existing-database"
+        when: context.mode == 'install' || self.adopt.volumeset != ''
+        fields:
+          - path: adopt.volumeset
+            type: string
+            label: Existing volume set
+            advanced: true
+            placeholder: my-postgres-vs
+            description: >-
+              An ext4 or xfs volume set in this GVC, no longer attached to a workload. Empty creates a new
+              volume set.
+          - path: adopt.dataDirectory
+            type: string
+            label: Data directory on the volume
+            when: self.adopt.volumeset != ''
+            placeholder: pgdata
+            description: The directory holding PG_VERSION, relative to the volume's root. Empty means the root itself.
+        rules:
+          - rule: "self.adopt.volumeset == '' || !self.backup.walg.restore.enabled"
+            mirrors: pg-ha.validate
+            paths: [adopt.volumeset]
+            message: Adopting a volume set and restoring a WAL-G backup both set where the data comes from. Use one.
+          - rule: "!self.adopt.dataDirectory.startsWith('/') && !self.adopt.dataDirectory.split('/').exists(p, p == '..')"
+            mirrors: pg-ha.validate
+            paths: [adopt.dataDirectory]
+            message: Use a path relative to the volume's root, without '..'.
+          - rule: oldSelf == null || self.adopt.volumeset == oldSelf.adopt.volumeset
+            paths: [adopt.volumeset]
+            message: The volume set is chosen when the cluster is created and cannot be changed by an upgrade.
       - id: snapshots
         title: Volume snapshots
         description: >-

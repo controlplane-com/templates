@@ -1,0 +1,39 @@
+# postgres-highly-available 4.0.0 — the recommended install: credentials in a prerequisite secret.
+# Prod shape for this template (three Patroni members, three etcd members, two HAProxy replicas, one
+# location) at its default size.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  pgpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.pgpw}"
+      database: e2e
+
+vars:
+  pg_user: e2e
+  pg_password: "{gen.pgpw}"
+  pg_db: e2e
+
+values:
+  config:
+    credentialsSecretName: "{secrets.creds.name}"
+
+# 3.2.0 is the previous version (same values): the upgrade turns on Patroni REST auth and closes the
+# Patroni and etcd firewalls to the release's own workloads while the members roll. 2.8.1 is the last 2.x
+# (same values): its PostgreSQL 17 cluster must keep running 17 and pick up the same changes.
+upgradeFrom:
+  - version: 3.2.0
+  - version: 2.8.1
+
+# Optional features, each a fresh install of its own.
+variants:
+  - name: sync
+    values:
+      synchronous:
+        enabled: true

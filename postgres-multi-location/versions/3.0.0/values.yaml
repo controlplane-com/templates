@@ -64,13 +64,14 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
+# Who may connect to the client entry points: the proxy and PgBouncer. The
+# Patroni members admit only this release's own workloads while the proxy is
+# on; with proxy.enabled and pgbouncer.enabled both false, clients connect to
+# the members directly and this applies to them instead.
 internalAccess:
   type: same-gvc # options: same-gvc, same-org, workload-list
-  # Only used when type is workload-list. This chart's OWN workloads (Patroni,
-  # the proxy, PgBouncer, the backup cron) are added automatically — the list
-  # also governs Patroni-to-Patroni replication and the proxy's health checks,
-  # so a list naming only clients would cut the cluster off from itself. List
-  # your clients here; do not list this release's workloads.
+  # Only used when type is workload-list. This chart's OWN workloads are added
+  # automatically. List your clients here; do not list this release's workloads.
   workloads: []
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
@@ -173,11 +174,10 @@ etcd:
     snapshots:
       schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
       retentionDuration: 7d    # how long each snapshot is kept
+  # Fixed, not a setting: etcd admits only its own members and this release's
+  # Patroni workload. The chart fills in the list and ignores changes here.
   internalAccess:
-    type: same-gvc
-    # etcd adds its OWN workload automatically, but not this chart's Patroni
-    # workload. If you set type to workload-list here you MUST add
-    # //gvc/YOUR_GVC/workload/RELEASE-postgres yourself, or Patroni loses its DCS.
+    type: workload-list
     workloads: []
   recovery:
     # EMERGENCY ONLY — see "Recovering from a lost location" in the README.

@@ -2,12 +2,12 @@ apiVersion: v2
 name: postgres-multi-location
 description: One PostgreSQL Patroni cluster stretched across locations, with automatic promotion in a surviving location
 type: application
-version: 2.2.0
+version: 3.0.0
 appVersion: "17"
 
 annotations:
   created: "2026-08-10"
-  lastModified: "2026-12-03"
+  lastModified: "2026-12-08"
   createsGvc: false
 
 dependencies:

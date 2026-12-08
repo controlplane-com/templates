@@ -96,3 +96,86 @@ checks:
       stdout: "^PERSISTED$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: rest-api-needs-auth
+    description: >-
+      The Patroni REST API refuses an unsafe call without credentials or with a wrong password (401), and
+      accepts it with user patroni and the credentials secret's password (a no-op PATCH /config that
+      rewrites the current loop_wait, 200).
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        LW=$(curl -s localhost:8008/config | python3 -c 'import json, sys; print(json.load(sys.stdin)["loop_wait"])')
+        BODY="{\"loop_wait\":${LW:-missing}}"
+        code() { curl -s -o /dev/null -w '%{''http_code}' "$@" -XPATCH -H 'Content-Type: application/json' -d "$BODY" localhost:8008/config; }
+        echo "NOAUTH=$(code)"
+        echo "WRONG=$(code -u patroni:wrong-password)"
+        echo "AUTH=$(code -u 'patroni:{pg_password}')"
+    expect:
+      stdout: "(?s)^NOAUTH=401$.*^WRONG=401$.*^AUTH=200$"
+
+  - id: dcs-has-no-password
+    description: >-
+      The cluster-wide Patroni config in etcd (served unauthenticated by GET /config) holds no password.
+      After an upgrade from 2.2.0, which wrote postgresql.authentication there, this proves the members
+      deleted it.
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s localhost:8008/config | python3 -c '
+        import json, sys
+        cfg = json.load(sys.stdin)
+        def keys(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from keys(v)
+        print("CONFIG_READ loop_wait=%s" % cfg["loop_wait"])
+        print("PASSWORD_IN_DCS" if {"password", "authentication"} & set(keys(cfg)) else "NO_PASSWORD")
+        '
+    expect:
+      stdout: "(?s)^CONFIG_READ loop_wait=[0-9]+$.*^NO_PASSWORD$"
+      notStdout: "PASSWORD_IN_DCS"
+    # The members clean an upgraded cluster's config in the background, seconds after their REST API is up.
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: etcd-only-from-patroni
+    description: >-
+      etcd admits only its own members and the Patroni workload: from the proxy (a workload of this release
+      that is not Patroni) a Patroni member answers on 8008 (control) while etcd returns no etcd response.
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres-proxy"
+      container: haproxy
+      shell: sh
+      script: |
+        fetch() {
+          perl -e '
+            use IO::Socket::INET;
+            my ($host, $port, $path) = @ARGV;
+            my $s = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $port, Proto => "tcp", Timeout => 5) or exit 0;
+            $s->send("GET $path HTTP/1.0\r\nHost: $host\r\n\r\n");
+            my $out = "";
+            eval { local $SIG{"ALRM"} = sub { die "t\n" }; alarm 5; while (my $l = <$s>) { $out .= $l } alarm 0; };
+            print $out;
+          ' "$@" 2>/dev/null
+        }
+        P=$(fetch replica-0.{release}-postgres.{locations.0}.{gvc}.cpln.local 8008 /patroni)
+        E=$(fetch replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local 2379 /version)
+        echo "$P" | grep -q '"role"' && echo PATRONI_OK || echo PATRONI_UNREACHABLE
+        echo "$E" | grep -q '"etcdserver"' && echo ETCD_OPEN || echo ETCD_BLOCKED
+    expect:
+      stdout: "(?s)^PATRONI_OK$.*^ETCD_BLOCKED$"

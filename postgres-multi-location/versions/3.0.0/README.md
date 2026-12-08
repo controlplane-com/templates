@@ -7,13 +7,13 @@ primary's location is lost. For a single-location cluster, use `postgres-highly-
 ## Architecture
 
 - **No GVC** — this chart deploys into the **existing** GVC you install into. Every location in `global.locations` must already be one of that GVC's locations.
-- **Patroni workload** (`{release}-postgres`, stateful) — PostgreSQL 17 + Patroni, one or more members per location.
+- **Patroni workload** (`{release}-postgres`, stateful) — PostgreSQL 17 + Patroni, one or more members per location. Reachable only from this release's own workloads while the proxy is on; the Patroni REST API refuses changes without credentials.
 - **HAProxy workload** (`{release}-postgres-proxy`, standard) — one tier per location, every one routing to the single current primary. Optional (`proxy.enabled`).
 - **PgBouncer workload** (`{release}-postgres-pgbouncer`, standard) — one tier per location, pooling into HAProxy. Optional (`pgbouncer.enabled`).
 - **Logical backup workload** (`{release}-postgres-backup`, cron) — nightly `pg_dumpall` to object storage, in one location. Optional (`backup.mode: logical`).
 - **WAL-G sidecar** — continuous WAL archiving plus periodic base backups from whichever member is primary. Optional (`backup.mode: wal-g`).
 - **Volume set** (`{release}-postgres-vs`) — `PGDATA`, `ext4`. Snapshotted daily and kept 7 days by default (`volumeset.snapshots`); uninstalling takes one final snapshot.
-- **etcd** (`etcd-multi-location` subchart) — the consensus store, one member per location.
+- **etcd** (`etcd-multi-location` subchart) — the consensus store, one member per location, reachable only from the Patroni workload.
 - **Identity, policies and secrets** — `reveal` on exactly the secrets this release uses, `view` on exactly the one install GVC (for the boot-time location check), plus a bucket-scoped cloud binding when backups are on.
 
 ## Prerequisites
@@ -65,6 +65,27 @@ member per location. That arithmetic — not Postgres — decides what survives.
 With N locations you survive `floor((N-1)/2)` losses, so an even count buys nothing over the odd
 count below it. Two locations cannot form a symmetric quorum, which is why that topology is a warm
 standby rather than an automatic-failover cluster.
+
+## Upgrading from 2.x
+
+3.0.0 locks down the cluster's internals. `helm upgrade` in place; there is nothing to add to your values.
+
+- **Only this release's own workloads can reach the PostgreSQL members directly** (port 5432 and the
+  Patroni REST API on 8008) while `proxy.enabled` or `pgbouncer.enabled` is on. A client that connects to
+  a member by its `replica-{i}.{release}-postgres…` address from outside the release stops working:
+  point it at the proxy or the pooler (see Connecting). `internalAccess` now applies to the proxy and
+  PgBouncer only; with both off, the members are the entry point and keep it.
+- **Only the Patroni workload can reach etcd.** Anything else that read or wrote etcd stops working.
+  `etcd.internalAccess` is no longer a setting; the chart sets it.
+- **The Patroni REST API needs credentials for anything that changes the cluster** (switchover,
+  failover, restart, reinitialize, `PATCH /config`): user `patroni`, password = the `password` key of
+  the credentials secret. Reads (`GET /cluster`, `/config`, `/primary`, the health endpoints) stay
+  open. `patronictl` picks the credentials up from its config file.
+- **The database password is removed from the Patroni configuration in etcd.** Clusters created before
+  3.0.0 stored it there, readable by anyone who could reach `GET /config`; the members delete it on
+  their first start after the upgrade. Check with the `GET /config` command under
+  [Operating the cluster](#operating-the-cluster): the output has no `authentication` key.
+- Like every upgrade of this chart, it restarts all members together: stop writes first (see Important Notes).
 
 ## Upgrading from 2.0.0
 
@@ -215,13 +236,14 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
+# Who may connect to the client entry points: the proxy and PgBouncer. The
+# Patroni members admit only this release's own workloads while the proxy is
+# on; with proxy.enabled and pgbouncer.enabled both false, clients connect to
+# the members directly and this applies to them instead.
 internalAccess:
   type: same-gvc # options: same-gvc, same-org, workload-list
-  # Only used when type is workload-list. This chart's OWN workloads (Patroni,
-  # the proxy, PgBouncer, the backup cron) are added automatically — the list
-  # also governs Patroni-to-Patroni replication and the proxy's health checks,
-  # so a list naming only clients would cut the cluster off from itself. List
-  # your clients here; do not list this release's workloads.
+  # Only used when type is workload-list. This chart's OWN workloads are added
+  # automatically. List your clients here; do not list this release's workloads.
   workloads: []
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 ```
@@ -364,11 +386,10 @@ etcd:
     snapshots:
       schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
       retentionDuration: 7d    # how long each snapshot is kept
+  # Fixed, not a setting: etcd admits only its own members and this release's
+  # Patroni workload. The chart fills in the list and ignores changes here.
   internalAccess:
-    type: same-gvc
-    # etcd adds its OWN workload automatically, but not this chart's Patroni
-    # workload. If you set type to workload-list here you MUST add
-    # //gvc/YOUR_GVC/workload/RELEASE-postgres yourself, or Patroni loses its DCS.
+    type: workload-list
     workloads: []
   recovery:
     # EMERGENCY ONLY — see "Recovering from a lost location" in the README.
@@ -538,8 +559,8 @@ or the new cluster's WAL collides with the old system identifier.
 |---|---|
 | PostgreSQL, pooled (when `pgbouncer.enabled`) | `{release}-postgres-pgbouncer.{gvc}.cpln.local:5432` |
 | PostgreSQL (recommended otherwise) | `{release}-postgres-proxy.{gvc}.cpln.local:5432` — always the current primary, from any location |
-| PostgreSQL, direct to one member | `replica-{i}.{release}-postgres.{location}.{gvc}.cpln.local:5432` |
-| Patroni REST API | port `8008` on the same per-member names (`/primary`, `/replica`, `/health`, `/liveness`) |
+| PostgreSQL, direct to one member | `replica-{i}.{release}-postgres.{location}.{gvc}.cpln.local:5432` — from this release's own workloads only, unless `proxy.enabled` and `pgbouncer.enabled` are both false |
+| Patroni REST API | port `8008` on the same per-member names (`/primary`, `/replica`, `/health`, `/liveness`); changes need user `patroni` and the credentials secret's password |
 | HAProxy health / stats | `:8404/healthz` and `:8405/stats` on the proxy |
 | Credentials | the `dictionary` secret named by `postgres.credentialsSecretName` — `cpln secret reveal SECRET_NAME -o yaml` |
 
@@ -623,6 +644,19 @@ cpln workload exec {release}-postgres --gvc {gvc} --container patroni-postgres \
 
 Use `patronictl edit-config` the same way to change consensus-level settings on a live cluster.
 
+The Patroni REST API refuses changes without credentials: user `patroni`, password = the credentials
+secret's `password` key, which is in the container's environment as `PG_PASSWORD`. Reads need none:
+
+```bash
+# Read the cluster-wide Patroni configuration (no credentials needed)
+cpln workload exec {release}-postgres --gvc {gvc} --container patroni-postgres \
+  -- curl -s localhost:8008/config
+
+# Change it through the REST API (credentials required; a call without them gets 401)
+cpln workload exec {release}-postgres --gvc {gvc} --container patroni-postgres \
+  -- bash -c 'curl -s -u "patroni:${PG_PASSWORD}" -XPATCH -d "{\"loop_wait\":10}" localhost:8008/config'
+```
+
 ## Recovering from a lost location
 
 With **2 locations**, losing one loses consensus quorum permanently: the survivor holds current data
@@ -634,6 +668,7 @@ this is never needed — losing one location is an automatic failover.
 
 ## Important Notes
 
+- **Upgrading from 2.x closes the members and etcd to everything outside the release.** Clients that connected to a member directly or to etcd must move to the proxy or PgBouncer. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never run a plain `helm upgrade` from 1.x onto 2.x.** The chart refuses to render if the 1.x `global.gvc` key is still in your values, because the upgrade would delete the GVC and everything in it. See [Upgrading in place from 1.1.0](#upgrading-in-place-from-110) or [Migrating from 1.x](#migrating-from-1x).
 - **Create the credentials secret before installing.** `postgres.credentialsSecretName` names a secret the chart does not create; without it the deployment waits forever on a secret that does not exist.

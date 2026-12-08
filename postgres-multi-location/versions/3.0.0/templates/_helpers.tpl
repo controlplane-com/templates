@@ -113,19 +113,67 @@ so the chart appends them rather than requiring the user to know.
 Each member is gated on the toggle that creates it, so the list can never name a
 workload that does not exist. Hand-listing the members at one call site is how
 the backup cron was missed in the first cockroach fix; this helper is the fix.
+
+Emitted in alphabetical order (postgres, postgres-backup, postgres-pgbouncer,
+postgres-proxy), so the rendered list compares cleanly with the stored one
+(drift check).
 */}}
 {{- define "pg-ml.ownWorkloadLinks" -}}
 {{- $gvc := .Values.global.cpln.gvc -}}
 - //gvc/{{ $gvc }}/workload/{{ include "pg-ml.name" . }}
-{{- if or .Values.proxy.enabled .Values.pgbouncer.enabled }}
-- //gvc/{{ $gvc }}/workload/{{ include "pg-ml.proxy.name" . }}
+{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") }}
+- //gvc/{{ $gvc }}/workload/{{ include "pg-ml.backup.name" . }}
 {{- end }}
 {{- if .Values.pgbouncer.enabled }}
 - //gvc/{{ $gvc }}/workload/{{ include "pg-ml.pgbouncer.name" . }}
 {{- end }}
-{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") }}
-- //gvc/{{ $gvc }}/workload/{{ include "pg-ml.backup.name" . }}
+{{- if or .Values.proxy.enabled .Values.pgbouncer.enabled }}
+- //gvc/{{ $gvc }}/workload/{{ include "pg-ml.proxy.name" . }}
 {{- end }}
+{{- end -}}
+
+{{/*
+True ("true") when clients reach the cluster through a release workload (the
+HAProxy tier, and PgBouncer on top of it). Then the Patroni members are NOT a
+client entry point: their firewall admits only this release's own workloads,
+which closes the Patroni REST API (8008) and the members' Postgres port to
+everything else in the GVC. With the proxy off, clients connect to the members
+directly, so the members keep `internalAccess` as their firewall.
+*/}}
+{{- define "pg-ml.hasEntryTier" -}}
+{{- if or .Values.proxy.enabled .Values.pgbouncer.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+OVERRIDE of the etcd-multi-location subchart's `etcd-ml.validateNoLegacyGvc`
+helper — the subchart (2.1.0, published) calls it from `etcd-ml.validate` on the
+first line of its workload.yaml, before the workload's firewall is rendered.
+
+Why an override: the etcd firewall must admit exactly this release's Patroni
+workload, whose link contains the GVC and the release name. A values file cannot
+compute either, and the subchart renders `internalAccess` verbatim. Helm keeps
+one namespace for named templates and parses the parent's AFTER its subcharts',
+so this definition replaces the subchart's for this chart only.
+
+The subchart's helper refused the legacy `global.gvc` key. That key is a
+global, so this chart's own pg-ml.validateNoLegacyGvc sees the same value and
+refuses the same render; the check is not repeated here. What this
+definition does instead is set the firewall: `workload-list` with this release's
+Patroni workload. etcd-multi-location appends its own workload in front (raft
+peers on 2380), giving [{release}-etcd, {release}-postgres] — alphabetical, the
+order drift checks expect. Whatever the user puts in `etcd.internalAccess` is
+overridden: nothing but Patroni talks to etcd, and an etcd write to
+/service/{scope}/config is as good as an unauthenticated PATCH /config.
+
+FAILS CLOSED: values.yaml also sets etcd.internalAccess.type to workload-list,
+so if a future etcd-multi-location renames this helper the override stops
+applying, etcd admits only itself, Patroni loses its DCS and every e2e check
+fails — rather than etcd silently reopening to the whole GVC. Re-check this
+helper on every etcd-multi-location bump.
+*/}}
+{{- define "etcd-ml.validateNoLegacyGvc" -}}
+{{- $patroni := printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "pg-ml.name" .) -}}
+{{- $_ := set .Values "internalAccess" (dict "type" "workload-list" "workloads" (list $patroni)) -}}
 {{- end -}}
 
 

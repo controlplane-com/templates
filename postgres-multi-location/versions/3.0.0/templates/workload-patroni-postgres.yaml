@@ -90,7 +90,13 @@ spec:
                 NAME=$(cat /tmp/patroni_name 2>/dev/null || echo "")
                 ROLE=$(curl -fs --max-time 2 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null || echo "")
                 if { [ "$ROLE" = "master" ] || [ "$ROLE" = "primary" ]; } && [ -n "$NAME" ]; then
-                  curl -fs --max-time 10 -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${NAME}\"}" || true
+                  # POST /switchover is an unsafe endpoint: Patroni answers 401 without
+                  # the REST credentials (user `patroni`, the credentials secret's
+                  # password). They go to curl on stdin (-K -), never on its command
+                  # line, escaped for curl's quoted-string syntax.
+                  PW_ESC=$(printf '%s' "${PG_PASSWORD:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                  printf 'user = "patroni:%s"\n' "${PW_ESC}" \
+                    | curl -fs -K - --max-time 10 -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${NAME}\"}" || true
                   for i in $(seq 1 20); do
                     R=$(curl -fs --max-time 1 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null)
                     [ "$R" = "replica" ] && break
@@ -264,15 +270,33 @@ spec:
       outboundAllowHostname: []
       {{- end }}
     internal:
+      {{- if include "pg-ml.hasEntryTier" . }}
+      {{- /*
+        Clients reach the cluster through the proxy (and PgBouncer), so the
+        members admit ONLY this release's own workloads: each other (streaming
+        replication, Patroni REST incl. failsafe), the proxy (health checks on
+        8008, Postgres on 5432) and the logical backup cron. This closes the
+        Patroni REST API and the members' Postgres port to every other workload
+        in the GVC. `internalAccess` governs the proxy and PgBouncer instead.
+      */}}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        {{- include "pg-ml.ownWorkloadLinks" . | nindent 8 }}
+      {{- else }}
+      {{- /*
+        No proxy: clients connect to the members directly, so the members are
+        the client entry point and keep `internalAccess`. Unsafe REST calls
+        still need the Patroni REST credentials (see restapi.authentication).
+      */}}
       inboundAllowType: {{ .Values.internalAccess.type }}
       {{- if eq .Values.internalAccess.type "workload-list" }}
       {{- /*
         This list governs ALL inbound internal traffic, INCLUDING Patroni-to-
         Patroni streaming replication and REST calls on 8008 between the members
-        of THIS workload, and HAProxy's health checks against them. A list that
-        names only clients cuts the cluster off from itself while every replica
-        still reports `ready: true`. The chart appends its own workloads rather
-        than requiring the user to know — see pg-ml.ownWorkloadLinks.
+        of THIS workload. A list that names only clients cuts the cluster off
+        from itself while every replica still reports `ready: true`. The chart
+        appends its own workloads rather than requiring the user to know — see
+        pg-ml.ownWorkloadLinks.
       */}}
       {{- $own := splitList "\n" (trim (include "pg-ml.ownWorkloadLinks" .)) }}
       inboundAllowWorkload:
@@ -286,6 +310,7 @@ spec:
       inboundAllowWorkload: {{ .Values.internalAccess.workloads | toYaml | nindent 8 }}
       {{- else }}
       inboundAllowWorkload: []   # API backfill, declared so rendered == stored
+      {{- end }}
       {{- end }}
   loadBalancer:
     direct:

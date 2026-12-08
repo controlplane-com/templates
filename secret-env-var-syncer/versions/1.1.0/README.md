@@ -4,7 +4,7 @@
 
 - **Cron workload** (`RELEASE_NAME-sevs`) — runs on `schedule`, reads each entry in `sevsConfig`, and writes one `cpln://secret/SECRET.KEY` reference per secret key into the target's environment variables.
 - **Secret** (`RELEASE_NAME-sevs-config`) — the generated syncer configuration.
-- **Identity and three policies** — `reveal` on every secret, `edit` on every GVC and `edit` on every workload in the org (`target: all`), regardless of which entries you configure.
+- **Identity and up to three policies** — `reveal` on every secret in the org, and `edit` only on the GVCs and workloads named in `sevsConfig.entries` (see [Permissions](#permissions)).
 
 This template does not create a GVC.
 
@@ -71,21 +71,49 @@ Each entry syncs the keys of one Control Plane dictionary secret into the enviro
   secret: my-dictionary-secret
 ```
 
-> **Note:** The `gvc` and `container` fields are both required for workload targets, even when the workload is in the same GVC as SEVS. An entry without them fails the run.
+> **Note:** The `gvc` and `container` fields are both required for workload targets, even when the workload is in the same GVC as SEVS. The chart refuses to render an entry without them.
+
+Target names are exact Control Plane resource names (lowercase letters, digits and `-`). Wildcards and patterns are not supported: the chart refuses a name such as `*` or `app-*`, so list each GVC and workload you want synced.
 
 ---
 
 ### Permissions
 
-The template grants its identity these permissions on **every** resource of each kind in the org (`target: all`), not only the ones named in your entries:
+The template creates these policies for its identity:
 
-| Resource Kind | Permission | Reason |
-|---|---|---|
-| `secret` | `reveal` | Read the source dictionary secrets listed in each entry |
-| `gvc` | `edit` | Set environment variables on GVC targets |
-| `workload` | `edit` | Set environment variables on workload targets |
+| Policy | Resource Kind | Permission | Scope |
+|---|---|---|---|
+| `RELEASE_NAME-sevs-policy-secret` | `secret` | `reveal` | Every secret in the org, so an entry can name any dictionary secret |
+| `RELEASE_NAME-sevs-policy-gvc` | `gvc` | `edit` | Only the GVCs named by `type: gvc` entries (created only when there is one) |
+| `RELEASE_NAME-sevs-policy-workload` | `workload` | `edit` | Only the workloads named by `type: workload` entries, as `//gvc/GVC/workload/NAME` (created only when there is one) |
 
-These are automatically created by the template via three policy resources.
+The GVC and workload policies are built from `sevsConfig.entries` when the chart renders. **To add a target, add its entry and run `cpln helm upgrade`**: the upgrade re-renders the policies together with the syncer configuration. Editing the `RELEASE_NAME-sevs-config` secret by hand does not grant access to a new target, and the run fails on that entry.
+
+Because the identity can still reveal every secret, treat the release as privileged and restrict who can edit it and its `RELEASE_NAME-sevs-config` secret.
+
+---
+
+### Upgrading from 1.0.x
+
+1.0.x granted the syncer `edit` on every GVC and every workload in the org (`target: all`). 1.1.0 narrows both grants to the targets in `sevsConfig.entries`. Upgrade with the same values file you installed with:
+
+```bash
+cpln helm upgrade RELEASE_NAME ./secret-env-var-syncer/versions/1.1.0 --gvc GVC_NAME -f my-values.yaml
+```
+
+- Every target your entries name keeps working; nothing else needs to change.
+- A target that is not in your entries (for example one added by editing the config secret outside Helm) is no longer writable. Add it to `sevsConfig.entries` before you upgrade.
+- An entry whose target name is not an exact resource name (a wildcard such as `*`) now fails the render. Replace it with one entry per target.
+
+---
+
+### Connecting
+
+There is no endpoint to connect to — this template is a scheduled job. Confirm it is working by checking the target workload's environment after a run, or by reading the cron workload's logs:
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-sevs"}' --limit 50 --since 30m
+```
 
 ---
 
@@ -97,22 +125,12 @@ These are automatically created by the template via three policy resources.
 - **Env var overwrite:** An existing environment variable on the target with the same name as a secret key is replaced by the reference.
 - **Rotating a secret value does not reach the target on its own.** The reference does not change, so the syncer does not update the target. Force a redeployment of the target workload after a rotation: `cpln workload force-redeployment WORKLOAD_NAME --gvc GVC_NAME`.
 - **Adding a key updates the target**, which redeploys the workloads that receive it.
+- **Adding a target needs a `helm upgrade`.** The syncer can edit only the GVCs and workloads named in `sevsConfig.entries` at the last install or upgrade.
 
 ---
 
-### Resources
-
-- [Image Source Code](https://github.com/controlplane-com/secret-env-var-syncer)
-
-### Connecting
-
-There is no endpoint to connect to — this template is a scheduled job. Confirm it is working by checking the target workload's environment after a run, or by reading the cron workload's logs:
-
-```bash
-cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-sevs"}' --limit 50 --since 30m
-```
-
 ### Links
 
+- [Image Source Code](https://github.com/controlplane-com/secret-env-var-syncer)
 - [Control Plane secrets](https://docs.controlplane.com/reference/secret)
 - [Control Plane workloads](https://docs.controlplane.com/reference/workload/general)

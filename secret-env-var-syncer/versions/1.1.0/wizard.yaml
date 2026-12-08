@@ -37,19 +37,27 @@ steps:
               that grants `reveal` on one secret.
           - type: note
             text: >-
-              The syncer's identity is granted `reveal` on every secret and `edit` on every GVC and workload
-              in the org (three Control Plane policies with `target: all`), whatever the entries name. Treat the
-              release as privileged, and restrict who can edit it and its `RELEASE_NAME-sevs-config` secret.
+              The syncer's identity can reveal every secret in the org (it reads whichever secret an entry
+              names), but it can edit only the GVCs and workloads named in these entries. Treat the release as
+              privileged, and restrict who can edit it and its `RELEASE_NAME-sevs-config` secret.
             textExpression: >-
-              'The syncer' + "'" + 's identity is granted `reveal` on every secret and `edit` on every GVC and
-              workload in the org (three Control Plane policies with `target: all`), whatever the entries name.
-              Treat the release as privileged, and restrict who can edit it and its `' + context.releaseName +
+              'The syncer' + "'" + 's identity can reveal every secret in the org (it reads whichever secret
+              an entry names), but it can edit only the GVCs and workloads named in these entries. Treat the
+              release as privileged, and restrict who can edit it and its `' + context.releaseName +
               '-sevs-config` secret.'
           - type: note
             when: context.mode == 'upgrade'
             text: >-
               Removing an entry does not remove the environment variables it already wrote; delete them from
               the target yourself. Changed entries apply from the next run.
+          - type: note
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.1.0') < 0
+            text: >-
+              From 1.1.0 the syncer can edit only the GVCs and workloads named here; before, it could edit every
+              GVC and workload in the org. Keep every target you sync in this list: a target that is not
+              listed is refused at the next run.
           - path: sevsConfig.entries
             type: list
             label: Entries
@@ -91,6 +99,8 @@ steps:
                   label: GVC or workload name
                   required: true
                   example: true
+                  pattern: '^[a-z]([-a-z0-9]*[a-z0-9])?$'
+                  patternMessage: Enter the exact name of one GVC or workload; wildcards are not supported.
                 - path: target.container
                   type: string
                   absent: true
@@ -107,8 +117,19 @@ steps:
                     kind: secret
                     format: name
                     filter: { secretType: [dictionary] }
+                    # Any keys: each key becomes a variable, so there is no fixed set to check.
+                    requiredKeysFrom: "[]"
                     mustExist: error
                     allowCreate: true
+              rules:
+                # The chart refuses any target name that is not an exact resource name: the policies grant edit
+                # on exactly these targets (1.1.0), so a wildcard would grant nothing and the entry would fail.
+                - rule: >-
+                    item.target.name == null || item.target.name == '' ||
+                    item.target.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
+                  mirrors: sevs.validateEntries
+                  paths: [target.name]
+                  message: Enter the exact name of one GVC or workload; wildcards are not supported.
 
   - id: schedule
     title: Schedule and resources

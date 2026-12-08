@@ -1,3 +1,9 @@
+{{- include "sevs.validateEntries" . }}
+{{- $gvcLinks := include "sevs.gvcTargetLinks" . | trim }}
+{{- $workloadLinks := include "sevs.workloadTargetLinks" . | trim }}
+# Secret reveal stays org-wide: the syncer reads whichever dictionary secret an entry names (ruled acceptable
+# for secret-syncing templates). The GVC and workload grants are scoped to the entries' targets (1.1.0);
+# a new target needs a `helm upgrade`, which re-renders these policies with it.
 kind: policy
 name: {{ include "sevs.policy.name" . }}-secret
 description: SEVS secret policy
@@ -9,6 +15,7 @@ bindings:
       - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "sevs.identity.name" . }}
 target: all
 targetKind: secret
+{{- if $gvcLinks }}
 ---
 kind: policy
 name: {{ include "sevs.policy.name" . }}-gvc
@@ -19,8 +26,11 @@ bindings:
       - edit
     principalLinks:
       - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "sevs.identity.name" . }}
-target: all
 targetKind: gvc
+targetLinks:
+{{ $gvcLinks | indent 2 }}
+{{- end }}
+{{- if $workloadLinks }}
 ---
 kind: policy
 name: {{ include "sevs.policy.name" . }}-workload
@@ -31,5 +41,7 @@ bindings:
       - edit
     principalLinks:
       - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "sevs.identity.name" . }}
-target: all
 targetKind: workload
+targetLinks:
+{{ $workloadLinks | indent 2 }}
+{{- end }}

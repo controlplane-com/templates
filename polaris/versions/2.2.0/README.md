@@ -384,7 +384,7 @@ curl -s -X POST "$POLARIS_URL/api/management/v1/principals/root/reset" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
 ```
 
-Use your `CLIENT_ID` in place of `root` in the path if it differs. Then put the new value in the `CLIENT_SECRET` key of your root credentials secret (`cpln secret edit my-polaris-root-credentials`), and run `cpln workload force-redeployment` on every workload that reads it, such as your Trino coordinator and workers. The bootstrap workload does not need it: bootstrap never changes an existing realm.
+The path names the principal, which is always `root` whatever your `CLIENT_ID` is; the reset keeps the client ID and replaces only the secret. Put the new `clientSecret` in the `CLIENT_SECRET` key of your root credentials secret (`cpln secret edit my-polaris-root-credentials`), and run `cpln workload force-redeployment` on every workload that reads it, such as your Trino coordinator and workers. The bootstrap workload does not need it: bootstrap never changes an existing realm.
 
 ## Upgrading from 1.x
 

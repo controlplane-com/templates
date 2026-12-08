@@ -30,7 +30,7 @@
 - No probes on either tier, deliberately — a readiness probe failing during an election would withdraw the instance from discovery exactly when Sentinel needs it. Nothing to declare for probe drift as a result.
 - Master election is resolved at container start: each Redis instance asks **any** Sentinel for the current master, and boots as master if that address is its own, else as `--replicaof`. Sentinel persists the elected master via `CONFIG REWRITE`, which is what the Sentinel volume set is for.
 
-## Key knobs (defaults as shipped in 3.1.0)
+## Key knobs (defaults as shipped in 4.0.0)
 
 | Knob | Default | Meaning |
 |---|---|---|
@@ -42,7 +42,7 @@
 | `redis.resources.cpu` / `.memory` | `200m` / `256Mi` | Limits only — bare names are correct per the 2026-08-06 ruling |
 | `redis.passwordSecretName` | `""` | OPTIONAL prerequisite **opaque** secret; payload IS the password |
 | `sentinel.passwordSecretName` | `""` | Same, independent — guards Sentinel itself |
-| `redis.publicAccess.enabled` / `.address` | `false` / `redis.my-domain.com` | Raw TCP per replica through a `domain`; needs a **dedicated LB** (paid) which **3.0.0 can no longer enable** — the user must turn it on for their GVC first |
+| `redis.publicAccess.enabled` / `.address` | `false` / `redis.my-domain.com` | **4.0.0: needs `redis.passwordSecretName`** (sentinel tier likewise needs `sentinel.passwordSecretName`). Raw TCP per replica through a `domain`; needs a **dedicated LB** (paid) which **3.0.0 can no longer enable** — the user must turn it on for their GVC first |
 | `redis.volumeset.snapshots.schedule` / `sentinel.volumeset.snapshots.schedule` | `"0 3 * * *"` each, `retentionDuration: 7d` | Volume snapshots per tier, `""` = off. **3.1.0+** |
 | `firewall.internalAllowType` | `same-gvc` | Applies to both tiers |
 | `backup.*` | disabled, `aws` | Bucket + cloud account + bucket-scoped IAM policy; see the README's Storage setup |
@@ -59,6 +59,22 @@
   `""` turns a schedule off; more often than hourly fails at render (`redis-ml.validateSnapshotsRedis` /
   `…Sentinel`, mirrored in the wizard). Through 3.0.0 no snapshot was ever taken, not even on uninstall.
 - CI baseline 3.1.0 upgrades from 3.0.0.
+
+## What 4.0.0 changed (work item 5622)
+
+- **Public access requires a password per tier.** `redis-ml.validatePublicAccess` now also fails when
+  `redis.publicAccess.enabled` has no `redis.passwordSecretName`, or `sentinel.publicAccess.enabled` has no
+  `sentinel.passwordSecretName`. The two wizard rules that were `severity: info` are now errors with
+  `mirrors: redis-ml.validatePublicAccess`. Before 4.0.0 a public tier could run with no AUTH and, with
+  `externalInboundAllowCIDR` empty, open to `0.0.0.0/0`.
+- **No TLS (maintainer ruling 2026-12-07):** the public hop is still plain TCP; README Important Notes says
+  so. The empty-CIDR → `0.0.0.0/0` default is kept (the password now guards it); README recommends a client CIDR.
+- Default render is byte-identical to 3.1.0 apart from the chart-version tags.
+- **Upgrade of a public, password-less release:** refused at render until the password secret(s) are set.
+  Adding the Redis password restarts the whole Redis tier at once and Sentinel starts a failover (the
+  measured password-change behaviour, 2026-08-13); adding a password from none is not yet measured.
+- CI baseline 4.0.0 upgrades from 3.1.0 and 3.0.0; check `auth-required` (since 4.0.0) proves PING with the
+  password returns PONG and without it NOAUTH on the master and on Sentinel. CI cannot exercise public access.
 
 ## Troubleshooting / considerations
 

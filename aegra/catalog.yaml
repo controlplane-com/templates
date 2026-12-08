@@ -79,10 +79,15 @@ prerequisites:
     when: you run your own agents
     description: An image built FROM upstreamyard/aegra with your graphs and aegra.json, pushed to a registry the GVC can pull. The default image runs Aegra's example agents.
   - kind: other
+    valuesPath: auth.handlerConfigured
+    required: false
+    when: publicAccess.enabled
+    description: Your own image whose aegra.json names an auth handler; public access is refused until auth.handlerConfigured is true, since Aegra otherwise lets every caller in.
+  - kind: other
     valuesPath: agentSecrets.secretName
     required: false
     when: agentSecrets.secretName is set
-    description: A dictionary secret holding keys your agent reads (model provider API keys, an auth handler's signing secret); each key listed in agentSecrets.keys becomes an environment variable of the same name.
+    description: A dictionary secret holding keys your agent reads (model provider API keys, an auth handler's key); each key listed in agentSecrets.keys becomes an environment variable of the same name.
   - kind: secret
     secretType: dictionary
     keys: [publicKey, secretKey]

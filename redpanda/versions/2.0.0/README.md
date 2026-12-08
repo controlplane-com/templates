@@ -163,11 +163,11 @@ redpanda_console:
 | HTTP Proxy (if enabled) | `{release}-cluster.{gvc}.cpln.local:8082` | HTTP basic, same SASL credentials |
 | Console (if enabled) | tunnel with `cpln port-forward` — see below | none — see Redpanda Console |
 
-A specific broker replica is addressable directly:
+Bootstrap Kafka clients from the service address above. Each broker then advertises itself to clients as `{release}-cluster-N.{release}-cluster:9092` (N = 0, 1, 2…), so clients connect to the brokers under those names after the first metadata request. To reach one broker yourself, use its per-replica address:
 
 ```
-{release}-cluster-0.{release}-cluster.{gvc}.cpln.local:9092
-{release}-cluster-1.{release}-cluster.{gvc}.cpln.local:9092
+replica-0.{release}-cluster.{location}.{gvc}.cpln.local:9092
+replica-1.{release}-cluster.{location}.{gvc}.cpln.local:9092
 ```
 
 Connect with `rpk` from a workload in the same GVC:

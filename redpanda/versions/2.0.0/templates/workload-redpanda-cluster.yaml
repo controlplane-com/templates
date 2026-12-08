@@ -16,9 +16,12 @@ spec:
       command: /bin/bash
       args:
         - /scripts/redpanda-init.sh
-      # The Admin API requires a superuser login (admin_api_require_auth), so both
-      # hooks log in as users[0]: rpk reads RPK_USER / RPK_PASS / RPK_SASL_MECHANISM
-      # for Admin API basic auth, which keeps the password off the command line.
+      # The Admin API requires a superuser login (admin_api_require_auth), so every
+      # rpk call in both hooks passes users[0] explicitly with -X user/-X pass, which
+      # rpk sends to the Admin API as HTTP basic auth. Explicit -X matters for
+      # `rpk security user create`: its --password (the NEW user's password) is also
+      # rpk's legacy global SASL password flag, which overrides RPK_PASS from the
+      # environment; a later -X pass overrides it again.
       # /v1/cluster/health_overview is one of the Admin API's unauthenticated
       # status endpoints, so the wait loop and the readiness probe need no login.
       lifecycle:
@@ -28,7 +31,7 @@ spec:
               - /bin/bash
               - '-c'
               - |
-                export RPK_USER="$REDPANDA_USER_0_USERNAME" RPK_PASS="$REDPANDA_USER_0_PASSWORD" RPK_SASL_MECHANISM={{ .Values.redpanda.auth.saslMechanism }}
+                AUTH=(-X "user=$REDPANDA_USER_0_USERNAME" -X "pass=$REDPANDA_USER_0_PASSWORD" -X sasl.mechanism={{ .Values.redpanda.auth.saslMechanism }})
                 ORDINAL=$(echo "$HOSTNAME" | awk -F'-' '{print $NF}')
                 CLUSTER_NAME=$(echo "$HOSTNAME" | sed 's/-[0-9]*$//')
                 ADMIN="localhost:{{ .Values.redpanda.listeners.adminApi.port }}"
@@ -39,7 +42,8 @@ spec:
                 until curl -sf "http://${ADMIN}/v1/cluster/health_overview" 2>/dev/null | grep -qE '"is_healthy"\s*:\s*true'; do sleep 2; done
                 [ "$ORDINAL" != "0" ] && exit 0
                 {{- range $i, $u := .Values.redpanda.auth.users }}
-                rpk security user create "$REDPANDA_USER_{{ $i }}_USERNAME" --password "$REDPANDA_USER_{{ $i }}_PASSWORD" --mechanism {{ $.Values.redpanda.auth.saslMechanism }} -X admin.hosts="${ADMIN_HOSTS}" || true
+                rpk security user create "$REDPANDA_USER_{{ $i }}_USERNAME" --password "$REDPANDA_USER_{{ $i }}_PASSWORD" --mechanism {{ $.Values.redpanda.auth.saslMechanism }} "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}" \
+                  || echo "ERROR: SASL user from redpanda.auth.users[{{ $i }}] ('{{ $u.credentialsSecretName }}') was not created: the Admin API refused the request, or a user with that name already exists with a different password" >&2
                 {{- end }}
                 # Cluster properties in a local file apply only when the cluster
                 # first forms, so the chart-managed ones are re-applied here on every
@@ -53,7 +57,7 @@ spec:
                 SUPERUSERS="${SUPERUSERS}]"
                 APPLIED=no
                 for attempt in $(seq 1 30); do
-                  if rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true -X admin.hosts="${ADMIN_HOSTS}"; then APPLIED=yes; break; fi
+                  if rpk cluster config set --no-confirm "superusers=${SUPERUSERS}" enable_sasl=true default_topic_replications={{ include "redpanda.defaultReplicationFactor" . }} admin_api_require_auth=true "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}"; then APPLIED=yes; break; fi
                   echo "postStart: applying cluster properties failed (attempt ${attempt}), retrying" >&2
                   sleep 5
                 done
@@ -62,7 +66,7 @@ spec:
                 # quorum member) instead of leaving a running broker with this error in its log.
                 [ "$APPLIED" = yes ] || echo "ERROR: cluster properties NOT applied (admin_api_require_auth) — Admin API may be unauthenticated. Check the first SASL user's credentials and run: rpk cluster config get admin_api_require_auth" >&2
                 {{- range $key, $value := .Values.redpanda.extra_configurations }}
-                rpk cluster config set --no-confirm {{ include "redpanda.shQuote" (printf "%s=%v" $key $value) }} -X admin.hosts="${ADMIN_HOSTS}" || echo "postStart: extra_configurations.{{ $key }} was not applied as a cluster property" >&2
+                rpk cluster config set --no-confirm {{ include "redpanda.shQuote" (printf "%s=%v" $key $value) }} "${AUTH[@]}" -X admin.hosts="${ADMIN_HOSTS}" || echo "postStart: extra_configurations.{{ $key }} was not applied as a cluster property" >&2
                 {{- end }}
                 exit 0
         # Transfer all partition leadership off this broker before Kubernetes sends
@@ -73,7 +77,7 @@ spec:
             command:
               - /bin/bash
               - '-c'
-              - RPK_USER="$REDPANDA_USER_0_USERNAME" RPK_PASS="$REDPANDA_USER_0_PASSWORD" RPK_SASL_MECHANISM={{ .Values.redpanda.auth.saslMechanism }} rpk cluster maintenance enable --wait -X admin.hosts=localhost:{{ .Values.redpanda.listeners.adminApi.port }} || true
+              - rpk cluster maintenance enable --wait -X "user=$REDPANDA_USER_0_USERNAME" -X "pass=$REDPANDA_USER_0_PASSWORD" -X sasl.mechanism={{ .Values.redpanda.auth.saslMechanism }} -X admin.hosts=localhost:{{ .Values.redpanda.listeners.adminApi.port }} || true
       cpu: '{{ .Values.redpanda.maxCpu }}'
       {{- if .Values.redpanda.minCpu }}
       minCpu: '{{ .Values.redpanda.minCpu }}'
@@ -183,6 +187,7 @@ spec:
     maxSurgeReplicas: 25%
     minReadySeconds: 0
     scalingPolicy: Parallel
+    terminationGracePeriodSeconds: 90 # the API stores 90 when it is omitted
   securityOptions:
     filesystemGroupId: 101
   supportDynamicTags: false

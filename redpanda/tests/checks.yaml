@@ -169,6 +169,6 @@ checks:
           --post-data '{}' http://127.0.0.1:8080/redpanda.api.console.v1alpha1.ClusterStatusService/GetRedpandaInfo 2>&1)"
         echo "ANON=$(wget -q -O /dev/null http://{release}-cluster.{gvc}.cpln.local:9644/v1/security/users 2>&1 | grep -o 'HTTP/1.[01] [0-9]*')"
     expect:
-      stdout: "(?s)^INFO=(?=[^\\n]*\"version\":\"v?[0-9])(?=[^\\n]*\"userCount\":[1-9])[^\\n]*$.*^ANON=HTTP/1.[01] 403$"
+      stdout: "(?s)^INFO=(?=[^\\n]*\"version\":\"(Redpanda )?v?[0-9])(?=[^\\n]*\"userCount\":[1-9])[^\\n]*$.*^ANON=HTTP/1.[01] 403$"
     retries: 4
     retryDelaySeconds: 20

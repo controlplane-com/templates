@@ -219,7 +219,7 @@ pgbouncer:
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # real CockroachDB connections per PgBouncer pod
   maxClientConn: 250     # max app connections per PgBouncer pod
-  maxDbConnections: 100  # hard cap on total CockroachDB connections across all pods
+  maxDbConnections: 100  # cap on CockroachDB connections per PgBouncer replica
   minReplicas: 2         # per location
   maxReplicas: 4         # per location
   serverCheckDelay: 30      # seconds between idle server connection health checks
@@ -326,9 +326,9 @@ their `--join` list from, so the two tiers always agree about which nodes exist.
 - `session` — connection held for the entire client session. Compatible with all features but provides less connection reuse.
 - `statement` — connection returned after every statement. Transactions are not supported. Rarely used.
 
-**`maxDbConnections`** is a hard cap on the total number of real CockroachDB connections PgBouncer will
-open, shared across all PgBouncer pods. Set it to a value your cluster can safely handle regardless of
-how many PgBouncer pods are running.
+**`maxDbConnections`** caps the real CockroachDB connections each PgBouncer replica opens, so the cluster
+can receive up to this value times the number of PgBouncer replicas. Size it so that total is safe for
+your cluster.
 
 **Scaling:** PgBouncer autoscales on RPS between `minReplicas` and `maxReplicas` **in each configured
 location**. Increase `maxReplicas` for high-throughput workloads where PgBouncer becomes the bottleneck

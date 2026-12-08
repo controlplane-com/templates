@@ -60,7 +60,7 @@ pgbouncer:
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # number of real CockroachDB connections PgBouncer maintains per pod
   maxClientConn: 250     # maximum number of client connections PgBouncer accepts per pod
-  maxDbConnections: 100  # hard cap on total CockroachDB connections regardless of how many PgBouncer pods are running
+  maxDbConnections: 100  # cap on real CockroachDB connections opened by each PgBouncer replica
   minReplicas: 2         # per location
   maxReplicas: 4         # per location
   serverCheckDelay: 30      # seconds between idle server connection health checks (default 30)

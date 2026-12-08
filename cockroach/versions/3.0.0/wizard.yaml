@@ -45,7 +45,8 @@ steps:
           3.0.0 closes passwordless access. PgBouncer now asks every client for a password from the users
           secret you name under Access and pooling, and no longer accepts `root`; with PgBouncer off, only
           the workloads you list can reach the nodes. Create the secret first and give your applications
-          their passwords, or they cannot connect after this upgrade. See
+          their passwords, or they cannot connect after this upgrade. Applications that connected as `root`
+          must first move to a named SQL user you create and add to the secret. See
           [Upgrading from 2.x](#upgrading-from-2-x).
       - type: note
         severity: warning
@@ -252,7 +253,7 @@ steps:
         immutable: CockroachDB creates this user on the first deploy only.
         description: >-
           Granted ALL on the database. Its password is the key of the same name in the PgBouncer users
-          secret.
+          secret (Access and pooling step), a dictionary secret that must exist before you install.
         rules:
           # PgBouncer's start script assigns the user single-quoted (DB_USER='...') and writes it into the
           # readiness script (secret-pgbouncer-startup.yaml). A rule, not a `pattern`, for the same reason as the
@@ -382,9 +383,26 @@ steps:
               (context.gvc == null ? 'GVC_NAME' : context.gvc) + '.cpln.local` on port 5432.'
           - type: note
             severity: warning
+            when: context.mode != 'upgrade'
             text: >-
               The users secret must exist **before** you install. If it is missing, PgBouncer never
               starts.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              New in 3.0.0: PgBouncer asks every client for a password from this secret and no longer accepts
+              `root`. Create it before you upgrade, with a key for the database user and for every user your
+              applications connect as, or they cannot connect after the upgrade.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && !(context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0)
+            text: >-
+              The users secret must exist before you upgrade. If it is missing, PgBouncer never starts.
           - path: pgbouncer.usersSecretName
             type: ref
             label: Users secret

@@ -1,5 +1,9 @@
 # Coraza WAF
 
+> **Upgrading from 1.2.1 or earlier:** those versions wrote the headers and bodies of blocked requests to the
+> log, including cookies, Authorization headers and passwords sent to your app. Rotate any credential that
+> passed through the WAF after upgrading — see [Upgrading from 1.2.1 or earlier](#upgrading-from-121-or-earlier).
+
 A web application firewall — [Coraza](https://coraza.io/) with the OWASP Core Rule Set — deployed as a
 reverse proxy in front of a workload you already run. Traffic enters the WAF, is inspected against CRS
 and any rules you add, and is forwarded to the workload behind it.
@@ -62,6 +66,16 @@ resources:
 timeoutSeconds: 30
 
 multiZone: false
+```
+
+### Audit log
+
+```yaml
+# Coraza writes an audit entry for each blocked request to the container log (cpln logs).
+auditLog:
+  enabled: true # false = no audit entries; blocking is unchanged
+  # A = request line, H = matched rules, Z = end. Never add B, C, E, F, I, J or K without reading the README: they log headers and bodies.
+  parts: AHZ
 ```
 
 ## Choosing an image tag
@@ -137,7 +151,34 @@ rule leaves the rest of CRS untouched.
 ## Logging
 
 All Coraza logging (access, audit and debug) goes to `/dev/stdout`, so it is readable with `cpln logs`.
-The `CORAZA_*` and `ACCESSLOG` environment variables are set by the chart and have no values knob.
+Apart from `auditLog`, the `CORAZA_*` and `ACCESSLOG` environment variables are set by the chart and have no
+values knob. Caddy's access log hides the `Authorization` and `Cookie` headers.
+
+### What the audit log records
+
+Each response with a 5xx status, or a 4xx status not ending in 4, gets one JSON audit entry; that covers
+every request the WAF blocks (403). With the default
+`parts: AHZ` it holds the transaction ID, client address, method and URI (part A) and the rules that matched,
+with the value each one matched (part H). Query strings are part of the URI, and a value that trips a rule is
+quoted in H, so the log can still hold fragments of a request.
+
+**Parts B, C, E, F, I, J and K log the protected app's secrets.** B is the request headers (`Cookie`,
+`Authorization`), C and I the request body (login forms, tokens), E and F the response body and headers
+(`Set-Cookie`), J uploaded-file details and K the full rule details. Anyone who can read this GVC's logs can read what
+they capture, without access to any secret. Add them only for a short investigation, then set `parts` back
+to `AHZ`. Coraza refuses any value that does not start with `A`, so the chart requires `A`, then letters `B`
+to `K`, then `Z`.
+
+`auditLog.enabled: false` stops the audit entries. The WAF still blocks, but nothing records which rule
+blocked a request.
+
+## Upgrading from 1.2.1 or earlier
+
+Nothing to change in your values: the upgrade moves the audit log to `parts: AHZ`. Versions 1.2.1 and earlier
+logged parts `ABDEFHIJZ` for every blocked request: request and response headers and bodies, with the
+cookies, `Authorization` headers and passwords clients sent to your app. Anyone who can read this GVC's logs
+may have seen them, and old entries stay readable for the platform's log retention. Rotate the credentials
+that matter, such as admin passwords, API tokens and session secrets of the protected app, after upgrading.
 
 ## Important Notes
 
@@ -148,6 +189,7 @@ The `CORAZA_*` and `ACCESSLOG` environment variables are set by the chart and ha
 - **A request body too large to inspect inside `timeoutSeconds` returns 504 from the WAF, not from your application.** Size `resources.cpu` and `timeoutSeconds` together — see *Request size, CPU and timeout*.
 - **Custom rules layer on top of CRS**, so a rule ID that collides with a CRS rule silently overrides it.
 - **A failed startup hook restarts the container on purpose.** A WAF serving with no reverse-proxy configuration is worse than one that is visibly down. If the workload will not start, check `cpln logs` for a `[FATAL]` line naming the reason; an incompatible (non-Caddy) image instead exits immediately with `exitCode: 127`.
+- **Keep `auditLog.parts` at `AHZ`.** Parts B, C, E, F, I, J and K write request and response headers and bodies, with cookies, `Authorization` headers and passwords, to the log; see *What the audit log records*.
 - **Do not override the container's `command`/`args`.** They run the image's own entrypoint behind a `tail` that forwards the startup hook's output onto the container log — a `postStart` hook's own output reaches no log surface, so replacing them leaves a failed hook with no diagnosis at all.
 
 ## Links

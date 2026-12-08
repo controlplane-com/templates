@@ -44,3 +44,20 @@ Common labels
 {{- define "coraza.tags" -}}
 {{- include "cpln-common.tags" . }}
 {{- end }}
+
+
+{{/* Validation */}}
+
+{{/*
+auditLog: Coraza refuses audit log parts that do not start with A or hold a
+letter outside A-K and Z, and Caddy then exits at start ("invalid audit log
+parts"), so check them at render. The chart also requires the closing Z.
+*/}}
+{{- define "coraza.validate" -}}
+{{- if not (kindIs "bool" .Values.auditLog.enabled) -}}
+{{- fail (printf "coraza: auditLog.enabled must be true or false — got '%v'" .Values.auditLog.enabled) -}}
+{{- end -}}
+{{- if not (regexMatch "^A[B-K]*Z$" (printf "%v" .Values.auditLog.parts)) -}}
+{{- fail (printf "coraza: auditLog.parts must be A, then any of the letters B to K, then Z (for example AHZ) — got '%v'. Parts B, C, E, F, I, J and K write request and response headers and bodies, such as cookies, Authorization headers and passwords, to the log; see the README." .Values.auditLog.parts) -}}
+{{- end -}}
+{{- end }}

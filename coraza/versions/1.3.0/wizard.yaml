@@ -223,6 +223,51 @@ steps:
               Clients that upload large bodies often send `Expect: 100-continue`, which CRS rule 920450 blocks
               with a 403. If yours do, add `SecRuleRemoveById 920450` to the custom rules. Give your own rules
               IDs outside the CRS ranges: a rule whose ID matches a CRS rule silently replaces it.
+      - title: Audit log
+        docs: "#audit-log"
+        fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.3.0') < 0
+            text: >-
+              Earlier versions wrote the request and response headers and bodies of every blocked request to the
+              log, including cookies, Authorization headers and passwords sent to the protected workload. This
+              version logs only the request line and the matched rules. Anyone who could read this GVC's logs may
+              have seen those credentials: rotate the ones that matter after upgrading.
+          - path: auditLog.enabled
+            type: boolean
+            label: Audit log
+            description: >-
+              Write an entry for each blocked request to the container log, readable with `cpln logs`. Turning it
+              off removes the record of why a request was blocked; blocking itself is unchanged.
+          - path: auditLog.parts
+            type: string
+            label: Audit log parts
+            required: true
+            advanced: true
+            when: self.auditLog.enabled
+            placeholder: AHZ
+            description: >-
+              Which parts of each transaction to log. The default `AHZ` logs the request line (A) and the matched
+              rules (H).
+            help: >-
+              B, C, E, F, I, J and K add request and response headers and bodies, which hold the protected
+              workload's cookies, Authorization headers and passwords. Everyone who can read this GVC's logs can
+              then read them.
+            rules:
+              - rule: self.auditLog.parts.matches('^A[B-K]*Z$')
+                mirrors: coraza.validate
+                message: >-
+                  Start with A, end with Z and use only the letters B to K in between, for example AHZ. Coraza
+                  refuses any other value and the WAF does not start.
+              - rule: "!self.auditLog.parts.matches('[BCEFIJK]')"
+                severity: warning
+                message: >-
+                  These parts write request or response headers and bodies to the log, including cookies,
+                  Authorization headers and passwords sent to the protected workload. Keep them off unless you
+                  need them for a short investigation.
 
   - id: resources
     title: Resources and scaling

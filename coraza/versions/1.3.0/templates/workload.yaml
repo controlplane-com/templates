@@ -1,3 +1,4 @@
+{{- include "coraza.validate" . }}
 kind: workload
 name: {{ include "coraza.name" . }}
 description: Coraza Web Application Firewall (WAF)
@@ -12,10 +13,17 @@ spec:
           value: /dev/stdout
         - name: BACKEND
           value: http://{{ .Values.targetWorkload }}:{{ .Values.targetPort }}
+        # The audit log goes to the platform log, which more people can read than
+        # can reveal the protected app's secrets. 1.2.1 logged parts B, E, F, I and J
+        # (request and response headers and bodies: Cookie, Authorization,
+        # passwords, Set-Cookie). The default AHZ keeps the request line and the
+        # matched rules only.
+        - name: CORAZA_AUDIT_ENGINE
+          value: {{ ternary "RelevantOnly" "Off" .Values.auditLog.enabled | quote }}
         - name: CORAZA_AUDIT_LOG
           value: /dev/stdout
         - name: CORAZA_AUDIT_LOG_PARTS
-          value: ABDEFHIJZ
+          value: {{ .Values.auditLog.parts | quote }}
         - name: CORAZA_DEBUG_LOG
           value: /dev/stdout
         - name: CORAZA_DEBUG_LOGLEVEL

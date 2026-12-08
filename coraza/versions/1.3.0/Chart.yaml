@@ -3,7 +3,7 @@ name: coraza
 description: Coraza web application firewall with the OWASP Core Rule Set, proxying a target workload
 
 type: application
-version: 1.2.1
+version: 1.3.0
 appVersion: "4.28.0"
 
 dependencies:
@@ -13,5 +13,5 @@ dependencies:
 
 annotations:
   created: "2025-10-23"
-  lastModified: "2026-10-01"
+  lastModified: "2026-12-07"
   createsGvc: false

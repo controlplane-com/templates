@@ -23,3 +23,10 @@ resources:
 timeoutSeconds: 30
 
 multiZone: false
+
+# ─── Audit log ────────────────────────────────────────────────────
+# Coraza writes an audit entry for each blocked request to the container log (cpln logs).
+auditLog:
+  enabled: true # false = no audit entries; blocking is unchanged
+  # A = request line, H = matched rules, Z = end. Never add B, C, E, F, I, J or K without reading the README: they log headers and bodies.
+  parts: AHZ

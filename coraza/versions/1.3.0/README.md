@@ -134,8 +134,9 @@ SecRule REQUEST_URI "@rx attack" "id:1001,phase:1,deny,msg:'Blocked attack attem
 
 Rules use [seclang directives](https://coraza.io/docs/seclang/directives/). Rules are read at startup, so
 after changing the secret run `cpln workload force-redeployment RELEASE_NAME-coraza-waf --gvc GVC_NAME`.
-The chart renders this secret with the example rule, and whether a later `helm upgrade` keeps your edits is
-unverified, so keep your rules under version control and re-check the secret after every upgrade.
+The chart renders this secret with the example rule, so every `helm upgrade` writes the example back and
+replaces your edits. Keep your rules in a file under version control and re-apply them (then force-redeploy)
+after every upgrade.
 
 The secret is loaded **after** the Core Rule Set, so it can also switch a CRS rule off:
 
@@ -156,8 +157,9 @@ values knob. Caddy's access log hides the `Authorization` and `Cookie` headers.
 
 ### What the audit log records
 
-Each response with a 5xx status, or a 4xx status not ending in 4, gets one JSON audit entry; that covers
-every request the WAF blocks (403). With the default
+Each response whose status matches the image's `SecAuditLogRelevantStatus` default, `^(?:5|4[0-9][0-35-9])`
+(every 5xx, and every 4xx except 404, 414, 424, 434, … 494), gets one JSON audit entry; that covers every
+request the WAF blocks (403). With the default
 `parts: AHZ` it holds the transaction ID, client address, method and URI (part A) and the rules that matched,
 with the value each one matched (part H). Query strings are part of the URI, and a value that trips a rule is
 quoted in H, so the log can still hold fragments of a request.

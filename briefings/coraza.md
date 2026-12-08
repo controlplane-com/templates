@@ -29,12 +29,13 @@ the image's own entrypoint behind a `tail` — see the hook-visibility trap belo
 | `timeoutSeconds` | `30` | request timeout; was hardcoded at 5 before 1.2.0 |
 | `multiZone` | `false` | spread replicas across zones |
 | `auditLog.enabled` | `true` | `CORAZA_AUDIT_ENGINE` `RelevantOnly` (the image default) or `Off` (1.3.0) |
-| `auditLog.parts` | `AHZ` | `CORAZA_AUDIT_LOG_PARTS`; render-validated `^A[B-K]*Z$` (1.3.0; 1.2.1 hardcoded `ABDEFHIJZ`) |
+| `auditLog.parts` | `AHZ` | `CORAZA_AUDIT_LOG_PARTS`; render-validated `^A[B-K]*Z$` only while `auditLog.enabled` (1.3.0; 1.2.1 hardcoded `ABDEFHIJZ`) |
 
 **Hardcoded, no values knob:** rule engine `On` (blocking; no detection-only mode, no paranoia-level
 setting — image defaults), autoscaling 1-3 on CPU, external inbound `0.0.0.0/0` (always public), internal
 `same-gvc`, egress `[]`, and every `CORAZA_*`/`ACCESSLOG` env var except the two `auditLog` ones. The custom-rules secret is chart-rendered
-with no knob; whether an upgrade preserves user edits is unverified.
+with no knob, so an upgrade writes the example rule back over user edits (README says so since 1.3.0; not
+measured live).
 
 `diskBodyInspection` was **removed** in 1.2.0. It did two things: set `SecRequestBodyNoFilesLimit`, which
 this Coraza build does not enforce (at `NoFilesLimit=1000` a 5 KB benign body returns 200 while the same

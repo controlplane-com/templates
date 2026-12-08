@@ -32,6 +32,7 @@ on_err() {
   echo "[pgedge-backup] FATAL: step '${STEP}' failed (exit ${rc})." >&2
   if [ "${ACTION:-backup}" = "restore" ] && [ "${SCHEMA_TOUCHED:-0}" = "1" ]; then
     echo "[pgedge-backup] The restore stopped part-way; some nodes already hold restored objects." >&2
+    [ "${TRIGGERS_OFF:-0}" = 1 ] && echo "[pgedge-backup] The application's triggers were switched off for the load and are still off; dropping the restored objects (below) removes them too." >&2
     echo "[pgedge-backup] To retry: on EVERY node (connect to each directly) drop what the restore created -- tables (DROP TABLE ... CASCADE), views, sequences, functions, types and any non-public schemas -- then run the restore again. Do not drop the public schema." >&2
   fi
   exit "${rc}"
@@ -49,10 +50,13 @@ PREFIX="${BACKUP_PREFIX%/}"
 GVC={{ .Values.global.cpln.gvc | quote }}
 RELEASE={{ .Release.Name | quote }}
 # PG_USER is the internal superuser pgedge_admin; objects are restored owned by
-# the application user (PG_APP_USER). DDL is never replicated from this job: the
-# schema is applied to every node directly.
+# the application user (PG_APP_USER), and everything that can run code the
+# application wrote (data, constraints, sequences, materialized views) runs as
+# that user, never as the superuser. The superuser's sessions resolve names in
+# pg_catalog only. DDL is never replicated from this job: the schema is applied
+# to every node directly.
 export PGUSER="${PG_USER}" PGPASSWORD="${PG_PASSWORD}" PGPORT=5432 PGCONNECT_TIMEOUT=10
-export PGOPTIONS="-c spock.enable_ddl_replication=off -c spock.include_ddl_repset=off"
+export PGOPTIONS="-c search_path=pg_catalog,pgedge -c spock.enable_ddl_replication=off -c spock.include_ddl_repset=off"
 
 # Every node, location order; NODES[0] is replica-0 of locations[0].
 read -r -a LOCS <<< "${PGEDGE_LOCATIONS}"
@@ -126,12 +130,13 @@ if [ "${ACTION}" = "backup" ]; then
   # that is catching up or being rebuilt is skipped.
   DONE=""
   for n in "${NODES[@]}"; do
-    if [ "$(q "${n}" "SELECT pg_read_file('pgedge-gate-state', 0, 4, true)" 2>/dev/null)" != "open" ]; then
+    if [ "$(q "${n}" "SELECT pg_catalog.pg_read_file('pgedge-gate-state', 0, 4, true)" 2>/dev/null)" != "open" ]; then
       log "node ${n} is unreachable or not in sync, trying the next one"
       continue
     fi
     STEP="dump ${n}"
     log "dumping database '${PG_DATABASE}' from ${n} to ${BACKUP_PROVIDER}://${BACKUP_BUCKET}/${KEY}"
+    rm -f /tmp/dump.sha256   # never publish the checksum of an earlier, failed attempt
     if pg_dump -h "${n}" -d "${PG_DATABASE}" -Fc --no-owner --no-privileges --no-large-objects \
          --exclude-extension=spock --exclude-schema=spock --exclude-schema=pgedge \
          | tee >(sha256sum | awk '{print $1}' > /tmp/dump.sha256) | store_put "${PART}"; then
@@ -142,7 +147,7 @@ if [ "${ACTION}" = "backup" ]; then
   done
   [ -n "${DONE}" ] || die "no node produced a complete dump; nothing was published"
   STEP="publish ${KEY}"
-  for _ in 1 2 3 4 5; do [ -s /tmp/dump.sha256 ] && break; sleep 1; done
+  for _ in $(seq 1 30); do [ -s /tmp/dump.sha256 ] && break; sleep 1; done
   [ -s /tmp/dump.sha256 ] || die "could not compute the dump's checksum"
   # The checksum is published first: a restore verifies the archive against it.
   printf '%s  %s\n' "$(cat /tmp/dump.sha256)" "${KEY##*/}" | store_put "${KEY}.sha256"
@@ -190,13 +195,20 @@ fi
 grep -v -E ' (SCHEMA - spock|SCHEMA - pgedge|FUNCTION pgedge |EVENT TRIGGER - spock_auto_replicate|FUNCTION public spock_auto_add_table\(\))( |$)' \
   "${WORK}/toc.all" > "${WORK}/toc.base"
 # Extensions are created as the superuser; everything else as the application
-# user, so the restored objects belong to it.
-grep -E ' (EXTENSION|COMMENT - EXTENSION) ' "${WORK}/toc.base" > "${WORK}/toc.ext" || true
-grep -v -E ' (EXTENSION|COMMENT - EXTENSION) ' "${WORK}/toc.base" > "${WORK}/toc.noext"
+# user, so the restored objects belong to it. Entries are picked by their TOC
+# type (catalog 3079 = pg_extension), never by a match anywhere on the line:
+# an object's name is free text.
+EXT_RE='^[0-9]+; (3079 [0-9]+ EXTENSION|0 0 COMMENT - EXTENSION) '
+grep -E "${EXT_RE}" "${WORK}/toc.base" > "${WORK}/toc.ext" || true
+grep -v -E "${EXT_RE}" "${WORK}/toc.base" > "${WORK}/toc.noext"
 mv "${WORK}/toc.noext" "${WORK}/toc.base"
-grep -v ' MATERIALIZED VIEW DATA ' "${WORK}/toc.base" > "${WORK}/toc.restore"
+# Foreign keys are added after the data (the data pass runs as the application
+# user, which cannot switch off foreign-key checks during the load).
+FK_RE='^[0-9]+; [0-9]+ [0-9]+ FK CONSTRAINT '
+grep -E "${FK_RE}" "${WORK}/toc.base" > "${WORK}/toc.fk" || true
+grep -v -E "${FK_RE}" "${WORK}/toc.base" | grep -v ' MATERIALIZED VIEW DATA ' > "${WORK}/toc.restore"
 grep ' MATERIALIZED VIEW DATA ' "${WORK}/toc.base" > "${WORK}/toc.mv" || true
-grep -E ' SEQUENCE SET ' "${WORK}/toc.restore" > "${WORK}/toc.seq" || true
+grep -E '^[0-9]+; [0-9]+ [0-9]+ SEQUENCE SET ' "${WORK}/toc.restore" > "${WORK}/toc.seq" || true
 
 # Preflight: every node reachable, and the target database holds no user
 # objects on ANY node -- a restore never merges into or overwrites data.
@@ -264,26 +276,7 @@ for n in "${NODES[@]}"; do
   q "${n}" "${REPSET_SQL}" >/dev/null
 done
 
-# 3. Data ONCE, on the first node, replicated by Spock to the rest. One
-#    transaction per table (not one for the whole restore) keeps what Spock has
-#    to decode -- and spill to disk -- per transaction to one table's worth.
-PRIMARY="${NODES[0]}"
-STEP="data on ${PRIMARY}"
-log "data -> ${PRIMARY} (Spock replicates it to the other nodes)"
-pg_restore -h "${PRIMARY}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.restore" \
-  --disable-triggers --no-owner --no-privileges --exit-on-error "${WORK}/backup.dump"
-
-# 4. Sequences are not replicated: set them on every other node.
-if [ -s "${WORK}/toc.seq" ]; then
-  for n in "${NODES[@]:1}"; do
-    STEP="sequences on ${n}"
-    log "sequences -> ${n}"
-    pg_restore -h "${n}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.seq" \
-      --single-transaction --exit-on-error "${WORK}/backup.dump"
-  done
-fi
-
-# 5. Verify: every node's row count equals the first node's for every table.
+# Row counts of every replicated table on a node (steps 3b and 5).
 COUNTS="DO \$\$ DECLARE r record; c bigint; BEGIN
   FOR r IN SELECT c.oid::regclass AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind = 'r' AND c.relpersistence = 'p'
@@ -291,9 +284,73 @@ COUNTS="DO \$\$ DECLARE r record; c bigint; BEGIN
              AND n.nspname NOT LIKE 'pg_toast%' ORDER BY c.oid::regclass::text
   LOOP EXECUTE format('SELECT count(*) FROM %s', r.t) INTO c; RAISE NOTICE '%=%', r.t, c; END LOOP; END \$\$;"
 counts() {
-  PGOPTIONS='-c statement_timeout=300s' psql -h "$1" -d "${PG_DATABASE}" -X -qtA -c "${COUNTS}" 2>&1 \
+  PGOPTIONS="${PGOPTIONS} -c statement_timeout=300s" psql -h "$1" -d "${PG_DATABASE}" -X -qtA -c "${COUNTS}" 2>&1 \
     | sed -n 's/^NOTICE:  //p'
 }
+
+# 3. Data ONCE, on the first node, replicated by Spock to the rest, as the
+#    application user. The application's own triggers are switched off on
+#    every node for the load (they already ran when the rows were first
+#    written; an ENABLE ALWAYS trigger would also fire on the other nodes) and
+#    put back to their recorded state once every node has the data. One
+#    transaction per table keeps what Spock decodes per transaction to one table.
+PRIMARY="${NODES[0]}"
+TRIGGERS_SQL="SELECT format('%s|%s|%s', c.oid::regclass, quote_ident(t.tgname), t.tgenabled)
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE NOT t.tgisinternal AND t.tgenabled <> 'D'
+    AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')"
+STEP="data on ${PRIMARY}"
+TRIGGERS="$(q "${PRIMARY}" "${TRIGGERS_SQL}")"
+set_triggers() {   # disable | restore  (on every node)
+  local tbl trg st sql="" n
+  while IFS='|' read -r tbl trg st; do
+    [ -n "${tbl}" ] || continue
+    if [ "$1" = disable ]; then sql="${sql}ALTER TABLE ${tbl} DISABLE TRIGGER ${trg};"
+    else case "${st}" in A) sql="${sql}ALTER TABLE ${tbl} ENABLE ALWAYS TRIGGER ${trg};" ;;
+                         R) sql="${sql}ALTER TABLE ${tbl} ENABLE REPLICA TRIGGER ${trg};" ;;
+                         *) sql="${sql}ALTER TABLE ${tbl} ENABLE TRIGGER ${trg};" ;; esac
+    fi
+  done <<< "${TRIGGERS}"
+  [ -n "${sql}" ] || return 0
+  for n in "${NODES[@]}"; do q "${n}" "SET ROLE \"${PG_APP_USER}\"; ${sql}" >/dev/null; done
+}
+TRIGGERS_OFF=1
+set_triggers disable
+log "data -> ${PRIMARY} (Spock replicates it to the other nodes)"
+pg_restore -h "${PRIMARY}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.restore" --role="${PG_APP_USER}" \
+  --no-owner --no-privileges --exit-on-error "${WORK}/backup.dump"
+
+# 3b. Foreign keys, on every node, now that the data is there.
+if [ -s "${WORK}/toc.fk" ]; then
+  for n in "${NODES[@]}"; do
+    STEP="foreign keys on ${n}"
+    # Wait until this node has the rows the keys check.
+    if [ "${n}" != "${PRIMARY}" ]; then
+      ok=""; WANT_FK="$(counts "${PRIMARY}")"
+      for i in $(seq 1 $(( ${RESTORE_VERIFY_MINUTES:-30} * 6 ))); do
+        [ "$(counts "${n}" 2>/dev/null || true)" = "${WANT_FK}" ] && { ok=1; break; }
+        [ $((i % 6)) -eq 0 ] && log "waiting for ${n} to receive the restored rows ($((i / 6)) min)"
+        sleep 10
+      done
+      [ -n "${ok}" ] || die "node ${n} did not reach the restored row counts within ${RESTORE_VERIFY_MINUTES:-30} minutes -- check replication with SELECT * FROM spock.sub_show_status(); (keep applications from writing during a restore)"
+    fi
+    log "foreign keys -> ${n}"
+    pg_restore -h "${n}" -d "${PG_DATABASE}" -L "${WORK}/toc.fk" --role="${PG_APP_USER}" \
+      --no-owner --no-privileges --single-transaction --exit-on-error "${WORK}/backup.dump"
+  done
+fi
+
+# 4. Sequences are not replicated: set them on every other node.
+if [ -s "${WORK}/toc.seq" ]; then
+  for n in "${NODES[@]:1}"; do
+    STEP="sequences on ${n}"
+    log "sequences -> ${n}"
+    pg_restore -h "${n}" -d "${PG_DATABASE}" --data-only -L "${WORK}/toc.seq" --role="${PG_APP_USER}" \
+      --single-transaction --exit-on-error "${WORK}/backup.dump"
+  done
+fi
+
+# 5. Verify: every node's row count equals the first node's for every table.
 STEP="verify"
 WANT="$(counts "${PRIMARY}")"
 log "restored row counts on ${PRIMARY}:"; printf '%s\n' "${WANT}" | sed 's/^/[pgedge-backup]     /'
@@ -307,11 +364,13 @@ for n in "${NODES[@]:1}"; do
   [ -n "${ok}" ] || die "node ${n} did not reach the restored row counts within ${VERIFY_MINUTES} minutes -- check replication with SELECT * FROM spock.sub_show_status(); (keep applications from writing during a restore)"
   log "verified ${n}"
 done
+set_triggers restore
+TRIGGERS_OFF=0
 
 # 6. Sequences come from whichever node was dumped, which may be behind the
 #    rows another node inserted: move every column's sequence up to at least
 #    the column's max, on every node, so the next insert cannot reuse a value.
-SEQ_ALIGN_SQL="DO \$\$ DECLARE r record; m bigint; cur bigint; BEGIN
+SEQ_ALIGN_SQL="SET ROLE \"${PG_APP_USER}\"; DO \$\$ DECLARE r record; m bigint; cur bigint; BEGIN
     FOR r IN
       SELECT DISTINCT a.attrelid::regclass AS tbl, a.attname AS col,
              COALESCE(pg_get_serial_sequence(a.attrelid::regclass::text, a.attname),
@@ -323,11 +382,13 @@ SEQ_ALIGN_SQL="DO \$\$ DECLARE r record; m bigint; cur bigint; BEGIN
         AND n.nspname NOT IN ('pg_catalog','information_schema','spock')
         AND (a.attidentity <> '' OR pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%')
     LOOP
-      CONTINUE WHEN r.seq IS NULL;
+      CONTINUE WHEN r.seq IS NULL OR to_regclass(r.seq) IS NULL;
+      -- only a real sequence (a name in a column default can be anything)
+      CONTINUE WHEN (SELECT relkind FROM pg_class WHERE oid = to_regclass(r.seq)) <> 'S';
       EXECUTE format('SELECT max(%I)::bigint FROM %s', r.col, r.tbl) INTO m;
       CONTINUE WHEN m IS NULL;
-      EXECUTE format('SELECT last_value FROM %s', r.seq::regclass) INTO cur;
-      IF m >= cur THEN   -- >=: a never-called sequence reads last_value = 1 with is_called = false
+      cur := coalesce(pg_sequence_last_value(to_regclass(r.seq)), 0);
+      IF m > cur THEN
         PERFORM setval(r.seq::regclass, m);
         RAISE NOTICE 'sequence % advanced to % (max of %.%)', r.seq, m, r.tbl, r.col;
       END IF;
@@ -343,7 +404,7 @@ if [ -s "${WORK}/toc.mv" ]; then
   for n in "${NODES[@]}"; do
     STEP="materialized views on ${n}"
     log "materialized views -> ${n}"
-    pg_restore -h "${n}" -d "${PG_DATABASE}" -L "${WORK}/toc.mv" \
+    pg_restore -h "${n}" -d "${PG_DATABASE}" -L "${WORK}/toc.mv" --role="${PG_APP_USER}" \
       --no-owner --no-privileges --single-transaction --exit-on-error "${WORK}/backup.dump"
   done
 fi

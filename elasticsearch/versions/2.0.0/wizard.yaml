@@ -18,9 +18,16 @@ steps:
       # status.versions[].message with nothing in cpln logs.
       - type: note
         severity: warning
+        when: context.mode != 'upgrade'
         text: >-
-          Both secrets must exist before you install or upgrade. If one is missing, the nodes wait and never start, and
+          Both secrets must exist before you install. If one is missing, the nodes wait and never start, and
           `cpln logs` shows nothing; the reason is in the workload's status. See [Prerequisites](#prerequisites).
+      - type: note
+        severity: warning
+        when: context.mode == 'upgrade'
+        text: >-
+          Both secrets must exist before you upgrade. If one is missing, the rollout pauses and nothing restarts:
+          the old cluster keeps serving until both exist. See [Prerequisites](#prerequisites).
       - type: note
         severity: warning
         when: >-
@@ -60,7 +67,8 @@ steps:
         required: true
         description: >-
           A dictionary secret with the keys `keystore` (a base64 PKCS#12 holding the CA certificate and its
-          private key) and `passphrase`. Every node signs its own transport certificate from it at start.
+          private key) and `passphrase`. Every node signs its own transport certificate from it at start. See
+          [Prerequisites](#prerequisites) for the commands.
         help: >-
           Create the CA with `openssl req -x509` and `openssl pkcs12 -export` (or `elasticsearch-certutil ca`
           with a non-empty password), then store `base64 < ca.p12` as `keystore`; the exact commands are under [Prerequisites](#prerequisites).
@@ -250,6 +258,12 @@ steps:
           a schedule.
         docs: "/reference/volumeset#snapshots"
         fields:
+          - type: note
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.1.0') < 0
+            text: >-
+              Upgrading from this version turns on daily volume snapshots. Clear the schedule to keep them off.
           - path: volumeset.snapshots.schedule
             type: string
             format: cron

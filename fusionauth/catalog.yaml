@@ -9,9 +9,9 @@ topology: stateless
 summary: >-
   FusionAuth identity and access management: an autoscaling FusionAuth server (one to three replicas)
   that keeps all state in a bundled single-instance PostgreSQL, with optional scheduled pg_dump backups
-  to S3 or GCS. Admin setup happens in a first-run wizard; outbound traffic is closed until you open it
-  for external identity providers. The database credentials are a dictionary secret you create before
-  installing. Pick it for login, registration, OAuth2, OIDC and SAML for your own apps without running a
+  to S3 or GCS. The first administrator comes from a secret you create, so no setup wizard is exposed;
+  outbound traffic is closed until you open it for external identity providers. The admin and database
+  credentials are dictionary secrets you create before installing. Pick it for login, registration, OAuth2, OIDC and SAML for your own apps without running a
   database of your own.
 
 keywords:
@@ -67,6 +67,12 @@ related:
     note: Keycloak identity server with SSO, OIDC, SAML and user federation
 
 prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [email, password, apiKey]
+    valuesPath: admin.secretName
+    required: true
+    description: The first administrator and a global API key, created at first boot before FusionAuth serves. When it is missing the deployment waits with no logs.
   - kind: secret
     secretType: dictionary
     keys: [username, password, database]

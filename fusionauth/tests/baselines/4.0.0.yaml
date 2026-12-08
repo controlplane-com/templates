@@ -1,0 +1,44 @@
+# fusionauth 4.0.0 — the default install: bundled single-instance PostgreSQL 19 (postgres 4.1.0), public endpoint,
+# with the prerequisite database secret and the admin secret (email, password, apiKey) created by CI. FusionAuth
+# Kickstart creates the administrator and the API key from the admin secret before the workload is ready, so
+# the endpoint stays at the default (open) from the first second.
+locations: [aws-us-east-1]
+timeoutSeconds: 900                 # on upgrade, the new admin and Kickstart secrets' reveal grant can stall ~10 min
+
+generated:
+  adminpw: hex
+  apikey: hex
+
+secrets:
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: fusionauth, database: fusionauth}
+  admin:
+    type: dictionary
+    # The same administrator and API key the earlier baselines' checks create through the setup wizard and the
+    # admin UI, so the checks read every version alike. (Secret entries are filled before vars.)
+    entries:
+      email: e2e-admin@example.com
+      password: "Aa1-{gen.adminpw}"
+      apiKey: "e2e-key-{gen.apikey}"
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "Aa1-{gen.adminpw}"
+  api_key: "e2e-key-{gen.apikey}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 3.0.0 is the previous version. Its values have no admin secret, so the upgrade switches to this baseline's
+# values, as a user following "Upgrading from 3.0.0" would. The 3.0.0 checks finished its setup wizard, so
+# Kickstart is skipped and the administrator and API key carry over.
+upgradeFrom:
+  - version: 3.0.0
+    values: new
+    timeoutSeconds: 1200

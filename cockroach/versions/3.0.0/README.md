@@ -66,8 +66,8 @@ so any workload that could reach port 5432 had full control of the cluster. In 3
   before you upgrade.
 - The backup job connects to the nodes directly instead of through PgBouncer.
 
-The CockroachDB nodes, their data and the database user are unchanged; only PgBouncer and the backup job
-restart. To upgrade:
+The data and the database user are unchanged. The CockroachDB nodes restart one at a time, as on any
+version upgrade, so expect retried queries while they roll. To upgrade:
 
 1. Create the users secret with a key for `database.user` (see [Prerequisites](#prerequisites)), and one
    key for every other SQL user your applications log in as. 2.x clients that connected as `root` must

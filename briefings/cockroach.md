@@ -57,7 +57,7 @@ region, and multi-region deployments needing a single logical database rather th
 - **The userlist loop skips the platform's `___cpln___*` file** present in every dictionary mount, and refuses (logs + skips) a password containing a line break.
 - **Readiness probe** runs `/tmp/ready.sh`, written at boot: `SELECT 1` through PgBouncer as `database.user` with a boot-time copy of its password.
 - **Backup** goes direct to the nodes (backup.sh's `--insecure` root would be refused by PgBouncer); no image change.
-- **Upgrade 2.x → 3.0.0:** no data migration, cockroach workload spec unchanged; only PgBouncer (and the backup cron) restart. Clients must add passwords; clients that used `root` must move to a named user.
+- **Upgrade 2.x → 3.0.0:** no data migration; the node spec changes only in its version tags, but that still rolls the nodes one at a time (as on every version bump), and PgBouncer and the backup cron redeploy. Clients must add passwords; clients that used `root` must move to a named user.
 - **Not in 3.0.0:** certificate-based secure mode (an insecure cluster cannot be converted by a rolling restart; would need a new release + restore). Remaining risk, documented: exec/port-forward permission on the nodes, PgBouncer or the backup job = root.
 - E2E: new checks `pooled-login-password-gate` (right password works; wrong, missing and root refused) and `write-read-direct`; `write-read-via-pgbouncer` capped at 2.1.0; upgrade from 2.1.0 with `values: new`.
 

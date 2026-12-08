@@ -200,6 +200,8 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 ### First run
 
+Sign-up is open and the endpoint is public from the moment you install, so anyone who finds the URL can register an account. They get an ordinary account, not admin rights, but to keep strangers out set `signup.allowedDomains` to your own email domain when you install.
+
 Documenso has no admin bootstrap and requires a verified email before the first sign-in; without SMTP no verification mail is sent. Register on the public endpoint, then verify yourself and become an admin (use your credentials secret's `username` and `database`):
 
 ```bash
@@ -208,12 +210,12 @@ cpln workload exec {release}-postgres --gvc {gvc} --container postgresql -- \
   -c "UPDATE \"User\" SET \"emailVerified\" = NOW(), roles = '{ADMIN}' WHERE email = 'you@example.com';"
 ```
 
-In HA mode run the same `psql` in `{release}-postgres-ha`, container `patroni-postgres`, adding `-h {release}-postgres-ha-proxy.{gvc}.cpln.local`. Then sign in and close sign-up.
+In HA mode run the same `psql` in `{release}-postgres-ha`, container `patroni-postgres`, adding `-h {release}-postgres-ha-proxy.{gvc}.cpln.local`. Then sign in and close sign-up. Before closing it, list the accounts with `SELECT email FROM "User";` in the same `psql` and delete any you don't recognise.
 
 ## Important Notes
 
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
-- **Close sign-up as soon as your account exists**: set `signup.disabled: true` or `signup.allowedDomains`.
+- **Sign-up is open on a fresh install**: anyone who reaches the endpoint can register until you close it. Install with `signup.allowedDomains` set to your domain, and set `signup.disabled: true` as soon as your account exists.
 - **Check the certificate after installing**: `/api/certificate-status` must return `{"isAvailable":true}`. The boot line `Certificate not found or not readable` refers to a certificate file and can be ignored.
 - **Rotating a secret does not restart Documenso**: run `cpln workload force-redeployment {release}-documenso --gvc {gvc}` afterwards. Never replace `encryptionKey`; it protects two-factor secrets and API tokens.
 - **Upgrading a 1.x release with the single-instance database needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See **Upgrading from 1.x**.

@@ -1,21 +1,22 @@
 # Feature checks for the aegra template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (redis_password, probe, aegra_version).
+# (redis_password, probe; aegra_version is informational, the version check reads CPLN_IMAGE).
 #
 # The checks are Python (standard library only) run in the Aegra container against its own API on
 # 127.0.0.1:2026; Redis is reached with raw RESP over a socket (the image has no redis-cli). The runner
 # reads any {word} as a placeholder, so the scripts use % formatting and concatenation, never f-strings.
 checks:
   - id: assistants-registered
-    description: Aegra reports the version in the baseline var aegra_version and the default image's example graphs are registered as assistants.
+    description: Aegra reports the version its running image is tagged with (CPLN_IMAGE, so it holds across an upgrade that changes the image) and the default image's example graphs are registered as assistants.
     exec:
       workload: "{release}-aegra"
       container: aegra
       script: |
         python3 - <<'PY'
-        import json, urllib.request
+        import json, os, urllib.request
         B = 'http://127.0.0.1:2026'
+        tag = os.environ.get('CPLN_IMAGE', '').rsplit(':', 1)[-1].lstrip('v')
         def call(m, p, body=None):
             data = None if body is None else json.dumps(body).encode()
             req = urllib.request.Request(B + p, data=data, method=m, headers={'content-type': 'application/json'})
@@ -23,8 +24,8 @@ checks:
                 return json.loads(r.read() or b'null')
         info = call('GET', '/info')
         graphs = sorted(a['graph_id'] for a in call('POST', '/assistants/search', dict(limit=100)))
-        ok = str(info.get('version', '')) == '{aegra_version}' and 'stress_test' in graphs
-        print('ASSISTANTS_OK' if ok else 'ASSISTANTS_BAD %s %s' % (info.get('version'), graphs))
+        ok = tag != '' and str(info.get('version', '')) == tag and 'stress_test' in graphs
+        print('ASSISTANTS_OK' if ok else 'ASSISTANTS_BAD %s %s %s' % (info.get('version'), tag, graphs))
         PY
     expect:
       stdout: "^ASSISTANTS_OK$"
@@ -179,8 +180,9 @@ checks:
       container: aegra
       script: |
         python3 - <<'PY'
-        import json, urllib.request
+        import json, os, urllib.request
         B = 'http://127.0.0.1:2026'
+        tag = os.environ.get('CPLN_IMAGE', '').rsplit(':', 1)[-1].lstrip('v')
         def call(m, p, body=None):
             data = None if body is None else json.dumps(body).encode()
             req = urllib.request.Request(B + p, data=data, method=m, headers={'content-type': 'application/json'})
@@ -205,8 +207,9 @@ checks:
       container: aegra
       script: |
         python3 - <<'PY'
-        import json, urllib.request
+        import json, os, urllib.request
         B = 'http://127.0.0.1:2026'
+        tag = os.environ.get('CPLN_IMAGE', '').rsplit(':', 1)[-1].lstrip('v')
         req = urllib.request.Request(B + '/threads/search', method='POST', headers={'content-type': 'application/json'},
                                      data=json.dumps(dict(metadata=dict(e2e='persist-{installed_version}'), limit=10)).encode())
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -296,5 +299,35 @@ checks:
         echo "VECTOR=$(psql -h "$P" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from pg_available_extensions where name = 'vector'")"
     expect:
       stdout: "(?s)^SERVER_VERSION_NUM=18[0-9]{4}$.*^VECTOR=1$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: default-auth-mode
+    description: >-
+      Regression guard for the default shape (passes on 2.2.0 too): with auth.handlerConfigured off the chart
+      sets no AUTH_TYPE, so Aegra runs in its no-auth mode and answers on loopback without a credential. A chart
+      that set AUTH_TYPE=custom by default would crash-loop the default image (no handler) and fail this.
+      Public exposure is refused at render (helm template gate), not here.
+    issue: "#5622"
+    since: 3.0.0
+    exec:
+      workload: "{release}-aegra"
+      container: aegra
+      script: |
+        python3 - <<'PY'
+        import os, urllib.error, urllib.request
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:2026/info', timeout=30) as r:
+                local = str(r.status)
+        except urllib.error.HTTPError as e:
+            local = str(e.code)
+        except Exception as e:
+            local = 'ERR ' + type(e).__name__
+        at = os.environ.get('AUTH_TYPE')
+        print('LOCAL_OK' if local == '200' else 'LOCAL_BAD %s' % local)
+        print('AUTH_TYPE_UNSET' if at is None else 'AUTH_TYPE_SET %s' % at)
+        PY
+    expect:
+      stdout: "(?s)^LOCAL_OK\nAUTH_TYPE_UNSET$"
     retries: 4
     retryDelaySeconds: 15

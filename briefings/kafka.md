@@ -31,7 +31,8 @@ non-working `your-…` placeholders.
   value; it is an identifier, not a credential.
 - **`replace_placeholder` uses `sed` with an unescaped replacement**: an inline password with `|`, `&` or `\`
   corrupts the config silently. The credentials-secret path routes only `${env:…}` strings through it.
-- **Floating images**: `cp-kafka-rest:latest`, `kafbat/kafka-ui`, `jmx-exporter` (untagged).
+- **Floating images**: `kafbat/kafka-ui`, `jmx-exporter` (untagged). `cp-kafka-rest` is pinned to `8.4.1` since 4.6.0
+  (Jetty 12.0.39); bump it deliberately and re-run the REST Proxy checks.
 - **Replication factor derives from `kafka.replicas`**; a single broker replicates nothing. Single-broker
   installs also need `offsets.topic.replication.factor=1` (and the transaction-log equivalents).
 - **`server.log` is off via `KAFKA_LOG4J_ROOT_LOGLEVEL=INFO`** (4.2.0, official `apache/kafka:3.x.y` only); on a
@@ -40,6 +41,15 @@ non-working `your-…` placeholders.
 - **The Connect REST API is open unless `rest_auth_secret` is set** (4.5.0). The secret turns on Kafka's
   `BasicAuthSecurityRestExtension` with a `PropertyFileLoginModule` users file, and the setup script logs in as the
   file's first user. The JVM caches the file, so changing it needs a restart.
+- **Broker JMX is loopback-only since 4.6.0 (#5632).** Before it, `JMX_PORT=5557` plus the image's default
+  `KAFKA_JMX_OPTS` (no auth, no SSL) bound JMX on every interface and the port was declared, so any workload in the
+  GVC could read and invoke broker MBeans. 4.6.0 stops declaring 5557 and renders `KAFKA_JMX_OPTS` restating the
+  image defaults plus `jmxremote.host=127.0.0.1`, `java.rmi.server.hostname=127.0.0.1` and `rmi.port` (setting it
+  replaces the defaults; `rmi.port` silences the image's `configure` warning). A user `KAFKA_JMX_OPTS` in `kafka.env`
+  wins (`$userEnvNames`). The jmx-exporter sidecar reads 127.0.0.1:5557, so 5556 metrics are unchanged; 5556 stays
+  declared (metrics only). Connect workers set no `JMX_PORT`. External JMX tools on 5557 stop working (README note).
+  CI: `jmx-loopback-only` (5557 bound to loopback, RMI ACK on 127.0.0.1, exporter series) and
+  `jmx-unreachable-from-gvc` (no RMI ACK from the client workload, ApiVersions on 9092 as control).
 - **`cdc-pipeline` 1.1.0 pins kafka 4.3.0** (and imports its wizard) and reaches the same EnvVarConfigProvider result by hand
   (`${env:CDC_KAFKA_*}` values + `kafka.env` + `extra_configurations`), refusing the sidecars that need the
   admin password in clear. Bumping it to 4.4.0 would let it drop that scaffolding and turn the health sidecar
@@ -150,6 +160,11 @@ non-working `your-…` placeholders.
   60 s startup race returns. Re-upgrading retires those files again.
 - **FileStream connectors are NOT on the Connect worker's classpath** on `apache/kafka:3.9.1` (measured 2026-10-21:
   `Failed to find any class that implements Connector … FileStreamSinkConnector`); test with MirrorHeartbeat or Datagen.
-- **REST Proxy basic auth on `confluentinc/cp-kafka-rest:latest` (kafka-rest 8.3.x, Jetty 12)** needs
+- **REST Proxy basic auth on Jetty 12 (cp-kafka-rest 8.x)** needs
   `org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule`; the old `org.eclipse.jetty.jaas.spi.…` class returns
-  401 for every request (measured 2026-10-21).
+  401 for every request (measured 2026-10-21). Since 4.6.0 (5630) the default names the new class, the inline
+  `jaas_conf` is rewritten at render, and the start script `sed`s the old package to the new one in a `/tmp` copy of
+  the mounted JAAS file (covers `jaas_conf_secret` too); the e2e knownIssue for upgrades from 4.1.0/3.2.0 is gone.
+- **Kafbat is public by default with whatever auth its config secret carries** (5630): the README example uses a
+  generated password and says to keep `auth:` while public. Inline `your-…` default passwords being working
+  credentials is the separate 5.0.0 change (render-time `fail`), not in 4.6.0.

@@ -171,8 +171,8 @@ they capture, without access to any secret. Add them only for a short investigat
 to `AHZ`. Coraza refuses any value that does not start with `A`, so the chart requires `A`, then letters `B`
 to `K`, then `Z`.
 
-`auditLog.enabled: false` stops the audit entries. The WAF still blocks, but nothing records which rule
-blocked a request.
+`auditLog.enabled: false` stops the audit entries. The WAF still blocks, and still logs a short
+`WAF rule violation detected` line for each blocked request, but writes no audit entry.
 
 ## Upgrading from 1.2.1 or earlier
 

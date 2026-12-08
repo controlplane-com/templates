@@ -505,7 +505,8 @@ See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/
 - **`kafka.replicas` sets the cluster size, and the first nodes take the controller role.** Shrinking a running cluster below the controller quorum will make it unavailable.
 - **Set `kafka.credentialsSecretName` to keep the broker passwords out of the Helm release.** Inline passwords still work but are stored in the release values; their defaults are non-working placeholders.
 - **A changed password in a credentials secret takes effect only after `cpln workload force-redeployment`** of the workloads that read it.
-- **The Kafbat UI and REST Proxy images are unpinned** (`:latest`), so a redeploy may pick up newer builds of either.
+- **The Kafbat UI image is unpinned** (`:latest`), so a redeploy may pick up a newer build. The REST Proxy is pinned to `confluentinc/cp-kafka-rest:8.4.1` (4.6.0).
+- **The REST Proxy runs Jetty 12**, whose JAAS login modules are in `org.eclipse.jetty.security.jaas.spi`. A JAAS file that still names the Jetty 9 package `org.eclipse.jetty.jaas.spi` (values from 4.1.0 and older) is rewritten to it when the proxy starts, in `jaas_conf` and in `jaas_conf_secret` alike.
 - **Replication factor is derived from `kafka.replicas`** unless you override it in `extra_configurations`. A single-broker cluster cannot replicate, so topics created there survive nothing.
 - **Broker JMX listens on loopback only (4.6.0).** It has no authentication, so only the containers of the same broker replica (the bundled exporter among them) reach port 5557; read the JMX exporter's metrics on port 5556.
 - **Uninstalling deletes the volume sets**, and with them every topic's log.

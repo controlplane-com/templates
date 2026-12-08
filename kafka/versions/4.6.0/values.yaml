@@ -466,7 +466,7 @@ kafka_rest_proxy:
   enabled: true
   deletionProtection: false
   name: rest-proxy
-  image: confluentinc/cp-kafka-rest:latest
+  image: confluentinc/cp-kafka-rest:8.4.1 # Jetty 12: the JAAS login modules live in org.eclipse.jetty.security.jaas.spi
   cpu: 500m
   memory: 1000Mi
   capacityAI:
@@ -502,6 +502,8 @@ kafka_rest_proxy:
     client.security.protocol: SASL_PLAINTEXT
 
   # JAAS configuration for Kafka client and Kafka Rest Proxy
+  # The REST Proxy (Jetty 12) needs org.eclipse.jetty.security.jaas.spi.*; the Jetty 9 package
+  # org.eclipse.jetty.jaas.spi.* from older values is rewritten to it at render and at start.
   # https://docs.confluent.io/platform/current/kafka-rest/production-deployment/confluent-server/security.html#authentication-between-the-admin-rest-and-ak-brokers
   jaas_conf:
     KafkaClient {
@@ -510,7 +512,7 @@ kafka_rest_proxy:
     password="your-admin-password";
     };
     KafkaRest {
-      org.eclipse.jetty.jaas.spi.PropertyFileLoginModule required
+      org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule required
       debug="true"
       file="/etc/kafka-rest/password.properties";
     };

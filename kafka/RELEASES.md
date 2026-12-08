@@ -4,7 +4,10 @@
 
 - **Broker JMX is no longer reachable from other workloads**: JMX on `jmx_exporter.kafkaJmxPort` (5557) has no authentication, and in earlier versions any workload in the GVC could read and invoke the brokers' MBeans through it. The chart now sets `KAFKA_JMX_OPTS` so JMX listens on `127.0.0.1` only, and no longer declares the port on the broker workload. The JMX exporter sidecar reads it on loopback; its metrics on port 5556 are unchanged.
 - External JMX tools that connected to port 5557 no longer connect: read the exporter's metrics on port 5556 instead. A `KAFKA_JMX_OPTS` set in `kafka.env` replaces the chart's.
-- Upgrading restarts the brokers.
+- **REST Proxy basic auth works again with JAAS files from older versions**: the REST Proxy runs Jetty 12, which rejects the Jetty 9 login module class `org.eclipse.jetty.jaas.spi.PropertyFileLoginModule`, so every basic-auth user got `401`. The default `jaas_conf` now names `org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule`, and the proxy rewrites the old package to the new one at start, in `jaas_conf` and in a `jaas_conf_secret` alike, so values carried from 4.1.0 and older keep working without a change.
+- **The REST Proxy image is pinned** to `confluentinc/cp-kafka-rest:8.4.1` (was `:latest`), so a redeploy no longer picks up a newer Confluent release by itself.
+- **The Kafbat configuration example in the README uses a generated password**, and the README now says to keep the `auth:` block while the UI is public.
+- Upgrading restarts the brokers and the REST Proxy.
 
 # Release Notes - Version 4.5.1
 

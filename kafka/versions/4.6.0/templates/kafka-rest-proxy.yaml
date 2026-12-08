@@ -36,7 +36,7 @@ type: opaque
 data:
   encoding: plain
   payload: >-
-    {{- .Values.kafka_rest_proxy.jaas_conf | nindent 4 }}
+    {{- .Values.kafka_rest_proxy.jaas_conf | toString | replace "org.eclipse.jetty.jaas.spi." "org.eclipse.jetty.security.jaas.spi." | nindent 4 }}
 {{- end }}
 ---
 kind: identity
@@ -86,7 +86,9 @@ spec:
       args:
         - '-c'
         - >-
-          KAFKAREST_OPTS="-Djava.security.auth.login.config=/etc/kafka-rest/kafka-rest.jaas.conf"
+          sed 's/org[.]eclipse[.]jetty[.]jaas[.]spi[.]/org.eclipse.jetty.security.jaas.spi./g'
+          /etc/kafka-rest/kafka-rest.jaas.conf > /tmp/kafka-rest.jaas.conf &&
+          KAFKAREST_OPTS="-Djava.security.auth.login.config=/tmp/kafka-rest.jaas.conf"
           kafka-rest-start /etc/kafka-rest/kafka-rest.properties
       command: /bin/bash
       cpu: {{ .Values.kafka_rest_proxy.cpu }}

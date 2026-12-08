@@ -1,0 +1,39 @@
+# nats 4.0.0 — the default three-server cluster in one location, with authentication from a prerequisite
+# dictionary secret and the public WebSocket endpoint opened to a CIDR: the shape 4.0.0 requires for public
+# access. The CIDR is TEST-NET-1 (RFC 5737), so the render takes the public-access path without exposing
+# the CI cluster to anyone. Default resources; JetStream off (the chart default).
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [password]
+    entries: {username: e2e}
+
+vars:
+  nats_user: e2e
+  nats_password: "{secrets.creds.password}"
+  nats_servers: "3"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      replicas: 3
+  auth:
+    credentialsSecretName: "{secrets.creds.name}"
+  allowCIDR:
+    - 192.0.2.0/24
+
+# The chart default (no authentication, no public access), so the shape most installs run stays covered.
+variants:
+  - name: noauth
+    values:
+      auth:
+        credentialsSecretName: ""
+      allowCIDR: []
+
+# 3.2.0 is the previous version; it is upgraded with its own values (the same shape), as
+# `helm upgrade -f my-values.yaml` would.
+upgradeFrom:
+  - version: 3.2.0

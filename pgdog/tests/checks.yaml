@@ -1,0 +1,72 @@
+# pgdog. The checks run in the PgDog container, whose image ships psql. The baselines deploy no backend
+# (see baselines/2.0.0.yaml), so a pooled user that authenticates reaches an empty pool and gets
+# "connection pool ... is down", while a wrong password is refused at authentication; the admin database
+# is served by PgDog itself and answers a real query. Public access with TLS is proven by the live test
+# round: the runner cannot create the `tls` secret it needs.
+checks:
+  - id: admin-round-trip
+    description: The admin database, served by PgDog itself, answers SHOW VERSION for the admin password secret.
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        PGPASSWORD='{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin" -XAtc 'show version'
+    expect:
+      stdout: "^PgDog v[0-9]"
+
+  - id: admin-over-service-dns
+    description: The fully qualified internal name reaches PgDog on 6432 and completes a SCRAM login and a query.
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        PGPASSWORD='{admin_password}' PGCONNECT_TIMEOUT=15 \
+          psql "host={release}-pgdog.{gvc}.cpln.local port=6432 dbname=admin user=admin" -XAtc 'show version'
+    expect:
+      stdout: "^PgDog v[0-9]"
+
+  - id: admin-wrong-password-refused
+    description: A wrong admin password is refused at authentication and runs no query.
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        PGPASSWORD='wrong-{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin" -XAtc 'show version' 2>&1
+        echo "RC=$?"
+    expect:
+      stdout: "(?s)password for user \"admin\" and database \"admin\" is wrong.*^RC=2$"
+      notStdout: "PgDog v"
+
+  - id: pooled-user-auth
+    description: >-
+      The pooled user's password from its credentials secret passes SCRAM and reaches the pool (empty in CI,
+      so "pool ... is down"); a wrong password is refused at authentication instead.
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        echo "RIGHT: $(PGPASSWORD='{user_password}' PGCONNECT_TIMEOUT=40 psql "host=127.0.0.1 port=6432 dbname=appdb user=appuser" -XAtc 'select 1' 2>&1)"
+        echo "WRONG: $(PGPASSWORD='wrong-{user_password}' psql "host=127.0.0.1 port=6432 dbname=appdb user=appuser" -XAtc 'select 1' 2>&1)"
+    expect:
+      stdout: "(?s)^RIGHT: .*connection pool for user \"appuser\" and database \"appdb\" is down.*^WRONG: .*password for user \"appuser\" and database \"appdb\" is wrong"
+      notStdout: "RIGHT: .*is wrong"
+    timeoutSeconds: 120
+
+  - id: private-default-plaintext
+    description: >-
+      With public access off PgDog offers no TLS: plaintext logins work, so in-GVC clients keep connecting as
+      before, and a client that requires TLS is told the server does not support it.
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        PGPASSWORD='{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin sslmode=disable" -XAtc 'show version'
+        PGPASSWORD='{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin sslmode=require" -XAtc 'show version' 2>&1
+        echo "RC=$?"
+    expect:
+      stdout: "(?s)^PgDog v[0-9].*server does not support SSL.*^RC=2$"

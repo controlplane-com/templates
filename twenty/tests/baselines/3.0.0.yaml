@@ -1,0 +1,87 @@
+# twenty 3.0.0 — the highly available database path (three Patroni members, three etcd members, two
+# HAProxy replicas; postgres-highly-available 3.0.0, PostgreSQL 18 for a new cluster) with one Twenty server,
+# the worker, the bundled Redis and local attachment storage, one location, all three prerequisite secrets
+# created by CI. HA rather than the single-instance default, so the upgrade from 2.1.0 (whose baseline is HA)
+# carries an HA cluster and its data across; the default single-instance PostgreSQL 19 runs as the [single]
+# variant. Access is the 3.0.0 default, private (no publicAccess key); the [public]
+# variant turns it on.
+locations: [aws-us-east-1]
+# HA first boot: Patroni elects a leader before Twenty can run its migrations (about 6-8 minutes).
+timeoutSeconds: 1500
+
+generated:
+  pgpw: hex
+  redispw: hex
+  appkey: hex
+
+secrets:
+  db:
+    type: dictionary
+    entries:
+      username: twenty
+      password: "{gen.pgpw}"
+      database: twenty
+  redis:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+  app:
+    type: opaque
+    payload: "{gen.appkey}"
+
+vars:
+  pg_user: twenty
+  pg_password: "{gen.pgpw}"
+  pg_db: twenty
+
+values:
+  secrets:
+    name: "{secrets.app.name}"
+  redis:
+    credentialsSecretName: "{secrets.redis.name}"
+  postgres:
+    enabled: false
+  postgresHA:
+    enabled: true
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# The single-instance default (postgres 4.0.2, PostgreSQL 19): a fresh install, where Twenty migrates into
+# PostgreSQL 19 and serves its API.
+variants:
+  - name: single
+    values:
+      postgresHA:
+        enabled: false
+      postgres:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 900
+  # The going-public step: the default single-instance database with publicAccess on and no serverUrl, so
+  # SERVER_URL is the canonical endpoint. Also the positive control for private-by-default's probe.
+  - name: public
+    values:
+      postgresHA:
+        enabled: false
+      postgres:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+      publicAccess:
+        enabled: true
+    timeoutSeconds: 900
+
+# 2.1.0 is the previous version (same values shape). Its values carry no publicAccess key, so the upgrade
+# moves a release that 2.1.0 installed public to the 3.0.0 default, private: endpoint-closed-after-upgrade proves
+# the firewall closed and SERVER_URL moved to http://localhost:3000, and the CRM checks prove the workspace
+# and records written on 2.1.0 survive.
+upgradeFrom:
+  - version: 2.1.0
+  # The README's "keep a public release public": the same 2.1.0 release upgraded with publicAccess.enabled: true
+  # added to its values stays public (public-when-enabled), with its HA data intact.
+  - version: 2.1.0
+    name: public
+    set:
+      publicAccess:
+        enabled: true

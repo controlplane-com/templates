@@ -8,9 +8,10 @@ topology: distributed
 
 summary: >-
   A Redpanda broker cluster of one, three or five nodes forming a Raft quorum, each on its own
-  snapshotted volume, speaking the Kafka wire protocol with SCRAM authentication and ACLs, plus a
-  built-in Schema Registry and an optional HTTP Proxy. Redpanda Console is on by default and closed
-  to the internet; public Kafka access over TLS with per-broker hostnames is optional. Pick it for
+  snapshotted volume, speaking the Kafka wire protocol with SCRAM authentication and ACLs, an Admin
+  API that requires a superuser login, a built-in Schema Registry and an optional HTTP Proxy. Redpanda
+  Console is on by default and closed to the internet, or open to listed IP ranges only; public Kafka
+  access over TLS with per-broker hostnames is optional. Pick it for
   Kafka-compatible streaming with a schema registry and no JVM or ZooKeeper.
 
 keywords:

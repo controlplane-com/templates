@@ -20,8 +20,6 @@ spec:
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
         - name: PG_DATABASE
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
-        # The topology, so readiness accepts only a mesh marker for this topology.
-        {{- include "pgedge.locationEnv" . | nindent 8 }}
       cpu: {{ .Values.pgbouncer.resources.cpu | quote }}
       memory: {{ .Values.pgbouncer.resources.memory | quote }}
       inheritEnv: false
@@ -68,7 +66,7 @@ spec:
         failureThreshold: 3   # measured: the platform acts after ~60 s regardless; a hung pooler serves again in ~90 s
         timeoutSeconds: 4
         successThreshold: 1
-  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.pgbouncer.name" . }}
   defaultOptions:
     autoscaling:
       metric: disabled   # a GVC location this release did not ask for runs NOTHING

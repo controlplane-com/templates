@@ -41,14 +41,18 @@ trap on_err ERR
 trap 'exit 143' TERM
 
 ACTION="${PGEDGE_ACTION:-backup}"
-for v in PG_USER PG_PASSWORD PG_DATABASE BACKUP_PROVIDER BACKUP_BUCKET BACKUP_PREFIX \
+for v in PG_USER PG_PASSWORD PG_APP_USER PG_DATABASE BACKUP_PROVIDER BACKUP_BUCKET BACKUP_PREFIX \
          PGEDGE_LOCATIONS PGEDGE_REPLICAS PGEDGE_WORKLOAD; do
   [ -n "${!v:-}" ] || die "${v} is empty"
 done
 PREFIX="${BACKUP_PREFIX%/}"
 GVC={{ .Values.global.cpln.gvc | quote }}
 RELEASE={{ .Release.Name | quote }}
+# PG_USER is the internal superuser pgedge_admin; objects are restored owned by
+# the application user (PG_APP_USER). DDL is never replicated from this job: the
+# schema is applied to every node directly.
 export PGUSER="${PG_USER}" PGPASSWORD="${PG_PASSWORD}" PGPORT=5432 PGCONNECT_TIMEOUT=10
+export PGOPTIONS="-c spock.enable_ddl_replication=off -c spock.include_ddl_repset=off"
 
 # Every node, location order; NODES[0] is replica-0 of locations[0].
 read -r -a LOCS <<< "${PGEDGE_LOCATIONS}"
@@ -118,16 +122,19 @@ if [ "${ACTION}" = "backup" ]; then
   # Spock's schema/extension and the chart's auto-replicate trigger are
   # recreated by every node at boot, so they are left out of the dump. Large
   # objects are left out because Spock does not replicate them.
+  # Only a node whose app access is open is in sync with its peers; a node
+  # that is catching up or being rebuilt is skipped.
   DONE=""
   for n in "${NODES[@]}"; do
-    if ! q "${n}" "SELECT 1" >/dev/null 2>&1; then
-      log "node ${n} does not accept a login, trying the next one"
+    if [ "$(q "${n}" "SELECT pg_read_file('pgedge-gate-state', 0, 4, true)" 2>/dev/null)" != "open" ]; then
+      log "node ${n} is unreachable or not in sync, trying the next one"
       continue
     fi
     STEP="dump ${n}"
     log "dumping database '${PG_DATABASE}' from ${n} to ${BACKUP_PROVIDER}://${BACKUP_BUCKET}/${KEY}"
     if pg_dump -h "${n}" -d "${PG_DATABASE}" -Fc --no-owner --no-privileges --no-large-objects \
-         --exclude-extension=spock --exclude-schema=spock | store_put "${PART}"; then
+         --exclude-extension=spock --exclude-schema=spock --exclude-schema=pgedge \
+         | tee >(sha256sum | awk '{print $1}' > /tmp/dump.sha256) | store_put "${PART}"; then
       DONE=1; break
     fi
     log "dump from ${n} failed, trying the next node"
@@ -135,6 +142,10 @@ if [ "${ACTION}" = "backup" ]; then
   done
   [ -n "${DONE}" ] || die "no node produced a complete dump; nothing was published"
   STEP="publish ${KEY}"
+  for _ in 1 2 3 4 5; do [ -s /tmp/dump.sha256 ] && break; sleep 1; done
+  [ -s /tmp/dump.sha256 ] || die "could not compute the dump's checksum"
+  # The checksum is published first: a restore verifies the archive against it.
+  printf '%s  %s\n' "$(cat /tmp/dump.sha256)" "${KEY##*/}" | store_put "${KEY}.sha256"
   store_mv "${PART}" "${KEY}"
   trap - EXIT
   log "backup complete: ${KEY}"
@@ -157,6 +168,15 @@ case "${FILE}" in */*) KEY="${FILE}" ;; *) KEY="${PREFIX}/${FILE}" ;; esac
 log "restoring ${BACKUP_PROVIDER}://${BACKUP_BUCKET}/${KEY} into database '${PG_DATABASE}' on ${#NODES[@]} node(s)"
 STEP="download ${KEY}"
 store_get "${KEY}" "${WORK}/backup.dump" || die "could not download ${KEY}"
+STEP="checksum"
+if store_get "${KEY}.sha256" "${WORK}/backup.sha256" 2>/dev/null; then
+  WANT_SUM="$(awk '{print $1}' "${WORK}/backup.sha256")"
+  GOT_SUM="$(sha256sum "${WORK}/backup.dump" | awk '{print $1}')"
+  [ "${WANT_SUM}" = "${GOT_SUM}" ] || die "${KEY} does not match its checksum (${KEY}.sha256) -- the archive is damaged or was replaced; nothing was restored"
+  log "checksum OK"
+else
+  log "no ${KEY}.sha256 next to the archive (a backup from before 5.0.0, or another tool) -- restoring without a checksum check"
+fi
 STEP="read archive"
 pg_restore -l "${WORK}/backup.dump" > "${WORK}/toc.all" 2>/dev/null \
   || die "${KEY} is not a pg_dump custom-format archive written by this chart"
@@ -167,8 +187,13 @@ fi
 # (every node already has them). Materialized view contents are refreshed at
 # the end, once the data is on every node -- not during the schema pass,
 # where the tables are still empty.
-grep -v -E ' (SCHEMA - spock|EVENT TRIGGER - spock_auto_replicate|FUNCTION public spock_auto_add_table\(\))( |$)' \
+grep -v -E ' (SCHEMA - spock|SCHEMA - pgedge|FUNCTION pgedge |EVENT TRIGGER - spock_auto_replicate|FUNCTION public spock_auto_add_table\(\))( |$)' \
   "${WORK}/toc.all" > "${WORK}/toc.base"
+# Extensions are created as the superuser; everything else as the application
+# user, so the restored objects belong to it.
+grep -E ' (EXTENSION|COMMENT - EXTENSION) ' "${WORK}/toc.base" > "${WORK}/toc.ext" || true
+grep -v -E ' (EXTENSION|COMMENT - EXTENSION) ' "${WORK}/toc.base" > "${WORK}/toc.noext"
+mv "${WORK}/toc.noext" "${WORK}/toc.base"
 grep -v ' MATERIALIZED VIEW DATA ' "${WORK}/toc.base" > "${WORK}/toc.restore"
 grep ' MATERIALIZED VIEW DATA ' "${WORK}/toc.base" > "${WORK}/toc.mv" || true
 grep -E ' SEQUENCE SET ' "${WORK}/toc.restore" > "${WORK}/toc.seq" || true
@@ -179,20 +204,20 @@ STEP="preflight"
 USER_OBJECTS="SELECT
     (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('r','p','v','m','S','f')
-        AND n.nspname NOT IN ('pg_catalog','information_schema','spock')
+        AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
         AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%')
   + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-      WHERE n.nspname NOT IN ('pg_catalog','information_schema','spock')
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
         AND p.proname <> 'spock_auto_add_table'
         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e'))
   + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-      WHERE n.nspname NOT IN ('pg_catalog','information_schema','spock')
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
         AND n.nspname NOT LIKE 'pg_toast%'
         AND t.typtype IN ('e','d','r','m','c') AND t.typelem = 0
         AND (t.typtype <> 'c' OR (SELECT relkind FROM pg_class WHERE oid = t.typrelid) = 'c')
         AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e'))
   + (SELECT count(*) FROM pg_namespace n
-      WHERE n.nspname NOT IN ('public','pg_catalog','information_schema','spock')
+      WHERE n.nspname NOT IN ('public','pg_catalog','information_schema','spock','pgedge')
         AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%')"
 for n in "${NODES[@]}"; do
   alive "${n}" || die "node ${n} is not reachable -- every node must be up for a restore (the schema is applied per node)"
@@ -201,23 +226,28 @@ for n in "${NODES[@]}"; do
 done
 log "preflight OK: ${#NODES[@]} node(s) reachable, database empty on all"
 
-# 1. Schema on EVERY node. session_replication_role=replica keeps the chart's
-#    auto-add trigger quiet while tables are created before their primary keys.
+# 1. Schema on EVERY node (DDL replication is off in this job's sessions):
+#    extensions as the superuser, then everything else owned by the app user.
 SCHEMA_TOUCHED=1
 for n in "${NODES[@]}"; do
   STEP="schema on ${n}"
   log "schema -> ${n}"
-  PGOPTIONS='-c session_replication_role=replica' pg_restore -h "${n}" -d "${PG_DATABASE}" \
+  if [ -s "${WORK}/toc.ext" ]; then
+    pg_restore -h "${n}" -d "${PG_DATABASE}" -L "${WORK}/toc.ext" \
+      --no-owner --no-privileges --single-transaction --exit-on-error "${WORK}/backup.dump"
+  fi
+  pg_restore -h "${n}" -d "${PG_DATABASE}" --role="${PG_APP_USER}" \
     --section=pre-data --section=post-data -L "${WORK}/toc.restore" \
     --no-owner --no-privileges --single-transaction --exit-on-error "${WORK}/backup.dump"
 done
 
 # 2. Every restored table into a replication set on every node: tables with a
 #    primary key replicate fully; any without one replicate inserts only.
+# UNLOGGED and TEMP tables cannot be replicated and are left out.
 REPSET_SQL="DO \$\$ DECLARE t regclass; BEGIN
   FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE c.relkind IN ('r','p') AND NOT c.relispartition
-             AND n.nspname NOT IN ('pg_catalog','information_schema','spock')
+           WHERE c.relkind IN ('r','p') AND NOT c.relispartition AND c.relpersistence = 'p'
+             AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
              AND n.nspname NOT LIKE 'pg_toast%'
              AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r WHERE r.set_reloid = c.oid)
   LOOP
@@ -256,7 +286,8 @@ fi
 # 5. Verify: every node's row count equals the first node's for every table.
 COUNTS="DO \$\$ DECLARE r record; c bigint; BEGIN
   FOR r IN SELECT c.oid::regclass AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog','information_schema','spock')
+           WHERE c.relkind = 'r' AND c.relpersistence = 'p'
+             AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
              AND n.nspname NOT LIKE 'pg_toast%' ORDER BY c.oid::regclass::text
   LOOP EXECUTE format('SELECT count(*) FROM %s', r.t) INTO c; RAISE NOTICE '%=%', r.t, c; END LOOP; END \$\$;"
 counts() {

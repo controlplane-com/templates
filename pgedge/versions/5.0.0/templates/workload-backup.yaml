@@ -37,8 +37,10 @@ spec:
           value: {{ .Values.backup.gcp.prefix | quote }}
       {{- end }}
         - name: PG_PASSWORD
-          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
+          value: cpln://secret/{{ .Values.postgres.adminCredentialsSecretName }}.password
         - name: PG_USER
+          value: pgedge_admin
+        - name: PG_APP_USER
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
         - name: PG_DATABASE
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
@@ -92,7 +94,7 @@ spec:
     internal:
       inboundAllowType: none
       inboundAllowWorkload: []
-  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.name" . }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.backup.name" . }}
   job:
     # Bounds a hung run: with Forbid, a run that never ends would block every
     # later scheduled backup.

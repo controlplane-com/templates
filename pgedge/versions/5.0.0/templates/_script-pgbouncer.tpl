@@ -68,7 +68,6 @@ listen_port = 5432
 unix_socket_dir =
 auth_type = scram-sha-256
 auth_file = ${RUN_DIR}/userlist.txt
-admin_users = ${PG_USERNAME}
 pool_mode = {{ .Values.pgbouncer.poolMode }}
 default_pool_size = {{ .Values.pgbouncer.defaultPoolSize | int }}
 max_client_conn = {{ .Values.pgbouncer.maxClientConn | int }}
@@ -84,14 +83,15 @@ EOF
 # Readiness check, run by the workload's readinessProbe (sh /tmp/pgbouncer/ready.sh).
 # Quoted heredoc: written byte for byte, every $ expands when the probe runs.
 # 1. This PgBouncer answers.
-# 2. Until replication between ALL pgEdge nodes has been established once, the
-#    replica stays NOT ready: rows written before every node subscribes to the
-#    node that took them would never reach those nodes (subscriptions start from
-#    "now", not from existing data). A node writes pgedge-mesh-ready in its data
-#    directory once it has seen every node replicating from every peer; it is read
-#    here through this location's HAProxy with the credentials already in env, and
-#    only a marker for THIS topology counts. Seen once, it is remembered in
-#    /tmp/pgbouncer/mesh-ready, so a later node failure never takes the pooler down.
+# 2. Until the cluster has formed once -- replication between every pair of
+#    nodes established -- the replica stays NOT ready: rows written before every
+#    node subscribes to the node that took them would never reach those nodes.
+#    Asked through this location's HAProxy as the application user, via the
+#    chart's SECURITY DEFINER function pgedge.cluster_formed() (the application
+#    user is not a superuser and cannot read the server's files itself). Nodes
+#    added later join with a full copy of the data and only then accept
+#    application connections, so a scale change never takes the pooler down.
+#    Seen once, it is remembered in /tmp/pgbouncer/mesh-ready.
 # 3. This location's HAProxy has a healthy node ANYWHERE (HAProxy closes the
 #    connection when it has none), which keeps the pooler ready through a local
 #    node death.
@@ -103,8 +103,8 @@ H="__BACKEND_HOST__"
 pg_isready -q -t 2 -h 127.0.0.1 -p 5432 -U "${PG_USERNAME}" -d "${PG_DATABASE}" || exit 1
 if [ ! -f /tmp/pgbouncer/mesh-ready ]; then
   GOT=$(PGPASSWORD="${PG_PASSWORD}" PGCONNECT_TIMEOUT=3 timeout 4 psql -X -qtA -h "${H}" -p 5432 \
-    -U "${PG_USERNAME}" -d "${PG_DATABASE}" -c "SELECT pg_read_file('pgedge-mesh-ready', true)" 2>/dev/null) || exit 1
-  if [ "${GOT}" != "${PGEDGE_LOCATIONS}|${PGEDGE_REPLICAS}" ]; then
+    -U "${PG_USERNAME}" -d "${PG_DATABASE}" -c "SELECT pgedge.cluster_formed()" 2>/dev/null) || exit 1
+  if [ "${GOT}" != "t" ]; then
     echo "waiting for replication between all pgEdge nodes"
     exit 1
   fi

@@ -25,7 +25,16 @@ spec:
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
         - name: PG_DATABASE
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
-        {{- include "pgedge.locationEnv" . | nindent 8 }}
+        - name: PG_ADMIN_PASSWORD
+          value: cpln://secret/{{ .Values.postgres.adminCredentialsSecretName }}.password
+        - name: PGEDGE_MAX_SLOT_WAL_KEEP_SIZE
+          value: {{ .Values.postgres.maxSlotWalKeepSize | toString | quote }}
+        - name: PGEDGE_RELEASE
+          value: {{ .Release.Name | quote }}
+        {{- /*
+          No topology env here: a changed env restarts every node, and a scale
+          change must not. The topology is a file in the startup secret.
+        */}}
       ports:
         - number: 5432
           protocol: tcp
@@ -47,7 +56,7 @@ spec:
           command:
             - sh
             - '-c'
-            - 'if [ -f /tmp/pgedge-major-guard ]; then head -n 3 /tmp/pgedge-major-guard; exit 1; fi; [ -s /tmp/pgedge-serving ] || exit 1; read -r b < /tmp/pgedge-serving; "${b}/pg_isready" -h 127.0.0.1 -p 5432 -U "${PG_USERNAME}" -q'
+            - 'if [ -f /tmp/pgedge-major-guard ]; then head -n 3 /tmp/pgedge-major-guard; exit 1; fi; [ -s /tmp/pgedge-serving ] || exit 1; read -r b < /tmp/pgedge-serving; "${b}/pg_isready" -h 127.0.0.1 -p 5432 -U pgedge_admin -d postgres -q'
         failureThreshold: 3
         initialDelaySeconds: 10
         periodSeconds: 10
@@ -59,7 +68,13 @@ spec:
           uri: cpln://volumeset/{{ include "pgedge.volume.name" . }}
         - path: /pgedge/start.sh
           recoveryPolicy: retain
-          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.payload
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.start
+        - path: /pgedge/topology
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.topology
+        - path: /pgedge/zodan.sql
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.zodan
   identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.name" . }}
   defaultOptions:
     autoscaling:
@@ -85,51 +100,21 @@ spec:
       outboundAllowHostname: []
       outboundBlockedCIDR: []
     internal:
-      inboundAllowType: {{ .Values.internal_access.type | quote }}
-      {{- if eq .Values.internal_access.type "workload-list" }}
       {{- /*
-        This list governs ALL inbound internal traffic, INCLUDING traffic between
-        THIS release's own workloads: Spock logical replication between pgEdge
-        nodes across locations, and HAProxy's connections to every node. A list
-        naming only clients denies replication and the mesh silently diverges,
-        so the chart adds its own workloads rather than requiring the user to
-        know. Confirmed live in etcd-multi-location and clickhouse (2026-08-27),
-        where the same omission destroyed the cluster while every replica
-        reported ready.
+        5.0.0: the nodes accept ONLY this release's own workloads -- other nodes
+        (Spock replication), HAProxy, and the backup job. Applications connect
+        through PgBouncer, which follows internal_access. The list must name
+        every own workload: a list missing one silently breaks replication or
+        routing (measured in etcd-multi-location and clickhouse, 2026-08-27).
       */}}
-      {{- $own := list
-            (printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "pgedge.name" .))
-            (printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "pgedge.pgbouncer.name" .)) }}
-      {{- /*
-        The backup/restore job connects DIRECTLY to the pgEdge nodes (a backup
-        dumps the first node that answers; a restore writes to every node), so it
-        is an own-workload that must be allowed. Omitting it was measured
-        2026-08-28: every scheduled run failed with `server closed the connection
-        unexpectedly`.
-      */}}
-      {{- if .Values.backup.enabled }}
-      {{- $own = append $own (printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "pgedge.backup.name" .)) }}
-      {{- end }}
-      {{- /*
-        The per-location HAProxy connects to every node (its own location's
-        node-0 active, the rest as backups), so it must be allowed inbound too —
-        a clients-only list would silently break routing.
-      */}}
-      {{- $own = append $own (printf "//gvc/%s/workload/%s" .Values.global.cpln.gvc (include "pgedge.proxy.name" .)) }}
+      inboundAllowType: workload-list
       inboundAllowWorkload:
-        {{- range $own }}
-        - {{ . }}
+        {{- /* in the order the API stores them (sorted), so rendered == stored */}}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.name" . }}
+        {{- if .Values.backup.enabled }}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.backup.name" . }}
         {{- end }}
-        {{- range .Values.internal_access.workloads }}
-        {{- if not (has . $own) }}
-        - {{ . }}
-        {{- end }}
-        {{- end }}
-      {{- else if .Values.internal_access.workloads }}
-      inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
-      {{- else }}
-      inboundAllowWorkload: []   # API backfill, declared so rendered == stored
-      {{- end }}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.proxy.name" . }}
   loadBalancer:
     direct:
       enabled: false

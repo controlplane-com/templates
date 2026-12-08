@@ -1,18 +1,39 @@
----
 {{- include "pgedge.validate" . }}
+{{- /*
+  One identity per workload (5.0.0): each tier can reveal only the secrets it
+  needs, and only the backup identity carries the bucket's cloud access.
+*/}}
 kind: identity
 gvc: {{ .Values.global.cpln.gvc }}
 name: {{ include "pgedge.identity.name" . }}
-description: pgEdge identity
+description: pgEdge node identity
 tags: {{- include "pgedge.tags" . | nindent 2 }}
-{{- if and .Values.backup.enabled (eq .Values.backup.provider "aws") }}
+---
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "pgedge.identity.pgbouncer.name" . }}
+description: pgEdge PgBouncer identity
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+---
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "pgedge.identity.proxy.name" . }}
+description: pgEdge HAProxy identity
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+{{- if .Values.backup.enabled }}
+---
+kind: identity
+gvc: {{ .Values.global.cpln.gvc }}
+name: {{ include "pgedge.identity.backup.name" . }}
+description: pgEdge backup identity
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+{{- if eq .Values.backup.provider "aws" }}
 aws:
   cloudAccountLink: //cloudaccount/{{ .Values.backup.aws.cloudAccountName }}
-  {{- /* 3.0.1: cpln-connector removed; the backup needs only the bucket-scoped policy below */}}
   policyRefs:
     - {{ .Values.backup.aws.policyName | quote }}
 {{- end }}
-{{- if and .Values.backup.enabled (eq .Values.backup.provider "gcp") }}
+{{- if eq .Values.backup.provider "gcp" }}
 gcp:
   bindings:
     - resource: //storage.googleapis.com/projects/_/buckets/{{ .Values.backup.gcp.bucket }}
@@ -21,4 +42,5 @@ gcp:
   cloudAccountLink: //cloudaccount/{{ .Values.backup.gcp.cloudAccountName }}
   scopes:
     - https://www.googleapis.com/auth/cloud-platform
+{{- end }}
 {{- end }}

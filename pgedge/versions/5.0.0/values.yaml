@@ -20,12 +20,18 @@ resources:
   maxMemory: 4Gi
 
 postgres:
-  # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
-  # A `dictionary` secret holding exactly three keys: `username`, `password`
-  # and `database`. If it does not exist at install time the deployment
-  # WEDGES silently — `cpln logs` returns nothing at all. See Prerequisites
-  # in the README for the exact `cpln secret create-dictionary` command.
+  # REQUIRED PREREQUISITE SECRETS — CREATE BOTH BEFORE YOU INSTALL (README, Prerequisites).
+  # Application credentials: a `dictionary` secret with `username`, `password` and
+  # `database`. Applications connect as this user; it is NOT a superuser.
   credentialsSecretName: my-pgedge-credentials
+  # Admin credentials: a `dictionary` secret with one key, `password`, for the
+  # internal superuser `pgedge_admin` (replication between nodes, backups).
+  # Only the pgEdge nodes and the backup job can read it.
+  adminCredentialsSecretName: my-pgedge-admin-credentials
+  # WAL a node keeps for a peer that is down. A peer that falls further behind
+  # is rebuilt from another node when it returns (README, "Node outages").
+  # "-1" keeps WAL without limit -- a long outage can then fill the volume.
+  maxSlotWalKeepSize: 4GB
 
 multiZone: false  # Set to true to spread replicas across availability zones within each location
 
@@ -35,7 +41,7 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots of every node, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
   autoscaling:
-    enabled: false  # Set to true to enable autoscaling
+    enabled: true   # grows the volume as data and retained WAL grow
     maxCapacity: 100  # Maximum capacity in GiB when autoscaling is enabled
     minFreePercentage: 10  # Minimum free percentage to trigger scaling
     scalingFactor: 1.2  # How much to scale up when triggered
@@ -65,7 +71,8 @@ pgbouncer:
   minReplicas: 2         # per location
   maxReplicas: 4         # per location
 
-internal_access: # Applies to the pgedge, PgBouncer and HAProxy workloads
+internal_access: # Who may connect to PgBouncer, the endpoint applications use.
+                 # The pgEdge nodes and HAProxy accept only this release's own workloads.
   type: same-gvc  # options: same-gvc, same-org, workload-list
   workloads:  # For workload-list: list only your clients --
               # this release's own workloads are added automatically

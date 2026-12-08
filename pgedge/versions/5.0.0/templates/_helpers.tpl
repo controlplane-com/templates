@@ -25,7 +25,8 @@ pgEdge HAProxy failover-tier Workload Name
 pgEdge Secret Startup Name
 */}}
 {{- define "pgedge.secretStartup.name" -}}
-{{- printf "%s-pgedge-startup" .Release.Name }}
+{{- /* 5.0.0: a dictionary (start, topology, zodan); renamed because the API cannot change a secret's type */ -}}
+{{- printf "%s-pgedge-files" .Release.Name }}
 {{- end }}
 
 {{/*
@@ -40,6 +41,32 @@ pgEdge Identity Name
 */}}
 {{- define "pgedge.identity.name" -}}
 {{- printf "%s-pgedge-identity" .Release.Name }}
+{{- end }}
+
+{{/*
+Per-workload identities: each tier can reveal only the secrets it needs, and
+only the backup identity carries cloud access.
+*/}}
+{{- define "pgedge.identity.pgbouncer.name" -}}
+{{- printf "%s-pgbouncer-identity" .Release.Name }}
+{{- end }}
+{{- define "pgedge.identity.proxy.name" -}}
+{{- printf "%s-pgedge-proxy-identity" .Release.Name }}
+{{- end }}
+{{- define "pgedge.identity.backup.name" -}}
+{{- printf "%s-pgedge-backup-identity" .Release.Name }}
+{{- end }}
+{{- define "pgedge.policy.app.name" -}}
+{{- printf "%s-pgedge-app-creds-policy" .Release.Name }}
+{{- end }}
+{{- define "pgedge.policy.admin.name" -}}
+{{- printf "%s-pgedge-admin-creds-policy" .Release.Name }}
+{{- end }}
+{{- define "pgedge.policy.workload.name" -}}
+{{- printf "%s-pgedge-workload-policy" .Release.Name }}
+{{- end }}
+{{- define "pgedge.policy.backup.name" -}}
+{{- printf "%s-pgedge-backup-policy" .Release.Name }}
 {{- end }}
 
 {{/*
@@ -293,6 +320,15 @@ against a different password.
 {{- end -}}
 {{- if not .Values.postgres.credentialsSecretName -}}
 {{- fail "pgedge: postgres.credentialsSecretName is required — it names the `dictionary` secret holding `username`, `password` and `database`. Create that secret BEFORE installing; see Prerequisites in the README." -}}
+{{- end -}}
+{{- if not .Values.postgres.adminCredentialsSecretName -}}
+{{- fail "pgedge 5.0.0: postgres.adminCredentialsSecretName is required — it names a `dictionary` secret holding `password` for the internal superuser pgedge_admin (the application user is no longer a superuser). Create it BEFORE installing; see Prerequisites in the README." -}}
+{{- end -}}
+{{- if eq .Values.postgres.adminCredentialsSecretName .Values.postgres.credentialsSecretName -}}
+{{- fail "pgedge: postgres.adminCredentialsSecretName must name a different secret from postgres.credentialsSecretName — PgBouncer and HAProxy can read the application secret, and must not be able to read the admin password." -}}
+{{- end -}}
+{{- if not (regexMatch "^(-1|[1-9][0-9]*(kB|MB|GB|TB))$" (toString .Values.postgres.maxSlotWalKeepSize)) -}}
+{{- fail (printf "pgedge: postgres.maxSlotWalKeepSize must be a size such as 4GB, 512MB or 1TB, or -1 for no limit (got %v)" .Values.postgres.maxSlotWalKeepSize) -}}
 {{- end -}}
 {{- end -}}
 

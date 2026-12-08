@@ -1,0 +1,600 @@
+#!/bin/bash
+# pgEdge node start script (pgedge chart 5.x). Mounted from the startup secret
+# together with the cluster topology (/pgedge/topology) and Spock's Zero
+# Downtime Add Node procedure (/pgedge/zodan.sql).
+#
+# Roles
+#   pgedge_admin  bootstrap superuser: Spock, replication between nodes, backups.
+#                 Password from the admin credentials secret; never given to apps.
+#   <username>    the application role from the credentials secret: NOSUPERUSER,
+#                 owns the application database.
+#
+# App-access gate
+#   Every node keeps pg_hba.conf closed to the application role until the node
+#   holds the cluster's data: a fresh node until it has formed the cluster or
+#   joined it, a restarted node until it has caught up with its peers. A closed
+#   node rejects the application role, so HAProxy's health check fails and
+#   clients are routed to another node. pgedge_admin is never gated.
+#
+# Fresh data directory
+#   initial  no peer has ever formed a cluster: create the Spock node and the
+#            full subscription mesh (the first install).
+#   join     a peer already holds a formed cluster (scale-up, a new location, a
+#            lost volume): copy the data from a peer with Spock's add_node
+#            procedure (Z0DAN) before the gate opens.
+set -euo pipefail
+
+# --- Identity ---------------------------------------------------------------
+LOCATION=$(basename "${CPLN_LOCATION}")
+REPLICA_INDEX=$(echo "${HOSTNAME}" | awk -F'-' '{print $NF}')
+WORKLOAD_NAME=$(basename "${CPLN_WORKLOAD}")
+GVC="${CPLN_GVC}"
+SELF_FQDN="replica-${REPLICA_INDEX}.${WORKLOAD_NAME}.${LOCATION}.${GVC}.cpln.local"
+node_name() { echo "$(echo "$1" | tr '-' '_')_$2"; }
+NODE_NAME=$(node_name "${LOCATION}" "${REPLICA_INDEX}")
+ADMIN_USER=pgedge_admin
+P="[pgedge] ${NODE_NAME}:"
+
+log()   { echo "${P} $*"; }
+warn()  { echo "${P} WARNING: $*" >&2; }
+fatal() { echo "${P} FATAL: $*" >&2; exit 1; }
+
+# --- PostgreSQL binaries: found at runtime, never hard-coded ------------------
+PG_BIN=""
+PG_BIN_FOUND=""
+for d in /usr/pgsql-*/bin; do
+  [ -x "${d}/postgres" ] || continue
+  PG_BIN_FOUND="${PG_BIN_FOUND}${d} "
+  PG_BIN="${d}"
+done
+if [ -z "${PG_BIN_FOUND}" ] || [ "$(echo ${PG_BIN_FOUND} | wc -w)" -ne 1 ]; then
+  fatal "expected exactly one PostgreSQL install (/usr/pgsql-*/bin/postgres) in this image, found: ${PG_BIN_FOUND:-none}"
+fi
+export PATH="${PG_BIN}:${PATH}"
+
+# --- Credentials ----------------------------------------------------------------
+for v in PG_USERNAME PG_PASSWORD PG_DATABASE PG_ADMIN_PASSWORD; do
+  [ -n "${!v:-}" ] || fatal "${v} is empty -- check the credentials secrets named in your values (README, Prerequisites)"
+done
+# Role and database names are used as SQL identifiers and in pg_hba.conf, so
+# they are limited to plain lowercase identifiers. Passwords are never placed in
+# SQL text by hand: psql variables quote them.
+IDENT_RE='^[a-z_][a-z0-9_]{0,62}$'
+[[ "${PG_USERNAME}" =~ ${IDENT_RE} ]] || fatal "username '${PG_USERNAME}' must match ${IDENT_RE} (lowercase letters, digits, underscore)"
+[[ "${PG_DATABASE}" =~ ${IDENT_RE} ]] || fatal "database '${PG_DATABASE}' must match ${IDENT_RE} (lowercase letters, digits, underscore)"
+case "${PG_USERNAME}" in
+  "${ADMIN_USER}"|postgres|pgbouncer) fatal "username '${PG_USERNAME}' is reserved; choose another application username" ;;
+esac
+case "${PG_DATABASE}" in
+  postgres|template0|template1|pgbouncer) fatal "database '${PG_DATABASE}' is reserved; choose another database name" ;;
+esac
+[ "${PG_PASSWORD}" != "${PG_ADMIN_PASSWORD}" ] || fatal "the admin password must differ from the application password"
+
+# libpq reads the admin password from a passfile -- for this script, for
+# dblink, and for Spock's own connections between nodes, which inherit this
+# environment from the server. Connection strings stored in Spock's catalogs
+# therefore carry no password.
+RUN_DIR=/tmp/pgedge
+mkdir -p "${RUN_DIR}"
+chmod 700 "${RUN_DIR}"
+pgpass_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/:/\\:/g'; }
+( umask 077; printf '*:5432:*:%s:%s\n' "${ADMIN_USER}" "$(pgpass_escape "${PG_ADMIN_PASSWORD}")" > "${RUN_DIR}/pgpass" )
+export PGPASSFILE="${RUN_DIR}/pgpass"
+
+# --- Topology -------------------------------------------------------------------
+# "location replicas" per line, rendered from values into the startup secret. It
+# is a file, not env, so that a scale change does not restart the running nodes:
+# new nodes join through add_node while the existing ones keep serving.
+TOPOLOGY_FILE=/pgedge/topology
+ALL_NODES=()      # "fqdn|node_name"
+TOPO_LOCATIONS=""
+load_topology() {
+  ALL_NODES=(); TOPO_LOCATIONS=""
+  [ -s "${TOPOLOGY_FILE}" ] || return 1
+  local loc n i
+  while read -r loc n || [ -n "${loc}" ]; do   # the last line has no newline
+    [ -n "${loc}" ] || continue
+    TOPO_LOCATIONS="${TOPO_LOCATIONS}${loc} "
+    for ((i = 0; i < n; i++)); do
+      ALL_NODES+=("replica-${i}.${WORKLOAD_NAME}.${loc}.${GVC}.cpln.local|$(node_name "${loc}" "${i}")")
+    done
+  done < "${TOPOLOGY_FILE}"
+  [ "${#ALL_NODES[@]}" -gt 0 ]
+}
+load_topology || fatal "the topology file ${TOPOLOGY_FILE} is missing or empty"
+MESH_ID=$(tr '\n' ' ' < "${TOPOLOGY_FILE}")
+
+# --- Guard: never form a node identity in an undeclared location ----------------
+case " ${TOPO_LOCATIONS} " in
+  *" ${LOCATION} "*) : ;;
+  *) fatal "running in location '${LOCATION}', which is not in the configured location list (${TOPO_LOCATIONS}). Remove this location from the GVC, or add it to 'locations' in your values." ;;
+esac
+IN_TOPOLOGY=0
+for ni in "${ALL_NODES[@]}"; do [ "${ni%%|*}" = "${SELF_FQDN}" ] && IN_TOPOLOGY=1; done
+[ "${IN_TOPOLOGY}" = 1 ] || fatal "replica ${REPLICA_INDEX} is beyond the configured replica count for ${LOCATION}"
+
+# --- Held start: print a reason every 30 s, never start PostgreSQL ---------------
+# The readiness probe fails while the hold file exists, so a stateful rollout
+# stops at this node and nothing on the volume is touched.
+HOLD=/tmp/pgedge-major-guard
+SERVING=/tmp/pgedge-serving
+rm -f "${HOLD}" "${SERVING}"
+hold() {
+  printf '%s\n' "$@" | sed "s/^/${P} /" > "${HOLD}"
+  trap 'exit 0' TERM INT
+  while :; do cat "${HOLD}" >&2; sleep 30 & wait $! || true; done
+}
+
+SERVER_MAJOR=$("${PG_BIN}/postgres" -V 2>/dev/null | sed -nE 's/^postgres \(PostgreSQL\) ([0-9]+).*/\1/p' || true)
+if [ -n "${SERVER_MAJOR}" ] && [ -s "${PGDATA}/PG_VERSION" ]; then
+  DATA_MAJOR=$(tr -dc '0-9' < "${PGDATA}/PG_VERSION" || true)
+  if [ -n "${DATA_MAJOR}" ] && [ "${DATA_MAJOR}" != "${SERVER_MAJOR}" ]; then
+    hold "REFUSING TO START: the data directory was created by PostgreSQL ${DATA_MAJOR}, but this image (${CPLN_IMAGE:-unknown}) runs PostgreSQL ${SERVER_MAJOR}." \
+         "PostgreSQL has NOT been started and nothing on the volume was changed. Your data is intact." \
+         "FIX: set 'image' back to a PostgreSQL ${DATA_MAJOR} pgEdge image and run the upgrade again."
+  fi
+fi
+
+# A data directory from pgedge 4.x or earlier: the application role is its
+# bootstrap superuser, which PostgreSQL cannot demote. 5.x needs a new release.
+if [ -s "${PGDATA}/PG_VERSION" ] && [ ! -f "${PGDATA}/pgedge-v5" ]; then
+  hold "REFUSING TO START: this data directory was created by pgedge 4.x or earlier, where the application user is the database superuser." \
+       "pgedge 5.x cannot change that in place. PostgreSQL has NOT been started and nothing on the volume was changed." \
+       "FIX: roll back to your previous chart version (cpln helm rollback ${PGEDGE_RELEASE:-RELEASE_NAME}), then move to 5.x with a backup and restore into a NEW release (README, \"Upgrading from 4.x\")."
+fi
+if [ -f "${PGDATA}/pgedge-v5" ]; then
+  REC_DB=$(sed -n 's/^database=//p' "${PGDATA}/pgedge-v5")
+  REC_USER=$(sed -n 's/^username=//p' "${PGDATA}/pgedge-v5")
+  if [ "${REC_DB}" != "${PG_DATABASE}" ] || [ "${REC_USER}" != "${PG_USERNAME}" ]; then
+    hold "REFUSING TO START: the credentials secret now names database '${PG_DATABASE}' / user '${PG_USERNAME}', but this cluster was created with database '${REC_DB}' / user '${REC_USER}'." \
+         "Renaming the database or the application user is not supported. Nothing on the volume was changed." \
+         "FIX: put the original 'database' and 'username' back in the credentials secret, then force a redeployment of this workload. Passwords CAN be changed (README, \"Rotating passwords\")."
+  fi
+fi
+
+log "starting at ${SELF_FQDN} (cluster: ${#ALL_NODES[@]} nodes in ${TOPO_LOCATIONS})"
+
+# --- GVC location reconciliation (unchanged from 4.x) ----------------------------
+GVC_CHECK_TMP=$(mktemp)
+GVC_HTTP=$(curl -sS -o "${GVC_CHECK_TMP}" -w '%{http_code}' \
+  --max-time 10 --retry 5 --retry-max-time 40 --retry-all-errors \
+  -H "Authorization: ${CPLN_TOKEN:-}" \
+  "${CPLN_ENDPOINT:-http://api.cpln.io}/org/${CPLN_ORG:-}/gvc/${GVC}" 2>/dev/null) || GVC_HTTP="000"
+GVC_LOCS=""
+if [ "${GVC_HTTP}" = "200" ]; then
+  GVC_LOCS=$(tr -d ' \n' < "${GVC_CHECK_TMP}" \
+    | sed -n 's/.*"locationLinks":\[\([^]]*\)\].*/\1/p' \
+    | tr ',' '\n' | sed 's#.*/##;s/"//g' | tr '\n' ' ')
+fi
+rm -f "${GVC_CHECK_TMP}"
+if [ "${GVC_HTTP}" != "200" ] || [ -z "${GVC_LOCS}" ]; then
+  warn "could not read the location list of GVC '${GVC}' (HTTP ${GVC_HTTP}) -- skipping the location check"
+else
+  MISSING=""
+  for loc in ${TOPO_LOCATIONS}; do
+    case " ${GVC_LOCS} " in *" ${loc} "*) : ;; *) MISSING="${MISSING}${loc} " ;; esac
+  done
+  if [ -z "${MISSING}" ]; then
+    log "GVC location check OK"
+  elif [ ! -f "${PGDATA}/PG_VERSION" ]; then
+    fatal "locations declared in values are not in GVC '${GVC}': ${MISSING}(GVC has: ${GVC_LOCS}). Add them to the GVC, or remove them from 'locations'."
+  else
+    warn "locations declared in values are not in GVC '${GVC}': ${MISSING}-- this node keeps serving, but peers there will never appear"
+  fi
+fi
+
+# --- Re-seed request: move the old data aside, start fresh, join ------------------
+# Set by this script when the node can no longer catch up (a replication slot it
+# depends on is gone), or by an operator (README, "Rebuilding a node"). The old
+# data directory is kept next to the new one until the next successful join.
+RESEED_FLAG="$(dirname "${PGDATA}")/pgedge-reseed"
+if [ -f "${RESEED_FLAG}" ]; then
+  if [ -f "${PGDATA}/PG_VERSION" ]; then
+    OLD="$(dirname "${PGDATA}")/pgdata.before-reseed"
+    rm -rf "${OLD}"
+    mv "${PGDATA}" "${OLD}"
+    log "re-seed requested ($(cat "${RESEED_FLAG}" 2>/dev/null || true)): previous data directory moved to ${OLD}"
+  fi
+  rm -f "${RESEED_FLAG}"
+fi
+
+mkdir -p "${PGDATA}"
+if [ ! -f "${PGDATA}/PG_VERSION" ]; then
+  log "fresh data directory -- running initdb"
+  PWFILE="${RUN_DIR}/initpw"
+  ( umask 077; printf '%s\n' "${PG_ADMIN_PASSWORD}" > "${PWFILE}" )
+  "${PG_BIN}/initdb" -D "${PGDATA}" --username="${ADMIN_USER}" --pwfile="${PWFILE}" \
+    --auth-host=scram-sha-256 --auth-local=trust --encoding=UTF8 --data-checksums >/dev/null
+  rm -f "${PWFILE}"
+  cat >> "${PGDATA}/postgresql.conf" <<'EOF'
+# --- pgedge chart ---
+shared_preload_libraries = 'spock'
+# spock_output must be allow-listed or no replication slot can be created.
+output_plugin_libraries = 'pgoutput, test_decoding, spock_output'
+wal_level = logical
+max_replication_slots = 40
+max_wal_senders = 40
+max_worker_processes = 40
+listen_addresses = '*'
+track_commit_timestamp = on
+EOF
+  printf 'database=%s\nusername=%s\n' "${PG_DATABASE}" "${PG_USERNAME}" > "${PGDATA}/pgedge-v5"
+fi
+chmod 700 "${PGDATA}"
+rm -f "${PGDATA}/postmaster.pid"
+
+# --- pg_hba.conf: rewritten on every boot --------------------------------------
+# The gate file is included last; it is the only rule that admits the
+# application role from the network.
+GATE_FILE="${PGDATA}/pgedge_gate.conf"
+GATE_STATE="${PGDATA}/pgedge-gate-state"
+cat > "${PGDATA}/pg_hba.conf" <<EOF
+# Managed by the pgedge chart; rewritten on every start.
+local   all          all                          trust
+host    all          ${ADMIN_USER}  0.0.0.0/0     scram-sha-256
+host    replication  ${ADMIN_USER}  0.0.0.0/0     scram-sha-256
+host    all          ${ADMIN_USER}  ::/0          scram-sha-256
+host    replication  ${ADMIN_USER}  ::/0          scram-sha-256
+include_if_exists pgedge_gate.conf
+EOF
+gate_close() {
+  printf '# closed: %s\nhost all all 0.0.0.0/0 reject\nhost all all ::/0 reject\n' "$1" > "${GATE_FILE}"
+  printf 'closed' > "${GATE_STATE}"
+}
+gate_open_file() {
+  printf '# open\nhost all %s 0.0.0.0/0 scram-sha-256\nhost all %s ::/0 scram-sha-256\n' \
+    "${PG_USERNAME}" "${PG_USERNAME}" > "${GATE_FILE}"
+  printf 'open' > "${GATE_STATE}"
+}
+# Every start begins closed. A single-node cluster has no peer to catch up with.
+gate_close "starting"
+
+# --- Server settings that must hold on every start --------------------------------
+SERVER_OPTS=(
+  -c max_connections=300
+  -c logging_collector=off
+  -c spock.enable_ddl_replication=on
+  -c spock.include_ddl_repset=on
+  -c spock.allow_ddl_from_functions=on
+  -c "max_slot_wal_keep_size=${PGEDGE_MAX_SLOT_WAL_KEEP_SIZE:--1}"
+)
+
+# --- Local setup: roles, database, extensions, chart functions --------------------
+# Runs against a temporary server bound to the unix socket only, on every start,
+# so password changes in the secrets take effect (README, "Rotating passwords").
+# Nothing here is replicated: DDL replication is switched off in the session.
+lpsql() { psql -X -q -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" "$@"; }
+"${PG_BIN}/pg_ctl" -D "${PGDATA}" -l "${RUN_DIR}/setup.log" -w -t 600 \
+  -o "-c listen_addresses='' ${SERVER_OPTS[*]}" start >/dev/null \
+  || { cat "${RUN_DIR}/setup.log" >&2; fatal "PostgreSQL failed to start for local setup"; }
+
+lpsql -d postgres -v app="${PG_USERNAME}" -v apppw="${PG_PASSWORD}" -v adminpw="${PG_ADMIN_PASSWORD}" -v db="${PG_DATABASE}" <<'SQL' >/dev/null
+SET log_statement = 'none';
+SET log_min_error_statement = 'panic';
+SET spock.enable_ddl_replication = off;
+SELECT format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEROLE NOREPLICATION', :'app')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app') \gexec
+ALTER ROLE :"app" WITH LOGIN NOSUPERUSER NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'apppw';
+ALTER ROLE CURRENT_USER WITH PASSWORD :'adminpw';
+SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'app')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+SQL
+
+lpsql -d "${PG_DATABASE}" -v app="${PG_USERNAME}" <<'SQL' >/dev/null
+SET spock.enable_ddl_replication = off;
+CREATE EXTENSION IF NOT EXISTS spock;
+CREATE EXTENSION IF NOT EXISTS dblink;
+-- 4.x's auto-add event trigger: AutoDDL replaces it (the two must not be combined).
+DROP EVENT TRIGGER IF EXISTS spock_auto_replicate;
+DROP FUNCTION IF EXISTS public.spock_auto_add_table();
+CREATE SCHEMA IF NOT EXISTS pgedge AUTHORIZATION CURRENT_USER;
+REVOKE ALL ON SCHEMA pgedge FROM PUBLIC;
+GRANT USAGE ON SCHEMA pgedge TO :"app";
+-- Read by PgBouncer's readiness check as the application role.
+CREATE OR REPLACE FUNCTION pgedge.cluster_formed() RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+  AS $$ SELECT pg_read_file('pgedge-cluster-formed', 0, 1, true) IS NOT NULL $$;
+REVOKE ALL ON FUNCTION pgedge.cluster_formed() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pgedge.cluster_formed() TO :"app";
+SQL
+"${PG_BIN}/pg_ctl" -D "${PGDATA}" -w -m fast stop >/dev/null
+log "local setup done (roles, database '${PG_DATABASE}', extensions)"
+
+FORMED_FLAG="${PGDATA}/pgedge-cluster-formed"
+MESH_MARKER="${PGDATA}/pgedge-mesh-ready"
+PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
+
+# --- Daemon ---------------------------------------------------------------------
+# Runs beside the server for the container's lifetime: forms or joins the
+# cluster, opens the gate, then watches for conditions that need the gate shut.
+(
+  set +e
+  export PGCONNECT_TIMEOUT=5
+  until pg_isready -q -U "${ADMIN_USER}" -d postgres; do sleep 1; done
+
+  # q HOST SQL: HOST "" = local socket. Prints rows; returns psql's status, so a
+  # peer that cannot be asked is never mistaken for one that answered "nothing".
+  q() {
+    local h="$1"; shift
+    if [ -z "${h}" ]; then
+      psql -X -qtA -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" -d "${PG_DATABASE}" -c "$*" 2>>"${RUN_DIR}/daemon.err"
+    else
+      psql -X -qtA -v ON_ERROR_STOP=1 -h "${h}" -p 5432 -U "${ADMIN_USER}" -d "${PG_DATABASE}" -c "$*" 2>>"${RUN_DIR}/daemon.err"
+    fi
+  }
+  up() { pg_isready -q -t 5 -h "$1" -p 5432 -U "${ADMIN_USER}" -d postgres 2>/dev/null && q "$1" "SELECT 1" >/dev/null; }
+  dsn() { echo "host=$1 port=5432 dbname=${PG_DATABASE} user=${ADMIN_USER}"; }
+  reload() { q "" "SELECT pg_reload_conf()" >/dev/null; }
+  set_gate() {  # open|closed reason
+    local cur; cur=$(cat "${GATE_STATE}" 2>/dev/null)
+    if [ "$1" = open ]; then
+      [ "${cur}" = open ] && return 0
+      gate_open_file; reload; log "app access OPEN -- $2"
+    else
+      [ "${cur}" = closed ] && return 0
+      gate_close "$2"; reload; warn "app access CLOSED -- $2"
+    fi
+  }
+  # A peer is a member of a formed cluster if it says so, or if it already
+  # holds user tables (a 4.x-era cluster or a flag lost with a volume).
+  peer_formed() {
+    local r
+    r=$(q "$1" "SELECT (pg_read_file('pgedge-cluster-formed', 0, 1, true) IS NOT NULL)
+                     OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                                 WHERE c.relkind IN ('r','p') AND n.nspname NOT IN
+                                 ('pg_catalog','information_schema','spock','pgedge') AND n.nspname NOT LIKE 'pg_t%')") || return 2
+    [ "${r}" = t ]
+  }
+  request_reseed() {
+    echo "$1" > "${RESEED_FLAG}"
+    warn "this node will be rebuilt from a peer: $1"
+    warn "stopping PostgreSQL; the container restarts and joins the cluster again"
+    pg_ctl -D "${PGDATA}" -m fast stop >/dev/null 2>&1
+    exit 0
+  }
+
+  LOCAL_NODE=$(q "" "SELECT node_name FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id")
+
+  # Spock and add_node reach this node through its own replica address, which
+  # the platform serves only once the readiness probe has passed.
+  until up "${SELF_FQDN}"; do sleep 3; done
+
+  # ---------- 1. form or join ----------
+  if [ -z "${LOCAL_NODE}" ]; then
+    MODE=""
+    while [ -z "${MODE}" ]; do
+      SEEN_FORMED=""; UNREACH=""
+      for ni in "${ALL_NODES[@]}"; do
+        h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
+        if up "${h}"; then
+          peer_formed "${h}"; rc=$?
+          [ "${rc}" -eq 0 ] && SEEN_FORMED="${h}"
+          [ "${rc}" -eq 2 ] && UNREACH="${UNREACH} ${ni##*|}"
+        else
+          UNREACH="${UNREACH} ${ni##*|}"
+        fi
+        [ -n "${SEEN_FORMED}" ] && break
+      done
+      if [ -n "${SEEN_FORMED}" ]; then MODE=join
+      elif [ "${PEER_COUNT}" -eq 0 ] || [ -z "${UNREACH}" ] || [ "${REPLICA_INDEX}" = 0 ]; then
+        # Nobody holds a formed cluster. Each location's node-0 starts first
+        # (stateful order) and may not see the other locations yet; the others
+        # are only started once their node-0 is up, so they always see it.
+        MODE=initial
+      else
+        log "waiting for peers before deciding initial vs join (unreachable:${UNREACH})"
+        sleep 10
+      fi
+    done
+    log "fresh node: mode=${MODE}"
+
+    if [ "${MODE}" = initial ]; then
+      q "" "SET spock.enable_ddl_replication = off; SELECT spock.node_create(node_name := '${NODE_NAME}', dsn := '$(dsn "${SELF_FQDN}")')" >/dev/null \
+        || { warn "node_create failed: $(tail -n 3 "${RUN_DIR}/daemon.err")"; request_reseed "node_create failed"; }
+      LOCAL_NODE="${NODE_NAME}"
+    else
+      # -- join: Z0DAN add_node from a formed peer, preferring this location --
+      SRC=""; SRC_NAME=""
+      for pass in local any; do
+        for ni in "${ALL_NODES[@]}"; do
+          h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
+          [ "${pass}" = local ] && [[ "${h}" != *".${LOCATION}.${GVC}.cpln.local" ]] && continue
+          up "${h}" || continue
+          [ "$(q "${h}" "SELECT pg_read_file('pgedge-gate-state', 0, 4, true)")" = open ] || continue
+          SRC="${h}"; SRC_NAME="${ni##*|}"; break 2
+        done
+      done
+      while [ -z "${SRC}" ]; do
+        log "join: waiting for a peer that is in sync to copy from"
+        sleep 15
+        for ni in "${ALL_NODES[@]}"; do
+          h="${ni%%|*}"; [ "${h}" = "${SELF_FQDN}" ] && continue
+          up "${h}" || continue
+          [ "$(q "${h}" "SELECT pg_read_file('pgedge-gate-state', 0, 4, true)")" = open ] || continue
+          SRC="${h}"; SRC_NAME="${ni##*|}"; break
+        done
+      done
+      SRC_NODE=$(q "${SRC}" "SELECT n.node_name FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id")
+      [ -n "${SRC_NODE}" ] || SRC_NODE="${SRC_NAME}"
+      log "join: source ${SRC_NODE} (${SRC})"
+
+      # Every node add_node talks to must be up for the whole procedure.
+      while :; do
+        DOWN=""
+        for h in $(q "${SRC}" "SELECT regexp_replace(i.if_dsn, '.*host=([^ ]+).*', '\1') FROM spock.node n JOIN spock.node_interface i ON i.if_nodeid = n.node_id WHERE n.node_name <> '${NODE_NAME}'"); do
+          up "${h}" || DOWN="${DOWN} ${h}"
+        done
+        [ -z "${DOWN}" ] && break
+        log "join: waiting for every cluster member to be reachable (down:${DOWN})"
+        sleep 15
+      done
+
+      # Forget a previous incarnation of this node name on every member: its
+      # subscriptions, the slots that fed it, and its node record.
+      for h in $(q "${SRC}" "SELECT regexp_replace(i.if_dsn, '.*host=([^ ]+).*', '\1') FROM spock.node n JOIN spock.node_interface i ON i.if_nodeid = n.node_id WHERE n.node_name <> '${NODE_NAME}'"); do
+        q "${h}" "SET spock.enable_ddl_replication = off;
+          SELECT spock.sub_drop(s.sub_name, true) FROM spock.subscription s
+            JOIN spock.node o ON o.node_id = s.sub_origin WHERE o.node_name = '${NODE_NAME}';
+          SELECT pg_drop_replication_slot(r.slot_name) FROM pg_replication_slots r
+            JOIN spock.node me ON me.node_id = (SELECT node_id FROM spock.local_node)
+            WHERE NOT r.active AND r.slot_name = spock.spock_gen_slot_name(current_database()::name, me.node_name::name, ('sub_' || me.node_name || '_${NODE_NAME}')::name);
+          SELECT spock.node_drop('${NODE_NAME}', true) WHERE EXISTS (SELECT 1 FROM spock.node WHERE node_name = '${NODE_NAME}');" \
+          >/dev/null 2>&1 || true
+      done
+
+      log "join: copying the cluster from ${SRC_NODE} with Spock add_node (Z0DAN) -- this takes as long as the copy"
+      JOIN_LOG="${RUN_DIR}/join.log"
+      psql -X -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" -d "${PG_DATABASE}" > "${JOIN_LOG}" 2>&1 <<SQL
+SET spock.enable_ddl_replication = off;
+SET client_min_messages = notice;
+\i /pgedge/zodan.sql
+-- one join at a time per source: the lock lives in a session on the source
+SELECT dblink_connect('pgedge_join_lock', '$(dsn "${SRC}")');
+SELECT * FROM dblink('pgedge_join_lock', 'SELECT pg_advisory_lock(728374)') AS t(x text);
+CALL spock.add_node('${SRC_NODE}', '$(dsn "${SRC}")', '${NODE_NAME}', '$(dsn "${SELF_FQDN}")', true, '${LOCATION}', 'cpln', '{}'::jsonb);
+SELECT dblink_disconnect('pgedge_join_lock');
+SQL
+      rc=$?
+      grep -E '✓|✗|ERROR|Phase|FAILED' "${JOIN_LOG}" | sed "s/^/${P} join: /" | tail -n 60
+      if [ "${rc}" -ne 0 ]; then
+        warn "join failed (psql exit ${rc}); last lines:"; tail -n 15 "${JOIN_LOG}" | sed "s/^/${P}   /" >&2
+        sleep 30
+        request_reseed "join from ${SRC_NODE} failed"
+      fi
+      LOCAL_NODE="${NODE_NAME}"
+      printf '%s' "${MESH_ID}" > "${MESH_MARKER}"
+      printf 'joined from %s' "${SRC_NODE}" > "${FORMED_FLAG}"
+      rm -rf "$(dirname "${PGDATA}")/pgdata.before-reseed"
+      log "join: complete"
+    fi
+  fi
+
+  # ---------- 2. initial formation: full subscription mesh ----------
+  if [ ! -f "${FORMED_FLAG}" ]; then
+    while :; do
+      PENDING=0
+      for ni in "${ALL_NODES[@]}"; do
+        h="${ni%%|*}"; pn="${ni##*|}"; [ "${h}" = "${SELF_FQDN}" ] && continue
+        sub="sub_${pn}_${NODE_NAME}"
+        [ "$(q "" "SELECT count(*) FROM spock.subscription WHERE sub_name = '${sub}'")" = 1 ] && continue
+        PENDING=$((PENDING + 1))
+        up "${h}" || continue
+        # A peer that already belongs to a formed cluster must not receive an
+        # empty node: this node lost its data while every peer was away.
+        if peer_formed "${h}"; then request_reseed "a peer already holds a formed cluster"; fi
+        [ "$(q "${h}" "SELECT count(*) FROM spock.local_node")" = 1 ] || continue
+        if q "" "SET spock.enable_ddl_replication = off; SELECT spock.sub_create(
+              subscription_name := '${sub}', provider_dsn := '$(dsn "${h}")',
+              replication_sets := ARRAY['default','default_insert_only','ddl_sql'],
+              synchronize_structure := false, synchronize_data := false, forward_origins := '{}')" >/dev/null; then
+          log "created ${sub}"
+        else
+          warn "creating ${sub} failed: $(tail -n 1 "${RUN_DIR}/daemon.err")"
+        fi
+      done
+      # Formed = every node in the topology has a replicating subscription from
+      # every other node (checked on each node, by name).
+      if [ "${PENDING}" -eq 0 ]; then
+        INCOMPLETE=""
+        for ni in "${ALL_NODES[@]}"; do
+          h="${ni%%|*}"; nn="${ni##*|}"
+          [ "${h}" = "${SELF_FQDN}" ] && h=""
+          if [ -n "${h}" ] && ! up "${h}"; then INCOMPLETE="${INCOMPLETE} ${nn}=unreachable"; continue; fi
+          ok=$(q "${h}" "SELECT count(*) FROM spock.sub_show_status() WHERE status = 'replicating' AND subscription_name LIKE 'sub\_%\_${nn}'")
+          [ "${ok}" = "${PEER_COUNT}" ] || INCOMPLETE="${INCOMPLETE} ${nn}=${ok:-?}/${PEER_COUNT}"
+        done
+        if [ -z "${INCOMPLETE}" ]; then
+          printf '%s' "${MESH_ID}" > "${MESH_MARKER}"
+          printf 'formed' > "${FORMED_FLAG}"
+          log "cluster formed: replication between all ${#ALL_NODES[@]} nodes is established"
+          break
+        fi
+        log "waiting for replication between all nodes:${INCOMPLETE}"
+      fi
+      sleep 10
+    done
+  fi
+
+  # ---------- 3. catch up, then open; keep watching ----------
+  # Opens once every subscription is replicating and each reachable provider
+  # has less than LAG_MAX bytes of WAL this node has not confirmed. Providers
+  # that cannot be reached do not block (surviving an outage is the point).
+  LAG_MAX=$((64 * 1024 * 1024))
+  LAST_EXC=$(q "" "SELECT count(*) FROM spock.exception_log" || echo 0)
+  LAST_LOG=0
+  GONE_SINCE=""
+  while :; do
+    REASON=""; MISSING_SLOT=0
+    : > "${RUN_DIR}/daemon.err"
+    while IFS='|' read -r sub status slot pdsn; do
+      [ -n "${sub}" ] || continue
+      ph=$(echo "${pdsn}" | sed -E 's/.*host=([^ ]+).*/\1/')
+      if ! up "${ph}"; then continue; fi
+      st=$(q "${ph}" "SELECT coalesce(wal_status,'') || '|' || coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint, -1) FROM pg_replication_slots WHERE slot_name = '${slot}'") || continue
+      if [ -z "${st}" ]; then
+        # The provider answered, and the slot that feeds this node is gone.
+        REASON="slot ${slot} on ${ph} is gone"; MISSING_SLOT=1; break
+      fi
+      ws="${st%%|*}"; lag="${st##*|}"
+      if [ "${ws}" = lost ]; then REASON="slot ${slot} on ${ph} was invalidated (max_slot_wal_keep_size)"; MISSING_SLOT=1; break; fi
+      [ "${status}" = replicating ] || REASON="${REASON:-subscription ${sub} is ${status}}"
+      [ "${lag}" -ge 0 ] 2>/dev/null && [ "${lag}" -gt "${LAG_MAX}" ] && REASON="${REASON:-${lag} bytes behind ${ph}}"
+    done < <(q "" "SELECT subscription_name, status, slot_name, provider_dsn FROM spock.sub_show_status()")
+
+    if [ "${MISSING_SLOT}" = 1 ]; then
+      set_gate closed "${REASON}; this node can no longer receive those changes"
+      # Let the peers drain what only this node has, then rebuild it.
+      for _ in $(seq 1 60); do
+        BEHIND=$(q "" "SELECT count(*) FROM pg_replication_slots WHERE plugin = 'spock_output' AND pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) > 1048576")
+        [ "${BEHIND}" = 0 ] && break
+        sleep 10
+      done
+      request_reseed "${REASON}"
+    fi
+
+    if [ -z "${REASON}" ]; then
+      set_gate open "in sync with every reachable peer"
+    elif [ "$(cat "${GATE_STATE}")" != open ]; then
+      now=$(date +%s)
+      if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; log "app access stays closed until caught up: ${REASON}"; fi
+    fi
+
+    # Visible conflicts: rows the subscription could not apply.
+    EXC=$(q "" "SELECT count(*) FROM spock.exception_log")
+    if [ -n "${EXC}" ] && [ "${EXC}" -gt "${LAST_EXC:-0}" ] 2>/dev/null; then
+      warn "$((EXC - LAST_EXC)) new row(s) in spock.exception_log -- changes from a peer could not be applied here:"
+      q "" "SELECT format('  %s from %s: %s', retry_errored_at, remote_origin, left(error_message, 200)) FROM spock.exception_log ORDER BY retry_errored_at DESC LIMIT 3" | sed "s/^/${P} /" >&2
+      LAST_EXC=${EXC}
+    fi
+
+    # Scale-down: a node no longer in the topology, unreachable for 10 minutes,
+    # is forgotten here (its subscriptions, its slots, its node record).
+    if load_topology; then
+      WANT=" $(for ni in "${ALL_NODES[@]}"; do printf '%s ' "${ni##*|}"; done)"
+      for gone in $(q "" "SELECT node_name FROM spock.node WHERE node_name <> '${NODE_NAME}'"); do
+        case "${WANT}" in *" ${gone} "*) continue ;; esac
+        gh=$(q "" "SELECT regexp_replace(i.if_dsn, '.*host=([^ ]+).*', '\1') FROM spock.node n JOIN spock.node_interface i ON i.if_nodeid = n.node_id WHERE n.node_name = '${gone}' LIMIT 1")
+        if [ -n "${gh}" ] && up "${gh}"; then continue; fi
+        case " ${GONE_SINCE} " in
+          *" ${gone}="*) t0=$(echo " ${GONE_SINCE} " | sed -E "s/.* ${gone}=([0-9]+) .*/\1/") ;;
+          *) GONE_SINCE="${GONE_SINCE} ${gone}=$(date +%s)"; continue ;;
+        esac
+        [ $(( $(date +%s) - t0 )) -ge 600 ] || continue
+        log "removing ${gone}: no longer in the topology and unreachable for 10 minutes"
+        q "" "SET spock.enable_ddl_replication = off;
+          SELECT spock.sub_drop(s.sub_name, true) FROM spock.subscription s
+            JOIN spock.node o ON o.node_id = s.sub_origin WHERE o.node_name = '${gone}';
+          SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots
+            WHERE NOT active AND slot_name = spock.spock_gen_slot_name(current_database()::name, '${NODE_NAME}'::name, 'sub_${NODE_NAME}_${gone}'::name);
+          SELECT spock.node_drop('${gone}', true);" >/dev/null \
+          || warn "could not remove ${gone}: $(tail -n 1 "${RUN_DIR}/daemon.err")"
+      done
+    fi
+    sleep 15
+  done
+) &
+
+echo "${PG_BIN}" > "${SERVING}"
+log "handing off to PostgreSQL"
+exec "${PG_BIN}/postgres" -D "${PGDATA}" "${SERVER_OPTS[@]}"

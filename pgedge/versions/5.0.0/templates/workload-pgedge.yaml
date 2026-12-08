@@ -31,6 +31,11 @@ spec:
           value: {{ .Values.postgres.maxSlotWalKeepSize | toString | quote }}
         - name: PGEDGE_RELEASE
           value: {{ .Release.Name | quote }}
+        {{- /* The start script and add-node procedure are mounted from a secret,
+               and a secret change alone restarts nothing: this checksum rolls
+               the nodes when they change (the topology is left out on purpose). */}}
+        - name: PGEDGE_SCRIPT_CHECKSUM
+          value: {{ print (.Files.Get "files/start.sh") (.Files.Get "files/zodan.sql") | sha256sum | trunc 16 | quote }}
         {{- /*
           No topology env here: a changed env restarts every node, and a scale
           change must not. The topology is a file in the startup secret.

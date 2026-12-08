@@ -673,7 +673,7 @@ SQL
     EXC=$(q "" "SELECT count(*) FROM spock.exception_log")
     if [ -n "${EXC}" ] && [ "${EXC}" -gt "${LAST_EXC:-0}" ] 2>/dev/null; then
       warn "$((EXC - LAST_EXC)) new row(s) in spock.exception_log -- changes from a peer could not be applied here:"
-      q "" "SELECT format('  %s from %s: %s', retry_errored_at, remote_origin, left(error_message, 200)) FROM spock.exception_log ORDER BY retry_errored_at DESC LIMIT 3" | sed "s/^/${P} /" >&2
+      q "" "SELECT format('  %s from %s: %s', retry_errored_at, coalesce((SELECT node_name FROM spock.node WHERE node_id = remote_origin), remote_origin::text), left(error_message, 200)) FROM spock.exception_log ORDER BY retry_errored_at DESC LIMIT 3" | sed "s/^/${P} /" >&2
       LAST_EXC=${EXC}
     fi
 

@@ -763,7 +763,8 @@ A single PostgreSQL workload whose data is on a volume set (`ext4` or `xfs`) in 
 
 - The new volumes take the adopted volume set's initial capacity, so it must hold the whole data directory; turn on its autoscaling or raise it first. The chart does not change the adopted volume set: its capacity, autoscaling and snapshots stay as they are, and uninstalling the release leaves it.
 - The cluster replaces the database's `pg_hba.conf` with its own rules (password login from the GVC, replication for `repl`). Settings in the database's `postgresql.conf` stay in effect unless the cluster sets them.
-- Each new replica copies the whole data directory. Until they finish, the leader has no failover target.
+- Each new replica copies the whole data directory. Until they finish, the leader has no failover target. A member counts as ready while it copies, so the platform does not restart it part-way through a long copy.
+- Settings the old workload passed as command-line flags (`-c name=value`) are not stored with the data and do not carry over. Set them with `ALTER SYSTEM SET` before you stop the old workload.
 - Adoption happens once, when the cluster is created. Replica 0 never initializes an empty database in this mode: if it finds no data, it stops with an error naming the path it checked.
 
 ## Supported External Services

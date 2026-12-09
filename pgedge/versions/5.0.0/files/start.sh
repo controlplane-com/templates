@@ -744,6 +744,17 @@ SQL
       q "" "SELECT 1 FROM pg_event_trigger WHERE evtname = 'pgedge_refuse_untrusted_code'" | grep -q 1 \
         || q "" "CREATE EVENT TRIGGER pgedge_refuse_untrusted_code ON ddl_command_end EXECUTE FUNCTION pgedge.refuse_untrusted_code()" >/dev/null \
         || warn "join: could not recreate the pgedge_refuse_untrusted_code event trigger"
+      # add_node does not copy sequence positions: start each where the source's
+      # is, so a serial column does not hand out ids that already exist.
+      SEQ_SQL=$(q "${SRC}" "SELECT string_agg(format('SELECT pg_catalog.setval(%L, %s) WHERE %s > coalesce(pg_catalog.pg_sequence_last_value(%L), 0);',
+                  format('%I.%I', n.nspname, c.relname), v, v, format('%I.%I', n.nspname, c.relname)), ' ')
+                FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace,
+                     LATERAL (SELECT pg_catalog.pg_sequence_last_value(c.oid) AS v) s
+                WHERE c.relkind = 'S' AND s.v IS NOT NULL AND n.nspname NOT IN ('spock', 'pgedge')")
+      if [ -n "${SEQ_SQL}" ]; then
+        q "" "SET spock.enable_ddl_replication = off; ${SEQ_SQL}" >/dev/null \
+          && log "join: sequences set to the source's positions" || warn "join: could not set sequence positions"
+      fi
       # add_node copies tables, not the contents of materialized views. REFRESH
       # runs each view's query as the view's owner.
       for mv in $(q "" "SELECT format('%I.%I', schemaname, matviewname) FROM pg_matviews WHERE NOT ispopulated"); do

@@ -11,7 +11,7 @@ locations: # For replicas: use 1 for dev/testing, 3 for production
   - name: aws-eu-central-1
     replicas: 3
 
-image: ghcr.io/pgedge/pgedge-postgres:19.0-spock5.0.14-standard-1  # PostgreSQL 19 for new installs; upgrading a 3.x release keeps 17 (README, "Upgrading from 3.x")
+image: ghcr.io/pgedge/pgedge-postgres:19.0-spock5.0.14-standard-1  # PostgreSQL 19
 
 resources:
   minCpu: 500m

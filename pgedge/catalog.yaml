@@ -9,10 +9,10 @@ topology: multi-location
 summary: >-
   An active-active PostgreSQL cluster using pgEdge's Spock multi-master logical replication:
   nodes in several locations of an existing GVC all accept reads and writes and replicate row
-  changes to each other, with last-update-wins conflict resolution. Each location gets a PgBouncer
+  and schema changes to each other, with last-update-wins conflict resolution. Each location gets a PgBouncer
   connection pooler and an HAProxy tier that fails over to another local or remote node, plus
   optional scheduled backups to S3 or GCS with a one-command restore into every node. Pick it for low-latency writes in several
-  regions; DDL does not replicate and every table needs a primary key.
+  regions; every table needs a primary key.
 
 keywords:
   - distributed postgresql
@@ -49,7 +49,7 @@ alternativeTo:
 compatibleWith: [postgres-wire]
 
 pickInsteadIf:
-  - need: one primary with automatic cross-region failover and replicated schema changes
+  - need: one primary with automatic cross-region failover instead of multi-master writes
     template: postgres-multi-location
   - need: strongly consistent distributed SQL instead of last-update-wins conflict resolution
     template: cockroach
@@ -69,6 +69,12 @@ prerequisites:
     valuesPath: postgres.credentialsSecretName
     required: true
     description: Database credentials, also used for the PgBouncer admin console. Create it before installing; when it is missing the workload waits with no logs.
+  - kind: secret
+    secretType: dictionary
+    keys: [password]
+    valuesPath: postgres.adminCredentialsSecretName
+    required: true
+    description: Password of the internal superuser that replicates between nodes and runs backups. Create it before installing.
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false

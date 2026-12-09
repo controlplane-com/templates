@@ -181,7 +181,7 @@ taking the GVC and everything inside it.
 */}}
 {{- define "pgedge.validateNoLegacyGvc" -}}
 {{- if hasKey .Values "gvc" -}}
-{{- fail "pgedge 2.0.0: the `gvc` values key was REMOVED. This chart no longer creates a GVC -- it deploys into the GVC you install into, and `gvc.locations` moved to the top-level `locations`. DO NOT `helm upgrade` a 1.x release onto 2.0.0: the upgrade drops `kind: gvc` from the manifest and Helm deletes what a chart no longer declares, which DESTROYS that GVC and every workload, volumeset and identity inside it. Install 2.0.0 as a NEW release against an existing GVC, move your data, then uninstall the old release. See `Migrating from 1.x` in the README." -}}
+{{- fail "pgedge 2.0.0: the `gvc` values key was REMOVED. This chart no longer creates a GVC -- it deploys into the GVC you install into, and `gvc.locations` moved to the top-level `locations`. DO NOT `helm upgrade` a 1.x release onto 2.0.0: the upgrade drops `kind: gvc` from the manifest and Helm deletes what a chart no longer declares, which DESTROYS that GVC and every workload, volumeset and identity inside it. Install 2.0.0 as a NEW release against an existing GVC, move your data, then uninstall the old release. See `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- end -}}
 
@@ -192,7 +192,7 @@ know this upgrade is not a drop-in.
 */}}
 {{- define "pgedge.validateNoPgcat" -}}
 {{- if hasKey .Values "pgcat" -}}
-{{- fail "pgedge 3.0.0: the pgcat pooler was REPLACED by PgBouncer and the `pgcat` values key was removed. Rename `pgcat:` to `pgbouncer:` and keep poolMode, defaultPoolSize, minReplicas, maxReplicas and resources (cpu/memory); DELETE pgcat.image and pgcat.routing -- PgBouncer cannot split reads from writes, so every location now writes to its own node-0 through HAProxy (2.2.0's default behaviour). New: pgbouncer.maxClientConn (default 1000). The client endpoint CHANGES from RELEASE-pgcat to RELEASE-pgbouncer (port 5432 unchanged). The pgEdge nodes and their data are untouched by this upgrade. See `Upgrading from 2.x` in the README." -}}
+{{- fail "pgedge 3.0.0: the pgcat pooler was REPLACED by PgBouncer and the `pgcat` values key was removed. Rename `pgcat:` to `pgbouncer:` and keep poolMode, defaultPoolSize, minReplicas, maxReplicas and resources (cpu/memory); DELETE pgcat.image and pgcat.routing -- PgBouncer cannot split reads from writes, so every location now writes to its own node-0 through HAProxy (2.2.0's default behaviour). New: pgbouncer.maxClientConn (default 1000). The client endpoint CHANGES from RELEASE-pgcat to RELEASE-pgbouncer (port 5432 unchanged). The pgEdge nodes and their data are untouched by this upgrade. See `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- end -}}
 
@@ -202,7 +202,7 @@ nothing and is tolerated; `false` asks for a shape that no longer exists.
 */}}
 {{- define "pgedge.validateNoProxyToggle" -}}
 {{- if and (hasKey .Values.proxy "enabled") (not .Values.proxy.enabled) -}}
-{{- fail "pgedge 3.0.0: proxy.enabled was REMOVED -- the HAProxy failover tier is now always on (app -> PgBouncer -> HAProxy -> pgEdge node). Delete proxy.enabled from your values; the other proxy.* keys (image, resources, minReplicas, maxReplicas) still configure HAProxy. An upgrade adds the HAProxy tier to a release that ran without it; the pgEdge nodes and their data are untouched. See `Upgrading from 2.x` in the README." -}}
+{{- fail "pgedge 3.0.0: proxy.enabled was REMOVED -- the HAProxy failover tier is now always on (app -> PgBouncer -> HAProxy -> pgEdge node). Delete proxy.enabled from your values; the other proxy.* keys (image, resources, minReplicas, maxReplicas) still configure HAProxy. An upgrade adds the HAProxy tier to a release that ran without it; the pgEdge nodes and their data are untouched. See `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- end -}}
 
@@ -214,10 +214,10 @@ only surfaces as a crash-looping pooler -- catch them at render instead.
 {{- $b := .Values.pgbouncer -}}
 {{- /* catch a 2.x pgcat block that was renamed but not trimmed */ -}}
 {{- if hasKey $b "routing" -}}
-{{- fail "pgedge 3.0.0: pgbouncer.routing does not exist -- PgBouncer cannot split reads from writes, and every location writes to its own node-0 through HAProxy. Delete it. See `Upgrading from 2.x` in the README." -}}
+{{- fail "pgedge 3.0.0: pgbouncer.routing does not exist -- PgBouncer cannot split reads from writes, and every location writes to its own node-0 through HAProxy. Delete it. See `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- if contains "pgcat" (toString $b.image) -}}
-{{- fail (printf "pgedge 3.0.0: pgbouncer.image is a pgcat image (%s). Delete it from your values to use the chart's pinned PgBouncer image. See `Upgrading from 2.x` in the README." $b.image) -}}
+{{- fail (printf "pgedge 3.0.0: pgbouncer.image is a pgcat image (%s). Delete it from your values to use the chart's pinned PgBouncer image. See `Upgrading from 4.x` in the README." $b.image) -}}
 {{- end -}}
 {{- if not (has $b.poolMode (list "session" "transaction" "statement")) -}}
 {{- fail (printf "pgedge: pgbouncer.poolMode must be one of session, transaction, statement (got %v)" $b.poolMode) -}}

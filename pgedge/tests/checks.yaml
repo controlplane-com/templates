@@ -259,7 +259,7 @@ checks:
         export PGPASSWORD='{pg_password}'
         B="{release}-pgbouncer.{gvc}.cpln.local"
         echo "SUPER=$(psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "select rolsuper from pg_roles where rolname = current_user" 2>&1)"
-        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "copy (select 1) to program 'true'" 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "copy (select 1) to program 'true'" 2>&1 || true
     expect:
       stdout: "(?s)^SUPER=f$.*permission denied"
     retries: 3
@@ -343,7 +343,7 @@ checks:
         B="{release}-pgbouncer.{gvc}.cpln.local"
         T="chk_$(date +%s%N)"
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create or replace function public.e2e_ok(int) returns bool language sql immutable as 'select \$1 > 0'" >/dev/null 2>&1
-        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table ${T}_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
-        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table ${T}_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
     expect:
       stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*^BUILTIN_ACCEPTED$"

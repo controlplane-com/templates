@@ -1,15 +1,12 @@
-{{- include "qscs.validate" . }}
 kind: volumeset
-name: {{ include "qscs.volume" . }}
-gvc: {{ include "qscs.gvc" . }}
-tags: {{ include "qscs.tags" . | nindent 2 }}
-  {{- if .Values.storage.retainOnUninstall }}
-  helm.sh/resource-policy: keep
-  {{- end }}
+name: {{ include "qscs.volume.name" . }}
+description: QSCS node identity and saved cache (/var/lib/qscs), one volume per node
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "qscs.tags" . | nindent 4 }}
 spec:
-  fileSystemType: {{ .Values.storage.fileSystemType }}
-  initialCapacity: {{ .Values.storage.capacityGiB }}
+  fileSystemType: {{ .Values.volumeset.fileSystemType }}
+  initialCapacity: {{ .Values.volumeset.capacity }}
   performanceClass: general-purpose-ssd
   snapshots:
-    createFinalSnapshot: {{ .Values.storage.createFinalSnapshot }}
-    retentionDuration: {{ .Values.storage.snapshotRetention }}
+    createFinalSnapshot: {{ .Values.volumeset.snapshots.createFinalSnapshot }}
+    retentionDuration: {{ .Values.volumeset.snapshots.retentionDuration | quote }}

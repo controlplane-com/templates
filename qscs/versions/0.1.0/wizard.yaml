@@ -9,7 +9,7 @@ steps:
   title: Application and nodes
   sections:
   - title: Application
-    description: On the Release step, select an existing GVC or use Create GVC to choose a name and regions. No pre-created GVC is required.
+    description: The application QSCS sits in front of. Nodes fetch from it and serve its responses from their cache.
     fields:
     - path: origin
       type: string
@@ -51,6 +51,11 @@ steps:
       label: Send operational telemetry
       description: Sends event, origin-health and latency reports to Spook monitoring. Disable to stop
         those outbound reports; enrollment, licensing, history archiving and local Prometheus remain enabled.
+    - path: metrics.enabled
+      type: boolean
+      label: Expose Prometheus metrics
+      description: Each node serves request, cache, origin-health and replication metrics on port 9464 for
+        Control Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
   - title: Placement
     description: The initializer is one node. Add one location entry for each additional node; repeating
       a location puts nodes together. Node quantities are unlimited; infrastructure charges still apply.
@@ -77,15 +82,15 @@ steps:
   title: Persistent storage
   sections:
   - title: Storage per node
-    description: Each replica receives a separate volume. Two nodes with 10 GB each allocate 20 GB. Retained
-      volumes and snapshots can incur charges after uninstall.
+    description: Each node has its own volume for its identity and saved cache. Two nodes at 10 GiB allocate
+      20 GiB. Uninstalling deletes the volumes and with them the node identities.
     fields:
-    - path: storage.capacityGiB
+    - path: volumeset.capacity
       type: integer
       label: Capacity per node (GiB)
       min: 10
       max: 10000
-    - path: storage.fileSystemType
+    - path: volumeset.fileSystemType
       type: enum
       label: Filesystem
       immutable: true
@@ -95,21 +100,16 @@ steps:
         label: XFS
       - value: ext4
         label: ext4
-    - path: storage.retainOnUninstall
-      type: boolean
-      label: Keep storage after uninstall
-      description: Preserves identities and saved state. Delete retained storage separately when retiring
-        the deployment.
-    - path: storage.createFinalSnapshot
+    - path: volumeset.snapshots.createFinalSnapshot
       type: boolean
       label: Snapshot before deleting storage
       advanced: true
-    - path: storage.snapshotRetention
+    - path: volumeset.snapshots.retentionDuration
       type: string
       format: retention
       label: Snapshot retention
       advanced: true
-      when: self.storage.createFinalSnapshot
+      when: self.volumeset.snapshots.createFinalSnapshot
 - id: resources
   title: Resources and access
   sections:
@@ -151,12 +151,7 @@ rules:
 - rule: size(context.releaseName) <= 44
   message: Use a release name of at most 44 characters to leave room for the workload and volume suffixes.
   mirrors: qscs.validate
-- rule: oldSelf == null || self.storage.capacityGiB >= oldSelf.storage.capacityGiB
+- rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
   message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing ones.
   paths:
-  - storage.capacityGiB
-yamlOnly:
-- path: global
-  reason: The catalogue supplies the selected or newly created GVC; CLI installs supply --gvc after creating it if needed.
-- path: claimedDeployment
-  reason: Deprecated compatibility setting; quantities are unlimited and this value is ignored.
+  - volumeset.capacity

@@ -1,13 +1,51 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
 apiVersion: catalog.controlplane.com/v1
 kind: TemplateCatalogEntry
+
 title: QSCS
-category: cache
-topology: multi-location
-summary: Deploy your own CDN in an existing GVC or create one across your chosen regions. Enroll without a Spook Systems account, replicate eligible application state, and optionally claim the deployment. Node, domain and origin quantities are unlimited.
-keywords: [origin caching, state replication, http delivery, dynamic edge cache, registration-free, failure protection, monitoring]
+category: networking
+topology: distributed
+
+summary: >-
+  QSCS by Spook Systems, a self-hosted CDN: an HTTP edge cache in front of an existing web application,
+  with one or more nodes in the GVC locations you choose that join into one cluster and replicate the
+  cache between them. Nodes serve saved responses close to visitors and can keep serving them while the
+  origin is down. Proprietary software, free for development and testing with no limit on nodes;
+  production use requires an Enterprise license from Spook Systems. Nodes enroll with the vendor's
+  service at install.
+
+keywords:
+  - cdn
+  - content delivery network
+  - edge cache
+  - http cache
+  - caching proxy
+  - reverse proxy cache
+  - origin shield
+  - cache replication
+  - qscs
+  - qscscore
+  - spook systems
+  - self-hosted cdn
+
 useCases:
-  - Deliver eligible HTTP application content through nodes in your selected regions
-  - Retain eligible application state when the upstream becomes unavailable
-  - Reduce origin bandwidth and latency by caching content closer to your users
-  - Claim an existing deployment without replacing its node identities
+  - Cache a web application's responses on nodes in several regions, close to visitors
+  - Keep serving saved pages while the origin application is down
+  - Reduce origin bandwidth and load by answering repeat requests from the cache
+  - Evaluate QSCS in development and testing before buying a production license
+
+alternativeTo:
+  - Cloudflare CDN
+  - Amazon CloudFront
+  - Fastly
+  - Varnish Cache
+
+pickInsteadIf:
+  - need: a reverse proxy or load balancer with routing rules you write yourself
+    template: nginx
+  - need: a web application firewall in front of an application
+    template: coraza
+  - need: an API gateway with keys, rate limits and policies
+    template: tyk
+
 prerequisites: []

@@ -1,10 +1,16 @@
 apiVersion: v2
 name: qscs
-description: Stateful QSCS delivery with automatic enrollment and authenticated regional membership
+description: Self-hosted CDN and edge cache that replicates cached HTTP responses across locations
 type: application
 version: 0.1.0
-appVersion: "4.3.39"
+appVersion: "4.3.41"
+
 annotations:
   created: "2026-11-17"
-  lastModified: "2026-11-27"
+  lastModified: "2026-12-09"
   createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

@@ -1,6 +1,5 @@
-# Upstream runner also checks all-replica readiness, drift, two no-op upgrades
-# and complete uninstall. Enable driftBlocks only after a clean maintainer run.
-driftBlocks: false
+# The runner also checks all-replica readiness, drift, two no-op upgrades and a complete uninstall.
+driftBlocks: true
 checks:
   - id: initializer-serving-and-persistent-identity
     since: 0.1.0
@@ -64,6 +63,30 @@ checks:
         test -n "$hits" && test "$hits" -gt 0
         printf 'QSCS_SECOND_LOCATION_OK\n'
     expect: {exitCode: 0, stdout: '^QSCS_SECOND_LOCATION_OK$'}
+    retries: 6
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+  - id: default-response-shape
+    since: 0.1.0
+    description: By default a page is served with the QSCS browser scripts added and no CORS header from QSCS.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        frontend=$(qscs status | sed -n '/^Origins (1)$/{n;s/^  //;p;}')
+        test -n "$frontend"
+        body=$(mktemp); headers=$(mktemp)
+        trap 'rm -f "$body" "$headers"' EXIT
+        wget -S -T 20 --header="Host: $frontend" -O "$body" http://127.0.0.1:8080/ 2> "$headers"
+        grep -q 'Example Domain' "$body"
+        grep -q 'data-qscs-helper' "$body"
+        if grep -qi 'access-control-allow-origin' "$headers"; then echo 'unexpected CORS header'; exit 1; fi
+        printf 'QSCS_DEFAULT_SHAPE_OK\n'
+    expect: {exitCode: 0, stdout: '^QSCS_DEFAULT_SHAPE_OK$'}
     retries: 6
     retryDelaySeconds: 15
     timeoutSeconds: 120

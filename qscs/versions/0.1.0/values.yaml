@@ -10,7 +10,7 @@ frontend: "" # public hostname visitors use; empty = this workload's generated e
 upstream: "" # Host header sent to the origin; empty = the origin's own host
 
 # ─── Nodes ────────────────────────────────────────────────────────────────────
-initialLocation: aws-eu-central-1 # a location of the GVC; its first replica creates the cluster. Never change it
+initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
 additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
 
 # ─── Behavior ─────────────────────────────────────────────────────────────────

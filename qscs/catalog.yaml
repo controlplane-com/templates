@@ -23,10 +23,8 @@ keywords:
   - reverse proxy cache
   - origin shield
   - cache replication
-  - qscs
   - qscscore
   - spook systems
-  - self-hosted cdn
 
 useCases:
   - Cache a web application's responses on nodes in several regions, close to visitors
@@ -48,4 +46,8 @@ pickInsteadIf:
   - need: an API gateway with keys, rate limits and policies
     template: tyk
 
-prerequisites: []
+prerequisites:
+  - kind: other
+    valuesPath: origin
+    required: true
+    description: The web application to cache, reachable over HTTP or HTTPS from the nodes, given as a URL or host and port.

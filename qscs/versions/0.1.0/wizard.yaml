@@ -11,16 +11,24 @@ steps:
   - title: Application
     description: The application QSCS sits in front of. Nodes fetch from it and serve its responses from their cache.
     fields:
+    - type: note
+      severity: warning
+      text: >-
+        QSCS is proprietary software from Spook Systems. It is free for development and testing; production
+        use requires an Enterprise license. Nodes enroll with spooksystems.org when they are installed, and
+        the image runs on linux/amd64 only.
     - path: origin
       type: string
       label: Origin address
       required: true
       example: true
       pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$'
-      description: Upstream HTTP(S) URL or hostname/IP with an optional port, such as 203.0.113.110:80. A bare address uses HTTP. Do not include credentials, a path prefix, query or fragment.
+      patternMessage: Enter an http(s) URL or a host with an optional port, without credentials, path, query or fragment.
+      description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80. A bare address uses HTTP.
     - path: frontend
       type: string
       label: Frontend hostname
+      format: hostname
       advanced: true
       description: Leave empty for the generated Control Plane global endpoint. A custom hostname also
         needs a Control Plane domain route.
@@ -32,10 +40,10 @@ steps:
         origin URL.
     - path: browserNavigation
       type: boolean
-      label: Enable browser navigation deltas
-      description: Injects QSCS helper and loader scripts for this origin. Disable to avoid script
-        injection; repeated HTML visits may use more bandwidth, while proxying, shared caching and
-        replication remain enabled.
+      label: Browser navigation deltas
+      description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what
+        changed. Turn it off to serve HTML untouched, for example with a strict Content-Security-Policy;
+        caching and replication are not affected.
     - path: corsAllowedOrigins
       type: list
       label: CORS caller origins
@@ -44,27 +52,27 @@ steps:
         type: string
         label: HTTP(S) origin
         pattern: '^(\*|https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$'
-      description: Defaults to [] (no QSCS-added CORS headers). Use ["*"] to allow any caller origin, or
-        list exact origins. Explicit upstream CORS headers remain authoritative.
+      description: Origins QSCS answers CORS requests for. With none, QSCS adds no CORS headers. Enter * to
+        allow any origin. CORS headers sent by your application are passed through unchanged.
     - path: telemetryEnabled
       type: boolean
       label: Send operational telemetry
-      description: Sends event, origin-health and latency reports to Spook monitoring. Disable to stop
-        those outbound reports; enrollment, licensing, history archiving and local Prometheus remain enabled.
+      description: Sends event, origin-health and latency reports to Spook Systems. Turn it off to stop
+        those reports. Enrollment and the optional Prometheus metrics are not affected.
     - path: metrics.enabled
       type: boolean
       label: Expose Prometheus metrics
       description: Each node serves request, cache, origin-health and replication metrics on port 9464 for
         Control Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
   - title: Placement
-    description: The initializer is one node. Add one location entry for each additional node; repeating
-      a location puts nodes together. Node quantities are unlimited; infrastructure charges still apply.
+    description: The first node in the initial location creates the cluster and becomes its master. Add
+      one location entry for each additional node; repeat a location for several nodes there.
     fields:
     - path: initialLocation
       type: ref
       label: Initial location
       required: true
-      immutable: Keep the initializer location unchanged to preserve deployment identity.
+      immutable: The master node lives here; changing it would start a new, separate cluster.
       ref: &id001
         kind: location
         scope: gvc
@@ -93,7 +101,7 @@ steps:
     - path: volumeset.fileSystemType
       type: enum
       label: Filesystem
-      immutable: true
+      immutable: The filesystem of existing volumes cannot change.
       advanced: true
       options:
       - value: xfs
@@ -128,7 +136,9 @@ steps:
       format: image
       label: Container image
       advanced: true
-      description: Defaults to the digest-pinned 4.3.41 image. The tag is human-readable; the digest pins the exact published image.
+      description: Pinned by tag and digest. Change it only to a release the template has been tested with.
+  - title: Access
+    fields:
     - path: publicCIDRs
       type: list
       label: Public client networks
@@ -138,15 +148,14 @@ steps:
         type: string
         format: cidr
       advanced: true
-      description: Applies to application ingress. Peer and join connections use the same-workload private
-        network.
+      description: Client networks allowed to reach the public endpoint. Replication and join traffic
+        between nodes is not affected.
     - path: publicTopology
       type: boolean
       label: Publish deployment topology
       advanced: true
-      description: Off by default. Publishes node UUIDs, roles, substrate ID and placement labels for
-        applications that show a deployment diagram. This is public membership information, not private
-        SpookVis telemetry or a live health check.
+      description: Publishes node IDs, roles, the cluster ID and placement on the public endpoint, for
+        applications that draw a deployment diagram. Anyone who can reach the endpoint can read it.
 rules:
 - rule: size(context.releaseName) <= 44
   message: Use a release name of at most 44 characters to leave room for the workload and volume suffixes.

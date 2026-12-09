@@ -14,8 +14,7 @@ QSCS (QSCSCore, by Spook Systems) is a self-hosted CDN: an HTTP edge cache that 
 ## Prerequisites
 
 - An application reachable over HTTP or HTTPS from the nodes (the origin).
-- Outbound HTTPS to `spooksystems.org`. It is required to install and to add nodes; running nodes keep serving without it.
-- Locations with `linux/amd64` capacity (the image is amd64 only).
+- A GVC whose locations have `linux/amd64` capacity (the image is amd64 only).
 
 ## Configuration
 
@@ -32,11 +31,8 @@ A custom `frontend` hostname also needs a Control Plane [domain](https://docs.co
 ### Nodes
 
 ```yaml
-initialLocation: aws-eu-central-1 # a location of the GVC; its first replica creates the cluster
+initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster
 additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
-resources:
-  cpu: 500m # per node
-  memory: 512Mi # per node
 ```
 
 Only the listed locations run nodes; other locations of the GVC run none. Two nodes in two locations:
@@ -44,6 +40,15 @@ Only the listed locations run nodes; other locations of the GVC run none. Two no
 ```yaml
 initialLocation: aws-us-east-1
 additionalNodes: [aws-us-west-2]
+```
+
+### Image and resources
+
+```yaml
+image: docker.io/spooksystems/qscs:4.3.41@sha256:bd581daff73dd39dc44279b5fbc3ba656bce2c3d8e72720185e49d932ca2ddc0 # pinned by tag and digest
+resources:
+  cpu: 500m # per node
+  memory: 512Mi # per node; size for response sizes and cached state
 ```
 
 ### Behavior
@@ -102,8 +107,9 @@ A new install is anonymous. To manage it from the Spook Systems control panel, c
 - **Production use needs an Enterprise license** from Spook Systems; the free tier is licensed for development and testing.
 - **Uninstalling deletes the volumes and the node identities.** A reinstall enrolls as a new, separate deployment. Final snapshots are kept for `volumeset.snapshots.retentionDuration`.
 - **Never change `initialLocation` or the release name** of a running cluster, and never copy a volume to another node: each volume holds one node's identity.
-- **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC, and `spooksystems.org` must be reachable.
-- **After claiming the deployment, new nodes join by invitation** from the control panel rather than by adding entries here.
+- **Nodes enroll with `spooksystems.org`** when the release is installed and when a node is added. Running and restarted nodes keep serving if it is unreachable.
+- **Telemetry is on by default**: nodes send operational reports to Spook Systems. Set `telemetryEnabled: false` to stop them.
+- **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC.
 - Every cache miss on a thin node goes through the master, so the master's location needs access to the origin.
 - Changes to `publicCIDRs` can take several minutes to apply.
 

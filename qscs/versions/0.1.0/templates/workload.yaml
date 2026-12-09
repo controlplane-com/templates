@@ -3,6 +3,7 @@ name: {{ include "qscs.name" . }}
 description: QSCS edge cache nodes — HTTP :8080, peer replication :4443, node join :4444
 gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "qscs.tags" . | nindent 4 }}
+    {{- /* Lets the master reach a joining replica before it is ready; without it the master never lists the new node as a peer. */}}
     cpln/publishNotReadyAddresses: "true"
 spec:
   {{- /*
@@ -114,9 +115,6 @@ spec:
     maxSurgeReplicas: "0"
     minReadySeconds: 0
     terminationGracePeriodSeconds: 90
-  networking:
-    internal:
-      routing: gvcEndpoint
   loadBalancer:
     replicaDirect: true
   firewallConfig:

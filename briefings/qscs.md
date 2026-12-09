@@ -36,4 +36,8 @@
 - `frontend` with a custom hostname also needs a Control Plane domain; not exercised in testing.
 - The workload tag `cpln/publishNotReadyAddresses: "true"` is load-bearing: without it the master never listed the joined node as a peer (one install each way, 2026-12-09). Do not remove it.
 - `metrics.enabled` proven end to end: `qscs_node_info{workload="{rel}-qscs"}` returns one series per replica from the org's metrics store.
+- Origin down: a cached URL kept returning 200 until its 300 s lifetime ran out, then 503; uncached URLs return 503 at once (test report row 7).
+- `initialLocation` not in the GVC: install succeeds, zero replicas, deployment message "deactivated because maxScale is set to 0".
+- `publicTopology: true` sets `QSCS_PUBLIC_TOPOLOGY=1` but no published URL was found (test report row 3); ask the vendor.
+- A request whose Host matches no configured frontend gets a 2-byte `ok` with `Access-Control-Allow-Origin: *`.
 - Not tested: nodes in two different locations joining (test slots have one location each; CI covers it) and the claim flow.

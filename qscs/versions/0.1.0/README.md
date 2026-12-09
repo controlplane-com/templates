@@ -105,7 +105,9 @@ A new install is anonymous. To manage it from the Spook Systems control panel, c
 ## Important Notes
 
 - **Production use needs an Enterprise license** from Spook Systems; the free tier is licensed for development and testing.
-- **Uninstalling deletes the volumes and the node identities.** A reinstall enrolls as a new, separate deployment. Final snapshots are kept for `volumeset.snapshots.retentionDuration`.
+- **Uninstalling deletes the volumes and the node identities.** A reinstall enrolls as a new, separate deployment.
+- **`initialLocation` must be a location of your GVC.** With any other location the install succeeds but no node starts; the deployment shows "This workload location is deactivated because maxScale is set to 0".
+- When the origin is down, nodes keep serving a saved response until its cache lifetime ends; requests for anything not saved return 503.
 - **Never change `initialLocation` or the release name** of a running cluster, and never copy a volume to another node: each volume holds one node's identity.
 - **Nodes enroll with `spooksystems.org`** when the release is installed and when a node is added. Running and restarted nodes keep serving if it is unreachable.
 - **Telemetry is on by default**: nodes send operational reports to Spook Systems. Set `telemetryEnabled: false` to stop them.

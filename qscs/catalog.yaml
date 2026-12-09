@@ -9,8 +9,8 @@ topology: distributed
 summary: >-
   QSCS by Spook Systems, a self-hosted CDN: an HTTP edge cache in front of an existing web application,
   with one or more nodes in the GVC locations you choose that join into one cluster and replicate the
-  cache between them. Nodes serve saved responses close to visitors and can keep serving them while the
-  origin is down. Proprietary software, free for development and testing with no limit on nodes;
+  cache between them. Nodes serve saved responses close to visitors and keep serving them through a
+  short origin outage, until they expire. Proprietary software, free for development and testing with no limit on nodes;
   production use requires an Enterprise license from Spook Systems. Nodes enroll with the vendor's
   service at install.
 
@@ -28,7 +28,7 @@ keywords:
 
 useCases:
   - Cache a web application's responses on nodes in several regions, close to visitors
-  - Keep serving saved pages while the origin application is down
+  - Keep serving saved pages through a short outage of the origin application
   - Reduce origin bandwidth and load by answering repeat requests from the cache
   - Evaluate QSCS in development and testing before buying a production license
 

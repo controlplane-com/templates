@@ -763,6 +763,38 @@ A WAL-G restore creates a new cluster from the backups: install a second release
 
 Transactions committed after `targetTime`, or not yet archived when the restore ran (WAL is archived at least every 60 seconds), are not in the restored cluster. Logical replication slots are not restored.
 
+## Adopting an existing database
+
+A single PostgreSQL workload whose data is on a volume set (`ext4` or `xfs`) in the same GVC can become this cluster without copying the data: `adopt.volumeset` mounts that volume set instead of creating one. Replica 0 gets volume 0, which holds the existing data, and becomes the leader on it; the other replicas get new volumes and copy the data from it while it serves. The cluster runs the PostgreSQL major the data was written with (14 to 18).
+
+1. Take a snapshot of the existing volume set, so you can go back.
+2. Create the credentials secret (Prerequisites) with the superuser you want the cluster to use. If that role already exists in the database, its password is set to the secret's. A replication role named `repl` is created (or its password set) with the same password.
+3. Stop and delete the existing workload. A volume set is attached to one workload at a time. If the volume set belongs to a Helm release, keep it out of the uninstall first, or uninstalling that release deletes it with the data.
+4. Install into the same GVC:
+   ```yaml
+   adopt:
+     volumeset: EXISTING_VOLUMESET
+     dataDirectory: pgdata # the data directory on the volume, relative to its root ("" = the root)
+   volumeset:
+     capacity: 500 # the adopted volume set's size in GiB; it sizes WAL retention
+   ```
+   ```sh
+   cpln helm install RELEASE_NAME ./postgres-highly-available/versions/4.0.0 --gvc GVC_NAME --dependency-update -f adopt-values.yaml
+   ```
+   Until the platform has released the volume set from the deleted workload, the deployment reports `storage resources awaiting cleanup under a different bindingId`; it then continues on its own.
+5. Wait for one leader and two streaming replicas:
+   ```sh
+   cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- patronictl -c /tmp/patroni_config.yml list
+   ```
+6. Point applications at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local`.
+
+- The new volumes take the adopted volume set's initial capacity, so it must hold the whole data directory; turn on its autoscaling or raise it first. The chart does not change the adopted volume set: its capacity, autoscaling and snapshots stay as they are, and uninstalling the release leaves it.
+- The cluster replaces the database's `pg_hba.conf` with its own rules (password login from the GVC, replication for `repl`). Settings in the database's `postgresql.conf` stay in effect unless the cluster sets them.
+- Each new replica copies the whole data directory. Until they finish, the leader has no failover target. A member counts as ready while it copies, so the platform does not restart it part-way through a long copy.
+- Settings the old workload passed as command-line flags (`-c name=value`) are not stored with the data and do not carry over. Set them with `ALTER SYSTEM SET` before you stop the old workload.
+- Keep the same `adopt` values on every upgrade, including from 3.3.0 to 4.0.0. Without them the chart creates a new, empty volume set and the cluster stops using the adopted one.
+- Adoption happens once, when the cluster is created. Replica 0 never initializes an empty database in this mode: if it finds no data, it stops with an error naming the path it checked.
+
 ## Supported External Services
 
 - [Patroni Documentation](https://patroni.readthedocs.io/)

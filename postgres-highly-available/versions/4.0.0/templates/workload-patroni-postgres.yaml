@@ -118,11 +118,20 @@ spec:
         periodSeconds: 10
         timeoutSeconds: 5
         failureThreshold: 6
+      # Ready when Patroni reports this member ready, or while it is still building its copy of the
+      # data (pg_basebackup from the leader) or replaying it. The platform restarts a container that
+      # never becomes ready within about initialDelaySeconds + 30 x periodSeconds, and a copy of a
+      # large database takes longer than that; a restart would start the copy over. Clients reach the
+      # leader through the proxy, which asks Patroni, not this probe.
       readinessProbe:
-        httpGet:
-          path: /readiness
-          port: 8008
-          scheme: HTTP
+        exec:
+          command:
+            - /bin/bash
+            - -c
+            - >-
+              curl -fs --max-time 2 -o /dev/null http://127.0.0.1:8008/readiness ||
+              curl -fs --max-time 2 http://127.0.0.1:8008/patroni | python3 -c
+              'import json,sys; sys.exit(json.load(sys.stdin).get("state") not in ("creating replica", "starting"))'
         initialDelaySeconds: 10
         successThreshold: 1
         periodSeconds: 5

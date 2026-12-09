@@ -24,10 +24,12 @@ values:
   config:
     credentialsSecretName: "{secrets.creds.name}"
 
-# 3.2.0 is the previous version (same values): the upgrade turns on Patroni REST auth and closes the
-# Patroni and etcd firewalls to the release's own workloads while the members roll. 2.8.1 is the last 2.x
-# (same values): its PostgreSQL 17 cluster must keep running 17 and pick up the same changes.
+# 3.3.0 is the previous version (same values): the upgrade turns on Patroni REST auth and closes the
+# Patroni and etcd firewalls to the release's own workloads while the members roll. 3.2.0 is the last
+# version before adopt (same values). 2.8.1 is the last 2.x (same values): its PostgreSQL 17 cluster must
+# keep running 17 and pick up the same changes.
 upgradeFrom:
+  - version: 3.3.0
   - version: 3.2.0
   - version: 2.8.1
 

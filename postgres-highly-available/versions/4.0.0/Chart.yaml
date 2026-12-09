@@ -8,7 +8,7 @@ appVersion: "18"
 
 annotations:
   created: "2025-10-02"
-  lastModified: "2026-12-08"
+  lastModified: "2026-12-09"
   createsGvc: false
 
 dependencies:

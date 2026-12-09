@@ -74,7 +74,11 @@ Postgres HA Policy Name
 Postgres HA Volume Set Name
 */}}
 {{- define "pg-ha.volume.name" -}}
+{{- if (.Values.adopt | default dict).volumeset -}}
+{{- .Values.adopt.volumeset -}}
+{{- else -}}
 {{- printf "%s-postgres-ha-vs" .Release.Name }}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -282,6 +286,16 @@ before anything is applied.
 {{- end -}}
 {{- if eq (trimSuffix "/" $restore.fromPrefix) (trimSuffix "/" (include "pg-ha.walgPrefix" .)) -}}
 {{- fail "postgres-highly-available: backup.walg.restore.fromPrefix must differ from this release's backup prefix. The restored cluster writes new backups to its own prefix; sharing one mixes two clusters' WAL." -}}
+{{- end -}}
+{{- end -}}
+{{- $adopt := .Values.adopt | default dict -}}
+{{- if $adopt.volumeset -}}
+{{- if $restore.enabled -}}
+{{- fail "postgres-highly-available: adopt.volumeset and backup.walg.restore.enabled both say where the new cluster's data comes from. Use one: adopt an existing data volume, or restore a WAL-G backup." -}}
+{{- end -}}
+{{- $d := toString ($adopt.dataDirectory | default "") -}}
+{{- if or (hasPrefix "/" $d) (has ".." (splitList "/" $d)) -}}
+{{- fail (printf "postgres-highly-available: adopt.dataDirectory %q must be a path relative to the root of the adopted volume, without '..' (e.g. pgdata, or \"\" for the root itself)." $d) -}}
 {{- end -}}
 {{- end -}}
 {{- if and .Values.backup.enabled (eq .Values.backup.provider "minio") -}}

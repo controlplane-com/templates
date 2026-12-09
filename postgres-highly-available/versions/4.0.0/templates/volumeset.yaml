@@ -1,5 +1,6 @@
 {{- include "pg-ha.validateSnapshots" . }}
 {{- include "pg-ha.validate" . -}}
+{{- if not (.Values.adopt | default dict).volumeset }}
 kind: volumeset
 name: {{ include "pg-ha.volume.name" . }}
 description: Postgres Highly Available volumeset
@@ -23,3 +24,4 @@ spec:
     {{- if .Values.volumeset.snapshots.schedule }}
     schedule: {{ .Values.volumeset.snapshots.schedule | quote }}
     {{- end }}
+{{- end }}

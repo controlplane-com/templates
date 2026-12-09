@@ -208,6 +208,7 @@ steps:
           - path: adopt.dataDirectory
             type: string
             label: Data directory on the volume
+            advanced: true
             when: self.adopt.volumeset != ''
             placeholder: pgdata
             description: The directory holding PG_VERSION, relative to the volume's root. Empty means the root itself.

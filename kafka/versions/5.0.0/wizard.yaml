@@ -1655,7 +1655,8 @@ rules:
   # ─── 5.0.0: published example passwords (#5630) ───
   # `ex` is the chart's kafka.examplePasswords (keep both copies below equal to it); tw has no let, so each rule binds
   # the list once with [[…]].all(ex, …). The first rule mirrors what the chart refuses at render (public listener,
-  # REST Proxy) and blocks example broker passwords on a new install; the second warns on upgrade, where the chart
+  # REST Proxy) and blocks example broker passwords on a new install (its REST Proxy JAAS clause is a rule of its own, on
+  # the REST Proxy step); the last informs on upgrade, where the chart
   # cannot refuse them (cpln renders upgrades with IsUpgrade false) and a broker holding data starts with a WARNING.
   - rule: >-
       [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword', 'THE_ADMIN_PASSWORD', 'THE_CLICKHOUSE_PASSWORD', 'THE_CLIENT_ADMIN_PASSWORD', 'THE_KAFKA_PASSWORD', 'THE_KAFKA_UI_PASSWORD', 'THE_KEYSTORE_PASSWORD', 'THE_PUBLIC_USER_PASSWORD']].all(ex,
@@ -1665,11 +1666,7 @@ rules:
       (!self.kafka_rest_proxy.enabled ||
       (((self.kafka_rest_proxy.password_properties_secret != null && self.kafka_rest_proxy.password_properties_secret != '') ||
       self.kafka_rest_proxy.password_properties == null ||
-      self.kafka_rest_proxy.password_properties.all(u, !(string(self.kafka_rest_proxy.password_properties[u]).split(',')[0].trim() in ex))) &&
-      (!(self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
-      (self.kafka_rest_proxy.jaas_conf_secret != null && self.kafka_rest_proxy.jaas_conf_secret != '') ||
-      self.kafka_rest_proxy.jaas_conf == null ||
-      !ex.exists(e, self.kafka_rest_proxy.jaas_conf.contains('"' + e + '"') || self.kafka_rest_proxy.jaas_conf.contains("'" + e + "'"))))) &&
+      self.kafka_rest_proxy.password_properties.all(u, !(string(self.kafka_rest_proxy.password_properties[u]).split(',')[0].trim() in ex))))) &&
       (context.mode != 'install' || ui.kafkaPasswords != 'inline' ||
       ((self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
       (self.kafka.listeners.all(k, self.kafka.listeners[k].sasl == null || ((self.kafka.listeners[k].publicAddress != null && self.kafka.listeners[k].publicAddress != '') || (self.kafka.listeners[k].directReplicaRouting != null && self.kafka.listeners[k].directReplicaRouting.enabled == true)) ||
@@ -1678,12 +1675,26 @@ rules:
       (self.kafka.secrets.inter_broker_password == null || !(self.kafka.secrets.inter_broker_password in ex)) &&
       (self.kafka.secrets.controller_password == null || !(self.kafka.secrets.controller_password in ex))))))
     mirrors: kafka.validateNoExamplePasswords
-    paths: [kafka.listeners, kafka.secrets.inter_broker_password, kafka.secrets.controller_password, kafka_rest_proxy.password_properties, kafka_rest_proxy.jaas_conf]
+    paths: [kafka.listeners, kafka.secrets.inter_broker_password, kafka.secrets.controller_password, kafka_rest_proxy.password_properties]
     message: >-
       A password here is one this chart has published as an example (`your-admin-password`, `your-password`,
       `tgtgtg` and others), so anyone who can reach Kafka could log in with it. Set your own, or take the broker
-      passwords from a secret under Broker passwords. With a broker credentials secret, the REST Proxy's JAAS file
-      must come from a secret too.
+      passwords from a secret under Broker passwords.
+  # The REST Proxy JAAS clause of kafka.validateNoExamplePasswords, on its own so it shows (and blocks) on the REST
+  # Proxy step, where the user can fix it, not on the Broker passwords step.
+  - rule: >-
+      [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword', 'THE_ADMIN_PASSWORD', 'THE_CLICKHOUSE_PASSWORD', 'THE_CLIENT_ADMIN_PASSWORD', 'THE_KAFKA_PASSWORD', 'THE_KAFKA_UI_PASSWORD', 'THE_KEYSTORE_PASSWORD', 'THE_PUBLIC_USER_PASSWORD']].all(ex,
+      !self.kafka_rest_proxy.enabled ||
+      !(self.kafka.credentialsSecretName != null && self.kafka.credentialsSecretName != '') ||
+      (self.kafka_rest_proxy.jaas_conf_secret != null && self.kafka_rest_proxy.jaas_conf_secret != '') ||
+      self.kafka_rest_proxy.jaas_conf == null ||
+      !ex.exists(e, self.kafka_rest_proxy.jaas_conf.contains('"' + e + '"') || self.kafka_rest_proxy.jaas_conf.contains("'" + e + "'")))
+    mirrors: kafka.validateNoExamplePasswords
+    paths: [kafka_rest_proxy.jaas_conf_secret, kafka_rest_proxy.jaas_conf]
+    message: >-
+      The broker passwords come from a credentials secret, so the REST Proxy's JAAS file must come from a secret
+      too: the default one logs in with a published example password. Choose From a secret under REST Proxy JAAS
+      file (README: REST Proxy credentials), or turn the REST Proxy off.
   - when: context.mode == 'upgrade'
     rule: >-
       [['your-admin-password', 'your-user-password', 'your-public-user-password', 'your-inter-broker-password', 'your-controller-password', 'your-password', 'tgtgtg', 'HfcgCHp32e', 'ayd8iJwqXe', 'fkor3Dro52oodA', 'password213', 'password214', 'adminPassword', 'THE_ADMIN_PASSWORD', 'THE_CLICKHOUSE_PASSWORD', 'THE_CLIENT_ADMIN_PASSWORD', 'THE_KAFKA_PASSWORD', 'THE_KAFKA_UI_PASSWORD', 'THE_KEYSTORE_PASSWORD', 'THE_PUBLIC_USER_PASSWORD']].all(ex,
@@ -1693,7 +1704,8 @@ rules:
       (self.kafka.listeners[k].sasl.passwords == null || self.kafka.listeners[k].sasl.passwords.split(',').all(p, !(p.trim() in ex))))) &&
       (self.kafka.secrets.inter_broker_password == null || !(self.kafka.secrets.inter_broker_password in ex)) &&
       (self.kafka.secrets.controller_password == null || !(self.kafka.secrets.controller_password in ex)))))
-    severity: warning
+    # info, not warning: a warning blocks Upgrade, and the chart lets these brokers keep running.
+    severity: info
     paths: [kafka.listeners, kafka.secrets.inter_broker_password, kafka.secrets.controller_password]
     message: >-
       This cluster runs on passwords this chart published as examples, so anyone who can reach Kafka can log in as

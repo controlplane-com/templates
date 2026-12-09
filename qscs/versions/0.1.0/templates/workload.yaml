@@ -22,6 +22,9 @@ spec:
         - {name: QSCS_BOOTSTRAP_MODE, value: auto-cpln}
         - {name: QSCS_INITIAL_LOCATION, value: {{ .Values.initialLocation | quote }}}
         - {name: QSCS_REPLICA_NAME, value: "cpln://reference/metadata.name"}
+        - {name: QSCS_DISABLE_BROWSER_NAVIGATION, value: {{ ternary "0" "1" .Values.browserNavigation | quote }}}
+        - {name: QSCS_CORS_ALLOWED_ORIGINS, value: {{ .Values.corsAllowedOrigins | toJson | quote }}}
+        - {name: QSCS_DISABLE_TELEMETRY, value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}}
         {{- if .Values.publicTopology }}
         - {name: QSCS_PUBLIC_TOPOLOGY, value: "1"}
         {{- end }}

@@ -30,6 +30,27 @@ steps:
       advanced: true
       description: Leave empty to use the origin host. HTTPS SNI and certificate verification use the
         origin URL.
+    - path: browserNavigation
+      type: boolean
+      label: Enable browser navigation deltas
+      description: Injects QSCS helper and loader scripts for this origin. Disable to avoid script
+        injection; repeated HTML visits may use more bandwidth, while proxying, shared caching and
+        replication remain enabled.
+    - path: corsAllowedOrigins
+      type: list
+      label: CORS caller origins
+      advanced: true
+      item:
+        type: string
+        label: HTTP(S) origin
+        pattern: '^(\*|https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$'
+      description: Defaults to [] (no QSCS-added CORS headers). Use ["*"] to allow any caller origin, or
+        list exact origins. Explicit upstream CORS headers remain authoritative.
+    - path: telemetryEnabled
+      type: boolean
+      label: Send operational telemetry
+      description: Sends event, origin-health and latency reports to Spook monitoring. Disable to stop
+        those outbound reports; enrollment, licensing, history archiving and local Prometheus remain enabled.
   - title: Placement
     description: The initializer is one node. Add one location entry for each additional node; repeating
       a location puts nodes together. Node quantities are unlimited; infrastructure charges still apply.
@@ -107,7 +128,7 @@ steps:
       format: image
       label: Container image
       advanced: true
-      description: Use latest or an approved immutable image. Dynamic tag updates are disabled.
+      description: Defaults to the digest-pinned 4.3.41 image. The tag is human-readable; the digest pins the exact published image.
     - path: publicCIDRs
       type: list
       label: Public client networks

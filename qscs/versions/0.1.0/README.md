@@ -8,10 +8,10 @@ See the [QSCS documentation](https://spooksystems.io/documentation/) for origin 
 
 - Use an existing GVC, or create one with your chosen regions directly in the marketplace deployment form. This template uses explicit static GVC locations.
 - Have a reachable HTTP(S) upstream application. Use its base URL, for example `https://origin.example.net`, or a bare hostname/IP with an optional port, such as `203.0.113.110:80`. Bare addresses use HTTP; use `https://` explicitly for HTTPS, even on port 443. Do not include credentials, a path prefix, query or fragment.
-- Allow outbound access to the upstream, plus HTTPS to `spooksystems.org` (enrollment and management) and `monitoring.spooksystems.org` (telemetry). The template permits outbound connections and restricts internal inbound traffic to this workload.
+- Allow outbound access to the upstream, plus HTTPS to `spooksystems.org` (enrollment and management) and `monitoring.spooksystems.org` (history archiving and, when enabled, operational telemetry). The template permits outbound connections and restricts internal inbound traffic to this workload.
 - Budget storage **per replica**. The default is one 10 GiB XFS volume per node: two nodes allocate 20 GiB in total, before snapshots or provider billing overhead.
 
-The public image is `spooksystems/qscs:latest`. Select locations compatible with the image's published platform; the image tested for this candidate is Linux x86-64. No Docker Hub credential is needed to pull the public image, subject to registry rate limits.
+The default image is `docker.io/spooksystems/qscs:4.3.41@sha256:bd581daff73dd39dc44279b5fbc3ba656bce2c3d8e72720185e49d932ca2ddc0`. The tag identifies the release; the digest pins the exact published image because Docker Hub tags are mutable by default. Select locations compatible with the image's published platform; the image is Linux x86-64. No Docker Hub credential is needed to pull the public image, subject to registry rate limits.
 
 ## Deploy
 
@@ -40,7 +40,10 @@ The peer listener on TCP 4443 and the join listener on HTTP 4444 are required fo
 | `additionalNodes` | `[]` | One location entry per extra node; repeated locations create additional replicas there |
 | `frontend` | Empty | Discover the `.cpln.app` hostname; override with a bare hostname if needed |
 | `upstream` | Empty | Optional upstream Host header override; HTTPS connection/SNI validation still uses the origin URL |
-| `image` | `spooksystems/qscs:latest` | Public image; an immutable digest can be used for controlled releases |
+| `browserNavigation` | `true` | Inject the QSCS browser helper and loader and enable HTML navigation deltas for this release's origin |
+| `corsAllowedOrigins` | `[]` | Origins permitted by QSCS CORS defaults and local preflights for this release's origin |
+| `telemetryEnabled` | `true` | Send operational event, origin-health and latency telemetry to Spook monitoring |
+| `image` | `docker.io/spooksystems/qscs:4.3.41@sha256:bd581daff73dd39dc44279b5fbc3ba656bce2c3d8e72720185e49d932ca2ddc0` | Public release tag with digest pin for the exact published image |
 | `resources.cpu` | `500m` | CPU reservation per node |
 | `resources.memory` | `512Mi` | Memory per node; size for the application and cached state |
 | `publicCIDRs` | `["0.0.0.0/0"]` | Permitted public client networks |
@@ -50,6 +53,42 @@ The peer listener on TCP 4443 and the join listener on HTTP 4444 are required fo
 | `storage.createFinalSnapshot` | `true` | Request final snapshots when storage is deleted |
 | `storage.snapshotRetention` | `7d` | Final snapshot retention |
 | `claimedDeployment` | `false` | Deprecated compatibility setting; ignored |
+
+Set `browserNavigation: false` in `values.yaml` to disable injection of
+`/.qscs/helpers/client.js` and `/.qscs/browser/loader.js` for the frontend
+configured by this release. The chart passes
+`QSCS_DISABLE_BROWSER_NAVIGATION=1` to each replica. With an explicit `frontend`,
+that hostname is targeted; otherwise QSCS uses the generated
+`CPLN_GLOBAL_ENDPOINT`. Other origins assigned to the node are not changed.
+
+Disabling this option also disables native HTML navigation deltas for the
+targeted origin. Repeat visits may transfer more HTML bytes, and applications
+that rely on the injected `window.qscs` API must load their own helper. QSCS
+proxying, shared caching, and replication remain enabled.
+
+`corsAllowedOrigins` uses serialized browser origins (scheme, hostname and
+optional non-default port; no path or trailing slash). By default, `[]` omits
+QSCS-added CORS headers. Use `["*"]` to allow any caller origin, or specify
+caller origins such as `["https://portal.example.com"]`. These are the sites
+allowed to call the QSCS frontend cross-origin, not the QSCS frontend hostname
+itself. Same-origin browser requests do not require CORS headers.
+
+Set `telemetryEnabled: false` to stop QSCS's outbound event, origin-health and
+synthetic latency reports to Spook monitoring. This passes
+`QSCS_DISABLE_TELEMETRY=1` to each replica. Enrollment, licensing, authority
+check-ins and history archiving remain enabled. This option also leaves
+Control Plane's local Prometheus collection and the QSCS metrics endpoint
+available; configure `QSCS_METRICS_LISTEN` as described below if using the
+private listener.
+
+An explicit upstream `Access-Control-Allow-Origin` remains authoritative on
+proxied responses; QSCS does not replace it with a wildcard or with this list.
+QSCS supplies its configured origin only when the upstream has no
+`Access-Control-Allow-Origin`. Preflight `OPTIONS` requests are answered locally
+and use this setting because they are not forwarded to the upstream. Existing
+upstream allow-method, allow-header and expose-header fields are also preserved.
+If those explicit lists omit headers required by QSCS browser deltas or streams,
+those features may not work cross-origin; same-origin requests are unaffected.
 
 GVC/org/workload/replica metadata, security IDs, ports and bootstrap environment variables are supplied by the template/platform. Inheriting custom GVC environment variables is not required. No privileged init container, mounted API token or user-written startup command is needed.
 

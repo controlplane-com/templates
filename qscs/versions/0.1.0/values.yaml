@@ -9,7 +9,10 @@ claimedDeployment: false # Deprecated compatibility value; no effect. Quantity l
 
 frontend: "" # Optional public hostname. Empty uses Control Plane's generated global endpoint.
 upstream: "" # Optional upstream HTTP Host header; TLS SNI still uses the origin hostname.
-image: spooksystems/qscs:latest # Resolved at deployment; dynamic image updates are disabled.
+browserNavigation: true # Set false to disable helper/loader injection and HTML navigation deltas for this release's origin.
+corsAllowedOrigins: [] # Disable QSCS-added CORS headers for this origin; upstream CORS headers remain authoritative.
+telemetryEnabled: true # Set false to disable outbound operational telemetry; local Prometheus remains available.
+image: docker.io/spooksystems/qscs:4.3.41@sha256:bd581daff73dd39dc44279b5fbc3ba656bce2c3d8e72720185e49d932ca2ddc0 # Exact published 4.3.41 image.
 resources:
   cpu: 500m # Per replica. Adjust for application workload.
   memory: 512Mi # Per replica. Adjust for response size and retained working state.

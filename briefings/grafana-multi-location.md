@@ -36,7 +36,7 @@
 | `policy` (GVC) `{release}-grafana-gvc-policy` | 2.0.0. `view` on the ONE install GVC for the shared identity, so both boot wrappers can read its location list. Never `target: all` |
 | `identity` + `policy` | **One** identity shared by every Grafana workload; `reveal` on exactly the secrets they mount. No cloud bindings — this chart touches no object storage. **The rendered policy is byte-identical in both alerting modes** (verified) |
 | `secret` `{release}-grafana-datasources` | Datasource provisioning file, mounted by every Grafana workload. Only when `datasources.definitions` is set |
-| subchart `postgres-multi-location` (aliased `postgresML`) | The app database: HAProxy leader endpoint per location, one Patroni primary, async replicas |
+| subchart `postgres-multi-location` (aliased `postgresML`, 3.0.0) | The app database: HAProxy leader endpoint per location (Grafana's only path in), one Patroni primary, async replicas. From 3.0.0 the members and etcd admit only the database's own workloads |
 | subchart `redis-multi-location` (aliased `redisML`) | **Only with alerting HA on.** `{release}-redis` + `{release}-sentinel`, 1 each per location, plus 2 volumesets, 2 identities, 2 policies, 2 config secrets |
 
 - Document count: **17** with HA off (identical to 1.0.0), **26** with HA on at 3 locations.
@@ -468,3 +468,28 @@ extra or a missing location.
 - **2.1.0 (2026-12-02): postgres-multi-location 2.0.0 → 2.1.0, redis-multi-location 3.0.0 → 3.1.0.** Database image moves to patroni-postgres 0.8 (CVE-2026-103484; the upgrade restarts the members, ~2 min write interruption); database and Redis volumes take daily snapshots (work item 5219); backup identities no longer carry `cpln-connector` (work item 5619; the README's AWS step no longer says it does). E2E onboarded: `tests/` (Grafana + alerting evaluator healthy on the stretched DB, admin login 200/401, a dashboard saved via the API reads back from every location's Patroni member; 3 locations, upgrade from 2.0.0). Not yet drift-proven, so no `driftBlocks`.
 
 - **etcd volume snapshots (2.2.0, work item 5219):** postgres-multi-location 2.1.0 → 2.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgresML.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.
+
+## 3.0.0 — postgres-multi-location 3.0.0 (2026-12-10, #5592 §3, security bundle B)
+
+- **Dependency:** `postgresML` 2.2.0 → **3.0.0** (published). Nothing else in the chart's behaviour changes.
+- **What 3.0.0 of the database does, as seen from Grafana:** the Patroni members admit only the database's
+  own workloads (`{release}-postgres`, `-postgres-proxy`, plus `-postgres-pgbouncer` / `-postgres-backup`
+  when on); etcd admits only `{release}-etcd` and `{release}-postgres` (pml overrides the etcd subchart's
+  `etcd-ml.validateNoLegacyGvc` helper to set that list, and the override still wins three levels down
+  under this chart's alias — confirmed in `helm template`); Patroni REST changes need user `patroni` + the
+  credentials secret's password; the members delete the 2.x `postgresql.authentication` block from the DCS
+  on first start. `postgresML.internalAccess` now governs only the proxy (and PgBouncer).
+- **Grafana was already proxy-only** (`grafana-ml.postgres.host` = `{release}-postgres-proxy`), so no
+  wiring changed. New render-time refusal `grafana-ml.validateDatabaseEntry`: `postgresML.proxy.enabled:
+  false` fails (it removes Grafana's only endpoint and reopens the members to `internalAccess`); mirrored
+  by the wizard rule that already blocked it. values.yaml still does not expose the key.
+- **Why MAJOR:** no values change for an existing user, but a client path breaks on upgrade (anything
+  outside the release talking to a member or etcd directly), matching pml's own MAJOR.
+- **Wizard:** upgrade note for 2.x → 3.0.0; the database-access description now says it covers the proxy
+  only. The pre-existing `DOCS_DUPLICATE` lint warning (second `#datasources-as-code` link) was removed.
+- **E2E:** baseline 3.0.0 (same shape as 2.2.0, `upgradeFrom: 2.2.0`). New `since: 3.0.0` checks:
+  `grafana-reaches-only-the-proxy` (from the Grafana container: proxy `/healthz` 200, member `:8008`
+  and etcd `:2379` give no answer), `patroni-rest-needs-auth` (401 / 401 / 200 + etcd answers a member,
+  the positive control), `dcs-has-no-password` (after the upgrade from 2.2.0 the DCS holds no password).
+  The existing checks (database ok, admin login, dashboard in every location) prove Grafana works after
+  install and after the upgrade. Our test slots have no 2+-location GVC, so CI is the live proof.

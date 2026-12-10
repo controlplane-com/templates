@@ -2,12 +2,12 @@ apiVersion: v2
 name: grafana-multi-location
 description: Grafana dashboards and alerting across locations, on one stretched PostgreSQL cluster, surviving a region loss
 type: application
-version: 2.2.0
+version: 3.0.0
 appVersion: "13.1.3"
 
 annotations:
   created: "2026-08-11"
-  lastModified: "2026-12-04"
+  lastModified: "2026-12-10"
   createsGvc: false
 
 dependencies:
@@ -18,9 +18,12 @@ dependencies:
   # convert while vendoring a GVC-creating child, so this pin is load-bearing:
   # 1.x renders its own `kind: gvc` and reads `global.gvc`, both of which this
   # chart no longer supplies.
+  # 3.0.0 locks the cluster's internals: the Patroni members admit only this
+  # release's own database workloads (Grafana goes through the proxy), etcd
+  # admits only the Patroni workload, and Patroni REST changes need credentials.
   - name: postgres-multi-location
     alias: postgresML
-    version: 2.2.0
+    version: 3.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
   # Rendered ONLY when alerting.highAvailability.enabled is true. 3.0.0 is the
   # GVC-free version, and also the first to offer the Valkey engine (exposed

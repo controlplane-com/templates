@@ -174,12 +174,14 @@ postgresML:
     # `database`. If it does not exist the deployment wedges waiting on it.
     credentialsSecretName: my-grafana-db-credentials
 
-  # The database tier's own internal firewall. Leave it at same-gvc unless you
-  # have a reason not to: this chart's Grafana workloads are NOT added to the
-  # subchart's list automatically (a parent cannot inject a rendered name into a
-  # subchart's values), so switching to workload-list without listing them cuts
-  # Grafana off from its own database. The chart refuses to render in that state
-  # and prints the exact links to add.
+  # Who may connect to the database's leader-routing proxy, the one endpoint
+  # Grafana uses. The PostgreSQL members themselves admit only the database's own
+  # workloads, and etcd only the members; neither is configurable. Leave this at
+  # same-gvc unless you have a reason not to: this chart's Grafana workloads are
+  # NOT added to the subchart's list automatically (a parent cannot inject a
+  # rendered name into a subchart's values), so switching to workload-list
+  # without listing them cuts Grafana off from its own database. The chart
+  # refuses to render in that state and prints the exact links to add.
   internalAccess:
     type: same-gvc # options: same-gvc, same-org, workload-list
     workloads: []

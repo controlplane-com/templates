@@ -739,6 +739,23 @@ list, and a duplicated etcd member name two subcharts down.
 {{- end -}}
 {{- include "grafana-ml.validateConnectionBudget" . -}}
 {{- include "grafana-ml.validateSubchartFirewall" . -}}
+{{- include "grafana-ml.validateDatabaseEntry" . -}}
+{{- end }}
+
+{{/*
+Grafana reaches its database ONLY through the subchart's leader-routing proxy
+({release}-postgres-proxy, see grafana-ml.postgres.host), which runs in every
+location. postgres-multi-location renders that proxy unless proxy.enabled and
+pgbouncer.enabled are both false, and from 3.0.0 its PostgreSQL members admit
+only the database's own workloads whenever the proxy runs. With the proxy off
+there is no endpoint Grafana is pointed at, and the members would fall back to
+internalAccess and become the entry point, so refuse that render. This chart's
+values.yaml does not expose the key; it can only arrive from a YAML override.
+*/}}
+{{- define "grafana-ml.validateDatabaseEntry" -}}
+{{- if eq (toString (dig "proxy" "enabled" true (.Values.postgresML | default dict))) "false" -}}
+{{- fail "grafana-multi-location: postgresML.proxy.enabled must stay true. Grafana reaches its database only through the leader-routing proxy ({release}-postgres-proxy) in every location; the PostgreSQL members admit only the database's own workloads. Remove postgresML.proxy.enabled from your values." -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -766,7 +783,7 @@ legitimate configuration denies these workloads to each other.
 {{- $have := dig "internalAccess" "workloads" list (.Values.postgresML | default dict) | default list -}}
 {{- range $need -}}
 {{- if not (has . $have) -}}
-{{- fail (printf "grafana-multi-location: postgresML.internalAccess.type is 'workload-list' but postgresML.internalAccess.workloads does not include %s. The database tier's firewall list governs who may reach HAProxy on 5432 and 8404, so Grafana would never get past its database readiness gate and every instance would restart-loop with no firewall error anywhere. Add these entries: %s" . (join ", " $need)) -}}
+{{- fail (printf "grafana-multi-location: postgresML.internalAccess.type is 'workload-list' but postgresML.internalAccess.workloads does not include %s. The database tier's firewall list governs who may reach its proxy (HAProxy on 5432 and 8404), the only database endpoint Grafana uses, so Grafana would never get past its database readiness gate and every instance would restart-loop with no firewall error anywhere. Add these entries: %s" . (join ", " $need)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

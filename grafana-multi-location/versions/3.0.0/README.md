@@ -15,7 +15,7 @@ Grafana, use the `grafana` template instead.
 - **Alert evaluator workload** (`{release}-grafana-alerting`, standard) — the same image, **exactly one replica**, in `alerting.location` only, never public. This is the only instance that evaluates rules. Optional: not created when `alerting.highAvailability.enabled` is true, or when `alerting.enabled` is false.
 - **Identity and policies** — one identity shared by every Grafana workload, with `reveal` on exactly the secrets they mount (identical in both alerting modes), plus a second policy granting `view` on the one install GVC so the boot check can read its location list.
 - **Datasource secret** (`{release}-grafana-datasources`) — the provisioning file, mounted by every Grafana workload. Optional (`datasources.definitions`).
-- **App database** (`postgres-multi-location` subchart) — one Patroni cluster stretched across the same locations, with its own HAProxy tier per location and an etcd consensus store.
+- **App database** (`postgres-multi-location` subchart) — one Patroni cluster stretched across the same locations, with its own HAProxy tier per location and an etcd consensus store. Grafana connects only through the HAProxy tier; the PostgreSQL members admit only the database's own workloads, etcd only the members, and the Patroni REST API refuses changes without credentials.
 - **Alerting coordination** (`redis-multi-location` subchart) — one Redis and one Sentinel per location, coordinating exactly-once notification delivery. Optional: **only** when `alerting.highAvailability.enabled` is true.
 
 Grafana is stateless here: users, dashboards, datasources, alert rules, alert state and sessions all
@@ -62,6 +62,27 @@ live in the shared database. There is no volume, no session affinity and nothing
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account). Supported providers:
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
+
+## Upgrading from 2.x
+
+3.0.0 moves the bundled app database to postgres-multi-location 3.0.0 (from 2.2.0), which locks down the
+database's internals. `helm upgrade` in place with the same values file and secrets; there is nothing to
+add. Grafana itself is unaffected: it reaches the database only through the proxy, as before.
+
+- **Only the database's own workloads can reach the PostgreSQL members directly** (port 5432 and the
+  Patroni REST API on 8008), and **only the members can reach etcd**. A client of yours that connected
+  to a member by its `replica-{i}.{release}-postgres…` address, or to etcd, stops working: point it at
+  `{release}-postgres-proxy.{gvc}.cpln.local:5432`. `postgresML.internalAccess` now governs the proxy only.
+- **The Patroni REST API needs credentials for anything that changes the cluster** (switchover,
+  failover, restart, reinitialize, `PATCH /config`): user `patroni`, password = the `password` key of the
+  secret named by `postgresML.postgres.credentialsSecretName`. Reads stay open. The commands are in the
+  `postgres-multi-location` template's "Operating the cluster" section.
+- **The database password is removed from the Patroni configuration in etcd.** 2.x stored it there,
+  readable by anyone who could reach the members; the members delete it on their first start after the
+  upgrade.
+- `postgresML.proxy.enabled: false` is now refused at render: it removes the only endpoint Grafana uses.
+- The upgrade restarts every database member together, like every upgrade of this chart: stop alert-rule
+  and dashboard edits first (see Important Notes).
 
 ## Upgrading from 2.0.0
 
@@ -338,8 +359,10 @@ internalAccess:
   #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
 ```
 
-The two subcharts keep their **own** firewall lists and add only their own workloads. Switching
-`postgresML.internalAccess.type` or `redisML.firewall.internalAllowType` to `workload-list` without
+The two subcharts keep their **own** firewall lists and add only their own workloads.
+`postgresML.internalAccess` governs the database's proxy, the one endpoint Grafana and any other client
+uses; the PostgreSQL members admit only the database's own workloads and etcd only the members, whatever
+it says. Switching `postgresML.internalAccess.type` or `redisML.firewall.internalAllowType` to `workload-list` without
 listing the Grafana workloads would cut Grafana off from its database or its alerting coordinator, so
 the chart refuses to render in that state and prints the exact links to add.
 
@@ -354,12 +377,14 @@ postgresML:
   postgres:
     credentialsSecretName: my-grafana-db-credentials
 
-  # The database tier's own internal firewall. Leave it at same-gvc unless you
-  # have a reason not to: this chart's Grafana workloads are NOT added to the
-  # subchart's list automatically (a parent cannot inject a rendered name into a
-  # subchart's values), so switching to workload-list without listing them cuts
-  # Grafana off from its own database. The chart refuses to render in that state
-  # and prints the exact links to add.
+  # Who may connect to the database's leader-routing proxy, the one endpoint
+  # Grafana uses. The PostgreSQL members themselves admit only the database's own
+  # workloads, and etcd only the members; neither is configurable. Leave this at
+  # same-gvc unless you have a reason not to: this chart's Grafana workloads are
+  # NOT added to the subchart's list automatically (a parent cannot inject a
+  # rendered name into a subchart's values), so switching to workload-list
+  # without listing them cuts Grafana off from its own database. The chart
+  # refuses to render in that state and prints the exact links to add.
   internalAccess:
     type: same-gvc # options: same-gvc, same-org, workload-list
     workloads: []
@@ -681,13 +706,14 @@ time; with HA on, `alerting.location` and `alerting.resources` are ignored.
 | Grafana UI / API (public) | `status.canonicalEndpoint` of `{release}-grafana` — `cpln workload get {release}-grafana --gvc {gvc} -o yaml` |
 | Grafana UI / API (internal) | `{release}-grafana.{gvc}.cpln.local:3000` |
 | Alert evaluator (internal only) | `{release}-grafana-alerting.{gvc}.cpln.local:3000` — dedicated-evaluator mode only |
-| App database | `{release}-postgres-proxy.{gvc}.cpln.local:5432` — always the current primary |
+| App database | `{release}-postgres-proxy.{gvc}.cpln.local:5432` — always the current primary; the members and etcd admit only the database's own workloads |
 | Alerting Redis (internal only) | `replica-0.{release}-redis.{location}.{gvc}.cpln.local:6379` — alerting HA only |
 | Alerting Sentinel (internal only) | `replica-0.{release}-sentinel.{location}.{gvc}.cpln.local:26379`, master name `mymaster` — alerting HA only |
 | Admin login | `admin.user`, and the password in the secret named by `admin.passwordSecretName` — `cpln secret reveal SECRET_NAME -o yaml` |
 
 ## Important Notes
 
+- **Upgrading from 2.x closes the database members and etcd to everything outside the database.** Grafana is unaffected; a client of yours that connected to a member or to etcd directly must move to the proxy. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the multi-location database, kept 7 days; its database volumes already snapshot daily. Set `postgresML.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **There is no upgrade path from 1.x.** 1.x created its own GVC; 2.0.0 deploys into an existing one, and a `helm upgrade` across that boundary deletes the old GVC and everything in it — the database volume sets included. The chart refuses to render on the 1.x `global.gvc` key, but the guard cannot see an upgrade run with no values at all. Follow [Migrating from 1.x](#migrating-from-1x): new release, restore the database, uninstall the old one.
 - **Create the admin password, encryption key and database credentials secrets before installing.** The chart does not create them; without them the deployment waits forever on secrets that do not exist.

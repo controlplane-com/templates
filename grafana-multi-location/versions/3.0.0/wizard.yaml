@@ -8,7 +8,7 @@ title: Grafana (multi-location)
 gvc:
   minLocations: 2
 
-# No `imports`. Both subcharts (postgres-multi-location 2.0.0 as postgresML, redis-multi-location 3.0.0
+# No `imports`. Both subcharts (postgres-multi-location 3.0.0 as postgresML, redis-multi-location 3.1.0
 # as redisML) read their location roster from Helm's `global.locations`, which the parent supplies at
 # the top level. Imported, their `global.locations` fields and every expression over them would bind to
 # `postgresML.global.locations` / `redisML.global.locations`, which Helm ignores (measured: setting
@@ -37,6 +37,17 @@ steps:
               every workload, volume set and identity in it, including the database volumes. Install 2.0.0 as a
               new release into an existing GVC, restore a dump of the old database into it, then uninstall the
               old release. See [Migrating from version 1](#migrating-from-version-1).
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.0.0') >= 0 && semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              From 3.0.0 the bundled database admits only its own workloads on its PostgreSQL members (port 5432
+              and the Patroni REST API on 8008), only those members can reach its etcd, and changes through the
+              Patroni REST API need user `patroni` and the database credentials secret's password. Grafana is
+              unaffected: it connects through the proxy. A client of yours that connects to a member or to etcd
+              directly stops working; point it at RELEASE-postgres-proxy.
           - type: note
             severity: warning
             when: context.mode == 'install'
@@ -957,7 +968,6 @@ steps:
               (`http://WORKLOAD_NAME.GVC_NAME.cpln.local:9095`): a name that does not resolve shows only
               "upstream connect error ... connection timeout" in the panels.
       - title: Datasource credentials
-        docs: "#datasources-as-code"
         fields:
           - path: datasources.credentialSecrets
             type: list
@@ -1076,6 +1086,7 @@ steps:
             description: Grafana's database endpoint; it stays on.
         rules:
           - rule: self.postgresML.proxy.enabled != false
+            mirrors: grafana-ml.validateDatabaseEntry
             paths: [postgresML.proxy.enabled]
             message: >-
               postgresML.proxy.enabled must stay on: Grafana reaches its database only through the leader-routing
@@ -1093,8 +1104,9 @@ steps:
             widget: cards
             required: true
             description: >-
-              Applies to the database members and the proxy, never published to the internet. Grafana is not
-              added to this list automatically.
+              Applies to the database's proxy, where Grafana and any other client connect; it is never published
+              to the internet. The database members admit only the database's own workloads, and etcd only the
+              members. Grafana is not added to this list automatically.
             options:
               - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
               - { value: same-org, label: Same org, description: Any workload in this org. }

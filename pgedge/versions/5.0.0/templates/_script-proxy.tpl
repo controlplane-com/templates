@@ -182,7 +182,11 @@ frontend health_status
 backend pgedge_local_preferred
   mode tcp
   option pgsql-check user ${PG_CHECK_USER}
-  default-server inter 3s downinter 10s fall 2 rise 1 on-marked-down shutdown-sessions resolvers mesh resolve-prefer ipv4 init-addr last,libc,none${SERVERS}
+  # on-marked-up shutdown-backup-sessions: when a preferred node returns, the
+  # sessions still open on a fallback node are closed, so PgBouncer reconnects
+  # and the location writes to one node again (otherwise pooled connections
+  # stay on the fallback for up to server_lifetime while new ones go back).
+  default-server inter 3s downinter 10s fall 2 rise 1 on-marked-down shutdown-sessions on-marked-up shutdown-backup-sessions resolvers mesh resolve-prefer ipv4 init-addr last,libc,none${SERVERS}
 EOF
 
 echo "Rendered HAProxy config:"

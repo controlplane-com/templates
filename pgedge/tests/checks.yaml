@@ -327,6 +327,26 @@ checks:
       stdout: "^NEVER_CALLED$"
     timeoutSeconds: 240
 
+  - id: refuses-concurrent-index
+    description: >-
+      CREATE INDEX CONCURRENTLY, which Spock does not replicate, is refused for the application user,
+      while a plain CREATE INDEX is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="cic_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T" (id int primary key, v text)" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index concurrently "$T"_c on "$T" (v)" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index "$T"_p on "$T" (v)" >/dev/null 2>&1 && echo PLAIN_ACCEPTED
+    expect:
+      stdout: "(?s)CREATE INDEX CONCURRENTLY does not replicate.*^PLAIN_ACCEPTED$"
   - id: refuses-app-functions-in-copied-code
     description: >-
       A CHECK constraint that calls a function the application defined, or a built-in that runs SQL text,

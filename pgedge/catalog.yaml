@@ -68,7 +68,7 @@ prerequisites:
     keys: [username, password, database]
     valuesPath: postgres.credentialsSecretName
     required: true
-    description: Database credentials, also used for the PgBouncer admin console. Create it before installing; when it is missing the workload waits with no logs.
+    description: Credentials of the application user (username, password, database). Create it before installing; when it is missing the workload waits with no logs.
   - kind: secret
     secretType: dictionary
     keys: [password]

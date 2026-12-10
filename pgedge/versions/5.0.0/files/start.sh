@@ -446,6 +446,22 @@ GRANT EXECUTE ON FUNCTION pgedge.refuse_untrusted_code() TO PUBLIC;
 DROP EVENT TRIGGER IF EXISTS pgedge_refuse_untrusted_code;
 CREATE EVENT TRIGGER pgedge_refuse_untrusted_code ON ddl_command_end
   EXECUTE FUNCTION pgedge.refuse_untrusted_code();
+CREATE OR REPLACE FUNCTION pgedge.refuse_concurrent_index() RETURNS event_trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  IF current_setting('is_superuser') = 'on' THEN RETURN; END IF;
+  -- Spock does not replicate the CONCURRENTLY forms: the index would exist on
+  -- one node only (a UNIQUE one would be enforced there only).
+  IF current_query() ~* '\mconcurrently\M' THEN
+    RAISE EXCEPTION 'pgedge: % CONCURRENTLY does not replicate to the other nodes', tg_tag
+      USING HINT = 'Run it without CONCURRENTLY (it then replicates), or ask the administrator to run it on every node (README, "Schema Changes").';
+  END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION pgedge.refuse_concurrent_index() TO PUBLIC;
+DROP EVENT TRIGGER IF EXISTS pgedge_refuse_concurrent_index;
+CREATE EVENT TRIGGER pgedge_refuse_concurrent_index ON ddl_command_start
+  WHEN TAG IN ('CREATE INDEX', 'DROP INDEX')
+  EXECUTE FUNCTION pgedge.refuse_concurrent_index();
 SQL
 "${PG_BIN}/pg_ctl" -D "${PGDATA}" -w -m fast stop >/dev/null
 log "local setup done (roles, database '${PG_DATABASE}', extensions)"
@@ -1071,7 +1087,13 @@ SQL
           || warn "could not remove ${gone}: $(tail -n 1 "${RUN_DIR}/daemon.err")"
       done
     fi
-    sleep 15
+    # Between passes, an open node re-aligns its sequences every 2 s: after a
+    # failover or failback the previous node's last inserts keep arriving for a
+    # few seconds, and each one could otherwise be handed out again here.
+    for _ in 1 2 3 4 5 6 7; do
+      sleep 2
+      [ "$(cat "${GATE_STATE}")" = open ] && align_sequences
+    done
   done
 ) &
 

@@ -71,3 +71,27 @@ checks:
       stdout: "^PERSISTED$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: workload-list-keeps-quorum
+    description: >-
+      With internal_access.type workload-list and no workload listed, every member still answers a health
+      proposal over its client URL from member 2, through the internal firewall: the chart added the etcd
+      workload itself to the list. 1.5.0 renders the same values with an empty list, which blocks the members
+      from each other.
+    issue: "#5592"
+    since: 1.6.0
+    scenarios: "\\[wlist\\]"
+    exec:
+      workload: "{release}-etcd"
+      container: etcd
+      replica: "{release}-etcd-2"
+      shell: bash
+      script: |
+        healthy=$(etcdctl endpoint health --cluster --command-timeout=5s 2>&1 | grep -c ' is healthy: ')
+        M="e2e-wlist-$(date +%s%N)"
+        etcdctl --command-timeout=5s put /e2e/wlist "$M" >/dev/null && got=$(etcdctl --command-timeout=5s get /e2e/wlist --print-value-only)
+        echo "HEALTHY $healthy WANT {members} READ ${got:-none}"
+    expect:
+      stdout: '^HEALTHY (\d+) WANT \1 READ e2e-wlist-'
+    retries: 8
+    retryDelaySeconds: 15

@@ -1,3 +1,14 @@
+# Release Notes - Version 5.0.0
+
+## What's New
+
+- **Published example passwords no longer run a new cluster**: the default broker passwords (`your-admin-password` and the others) and every password this chart's values comments or README have shown as an example work for anyone who can reach a listener. A new cluster (or a broker with an empty log directory: an added replica, a replaced volume set) now refuses to start while any broker password (inline or from `kafka.credentialsSecretName`) is one of them, and logs `REFUSING TO START` with the value keys, never the values. Every key and default is unchanged from 4.x.
+- **Running clusters keep running**: a broker whose log directory already holds cluster data starts on an example password and logs a `WARNING` naming the keys, so an upgrade never takes a running cluster down. See "Upgrading from 4.x" in the README to change them. A plain `helm upgrade` (with `.Release.IsUpgrade`) refuses them before anything changes; `cpln helm upgrade` renders like `helm template` and relies on the broker check.
+- **Refused at install and upgrade**: an example password on a public listener (set inline; one from the credentials secret refuses on a new cluster and logs `WARNING: PUBLIC LISTENER` on a broker that holds data), in REST Proxy `password_properties`, or in REST Proxy `jaas_conf` while the broker passwords come from a credentials secret (then `jaas_conf_secret` is required).
+- **REST Proxy logs in with your admin password**: with inline broker passwords, a `jaas_conf` that still logs in with `your-admin-password` now uses the admin password set on the listener.
+- The install wizard blocks example passwords on a new install, on a public listener and in the REST Proxy, and warns on an upgrade that keeps them.
+- Upgrading restarts the brokers and the REST Proxy.
+
 # Release Notes - Version 4.6.0
 
 ## What's New

@@ -324,13 +324,13 @@ SQL
 printf '%s\n' "${APP_PW_SHA}" > "${PGDATA}/pgedge-app-pw"
 lpsql -d "${PG_DATABASE}" -v app="${PG_USERNAME}" <<'SQL' >/dev/null
 SET spock.enable_ddl_replication = off;
--- The application owns schema public (PostgreSQL 15+ gives it to the database
--- owner, which is the admin). Schema public and everything in it belong to the
--- application, which may have dropped or replaced them: this runs on every
--- start, so it acts only on the state it expects and never fails on theirs.
+-- The application owns schema public (a new database's public belongs to
+-- pg_database_owner, i.e. the admin). Schema public and everything in it belong
+-- to the application, which may have dropped or replaced them: this runs on
+-- every start, so it acts only on the state it expects and never fails on theirs.
 SELECT format('ALTER SCHEMA public OWNER TO %I', :'app')
   FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
- WHERE n.nspname = 'public' AND r.rolsuper \gexec
+ WHERE n.nspname = 'public' AND (r.rolsuper OR r.rolname = 'pg_database_owner') \gexec
 CREATE EXTENSION IF NOT EXISTS spock;
 -- 4.x's auto-add event trigger: AutoDDL replaces it (the two must not be combined).
 DROP EVENT TRIGGER IF EXISTS spock_auto_replicate;

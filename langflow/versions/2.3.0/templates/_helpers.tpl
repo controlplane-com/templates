@@ -404,6 +404,9 @@ point at :6379 inside the GVC. Runs from templates/validate/redis/auth.yaml too.
 {{- define "langflow.validateSandbox" -}}
 {{- $s := .Values.executionSandbox -}}
 {{- if $s.enabled -}}
+{{- if and $s.identity (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" (toString $s.identity))) -}}
+{{- fail (printf "langflow: executionSandbox.identity %q must be the name of an identity in the sandbox GVC (lowercase letters, digits and dashes), not a link" (toString $s.identity)) -}}
+{{- end -}}
 {{- if not $s.gvc -}}
 {{- fail "langflow: executionSandbox.gvc is required when executionSandbox.enabled is true — the name of your org's sandbox GVC (cpln rest get /org/ORG_NAME/gvc/-sandbox prints it). See Execution sandbox in the README." -}}
 {{- end -}}

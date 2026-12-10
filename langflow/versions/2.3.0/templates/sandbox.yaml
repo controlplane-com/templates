@@ -1,12 +1,14 @@
 {{- if .Values.executionSandbox.enabled }}
 {{- $s := .Values.executionSandbox }}
 # The worker runs in the org's sandbox GVC, not the install GVC: every sandbox must live there.
+{{- if not $s.identity }}
 kind: identity
 name: {{ include "langflow.sandbox.name" . }}
 description: Langflow execution sandbox worker (keeps the worker out of the org's unbound sandbox pool)
 gvc: {{ $s.gvc }}
 tags: {{- include "langflow.tags" . | nindent 4 }}
 ---
+{{- end }}
 kind: workload
 name: {{ include "langflow.sandbox.name" . }}
 description: Langflow execution sandbox (Python Interpreter code runs here)
@@ -14,7 +16,7 @@ gvc: {{ $s.gvc }}
 tags: {{- include "langflow.tags" . | nindent 4 }}
 spec:
   type: stateful
-  identityLink: //gvc/{{ $s.gvc }}/identity/{{ include "langflow.sandbox.name" . }}
+  identityLink: //gvc/{{ $s.gvc }}/identity/{{ $s.identity | default (include "langflow.sandbox.name" .) }}
   containers:
     - name: dev
       image: build.cpln.io/public/agentbox-base:v1

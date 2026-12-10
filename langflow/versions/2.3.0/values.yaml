@@ -52,6 +52,7 @@ cplnMcp:
 executionSandbox:
   enabled: false
   gvc: ""                       # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name
+  identity: ""                  # an identity in the sandbox GVC the worker runs as, to give sandboxed code its access; "" = one the template creates, with no access
   runtime: runsc                # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
   egress: closed                # closed (no network from sandboxed code) or open (internet access)
   image: ""                     # image each run uses, e.g. python:3.12-slim (needs egress: open); "" = the worker's Debian python3

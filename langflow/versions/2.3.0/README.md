@@ -112,6 +112,7 @@ internalAccess:
 executionSandbox:
   enabled: false
   gvc: ""                       # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name
+  identity: ""                  # an identity in the sandbox GVC the worker runs as, to give sandboxed code its access; "" = one the template creates, with no access
   runtime: runsc                # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
   egress: closed                # closed (no network from sandboxed code) or open (internet access)
   image: ""                     # image each run uses, e.g. python:3.12-slim (needs egress: open); "" = the worker's Debian python3
@@ -132,11 +133,10 @@ Every sandbox in an org lives in the org's sandbox GVC, placed on the sandbox lo
 cpln rest get /org/ORG_NAME/gvc/-sandbox
 ```
 
-If it prints `"exists": false`, your org has no sandbox GVC yet: older orgs get one with their first sandbox. Create one sandbox first (in the Console under **Sandboxes**, or with CLI 3.20 or later as below, where `SANDBOX_GVC` is the `name` printed above), then install. Creating it needs `create` on GVCs. You can delete that sandbox afterwards; the GVC stays.
+**Scoping what sandboxed code can reach.** By default the template creates an identity for the worker with no access, so sandboxed code reaches nothing beyond what `egress` allows. To let it use a cloud resource, such as reading one bucket, create an identity in the sandbox GVC, give it exactly that access (a cloud account binding or a native network), and name it in `executionSandbox.identity`. The worker runs as that identity, and every run gets its access and nothing more. The template never changes that identity, and uninstalling leaves it in place. Workers bound to one identity share sessions and scaling, so give Langflow an identity of its own.
 
 ```bash
-cpln sandbox dev create --name first-sandbox --gvc SANDBOX_GVC
-cpln sandbox dev delete first-sandbox --gvc SANDBOX_GVC
+cpln identity create --name my-langflow-runs --gvc SANDBOX_GVC
 ```
 
 The worker is billed while awake and sleeps after `scaleToZeroDelay` idle seconds. A change of `egress` takes a few minutes to reach the worker. See [Sandboxes](https://docs.controlplane.com/concepts/sandbox).

@@ -506,7 +506,15 @@ steps:
             description: >-
               Your org's sandbox GVC, where every sandbox runs, on the sandbox location (currently
               `oci-us-ashburn-1`); Langflow itself can run in any GVC. `cpln rest get /org/ORG_NAME/gvc/-sandbox`
-              prints its name. If it prints `"exists": false`, create one sandbox under **Sandboxes** first.
+              prints its name.
+          - path: executionSandbox.identity
+            type: string
+            label: Sandbox identity
+            pattern: '^[a-z][a-z0-9-]*[a-z0-9]$'
+            patternMessage: Use the identity's name only, lowercase letters, digits and dashes.
+            description: >-
+              An identity in the sandbox GVC for the worker to run as, so sandboxed code gets its cloud and network
+              access and nothing more. Empty, the template creates an identity with no access.
           - path: executionSandbox.runtime
             type: enum
             label: Isolation
@@ -583,6 +591,10 @@ steps:
             cpu: { min: 250m }
             memory: { min: 512Mi }
         rules:
+          - rule: "!self.executionSandbox.enabled || self.executionSandbox.identity == '' || self.executionSandbox.identity.matches('^[a-z][a-z0-9-]*[a-z0-9]$')"
+            mirrors: langflow.validateSandbox
+            paths: [executionSandbox.identity]
+            message: Name an identity in the sandbox GVC, not a link.
           - rule: "!self.executionSandbox.enabled || self.executionSandbox.gvc != ''"
             mirrors: langflow.validateSandbox
             paths: [executionSandbox.gvc]

@@ -6,7 +6,7 @@ Automated vulnerability scanning for images stored in a Control Plane image regi
 
 - **daemon** (cron workload): runs on `schedule`, queries the registry for images that have never been scanned (or whose scan is older than `rescanAfter`), and orchestrates the scans.
 - **trivy-api** (sidecar on the daemon): wraps the Trivy CLI and returns an HTML report per image.
-- **web-server** (serverless workload): receives each report from the daemon over an authenticated POST, stores it in S3 or the Azure file share, and serves the HTML publicly at `/URL/v2/{name}`, where the name is an HMAC of the image reference keyed with the post token.
+- **web-server** (serverless workload): receives each report from the daemon over an authenticated POST, stores it in S3 or the Azure file share, and serves the HTML publicly at `/URL/v2/{name}`, where the name is a hash of the image reference keyed with (a key derived from) the post token.
 - **Identity and policies**: one identity carrying the AWS or Azure cloud-account binding for report storage, plus least-privilege policies — `reveal` on exactly the two prerequisite secrets, `edit` on images so scan tags can be written (it cannot delete images or change anything but tags), and `pull`/`view` for the scanning service account.
 - **Storage**: your own S3 bucket (keyless, via the cloud account) or Azure file share mounted at `/app/data`.
 
@@ -222,17 +222,19 @@ cpln workload force-redeployment web-server --gvc GVC_NAME
 
 ## Important Notes
 
-- **Reports are readable by anyone with the URL.** There is no authentication on reads. The report name is an HMAC-SHA256 of the image reference keyed with the post token, so it cannot be computed from an image name without the token, but anyone the URL is shared with (or who can read the image's tags) can open the report. Narrow `webServer.firewall.inboundAllowCIDR` to your own network if reports must stay private. Narrowing it also blocks the daemon, so add the daemon's egress range when you do.
+- **Reports are readable by anyone with the URL.** There is no authentication on reads. The report name is a hash of the image reference keyed with (a key derived from) the post token, so it cannot be computed from an image name without the token, but anyone the URL is shared with (or who can read the image's tags) can open the report. Narrow `webServer.firewall.inboundAllowCIDR` to your own network if reports must stay private. Narrowing it also blocks the daemon, so add the daemon's egress range when you do.
 - **Upgrading from 1.2.0 or earlier**: report links change. Earlier versions named each report with a plain SHA-256 of the image reference, which anyone who knows an image name can compute, so 1.3.0 serves only the new `/URL/v2/` links and every old link returns 404 even though the old report is still in storage. On its first run after the upgrade the daemon re-scans every image whose `cpln/trivy-scan` tag is an old link, whatever `rescanAfter` says, and re-tags it with the new link; over a large registry that run is long. No values change. Once the run has finished, delete the old reports, which are the objects outside `v2/` (run this only if the bucket or share holds nothing but cpln-trivy reports):
 
   ```bash
-  # AWS S3
+  # AWS S3: list what would be deleted first, then run it without --dryrun
+  aws s3 rm s3://YOUR_BUCKET_NAME --recursive --exclude 'v2/*' --dryrun
   aws s3 rm s3://YOUR_BUCKET_NAME --recursive --exclude 'v2/*'
   # Azure file share: old reports are files named with 64 hex characters at the share root
   az storage file delete-batch --account-name YOUR_STORAGE_ACCOUNT --source YOUR_FILE_SHARE --pattern '[0-9a-f]*'
   ```
 
-  Add the authentication flags you normally use for that storage account to the `az` command (for example `--account-key`). The images policy also changes from `manage` to `edit` in this version.
+  Add the authentication flags you normally use for that storage account to the `az` command (for example `--account-key`).
+- **The images policy grants `edit`, not `manage`, from 1.3.0.** `edit` lets the daemon read images and write their scan tags, and nothing else; `manage` also allowed deleting any image in the org. The upgrade updates the policy in place.
 - **Upgrading from 1.1.0**: `postToken` is no longer a value, and the render fails naming the replacement if it is still set. Copy the token your install already uses into the opaque secret (`cpln secret reveal RELEASE_NAME-secret -o json | jq -j .data.POST_TOKEN | cpln secret create-opaque --name SECRET_NAME --encoding plain -f -`) before upgrading, since the upgrade deletes the secret that holds it. A new random token works too, because the daemon and the web-server both switch to the secret in the same upgrade; use one if your token is the published default `changeme`.
 - **After rotating the post token, force-redeploy both workloads** (see [Rotating secrets](#rotating-secrets)). Updating the secret alone redeploys nothing, and the daemon and the web-server must agree; a rotation that reaches only one of them fails uploads with 401.
 - **Rotating the post token changes every report URL.** The report name is keyed with the token, so each image gets a new link when it is next scanned. Until then its tag keeps the old link, which still works because the old report stays in storage. To withdraw links that were shared too widely, rotate the token, delete everything under `v2/` in the bucket or share, and clear the scan tags (see [Maintenance](#maintenance)) so the next run re-scans every image.

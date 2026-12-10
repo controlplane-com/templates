@@ -68,7 +68,7 @@ steps:
           instead (`printf "%s" "$(openssl rand -hex 32)" | cpln secret create-opaque --name POST_TOKEN_SECRET_NAME
           --encoding plain -f -`): the daemon and the web server both switch to the secret in this upgrade. See
           [Upgrading from 1.1.0](/template-catalog/templates/cpln-trivy#upgrading-from-1-1-0).'
-      # 1.3.0 images: report names are an HMAC keyed with POST_TOKEN under /URL/v2/; the web-server serves
+      # 1.3.0 images: report names are an HMAC keyed with a key derived from POST_TOKEN under /URL/v2/; the web-server serves
       # nothing else, and the daemon re-scans every image whose cpln/trivy-scan tag lacks /URL/v2/.
       - type: note
         severity: warning
@@ -481,8 +481,8 @@ steps:
           - type: note
             text: >-
               The web server has no internal access: the daemon uploads each report through the web server's
-              **public** endpoint, and reports are read there by URL without any login (the URL holds an
-              unguessable hash). A report's URL is in the `cpln/trivy-scan` tag of the scanned image.
+              **public** endpoint, and reports are read there by URL without any login (the URL holds a hash keyed
+              with the post token, so it cannot be computed from the image name). A report's URL is in the `cpln/trivy-scan` tag of the scanned image.
           - path: webServer.firewall.inboundAllowCIDR
             type: list
             label: Allowed inbound CIDRs

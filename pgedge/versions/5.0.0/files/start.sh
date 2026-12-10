@@ -344,13 +344,10 @@ CREATE OR REPLACE FUNCTION pgedge.cluster_formed() RETURNS boolean
 REVOKE ALL ON FUNCTION pgedge.cluster_formed() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pgedge.cluster_formed() TO :"app";
 
--- Code the application wrote must never run as the superuser. Spock copies a
--- joining node's data with plain COPY as the superuser, which evaluates CHECK
--- constraints (also a domain's), index expressions and predicates, partition
--- keys and generated columns, and fires ENABLE ALWAYS/REPLICA triggers. So
--- the application may not put a function of its own (not built in, not from
--- an extension) in any of those places (README, "Functions in constraints,
--- indexes and generated columns").
+-- The application may not put a function of its own (not built in, not from
+-- an extension) in CHECK constraints (also a domain's), index expressions and
+-- predicates, partition keys, generated columns or ENABLE ALWAYS/REPLICA
+-- triggers (README, "Functions in constraints, indexes and generated columns").
 CREATE OR REPLACE FUNCTION pgedge.untrusted_code_uses(rels oid[] DEFAULT NULL)
   RETURNS TABLE (obj text, fn text)
   LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
@@ -607,14 +604,13 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
         done
         [ -z "${DOWN}" ]
       }
-      # The copy below runs as the superuser. Never copy a database in which the
-      # application put its own functions where COPY runs them.
+      # Never copy a database that holds application functions in those places.
       LAST_LOG=0
       while :; do
         BAD=$(q "${SRC}" "SELECT string_agg(obj || ' calls ' || fn, '; ') FROM pgedge.untrusted_code_uses()")
         [ $? -eq 0 ] && [ -z "${BAD}" ] && break
         now=$(date +%s)
-        if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "join: refusing to copy the cluster while it holds application functions that the copy would run as the superuser: ${BAD:-cannot check ${SRC_NODE}} (README, \"Functions in constraints, indexes and generated columns\")"; fi
+        if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "join: refusing to copy the cluster while it holds application functions in constraints, indexes or generated columns: ${BAD:-cannot check ${SRC_NODE}} (README, \"Functions in constraints, indexes and generated columns\")"; fi
         sleep 30
       done
       LAST_LOG=0

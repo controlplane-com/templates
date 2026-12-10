@@ -226,7 +226,7 @@ Each node checks constraints against its own rows. Two nodes that insert the sam
 
 ### Functions in constraints, indexes and generated columns
 
-**The application cannot use its own functions in `CHECK` constraints, domains, index expressions or predicates, partition keys, generated columns, or `ENABLE ALWAYS` / `ENABLE REPLICA` triggers.** When a node joins or is rebuilt, Spock copies every table into it as the superuser, and those are the places a copy runs code. Such a statement is refused:
+**The application cannot use its own functions in `CHECK` constraints, domains, index expressions or predicates, partition keys, generated columns, or `ENABLE ALWAYS` / `ENABLE REPLICA` triggers.** Such a statement is refused:
 
 ```
 ERROR:  pgedge: constraint orders_amount_check on public.orders calls public.valid_amount(numeric), a function defined in this database

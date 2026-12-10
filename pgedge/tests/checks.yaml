@@ -329,8 +329,8 @@ checks:
 
   - id: refuses-app-functions-in-copied-code
     description: >-
-      A CHECK constraint that calls a function the application defined is refused (a joining node's copy
-      would run it as the superuser), while one using only built-in functions is accepted.
+      A CHECK constraint that calls a function the application defined is refused, while one using only
+      built-in functions is accepted.
     since: 5.0.0
     exec:
       workload: "{release}-pgedge"

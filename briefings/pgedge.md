@@ -38,10 +38,8 @@ serves applications only while it is in sync. 4.x and older move to 5.0.0 by bac
   Triggers: a slot the node depends on is gone/invalidated, a peer holds a newer in-sync epoch (unix time, 300 s
   slack: the volume was restored from a snapshot), an interrupted join, or an operator. Last resort when every node
   needs a rebuild: `ALL_NODES[0]` reopens after 5 min, only if every node is reachable.
-- **Guard (S5).** Spock's join COPY runs as the superuser and evaluates CHECKs, domains, index expressions,
-  partition keys, generated columns and ALWAYS/REPLICA triggers. An event trigger refuses app DDL that puts a
-  non-extension, non-catalog function there; a join refuses to copy while any exist. Upstream issue drafted
-  (not sent): the sync COPY should run as the table owner, as apply does.
+- **Guard.** An event trigger refuses app DDL that puts a non-extension, non-catalog function in a CHECK, domain,
+  index expression, partition key, generated column or ALWAYS/REPLICA trigger; a join refuses to copy while any exist.
 - **Passwords** are set at every boot via `\getenv` (never argv); the first restarted node pushes the app password
   to peers. Order: rotate → force-redeploy pgedge → force-redeploy pgbouncer. `username`/`database` are recorded in
   `pgedge-v5` and a change refuses to start.

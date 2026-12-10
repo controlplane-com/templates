@@ -1,0 +1,33 @@
+# ─── Image and resources ──────────────────────────────────────────────────────
+image: docker.io/spooksystems/qscs:4.3.41@sha256:bd581daff73dd39dc44279b5fbc3ba656bce2c3d8e72720185e49d932ca2ddc0
+resources:
+  cpu: 500m # per node
+  memory: 512Mi # per node; size for response sizes and cached state
+
+# ─── Origin ───────────────────────────────────────────────────────────────────
+origin: https://origin.example.com # REQUIRED: your application, as an http(s) URL or host[:port] (bare = HTTP); no path
+frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
+upstream: "" # Host header sent to the origin; empty = the origin's own host
+requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
+
+# ─── Nodes ────────────────────────────────────────────────────────────────────
+initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
+additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
+
+# ─── Behavior ─────────────────────────────────────────────────────────────────
+browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
+corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
+telemetryEnabled: true # false = send no operational telemetry to Spook Systems
+metrics:
+  enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
+
+# ─── Access ───────────────────────────────────────────────────────────────────
+publicCIDRs: ["0.0.0.0/0"] # client networks allowed to reach the public endpoint
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+volumeset:
+  capacity: 10 # GiB PER NODE; holds the node identity and the saved cache
+  fileSystemType: xfs # xfs or ext4; cannot change after install
+  snapshots:
+    createFinalSnapshot: true # snapshot each volume when it is deleted
+    retentionDuration: 7d

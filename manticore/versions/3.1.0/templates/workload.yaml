@@ -358,7 +358,11 @@ spec:
       image: {{ .Values.orchestrator.ui.image }}:{{ .Values.orchestrator.ui.version }}
       inheritEnv: false
       memory: {{ .Values.orchestrator.ui.resources.memory | quote }}
-      port: 3000
+      # A ports list with protocol http, not the `port: 3000` shorthand: the
+      # custom domain's route to the shorthand answered 502 "protocol error".
+      ports:
+        - number: 3000
+          protocol: http
       env:
         - name: ORCHESTRATOR_API_URL
           value: "http://{{ include "manticore.orchestratorAPIName" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:8080"

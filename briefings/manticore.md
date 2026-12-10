@@ -74,7 +74,8 @@
 - Work item 5622 follow-up, custom domain only (`domain.enabled`; default installs render the same apart from the version tags). One route, `/` → `{release}-ui:3000`: the UI's Express server proxies `/api/*` to the orchestrator API with the token (`ui/server.ts` in manticore-orchestrator v6.0.5), and the SPA calls `/api` on its own origin (`baseURL: '/api'`). The old `/api/` route sent the browser's token-less calls straight to the orchestrator API, whose external firewall is `inboundAllowCIDR: []`, so domain mode's dashboard could not load its data.
 - The domain's CORS block (`allowOrigins: '*'` + `allowCredentials: true`) is gone: the UI is same-origin and neither the UI nor the API sets CORS headers itself, so no origin is granted. With it, any site an allowlisted admin opened could read the admin API's answers through the domain.
 - `gvcLink` is gone too: path routing needs none, and with it every workload in the GVC was served at `<workload>.<domain>` (each still behind its own firewall).
-- Domain mode has never been live-tested (it needs DNS); the 3.1.0 test round does it on a data-test.uk subdomain.
+- Live-tested on a data-test.uk subdomain. Two fixes came out of it: the UI container declares `ports: [{number: 3000, protocol: http}]` (with the `port: 3000` shorthand the domain route answered 502 "protocol error"; the canonical endpoint was fine either way), and the domain declares the `acceptAllSubdomains: false` and default `tls` block the API stores (otherwise every upgrade reported the domain `Updated`). CI cannot catch a return to the shorthand: no identity may view the UI workload, and the domain needs DNS.
+- For maintainers: 3.0.0 and earlier could never create the domain; the API rejects `gvcLink` together with `ports.routes` ("Only one of gvcLink or ports.routes may be configured").
 
 ## What 3.0.0 changed
 

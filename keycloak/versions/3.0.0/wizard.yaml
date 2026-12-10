@@ -37,7 +37,7 @@ imports:
           workload under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -59,6 +59,8 @@ imports:
       - config.credentialsSecretName
       # Keycloak connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Keycloak's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -149,8 +151,35 @@ steps:
 
   - id: access
     title: Access
-    description: The public endpoint, and which workloads can reach Keycloak inside Control Plane.
+    description: The URL Keycloak issues tokens for, the public endpoint, and which workloads can reach Keycloak inside Control Plane.
     fields:
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0 &&
+          self.hostname == ''
+        text: >-
+          From 3.0.0 Keycloak no longer takes its hostname from each request: every token's issuer is the URL
+          below, the canonical endpoint when it is empty. If your applications use another URL as the issuer
+          (a custom domain, or the internal `cpln.local` address), enter it here, or their logins fail.
+      - path: hostname
+        type: string
+        label: Hostname URL
+        placeholder: https://sso.example.com
+        description: >-
+          The URL in every token's issuer, login redirect and emailed link, with its scheme. Empty uses the
+          workload's canonical https://…cpln.app endpoint.
+        help: >-
+          Set it to your custom domain if you serve Keycloak on one. Keycloak ignores the host a client sends,
+          so a forged X-Forwarded-Host cannot change the issuer or a password-reset link. In-GVC callers on the
+          internal address still get internal token and key endpoints.
+        rules:
+          - rule: >-
+              self.hostname == '' ||
+              self.hostname.matches('^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$')
+            mirrors: keycloak.validateHostname
+            message: >-
+              Enter a full URL with its scheme, such as https://sso.example.com (a port or path is allowed).
       - path: publicAccess.enabled
         type: boolean
         docs: "#access"
@@ -452,6 +481,10 @@ yamlOnly:
     reason: Keycloak connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Keycloak connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Adopting an existing PostgreSQL data volume is a postgres-highly-available feature this template has not
+      been tested with; a new Keycloak release starts on an empty database.
 
 # A 1.x release that never set postgres.image runs postgres:18 (the default of the postgres 3.x subchart every
 # 1.x bundled; 1.x's values.yaml has no postgres.image, so the old values may lack the key), and its data

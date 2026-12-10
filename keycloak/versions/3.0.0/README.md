@@ -1,5 +1,9 @@
 # Keycloak
 
+> **Upgrading from 2.x:** every token's issuer is now one fixed URL, the canonical endpoint unless you set
+> `hostname`. If your apps use a custom domain or the internal address as the issuer, set `hostname` before
+> upgrading — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.4.0:** the database credentials are now a secret you create before upgrading,
 > under a **new** name — see [Upgrading from 1.4.0](#upgrading-from-140).
 
@@ -8,7 +12,7 @@ This app deploys [Keycloak](https://www.keycloak.org/) — open-source identity 
 ## Architecture
 
 - **Keycloak**: Stateful workload, 2 replicas by default, clustered via embedded Infinispan (JGroups JDBC_PING through the shared database — no extra infrastructure). `replicas: 1` runs a dev mode with clustering fully disabled.
-- **PostgreSQL (HA, default)**: The `postgres-highly-available` template (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader-routing endpoint Keycloak connects through.
+- **PostgreSQL (HA, default)**: The `postgres-highly-available` template (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader-routing endpoint Keycloak connects through. The members and etcd accept connections only from the release's own workloads.
 - **PostgreSQL (dev/test, optional)**: The single-instance `postgres` template (PostgreSQL 19) instead, for lighter deployments.
 - **Admin secret** (dictionary) — *not created by this template*; you create it before install and reference it by name. Holds the bootstrap admin login.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The database initializes from it and Keycloak connects with it, in either store mode.
@@ -146,6 +150,8 @@ Lifecycle rules run in the background; objects are removed within about a day of
 ### Access
 
 ```yaml
+hostname: ""         # issuer and link URL with its scheme, e.g. https://sso.example.com; "" = the canonical endpoint
+
 publicAccess:
   enabled: true      # HTTPS via the canonical *.cpln.app endpoint
 
@@ -156,16 +162,38 @@ internalAccess:
 
 Public access is **on** by default: browsers must reach Keycloak's login and OIDC endpoints for SSO to work at all, and the admin login is a credential you created rather than a published default. A firewall change takes 30 s to a few minutes to propagate, so re-test rather than trusting the first response.
 
+Keycloak builds every token's issuer, login redirect and emailed link (password reset, email verification) from `hostname`, never from the host a client sends, so a forged `X-Forwarded-Host` cannot change them. Left empty, it is the workload's canonical `https://…cpln.app` endpoint. Set it to the full URL users open:
+
+- **Custom domain:** `hostname: https://sso.example.com`, the domain you route to the Keycloak workload. Browsers are redirected to it, so serve Keycloak there only.
+- **Public access off:** the URL your users reach Keycloak on, for example `http://localhost:8080` through `cpln port-forward RELEASE_NAME-keycloak 8080:8080 --gvc GVC_NAME`. With the default, the admin console redirects to the canonical endpoint, which the closed firewall then refuses.
+
+Applications inside the GVC can keep fetching the discovery document, tokens and keys from the internal address: the backchannel endpoints follow the address they call, while the issuer stays `hostname`. Configure them with the issuer `{hostname}/realms/{realm}`.
+
 ## Connecting
 
 | What | Value |
 |---|---|
 | Public URL | `status.canonicalEndpoint` from `cpln workload get RELEASE_NAME-keycloak --gvc GVC_NAME -o yaml` |
 | Admin console | `https://{canonical-endpoint}/admin` |
+| OIDC issuer | `https://{canonical-endpoint}/realms/{realm}`, or `{hostname}/realms/{realm}` when `hostname` is set |
 | OIDC discovery | `https://{canonical-endpoint}/realms/{realm}/.well-known/openid-configuration` |
-| In-GVC (internal) | `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` |
+| In-GVC (internal) | `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` (discovery, token and key endpoints; the issuer is still `hostname`) |
 | Admin credentials | `username` / `password` from your `admin.secretName` secret — `cpln secret reveal my-keycloak-admin -o yaml` |
 | Database credentials | the `username` / `password` / `database` keys of your secret named by `postgresHA.config.credentialsSecretName` (HA path) or `postgres.config.credentialsSecretName` (single-instance path) — `cpln secret reveal SECRET_NAME -o yaml` |
+
+## Upgrading from 2.x
+
+**The issuer.** Through 2.1.0 Keycloak took its hostname from each request, including the `X-Forwarded-Host` header a client can set, so anyone could make it issue tokens and email password-reset links for a host they chose. 3.0.0 pins it to `hostname`, the canonical endpoint by default. Find the issuer your applications are configured with (the `iss` of their tokens) before upgrading:
+
+| Your applications use as the issuer | What to do |
+|---|---|
+| The canonical `https://…cpln.app` endpoint | Nothing. |
+| A custom domain routed to Keycloak | Set `hostname: https://YOUR_DOMAIN` in your values for this and every later upgrade. Without it the issuer becomes the canonical endpoint: those applications reject the new tokens, and logins started on the domain are redirected to the canonical endpoint. |
+| The internal `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` | Change the applications' issuer to the public URL (canonical endpoint or your domain) and keep their discovery, token and key URLs internal; the backchannel endpoints still answer on the internal address. Only for service-to-service use with no browser login, set `hostname` to the internal URL instead. |
+
+Tokens and sessions issued before the upgrade under a different issuer are refused afterwards, so those users sign in again.
+
+**The database** (HA mode) moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own workloads, so anything else that connected to a member or to etcd directly stops working; Keycloak and the HAProxy endpoint are unaffected. Changes through Patroni's REST API on port 8008 now need the database `password` (user `patroni`): use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
 
 ## Upgrading from 1.x
 
@@ -258,34 +286,36 @@ The bootstrap admin credentials moved out of `values.yaml` into the prerequisite
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-keycloak`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Important Notes
 
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).
+- **Keep `hostname` in your values on every upgrade if you set it** — it is the issuer your applications trust; an upgrade without it moves every token to the canonical endpoint and those applications reject them.
 - **Create both secrets before installing.** A missing prerequisite secret leaves the workload waiting on something that does not exist, with zero log lines — see Prerequisites for how to diagnose it.
 - **Rotating the database secret needs `ALTER ROLE` plus a forced redeployment** — PostgreSQL keeps the password it was initialized with, and a running workload keeps the values it started with.
 - **The bootstrap admin is temporary by design** — log in, create a permanent admin, then remove the bootstrap one (Keycloak warns until you do).

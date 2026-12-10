@@ -1,7 +1,19 @@
 Keycloak is deploying as {{ include "keycloak.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+{{- if .Values.hostname }}
+
+  Token issuer and link base: {{ .Values.hostname }}
+{{- else }}
+
+  Token issuer and link base: the workload's canonical endpoint
+  (status.canonicalEndpoint of `cpln workload get {{ include "keycloak.name" . }} --gvc {{ .Values.global.cpln.gvc }} -o yaml`).
+{{- end }}
+
+UPGRADING FROM 2.x? Keycloak no longer takes its hostname from each request: every token's issuer
+is now the URL above. Apps that use another URL as the issuer (the internal cpln.local address, or
+a custom domain) must set `hostname` to it: README, "Upgrading from 2.x".
 {{- if .Values.postgresHA.enabled }}
 
-  Database: highly available PostgreSQL (postgres-highly-available 3.0.0, {{ .Values.postgresHA.image }}).
+  Database: highly available PostgreSQL (postgres-highly-available 4.0.0, {{ .Values.postgresHA.image }}).
 
 UPGRADING FROM Keycloak 1.x? New HA clusters run PostgreSQL 18; an existing cluster keeps
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members

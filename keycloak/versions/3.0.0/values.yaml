@@ -116,6 +116,10 @@ postgres:
       prefix: postgres/backups
 
 # ─── Access ───────────────────────────────────────────────────────────────────
+# The URL in every token's issuer, login redirect and emailed link: a full URL with its scheme
+# (https://sso.example.com). "" = the workload's canonical https://…cpln.app endpoint.
+hostname: ""
+
 publicAccess:
   enabled: true # HTTPS via the canonical *.cpln.app endpoint
 

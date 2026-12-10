@@ -42,10 +42,14 @@ spec:
           value: 'true'
         - name: KC_HTTP_ENABLED
           value: 'true'
+        # Client IP and scheme from the platform's X-Forwarded-* headers. The hostname itself is pinned
+        # (KC_HOSTNAME, set by the start script), so these headers cannot change the issuer or links.
         - name: KC_PROXY_HEADERS
           value: xforwarded
         - name: KC_HOSTNAME_STRICT
-          value: 'false'
+          value: 'true'
+        - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+          value: 'true'
         - name: CLUSTERED
           value: {{ gt (int .Values.replicas) 1 | quote }}
       ports:

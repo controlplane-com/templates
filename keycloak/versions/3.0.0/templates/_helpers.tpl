@@ -71,6 +71,7 @@ that both sides read.
 {{- include "keycloak.validateDatabaseSecret" . -}}
 {{- include "keycloak.validateImage" . -}}
 {{- include "keycloak.validatePostgresHAImage" . -}}
+{{- include "keycloak.validateHostname" . -}}
 {{- $replicas := int .Values.replicas -}}
 {{- if lt $replicas 1 -}}
 {{- fail "keycloak: replicas must be at least 1" -}}
@@ -124,6 +125,20 @@ path.
 {{- end -}}
 {{- if not (include "keycloak.db.secretName" .) -}}
 {{- fail "keycloak: the database credentials secret name is required — set postgresHA.config.credentialsSecretName (HA mode) or postgres.config.credentialsSecretName (single-instance mode) to your pre-created `dictionary` secret holding username, password and database. See Prerequisites in the README." -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+hostname pins the URL Keycloak builds its issuer, login redirects and emailed links from (3.0.0, ticket
+5630): without it Keycloak took the host from each request, so a client-sent X-Forwarded-Host changed the
+issuer and the password-reset links. It must be a FULL URL: given a bare host, Keycloak still takes the
+scheme and port from the request (X-Forwarded-Proto/-Port), and hostname-backchannel-dynamic requires a
+full URL. The character set is also what keeps the value safe to write into the start script.
+*/}}
+{{- define "keycloak.validateHostname" -}}
+{{- $h := .Values.hostname | default "" | toString -}}
+{{- if and $h (not (regexMatch "^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$" $h)) -}}
+{{- fail (printf "keycloak: hostname %q must be a full URL with its scheme, such as https://sso.example.com (optionally with a port or path). Keycloak puts it in every token's issuer and in emailed links; leave it empty to use the workload's canonical https://…cpln.app endpoint." $h) -}}
 {{- end -}}
 {{- end }}
 

@@ -1,0 +1,60 @@
+# Feature checks for the cpln-trivy template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# CI has no S3 bucket or AWS cloud account (see the baselines), so no image is scanned and no report is
+# stored: every S3 read or write on the web-server fails with 404 (GET) or 500 (POST). The checks prove what
+# works without storage, by calling the web-server on loopback from inside its own container with busybox
+# wget: the upload endpoint refuses a missing or wrong bearer token and accepts the real one, and (1.3.0)
+# the web-server serves reports only at /URL/v2/{64 hex} and accepts uploads only under such a name.
+# Inside scripts, write $VAR rather than the braced form: the runner fills {name} placeholders.
+checks:
+  - id: upload-requires-token
+    description: >-
+      The web-server answers /health, refuses an upload with no bearer token or a wrong one (401), and gets
+      past authentication with the token from the postToken secret (the S3 write then fails in CI: 500; with
+      a bucket it would be 201).
+    exec:
+      workload: web-server
+      container: web-server
+      shell: sh
+      script: |
+        U=http://127.0.0.1:8080
+        N=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+        BODY=$(printf '{"Filename":"%s","HTMLContent":"%s"}' "$N" "$(printf '<html>e2e</html>' | base64)")
+        code() { wget -S -O /dev/null -T 15 -t 1 "$@" 2>&1 | grep -o 'HTTP/1\.[01] [0-9][0-9][0-9]' | tail -1 | cut -d' ' -f2; }
+        echo "HEALTH $(code $U/health)"
+        echo "NOTOKEN $(code --post-data "$BODY" $U/URL)"
+        echo "WRONGTOKEN $(code --header 'Authorization: Bearer e2e-wrong-token' --post-data "$BODY" $U/URL)"
+        echo "TOKEN $(code --header "Authorization: Bearer $POST_TOKEN" --post-data "$BODY" $U/URL)"
+    expect:
+      stdout: "(?s)^HEALTH 200$.*^NOTOKEN 401$.*^WRONGTOKEN 401$.*^TOKEN (500|201)$"
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: reports-only-under-v2
+    description: >-
+      1.3.0 names reports with a keyed HMAC and serves them only under /URL/v2/. An upload with the real
+      token but a name that is not 64 lowercase hex characters is refused before storage (400; 1.2.0 accepts
+      any flat name and fails later in S3 with 500), a flat GET /URL/{hex}, the computable link of 1.2.0, is
+      404 without touching storage, and GET /URL/v2/{hex} is routed to storage (404 here because CI has no
+      bucket; 1.2.0 rejects that path as an invalid filename with 400). GET_FLAT is not a discriminator in
+      CI: 1.2.0 also returns 404 there, because its S3 read fails; POST_FLATNAME and GET_V2 are the ones that
+      fail on 1.2.0.
+    issue: "#5630"
+    since: 1.3.0
+    exec:
+      workload: web-server
+      container: web-server
+      shell: sh
+      script: |
+        U=http://127.0.0.1:8080
+        N=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+        BODY=$(printf '{"Filename":"%s","HTMLContent":"%s"}' "e2e-flat-name" "$(printf '<html>e2e</html>' | base64)")
+        code() { wget -S -O /dev/null -T 15 -t 1 "$@" 2>&1 | grep -o 'HTTP/1\.[01] [0-9][0-9][0-9]' | tail -1 | cut -d' ' -f2; }
+        echo "POST_FLATNAME $(code --header "Authorization: Bearer $POST_TOKEN" --post-data "$BODY" $U/URL)"
+        echo "GET_FLAT $(code $U/URL/$N)"
+        echo "GET_V2 $(code $U/URL/v2/$N)"
+    expect:
+      stdout: "(?s)^POST_FLATNAME 400$.*^GET_FLAT 404$.*^GET_V2 404$"
+    retries: 10
+    retryDelaySeconds: 15

@@ -31,7 +31,7 @@
 - 503 with `x-qscs-mode: headless` → the node could not reach the origin (or the master) and has no saved copy of that URL. A few of these in the first two minutes after install are normal (seen on every test install); 30 of 30 requests succeeded once settled.
 - New node stuck "Waiting to join" → the master is not ready, or `spooksystems.org` is unreachable.
 - Uninstall deletes the volumes and the node identities; a reinstall is a new, separate deployment. Node records may remain on the vendor's side.
-- After a deployment is claimed in the vendor's control panel, the vendor's Kubernetes guide says new nodes need an invitation (`qscs enrollment invite` on the master). Not confirmed for this template; ask the vendor before advising a user.
+- Adding a node after the deployment is claimed needs no invitation (vendor, 2026-12-10): add it to `additionalNodes` and upgrade; the first node authorizes it (must be running, `spooksystems.org` reachable) and it appears under the same domain in the vendor's control panel. Not exercised in testing (claim flow needs a vendor account).
 - Other workloads in the GVC cannot reach the nodes internally (firewall is this workload only); use the public URL.
 - `frontend` with a custom hostname also needs a Control Plane domain; not exercised in testing.
 - The workload tag `cpln/publishNotReadyAddresses: "true"` is load-bearing: without it the master never listed the joined node as a peer (one install each way, 2026-12-09). Do not remove it.

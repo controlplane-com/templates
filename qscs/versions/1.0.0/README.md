@@ -110,8 +110,8 @@ A new install is anonymous. To manage it from the Spook Systems control panel, c
 - When the origin is down, nodes keep serving a saved response until its cache lifetime ends; requests for anything not saved return 503.
 - **Never change `initialLocation` or the release name** of a running cluster, and never copy a volume to another node: each volume holds one node's identity.
 - **Nodes enroll with `spooksystems.org`** when the release is installed and when a node is added. Running and restarted nodes keep serving if it is unreachable.
-- **Telemetry is on by default**: nodes send operational reports to Spook Systems. Set `telemetryEnabled: false` to stop them.
-- **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC.
+- **Telemetry is on by default**: nodes send operational reports to Spook Systems. Set `telemetryEnabled: false` to stop them. Nodes keep serving, but the Spook Systems control panel can no longer show their live health.
+- **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC. This works the same after the deployment is claimed: the first node authorizes the new one, so it must be running and able to reach `spooksystems.org`.
 - **Slow origins:** a node waits only a few seconds for the origin to start answering, then returns 503 if it has no saved copy. A response that has started may take up to `requestTimeoutSeconds` (default 60) to finish.
 - Every cache miss on a thin node goes through the master, so the master's location needs access to the origin.
 - Changes to `publicCIDRs` can take several minutes to apply.

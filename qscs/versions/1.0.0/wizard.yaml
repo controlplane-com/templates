@@ -13,68 +13,42 @@ steps:
     fields:
     - type: note
       severity: warning
-      text: >-
-        QSCS is proprietary software from Spook Systems. It is free for development and testing; production
-        use requires an Enterprise license. Nodes enroll with spooksystems.org when they are installed, and
-        the image runs on linux/amd64 only.
+      text: QSCS is proprietary software from Spook Systems. It is free for development and testing; production
+        use requires an Enterprise license. Nodes enroll with spooksystems.org when they are installed, and the
+        image runs on linux/amd64 only.
     - path: origin
       type: string
       label: Origin address
       required: true
       example: true
-      pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$'
-      patternMessage: Enter an http(s) URL or a host with an optional port, without credentials, path, query or fragment.
-      description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80. A bare address uses HTTP.
+      pattern: ^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$
+      patternMessage: Enter an http(s) URL or a host with an optional port, without credentials, path, query or
+        fragment.
+      description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80.
+        A bare address uses HTTP.
     - path: frontend
       type: string
       label: Frontend hostname
       format: hostname
       advanced: true
-      description: Leave empty for the generated Control Plane global endpoint. A custom hostname also
-        needs a Control Plane domain route.
+      description: Leave empty for the generated Control Plane global endpoint. A custom hostname also needs a Control
+        Plane domain route.
     - path: upstream
       type: string
       label: Upstream Host header
       advanced: true
-      description: Leave empty to use the origin host. HTTPS SNI and certificate verification use the
-        origin URL.
+      description: Leave empty to use the origin host. HTTPS SNI and certificate verification use the origin URL.
     - path: requestTimeoutSeconds
       type: integer
       label: Request timeout (seconds)
       min: 1
       max: 600
       advanced: true
-      description: Longest a single response may take end to end. Raise it for large files from a slow
-        origin.
-    - path: browserNavigation
-      type: boolean
-      label: Browser navigation deltas
-      description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what
-        changed. Turn it off to serve HTML untouched, for example with a strict Content-Security-Policy;
-        caching and replication are not affected.
-    - path: corsAllowedOrigins
-      type: list
-      label: CORS caller origins
-      advanced: true
-      item:
-        type: string
-        label: HTTP(S) origin
-        pattern: '^(\*|https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$'
-      description: Origins QSCS answers CORS requests for. With none, QSCS adds no CORS headers. Enter * to
-        allow any origin. CORS headers sent by your application are passed through unchanged.
-    - path: telemetryEnabled
-      type: boolean
-      label: Send operational telemetry
-      description: Sends event, origin-health and latency reports to Spook Systems. Turn it off to stop
-        those reports. Enrollment and the optional Prometheus metrics are not affected.
-    - path: metrics.enabled
-      type: boolean
-      label: Expose Prometheus metrics
-      description: Each node serves request, cache, origin-health and replication metrics on port 9464 for
-        Control Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
+      description: Longest a single response may take end to end. Raise it for large files from a slow origin.
   - title: Placement
-    description: The first node in the initial location creates the cluster and becomes its master. Add
-      one location entry for each additional node; repeat a location for several nodes there.
+    description: The first node in the initial location creates the cluster and becomes its master. Add one location
+      entry for each additional node; repeat a location for several nodes there. The initial location and the release
+      name cannot change after install.
     fields:
     - path: initialLocation
       type: ref
@@ -94,12 +68,46 @@ steps:
         label: Location
         ref: *id001
       description: Only listed locations run. Adding a GVC region alone does not create another QSCS node.
+    - type: note
+      severity: info
+      when: context.mode == 'upgrade'
+      text: A node you add joins through the first node, which must be running and able to reach spooksystems.org
+        during the upgrade.
+  - title: Behavior
+    fields:
+    - path: browserNavigation
+      type: boolean
+      label: Browser navigation deltas
+      description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what changed.
+        Turn it off to serve HTML untouched, for example with a strict Content-Security-Policy; caching and replication
+        are not affected.
+    - path: corsAllowedOrigins
+      type: list
+      label: CORS caller origins
+      advanced: true
+      item:
+        type: string
+        label: HTTP(S) origin
+        pattern: ^(\*|https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$
+      description: Origins QSCS answers CORS requests for. With none, QSCS adds no CORS headers. Enter * to allow
+        any origin. CORS headers sent by your application are passed through unchanged.
+    - path: telemetryEnabled
+      type: boolean
+      label: Send operational telemetry
+      description: Sends event, origin-health and latency reports to Spook Systems. Turn it off to stop those reports;
+        nodes keep serving, but the Spook Systems control panel can no longer show their live health. Enrollment
+        and the optional Prometheus metrics are not affected.
+    - path: metrics.enabled
+      type: boolean
+      label: Expose Prometheus metrics
+      description: Each node serves request, cache, origin-health and replication metrics on port 9464 for Control
+        Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
 - id: storage
-  title: Persistent storage
+  title: Storage and resources
   sections:
   - title: Storage per node
-    description: Each node has its own volume for its identity and saved cache. Two nodes at 10 GiB allocate
-      20 GiB. Uninstalling deletes the volumes and with them the node identities.
+    description: Each node has its own volume for its identity and saved cache. Two nodes at 10 GiB allocate 20
+      GiB. Uninstalling deletes the volumes and with them the node identities.
     fields:
     - path: volumeset.capacity
       type: integer
@@ -126,9 +134,6 @@ steps:
       label: Snapshot retention
       advanced: true
       when: self.volumeset.snapshots.createFinalSnapshot
-- id: resources
-  title: Resources and access
-  sections:
   - title: Per-node resources
     fields:
     - path: resources.cpu
@@ -156,13 +161,14 @@ steps:
         type: string
         format: cidr
       advanced: true
-      description: Client networks allowed to reach the public endpoint. Replication and join traffic
-        between nodes is not affected.
+      description: Client networks allowed to reach the public endpoint. Changes can take several minutes to apply.
+        Replication and join traffic between nodes is not affected.
 rules:
 - rule: size(context.releaseName) <= 44
   message: Use a release name of at most 44 characters to leave room for the workload and volume suffixes.
   mirrors: qscs.validate
 - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
-  message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing ones.
+  message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing
+    ones.
   paths:
   - volumeset.capacity

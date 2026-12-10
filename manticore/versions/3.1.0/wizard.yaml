@@ -696,7 +696,7 @@ steps:
         title: Custom domain
         toggle: domain.enabled
         description: >-
-          Serves the orchestrator API under /api/ and the UI under every other path on a hostname you control.
+          Serves the Web UI on a hostname you control; the UI proxies its own /api calls to the orchestrator.
           The domain reaches the UI only from the ranges under Browser access from, so list them first.
         docs: "#domain"
         fields:
@@ -706,7 +706,7 @@ steps:
             label: Hostname
             required: true
             placeholder: manticore.example.com
-            description: The chart creates the Control Plane domain; add the DNS records it asks for.
+            description: The chart creates the Control Plane domain; add its ownership TXT and CNAME records before you install.
           - path: domain.dnsMode
             type: enum
             label: DNS mode

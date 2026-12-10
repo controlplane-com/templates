@@ -49,3 +49,42 @@ checks:
       stdout: "^INTERNAL 200 PUBLIC 403 URL_REWRITTEN yes$"
     retries: 10
     retryDelaySeconds: 20
+
+  - id: domain-target-same-origin-no-cors
+    description: >-
+      3.1.0 routes the whole custom domain to the UI (no /api/ route to the orchestrator API, no CORS block).
+      This proves the UI side of that, over the mesh rather than loopback: a token-less GET of /api/config
+      from a foreign Origin is answered with the Manticore workload's config (the UI proxies with its own
+      token, which is what lets the dashboard load through the domain), and neither that answer nor a CORS
+      preflight from the foreign Origin carries Access-Control-Allow-Origin or -Credentials, so with the
+      domain's CORS block gone no other site may read the admin API through it. The domain itself needs DNS
+      and is a live test row; its rendered routes are checked with helm template.
+    issue: "#5622"
+    since: 3.1.0
+    exec:
+      workload: "{release}-ui"
+      container: ui
+      shell: sh
+      script: |
+        U="http://{release}-ui.{gvc}.cpln.local:3000/api/config" node -e '
+        const http = require("http");
+        const go = (method, extra) => new Promise((ok) => {
+          const r = http.request(process.env.U, { method, timeout: 15000,
+            headers: Object.assign({ Origin: "https://evil.example" }, extra) }, (res) => {
+            let b = ""; res.on("data", (c) => b += c);
+            res.on("end", () => ok([res.statusCode, res.headers, b]));
+          });
+          r.on("error", (e) => ok([0, {}, String(e)])); r.on("timeout", () => r.destroy(new Error("timeout"))); r.end();
+        });
+        const cors = (h) => "ACAO=" + (h["access-control-allow-origin"] || "none") + " ACAC=" + (h["access-control-allow-credentials"] || "none");
+        (async () => {
+          const [gs, gh, gb] = await go("GET", {});
+          const m = gb.match(/"workloadName":"[^"]*"/);
+          console.log("GET " + gs + " " + (m ? m[0] : "NO_CONFIG") + " " + cors(gh));
+          const [ps, ph] = await go("OPTIONS", { "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" });
+          console.log("PREFLIGHT " + (ps > 0 ? "ANSWERED" : "ERROR") + " " + cors(ph));
+        })();'
+    expect:
+      stdout: "(?s)^GET 200 \"workloadName\":\"\\S+-manticore\" ACAO=none ACAC=none$.*^PREFLIGHT ANSWERED ACAO=none ACAC=none$"
+    retries: 10
+    retryDelaySeconds: 15

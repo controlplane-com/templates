@@ -186,7 +186,8 @@ orchestrator:
 # =============================================================================
 # Domain Configuration (Optional)
 # =============================================================================
-# Routes /api/* to orchestrator-api, everything else to UI. Needs orchestrator.ui.publicAccess.allowedCIDRs.
+# Routes every path to the Web UI, which proxies /api/* to the orchestrator API itself.
+# Only orchestrator.ui.publicAccess.allowedCIDRs may use it, so it needs that list.
 domain:
   enabled: false
   name: ""                        # FQDN, e.g., manticore.example.com

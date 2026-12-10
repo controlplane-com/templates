@@ -215,8 +215,8 @@ token to every request, so orchestrator.ui.publicAccess.allowedCIDRs is its only
 protection: every entry must be a specific IPv4 or IPv6 range with a prefix,
 never a whole-internet range. The 2.x boolean publicAccess.enabled opened the UI
 to 0.0.0.0/0; a release still carrying it as true is refused rather than
-silently closed or opened. The optional domain only routes to the UI and the
-orchestrator API, so it needs the list too.
+silently closed or opened. The optional domain routes only to the UI, so it
+needs the list too.
 */}}
 {{- define "manticore.validateUiAccess" -}}
 {{- $pa := .Values.orchestrator.ui.publicAccess | default dict -}}

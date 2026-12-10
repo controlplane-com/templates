@@ -11,7 +11,7 @@ Manticore Search is an open-source full-text search engine. This template deploy
 - **Volumesets** — one per-replica volume for data and cluster state, plus one shared volume used to hand off import artifacts
 - **Backup job** (cron, optional) — logical delta/main backups to S3
 - **Load-test workloads** (optional) — k6 runner plus a cron controller that scales it up and back to zero
-- **Domain** (optional) — routes `/api/*` to the orchestrator API and everything else to the UI
+- **Domain** (optional) — serves the Web UI (and its `/api/*` proxy) on a hostname you own
 
 ## Prerequisites
 
@@ -261,7 +261,14 @@ orchestrator:
 
 ### Domain (optional)
 
-The domain reaches the UI only from `orchestrator.ui.publicAccess.allowedCIDRs`, so it needs that list.
+The domain sends every path to the Web UI, which proxies `/api/*` to the orchestrator API inside the GVC with the agent token. It answers only addresses in `orchestrator.ui.publicAccess.allowedCIDRs`, so it needs that list. It sets no CORS headers: the UI calls `/api` on its own origin.
+
+The chart creates the Control Plane domain, and the platform refuses it until DNS proves you own the name. In `cname` mode, add two records before you install:
+
+- a `TXT` record holding your org's `id` (shown by `cpln org get -o yaml`), named `_cpln-manticore.example.com` for `manticore.example.com`; skip it when the apex domain is already verified in your org;
+- a `CNAME` from `{domain.name}` to `{gvcAlias}.cpln.app` (`cpln gvc get {gvc} -o yaml` shows the alias).
+
+See [Configure a domain](https://docs.controlplane.com/guides/configure-domain) for both modes.
 
 ```yaml
 domain:
@@ -317,7 +324,7 @@ The last lines are k6's end-of-test summary (`http_req_duration`, `http_req_fail
 | Manticore HTTP | `{release}-manticore.{gvc}.cpln.local:9308` | JSON search API, no auth |
 | Orchestrator API | `{release}-orchestrator-api.{gvc}.cpln.local:8080` | Requires `Authorization: Bearer {token}` |
 | Web UI | `{release}-ui.{gvc}.cpln.local:3000` | Public `*.cpln.app` endpoint reachable only from `orchestrator.ui.publicAccess.allowedCIDRs`; otherwise `cpln port-forward {release}-ui 3000:3000 --gvc {gvc}`, then open `http://localhost:3000` |
-| Custom domain | `https://{domain.name}` | `/api/*` → orchestrator API, `/*` → UI |
+| Custom domain | `https://{domain.name}` | The Web UI, reachable only from `orchestrator.ui.publicAccess.allowedCIDRs` |
 
 The bearer token is whatever you stored in the secret named by `orchestrator.agent.tokenSecretName`. Read it back with `cpln secret reveal my-manticore-agent-token -o yaml` (a bare `reveal` prints only a summary table).
 
@@ -343,6 +350,7 @@ The list is the UI's only protection, so the chart refuses `0.0.0.0/0`, `::/0`, 
 
 - **Web UI access is an IP allowlist.** `orchestrator.ui.publicAccess.allowedCIDRs` is the only way to open the UI outside the GVC; `orchestrator.ui.publicAccess.enabled` is not a setting, and values with `publicAccess.enabled: true` are refused at render, before anything changes. Remove `enabled` from your values, then either list the ranges that may open the UI (everyone else gets a 403) or leave the list empty and use `cpln port-forward`.
 - **A custom domain needs a non-empty `allowedCIDRs`;** `domain.enabled: true` with an empty list is refused.
+- **The custom domain serves only the Web UI.** Every path, `/api/*` included, goes to the UI, which proxies the API calls with the agent token; the domain no longer routes `/api/*` straight to the orchestrator API (whose firewall refused it) and no longer sends CORS headers that let any site make credentialed calls. It also no longer links the GVC, so workloads are not served at `<workload>.{domain.name}`. No action needed; scripts that called the API through the domain should call `{release}-orchestrator-api.{gvc}.cpln.local:8080` with the token from inside the GVC.
 - **The agent sidecar's limits are `orchestrator.agent.resources.maxCpu` and `maxMemory`.** Values that still set `cpu` or `memory` there are refused at render; rename them. Blocks that expose only a limit keep the bare `cpu`/`memory` names.
 - **Each replica's data volume is snapshotted daily** (`manticore.volumeset.snapshots.schedule`). Set it to `""` to keep snapshots off. The shared import volume is never snapshotted.
 - **Every `helm upgrade`, including one that changes nothing, restarts the Manticore replicas one at a time** (`scalingPolicy: OrderedReady`). Indexed data survives, and searches keep serving from the replicas that are still up.

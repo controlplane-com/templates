@@ -50,17 +50,14 @@ checks:
     retries: 10
     retryDelaySeconds: 20
 
-  - id: domain-target-same-origin-no-cors
+  - id: ui-proxy-same-origin-no-cors
     description: >-
-      3.1.0 routes the whole custom domain to the UI (no /api/ route to the orchestrator API, no CORS block).
-      This proves the UI side of that, over the mesh rather than loopback: a token-less GET of /api/config
-      from a foreign Origin is answered with the Manticore workload's config (the UI proxies with its own
-      token, which is what lets the dashboard load through the domain), and neither that answer nor a CORS
-      preflight from the foreign Origin carries Access-Control-Allow-Origin or -Credentials, so with the
-      domain's CORS block gone no other site may read the admin API through it. The domain itself needs DNS
-      and is a live test row; its rendered routes are checked with helm template.
+      UI-side guard, every version: over the mesh, a token-less GET of /api/config from a foreign Origin is
+      answered with the Manticore workload's config (the UI proxies with its own token, which is what lets the
+      dashboard load through a custom domain), and neither that answer nor a CORS preflight from the foreign
+      Origin carries Access-Control-Allow-Origin or -Credentials. The custom domain itself (3.1.0 routes it
+      only to the UI, with no CORS block) needs DNS and is proven in the live test round, not here.
     issue: "#5622"
-    since: 3.1.0
     exec:
       workload: "{release}-ui"
       container: ui

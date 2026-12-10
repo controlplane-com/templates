@@ -10,7 +10,7 @@ summary: >-
   A Manticore Search cluster of three replicas kept in sync with Galera replication, plus an
   orchestrator API, an on-demand job and a web UI that build tables from CSV files in an S3 bucket
   and swap them in without downtime. Options add delta and full backups to a second S3 bucket, a
-  custom domain for the UI and API, and a k6 load test. Pick it for SQL-queried full-text search
+  custom domain for the UI, and a k6 load test. Pick it for SQL-queried full-text search
   over large datasets loaded in bulk from S3.
 
 keywords:

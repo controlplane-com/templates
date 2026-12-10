@@ -69,6 +69,10 @@ serves applications only while it is in sync. 4.x and older move to 5.0.0 by bac
 ## Traps
 - **No in-place upgrade from ≤ 4.x:** nodes hold on a data dir without `pgedge-v5` (nothing changed on disk); the
   wizard blocks it; render-time fails for 1.x–2.x keys point at "Upgrading from 4.x".
+- **PostgreSQL major moves = backup + restore into a new release.** The major boot guard (CI `guard-holds`)
+  holds a node whose data major differs from the image. pgEdge's own rolling path (Zodan add-node on the new
+  major, retire old nodes) does not fit this chart: every node shares one `image`. A future major could add a
+  per-location image override to allow it.
 - **No-PK tables are accepted** (AutoDDL puts them in `default_insert_only`): UPDATE/DELETE diverge silently. README only.
 - **Non-PK UNIQUE** is per node: concurrent same-value inserts on two nodes diverge (exception_log). README only.
 - **Never restore one node's snapshot;** it rebuilds over it. Bucket write access = database write access.

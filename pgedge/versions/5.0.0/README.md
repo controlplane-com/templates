@@ -69,6 +69,16 @@ The restore reads backups made by pgedge 3.0.0 or later; a 1.x or 2.x release fi
 
 **What does not carry over:** Spock state (node names, subscriptions and slots; replication sets are rebuilt from each table's primary key), the commit timestamps last-update-wins uses (every row carries the restore time), `spock.exception_log`, roles other than the application user, ownership and `GRANT`s, other databases, large objects, and `ALTER SYSTEM` settings.
 
+### Moving to another PostgreSQL major
+
+A release stays on the PostgreSQL major its data was created with. Moving to another major is the same backup and restore into a new release, never an `image` change. An upgrade that sets `image` to another major changes nothing on the volumes: the first node it replaces does not start, and logs
+
+```
+[pgedge] ...: REFUSING TO START: the data directory was created by PostgreSQL 19, but this image (...) runs PostgreSQL 20.
+```
+
+The other nodes keep serving. Set `image` back and run the upgrade again.
+
 ## Configuration
 
 ### pgEdge Settings
@@ -447,7 +457,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-pgedge-backup", container="ba
 
 - **Your application must retry failed connections and statements**: otherwise every upgrade and node restart shows up as errors. See [Resiliency](#resiliency)
 - **Applications connect as a regular user, not a superuser.** Administrative work is done as `pgedge_admin` from inside a node; see [Connecting](#connecting)
-- **Moving from 4.x or earlier is a backup and a restore into a new release**; a 4.x data directory is never upgraded in place. See [Upgrading from 4.x](#upgrading-from-4x)
+- **Moving from 4.x or earlier, or to another PostgreSQL major, is a backup and a restore into a new release**; the data directory is never upgraded in place. See [Upgrading from 4.x](#upgrading-from-4x)
 - **Give every table a primary key**: without one, `UPDATE` and `DELETE` do not replicate. Prefer `uuid` keys. See [Primary keys](#primary-keys)
 - **`CREATE INDEX CONCURRENTLY` is refused** (it does not replicate); use plain `CREATE INDEX`. See [Schema Changes](#schema-changes-ddl)
 - **The application's own functions are refused in constraints, index expressions, generated columns and always-on triggers**; use ordinary triggers. See [Functions in constraints, indexes and generated columns](#functions-in-constraints-indexes-and-generated-columns)

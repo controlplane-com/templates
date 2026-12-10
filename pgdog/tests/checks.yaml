@@ -1,8 +1,9 @@
 # pgdog. The checks run in the PgDog container, whose image ships psql. The baselines deploy no backend
 # (see baselines/2.0.0.yaml), so a pooled user that authenticates reaches an empty pool and gets
 # "connection pool ... is down", while a wrong password is refused at authentication; the admin database
-# is served by PgDog itself and answers a real query. Public access with TLS is proven by the live test
-# round: the runner cannot create the `tls` secret it needs.
+# is served by PgDog itself and answers a real query. The [public-tls] variant (2.0.0 baseline) turns on
+# public access with a CI-generated `tls` secret; the checks without a `scenarios` filter then connect over
+# TLS (libpq's default sslmode=prefer), and public-access-tls proves the certificate and the enforcement.
 checks:
   - id: admin-round-trip
     description: The admin database, served by PgDog itself, answers SHOW VERSION for the admin password secret.
@@ -68,5 +69,29 @@ checks:
         PGPASSWORD='{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin sslmode=disable" -XAtc 'show version'
         PGPASSWORD='{admin_password}' psql "host=127.0.0.1 port=6432 dbname=admin user=admin sslmode=require" -XAtc 'show version' 2>&1
         echo "RC=$?"
+    scenarios: "^(?!.*\\[public-tls\\])"   # public access turns TLS on: plaintext is refused there
     expect:
       stdout: "(?s)^PgDog v[0-9].*server does not support SSL.*^RC=2$"
+
+  - id: public-access-tls
+    description: >-
+      With public access on PgDog serves the tls secret's certificate: a verify-full client given the
+      generated CA connects over the internal name, a client expecting another host name is rejected by
+      the certificate check, and a plaintext client is refused.
+    since: 2.0.0
+    scenarios: "\\[public-tls\\]"
+    exec:
+      workload: "{release}-pgdog"
+      container: pgdog
+      shell: bash
+      script: |
+        cat > /tmp/e2e-ca.pem <<'EOF'
+        {tls_ca}
+        EOF
+        export PGPASSWORD='{admin_password}' PGCONNECT_TIMEOUT=15
+        echo "VERIFIED: $(psql "host={release}-pgdog.{gvc}.cpln.local port=6432 dbname=admin user=admin sslmode=verify-full sslrootcert=/tmp/e2e-ca.pem" -XAtc 'show version' 2>&1)"
+        echo "WRONG_HOST: $(psql "host=wrong-host.invalid hostaddr=127.0.0.1 port=6432 dbname=admin user=admin sslmode=verify-full sslrootcert=/tmp/e2e-ca.pem" -XAtc 'show version' 2>&1)"
+        echo "PLAINTEXT: $(psql "host=127.0.0.1 port=6432 dbname=admin user=admin sslmode=disable" -XAtc 'show version' 2>&1)"
+    expect:
+      stdout: "(?s)^VERIFIED: PgDog v[0-9].*^WRONG_HOST: .*does not match host name.*^PLAINTEXT: .*only TLS connections are allowed"
+      notStdout: "^(WRONG_HOST|PLAINTEXT): PgDog v"

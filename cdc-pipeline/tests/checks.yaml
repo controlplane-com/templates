@@ -1,6 +1,6 @@
 # Feature checks for the cdc-pipeline template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
-# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (pg_user,
+# Placeholders: {release} {gvc} {org} {version} {installed_version} {locations.N}, and the baseline vars (pg_user,
 # pg_password, pg_db, kafka_admin_password).
 #
 # Database checks run in the patroni-postgres container (it has psql) and go through the HAProxy endpoint
@@ -224,7 +224,8 @@ checks:
   - id: patroni-rest-write-needs-auth
     description: >-
       Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
-      patroni and the credentials secret's password (200). Through 2.1.0 (postgres-highly-available 3.2.0) the call
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-other-workloads answers this member. Through 2.1.0 (postgres-highly-available 3.2.0) the call
       without credentials returned 200.
     issue: "#5592"
     since: 3.0.0
@@ -249,10 +250,18 @@ checks:
                 return e.code
             except Exception as e:
                 return "ERR-" + type(e).__name__
-        print("NOCRED=%s CRED=%s" % (patch(False), patch(True)))
+        # Positive control for database-internals-closed-to-other-workloads: the etcd address that check
+        # probes answers a database member (an allowed workload).
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s" % (patch(False), patch(True), etcd))
         PY
     expect:
-      stdout: "^NOCRED=401 CRED=200$"
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS$"
     # An exec can land on a member that is still restarting after an upgrade.
     retries: 12
     retryDelaySeconds: 20
@@ -272,11 +281,7 @@ checks:
       script: |
         ssl() {
           local r=""
-          if exec 3<>"/dev/tcp/$1/5432" 2>/dev/null; then
-            printf '\x00\x00\x00\x08\x04\xd2\x16\x2f' >&3
-            IFS= read -r -t 5 -n 1 r <&3 || true
-            exec 3>&-
-          fi
+          r=$(timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/5432" && printf "\x00\x00\x00\x08\x04\xd2\x16\x2f" >&3 && IFS= read -r -t 5 -n 1 r <&3 && printf %s "$r"' "$1" 2>/dev/null) || true
           case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
         }
         get() { timeout 10 bash -c "exec 3<>/dev/tcp/$1/$2 && printf 'GET $3 HTTP/1.0\r\nHost: $1\r\n\r\n' >&3 && cat <&3" 2>/dev/null; }

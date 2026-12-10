@@ -250,8 +250,9 @@ steps:
           PostgreSQL reads the credentials only when the cluster is first created; pointing at another secret
           does not change the existing user or password.
 
-      # Kafka's passwords come from the credentials secret (cdc.validateKafkaSecretRefs). kafka_orchestrator and
-      # kafka_exporter (true, or a non-empty block) are refused by the chart only: a rule's self holds the kafka
+      # Kafka's passwords come from the credentials secret (cdc.validateKafkaSecretRefs). kafka_orchestrator,
+      # kafka_exporter (true, or a non-empty block) and a non-empty kafka.kafka.credentialsSecretName
+      # (cdc.validateKafkaCredentials) are refused by the chart only: a rule's self holds the kafka
       # template's default block at these excluded paths, whatever the values say, so a rule cannot see them.
       - rule: self.kafka.kafka_ui.enabled != true
         mirrors: cdc.validateKafkaSecretRefs

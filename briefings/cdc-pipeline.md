@@ -18,7 +18,7 @@ database.
 | `validation.yaml` | this chart | cross-component checks at render |
 | `policy-kafka-credentials.yaml` | this chart | its only resource: `reveal` on the credentials secret for the kafka identity (`<release>`, from kafka's own `kafka.name` helper, via `cdc.kafka.identityName`) |
 
-## Key knobs (shipped 1.1.0 defaults)
+## Key knobs (introduced in 1.1.0; still the shipped 3.0.0 defaults unless a later section says otherwise)
 
 | Knob | Default | Notes |
 |---|---|---|
@@ -155,7 +155,8 @@ database.
   (cdc → pg-ha → etcd) because Helm parses shallower charts' defines last (rendered and checked).
   `postgres-highly-available.etcd.internal_access` was dropped from cdc's values (ignored by 4.0.0; pg-ha's wizard
   migration resets a carried value).
-- **Patroni REST auth:** nothing in the chart, Debezium or the E2E checks makes an unsafe REST call (checks use GETs).
+- **Patroni REST auth:** nothing in the chart or Debezium makes an unsafe REST call; the only one is the E2E check
+  `patroni-rest-write-needs-auth` (a deliberate no-op `PATCH /config`, with and without credentials).
   The README's HA rotation (`switchover`, `reinit`, the `authentication:null` cleanup) now uses
   `patronictl -c /tmp/patroni_config.yml` (switchover/reinit syntax read from `patronictl --help` in
   `patroni-postgres:0.9`). The "Upgrading from 1.0.4" `curl` calls stay unauthenticated: they run on the 1.0.4

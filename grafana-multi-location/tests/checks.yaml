@@ -62,18 +62,29 @@ checks:
         import json, sys
         for m in json.load(sys.stdin)["members"]: print(m["host"])
         ')
-        found=0; total=0
+        found=0; total=0; miss=""
         for h in $hosts; do
-          total=$((total + 1))
+          total=$((total + 1)); ok=0
           for i in $(seq 1 20); do
-            if { psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>/dev/null
-                 psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select name from resource where name = '$M'" 2>/dev/null
-               } | grep -qx "$M"; then
-              found=$((found + 1)); break
+            out=$({ psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>&1
+                    psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select name from resource where name = '$M'" 2>&1; }) || true
+            if printf '%s\n' "$out" | grep -qx "$M"; then
+              found=$((found + 1)); ok=1; break
             fi
             sleep 3
           done
+          # On a miss, say which member and what it last answered (an error, or no row), so a failure can be told
+          # apart: unreachable member vs replication behind.
+          [ "$ok" = 1 ] || miss="$miss MISS $h: $(printf '%s' "${out:-no row}" | tr '\n' ' ' | cut -c1-90);"
         done
+        if [ -n "$miss" ]; then
+          echo "$miss"
+          # Member roles, states and lag as Patroni sees them, for the same failure.
+          curl -s localhost:8008/cluster | python3 -c '
+        import json, sys
+        print(" ".join("%s=%s/%s/lag:%s" % (m["name"], m["role"], m["state"], m.get("lag", "-")) for m in json.load(sys.stdin)["members"]))
+        ' || true
+        fi
         echo "FOUND $found OF $total"
     expect:
       stdout: '(?s)"status":"success".*^FOUND 3 OF 3$'

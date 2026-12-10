@@ -1,0 +1,126 @@
+kind: workload
+name: {{ include "qscs.name" . }}
+description: QSCS edge cache nodes — HTTP :8080, peer replication :4443, node join :4444
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "qscs.tags" . | nindent 4 }}
+    {{- /* Lets the master reach a joining replica before it is ready; without it the master never lists the new node as a peer. */}}
+    cpln/publishNotReadyAddresses: "true"
+spec:
+  {{- /*
+    `stateful`: every node keeps its identity (UUID, keys) and saved cache on
+    its own volume, and nodes address each other per replica (replicaDirect).
+    Replica 0 in initialLocation creates the cluster; the others join it.
+  */}}
+  type: stateful
+  containers:
+    - name: qscs
+      image: {{ .Values.image | quote }}
+      cpu: {{ .Values.resources.cpu | quote }}
+      memory: {{ .Values.resources.memory | quote }}
+      inheritEnv: false
+      env:
+        - name: ORIGIN
+          value: {{ .Values.origin | quote }}
+        - name: QSCS_BOOTSTRAP_MODE
+          value: auto-cpln
+        - name: QSCS_INITIAL_LOCATION
+          value: {{ .Values.initialLocation | quote }}
+        - name: QSCS_REPLICA_NAME
+          value: cpln://reference/metadata.name
+        {{- with .Values.frontend }}
+        - name: FRONTEND
+          value: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.upstream }}
+        - name: UPSTREAM
+          value: {{ . | quote }}
+        {{- end }}
+        - name: QSCS_DISABLE_BROWSER_NAVIGATION
+          value: {{ ternary "0" "1" .Values.browserNavigation | quote }}
+        - name: QSCS_CORS_ALLOWED_ORIGINS
+          value: {{ .Values.corsAllowedOrigins | toJson | quote }}
+        - name: QSCS_DISABLE_TELEMETRY
+          value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}
+        {{- if .Values.metrics.enabled }}
+        - name: QSCS_METRICS_LISTEN
+          value: "0.0.0.0:9464"
+        {{- end }}
+      {{- if .Values.metrics.enabled }}
+      metrics:
+        path: /metrics
+        port: 9464
+      {{- end }}
+      ports:
+        - protocol: http
+          number: 8080
+        - protocol: tcp
+          number: 4443
+        - protocol: http
+          number: 4444
+      readinessProbe:
+        httpGet:
+          path: /readyz
+          port: 8081
+          scheme: HTTP
+        initialDelaySeconds: 2
+        periodSeconds: 5
+        timeoutSeconds: 4
+        failureThreshold: 2
+        successThreshold: 1
+      volumes:
+        - path: /var/lib/qscs
+          uri: cpln://volumeset/{{ include "qscs.volume.name" . }}
+          recoveryPolicy: retain
+  securityOptions:
+    runAsUser: 10001
+    filesystemGroupId: 10001
+  supportDynamicTags: false
+  {{- /*
+    A GVC location this release did not ask for runs NOTHING (min/max 0). Every
+    localOptions entry carries the complete field set: it is a full override.
+  */}}
+  defaultOptions:
+    autoscaling:
+      metric: disabled
+      minScale: 0
+      maxScale: 0
+      maxConcurrency: 0
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: {{ .Values.requestTimeoutSeconds | int }}
+  localOptions:
+    {{- range $location, $count := (include "qscs.replicasByLocation" . | fromJson) }}
+    - location: //location/{{ $location }}
+      autoscaling:
+        metric: disabled
+        minScale: {{ $count }}
+        maxScale: {{ $count }}
+        maxConcurrency: 0
+        scaleToZeroDelay: 300
+        target: 95
+      capacityAI: false
+      debug: false
+      suspend: false
+      timeoutSeconds: {{ $.Values.requestTimeoutSeconds | int }}
+    {{- end }}
+  rolloutOptions:
+    scalingPolicy: OrderedReady
+    maxSurgeReplicas: "0"
+    minReadySeconds: 0
+    terminationGracePeriodSeconds: 90
+  loadBalancer:
+    replicaDirect: true
+  firewallConfig:
+    external:
+      inboundAllowCIDR: {{ .Values.publicCIDRs | toJson }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+    internal:
+      {{- /* Peer (4443) and join (4444) traffic is accepted from this workload's own replicas only. */}}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "qscs.name" . }}
+{{- include "qscs.validate" . }}

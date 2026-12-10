@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: QSCS
+category: networking
+topology: distributed
+
+summary: >-
+  QSCS by Spook Systems, a self-hosted CDN: an HTTP edge cache in front of an existing web application,
+  with one or more nodes in the GVC locations you choose that join into one cluster and replicate the
+  cache between them. Nodes serve saved responses close to visitors and keep serving them through a
+  short origin outage, until they expire. Proprietary software, free for development and testing with no limit on nodes;
+  production use requires an Enterprise license from Spook Systems. Nodes enroll with the vendor's
+  service at install.
+
+keywords:
+  - cdn
+  - content delivery network
+  - edge cache
+  - http cache
+  - caching proxy
+  - reverse proxy cache
+  - origin shield
+  - cache replication
+  - qscscore
+  - spook systems
+
+useCases:
+  - Cache a web application's responses on nodes in several regions, close to visitors
+  - Keep serving saved pages through a short outage of the origin application
+  - Reduce origin bandwidth and load by answering repeat requests from the cache
+  - Evaluate QSCS in development and testing before buying a production license
+
+alternativeTo:
+  - Cloudflare CDN
+  - Amazon CloudFront
+  - Fastly
+  - Varnish Cache
+
+pickInsteadIf:
+  - need: a reverse proxy or load balancer with routing rules you write yourself
+    template: nginx
+  - need: a web application firewall in front of an application
+    template: coraza
+  - need: an API gateway with keys, rate limits and policies
+    template: tyk
+
+prerequisites:
+  - kind: other
+    valuesPath: origin
+    required: true
+    description: The web application to cache, reachable over HTTP or HTTPS from the nodes, given as a URL or host and port.

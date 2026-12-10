@@ -73,6 +73,9 @@ case "${PG_DATABASE}" in
   postgres|template0|template1|pgbouncer) fatal "database '${PG_DATABASE}' is reserved; choose another database name" ;;
 esac
 [ "${PG_PASSWORD}" != "${PG_ADMIN_PASSWORD}" ] || fatal "the admin password must differ from the application password"
+case "${PG_PASSWORD}${PG_ADMIN_PASSWORD}" in
+  *$'\n'*|*$'\r'*) fatal "a password contains a line break; remove it from the credentials secret" ;;
+esac
 APP_PW_SHA=$(printf '%s' "${PG_PASSWORD}" | sha256sum | cut -d' ' -f1)
 
 # libpq reads the admin password from a passfile -- for this script, for
@@ -322,12 +325,19 @@ printf '%s\n' "${APP_PW_SHA}" > "${PGDATA}/pgedge-app-pw"
 lpsql -d "${PG_DATABASE}" -v app="${PG_USERNAME}" <<'SQL' >/dev/null
 SET spock.enable_ddl_replication = off;
 -- The application owns schema public (PostgreSQL 15+ gives it to the database
--- owner, which is the admin).
-ALTER SCHEMA public OWNER TO :"app";
+-- owner, which is the admin). Schema public and everything in it belong to the
+-- application, which may have dropped or replaced them: this runs on every
+-- start, so it acts only on the state it expects and never fails on theirs.
+SELECT format('ALTER SCHEMA public OWNER TO %I', :'app')
+  FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner
+ WHERE n.nspname = 'public' AND r.rolsuper \gexec
 CREATE EXTENSION IF NOT EXISTS spock;
 -- 4.x's auto-add event trigger: AutoDDL replaces it (the two must not be combined).
 DROP EVENT TRIGGER IF EXISTS spock_auto_replicate;
-DROP FUNCTION IF EXISTS public.spock_auto_add_table();
+SELECT 'DROP FUNCTION public.spock_auto_add_table()'
+  FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+ WHERE p.oid = to_regprocedure('public.spock_auto_add_table()') AND r.rolsuper
+   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.refobjid = p.oid AND d.deptype = 'n') \gexec
 CREATE SCHEMA IF NOT EXISTS pgedge AUTHORIZATION CURRENT_USER;
 REVOKE ALL ON SCHEMA pgedge FROM PUBLIC;
 GRANT USAGE ON SCHEMA pgedge TO :"app";
@@ -351,33 +361,45 @@ GRANT EXECUTE ON FUNCTION pgedge.cluster_formed() TO :"app";
 CREATE OR REPLACE FUNCTION pgedge.untrusted_code_uses(rels oid[] DEFAULT NULL)
   RETURNS TABLE (obj text, fn text)
   LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+  -- Untrusted: a function defined in this database (not built in, not from an
+  -- extension); a built-in the application could not call itself (its rights
+  -- are checked only when it runs); a built-in that runs SQL text or reads a
+  -- relation (which may be a view of the application's own functions).
   WITH userfn AS (
     SELECT p.oid FROM pg_proc p
-     WHERE p.pronamespace NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
-       AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
-                         AND e.objid = p.oid AND e.deptype = 'e')),
-  -- expression objects, with the table (or domain) they belong to
-  expr(classid, objid, label, rel) AS (
-    SELECT 'pg_constraint'::regclass, c.oid,
-           format('constraint %s on %s', quote_ident(c.conname),
+     WHERE (p.pronamespace NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
+            AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass
+                              AND e.objid = p.oid AND e.deptype = 'e'))
+        OR NOT has_function_privilege('public', p.oid, 'EXECUTE')
+        OR (p.pronamespace = 'pg_catalog'::regnamespace
+            AND (p.proname ~ '^(query|cursor|table|schema|database)_to_xml'
+                 OR p.proname IN ('ts_stat', 'ts_rewrite')))),
+  -- Expression trees, with the table (or domain) they belong to. Functions
+  -- are read from the stored trees themselves: pg_depend leaves out built-in
+  -- functions, which are pinned.
+  expr(label, rel, tree) AS (
+    SELECT format('constraint %s on %s', quote_ident(c.conname),
                   coalesce(nullif(c.conrelid, 0)::regclass::text, 'domain ' || c.contypid::regtype::text)),
-           coalesce(nullif(c.conrelid, 0), c.contypid)
-      FROM pg_constraint c WHERE c.contype IN ('c','x')
+           coalesce(nullif(c.conrelid, 0), c.contypid), c.conbin::text
+      FROM pg_constraint c WHERE c.contype = 'c'
     UNION ALL
-    SELECT 'pg_class'::regclass, i.indexrelid, format('index %s', i.indexrelid::regclass), i.indrelid
-      FROM pg_index i
+    SELECT format('index %s', i.indexrelid::regclass), i.indrelid,
+           coalesce(i.indexprs::text, '') || coalesce(i.indpred::text, '')
+      FROM pg_index i WHERE i.indexprs IS NOT NULL OR i.indpred IS NOT NULL
     UNION ALL
-    SELECT 'pg_class'::regclass, pt.partrelid, format('partition key of %s', pt.partrelid::regclass), pt.partrelid
-      FROM pg_partitioned_table pt
+    SELECT format('partition key of %s', pt.partrelid::regclass), pt.partrelid, pt.partexprs::text
+      FROM pg_partitioned_table pt WHERE pt.partexprs IS NOT NULL
     UNION ALL
-    SELECT 'pg_attrdef'::regclass, d.oid, format('generated column %s.%s', d.adrelid::regclass, quote_ident(a.attname)), d.adrelid
+    SELECT format('generated column %s.%s', d.adrelid::regclass, quote_ident(a.attname)), d.adrelid, d.adbin::text
       FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
      WHERE a.attgenerated <> ''),
   refs AS (
-    SELECT x.label, x.rel, coalesce(o.oprcode::oid, d.refobjid) AS fn
-      FROM expr x JOIN pg_depend d ON d.classid = x.classid AND d.objid = x.objid
-      LEFT JOIN pg_operator o ON d.refclassid = 'pg_operator'::regclass AND o.oid = d.refobjid
-     WHERE d.refclassid IN ('pg_proc'::regclass, 'pg_operator'::regclass))
+    SELECT x.label, x.rel, m[1]::oid AS fn
+      FROM expr x, regexp_matches(x.tree, ':(?:funcid|opfuncid|hashfuncid|negfuncid) ([0-9]+)', 'g') AS m
+    UNION
+    SELECT x.label, x.rel, o.oprcode::oid
+      FROM expr x, regexp_matches(x.tree, ':opno ([0-9]+)', 'g') AS m
+      JOIN pg_operator o ON o.oid = m[1]::oid)
   SELECT r.label, r.fn::regprocedure::text FROM refs r
    WHERE r.fn IN (SELECT oid FROM userfn) AND (rels IS NULL OR r.rel = ANY (rels))
   UNION ALL
@@ -396,6 +418,11 @@ CREATE OR REPLACE FUNCTION pgedge.refuse_untrusted_code() RETURNS event_trigger
 DECLARE rels oid[]; bad record;
 BEGIN
   IF current_setting('is_superuser') = 'on' THEN RETURN; END IF;
+  -- ALTER EXTENSION ... ADD would make any function count as an extension's.
+  IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE command_tag = 'ALTER EXTENSION') THEN
+    RAISE EXCEPTION 'pgedge: ALTER EXTENSION is reserved for the database administrator'
+      USING HINT = 'Create extensions with CREATE EXTENSION; to update one, ask the administrator (README, "Connecting").';
+  END IF;
   SELECT array_agg(DISTINCT r) INTO rels FROM (
     SELECT CASE
              WHEN c.classid = 'pg_class'::regclass THEN
@@ -410,9 +437,9 @@ BEGIN
   IF rels IS NULL THEN RETURN; END IF;
   SELECT * INTO bad FROM pgedge.untrusted_code_uses(rels) LIMIT 1;
   IF FOUND THEN
-    RAISE EXCEPTION 'pgedge: % calls %, a function defined in this database', bad.obj, bad.fn
-      USING DETAIL = 'A node that joins the cluster copies the data as the database superuser, which runs CHECK constraints, index expressions, partition keys, generated columns and ENABLE ALWAYS/REPLICA triggers. Only built-in functions and functions from extensions may appear there.',
-            HINT = 'Move the check into a BEFORE INSERT OR UPDATE trigger (ordinary triggers run as the table owner), or use built-in functions only.';
+    RAISE EXCEPTION 'pgedge: % calls %, which is not allowed there', bad.obj, bad.fn
+      USING DETAIL = 'CHECK constraints, domains, index expressions, partition keys, generated columns and ENABLE ALWAYS/REPLICA triggers may use only built-in functions and functions from extensions, and not those that run SQL text or that the application role cannot call.',
+            HINT = 'Enforce the rule in an ordinary BEFORE INSERT OR UPDATE trigger, or use plain built-in functions only.';
   END IF;
 END $$;
 GRANT EXECUTE ON FUNCTION pgedge.refuse_untrusted_code() TO PUBLIC;
@@ -450,6 +477,37 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
     fi
   }
   up() { pg_isready -q -t 5 -h "$1" -p 5432 -U "${ADMIN_USER}" -d postgres 2>/dev/null && q "$1" "SELECT 1" >/dev/null; }
+  # Sequences are not replicated: each node's own sequences only count what it
+  # inserted itself. A node that serves applications keeps every sequence that
+  # feeds an indexed integer column at or above the highest value it holds, so
+  # after a failover (or failback) it does not hand out ids the rows replicated
+  # from its peers already use. Bounded: an index lookup per sequence, a short
+  # lock timeout, and a table that cannot be read right now is skipped.
+  align_sequences() {
+    q "" "SET lock_timeout = '1s'; SET statement_timeout = '20s';
+      DO \$\$ DECLARE r record; m bigint; BEGIN
+        FOR r IN
+          SELECT d.objid::regclass AS seq, c.oid::regclass AS tbl, a.attname AS col
+            FROM pg_catalog.pg_depend d
+            JOIN pg_catalog.pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+            JOIN pg_catalog.pg_class c ON c.oid = d.refobjid AND c.relkind IN ('r','p')
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+           WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass
+             AND d.deptype IN ('a','i')
+             AND n.nspname NOT IN ('pg_catalog','information_schema','spock','pgedge')
+             AND a.atttypid IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype)
+             AND EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indkey[0] = a.attnum)
+        LOOP
+          BEGIN
+            EXECUTE pg_catalog.format('SELECT pg_catalog.max(%I)::bigint FROM %s', r.col, r.tbl) INTO m;
+            IF m > coalesce(pg_catalog.pg_sequence_last_value(r.seq), 0) THEN
+              PERFORM pg_catalog.setval(r.seq, m);
+            END IF;
+          EXCEPTION WHEN OTHERS THEN NULL;
+          END;
+        END LOOP; END \$\$" >/dev/null 2>&1 || true
+  }
   # options=: the same pin for every session opened from a node DSN (add_node's
   # dblink calls, Spock's copy and replication connections).
   dsn() { echo "host=$1 port=5432 dbname=${PG_DATABASE} user=${ADMIN_USER} options=-csearch_path=pg_catalog,pgedge"; }
@@ -752,11 +810,19 @@ SQL
           && log "join: sequences set to the source's positions" || warn "join: could not set sequence positions"
       fi
       # add_node copies tables, not the contents of materialized views. REFRESH
-      # runs each view's query as the view's owner.
-      for mv in $(q "" "SELECT format('%I.%I', schemaname, matviewname) FROM pg_matviews WHERE NOT ispopulated"); do
-        q "" "SET spock.enable_ddl_replication = off; REFRESH MATERIALIZED VIEW ${mv}" >/dev/null \
-          && log "join: refreshed materialized view ${mv}" || warn "join: could not refresh materialized view ${mv}"
-      done
+      # runs each view's query as the view's owner. The names never leave SQL:
+      # a view name is application-chosen text.
+      q "" "SET spock.enable_ddl_replication = off;
+        DO \$\$ DECLARE v regclass; BEGIN
+          FOR v IN SELECT c.oid::regclass FROM pg_catalog.pg_class c
+                   WHERE c.relkind = 'm' AND NOT c.relispopulated LOOP
+            BEGIN
+              EXECUTE pg_catalog.format('REFRESH MATERIALIZED VIEW %s', v);
+            EXCEPTION WHEN OTHERS THEN
+              RAISE WARNING 'join: could not refresh materialized view %: %', v, SQLERRM;
+            END;
+          END LOOP; END \$\$" >/dev/null \
+        && log "join: refreshed unpopulated materialized views" || warn "join: could not refresh materialized views"
       printf '%s' "${MESH_ID}" > "${MESH_MARKER}"
       raise_epoch
       printf 'joined from %s' "${SRC_NODE}" > "${FORMED_FLAG}"; sync
@@ -971,6 +1037,7 @@ SQL
       now=$(date +%s)
       if [ $((now - LAST_LOG)) -ge 60 ]; then LAST_LOG=${now}; warn "serving, but not in sync: ${REASON}"; fi
     fi
+    [ "$(cat "${GATE_STATE}")" = open ] && align_sequences
 
 
     # Visible conflicts: rows the subscription could not apply.

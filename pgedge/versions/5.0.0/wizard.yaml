@@ -169,11 +169,10 @@ steps:
         help: >-
           Applications connect as this user, which is not a superuser. The nodes create the user and
           database when they first initialize, and set the password at every start. PgBouncer, HAProxy
-          and the optional backup job read the secret too. Use a user name, password and database name without spaces, quotes or
-          backslashes, since the nodes, PgBouncer and HAProxy write them unquoted into their connection
-          settings, and a database name of letters, digits, `_`, `.` or `-` (PgBouncer serves every
-          database for any other name). Do not name the database `pgbouncer`: PgBouncer reserves that
-          name for its admin console and refuses to start.
+          and the optional backup job read the secret too. The user name and database name use
+          lowercase letters, digits and `_` only (starting with a letter or `_`); `postgres`,
+          `pgbouncer`, `pgedge_admin`, `template0` and `template1` are reserved. The password has no
+          line breaks and differs from the admin password. A node refuses to start otherwise.
         docs: "#credentials"
         ref:
           kind: secret
@@ -213,7 +212,7 @@ steps:
           A node that returns within this much missed WAL catches up by itself; one that fell further
           behind is rebuilt from another node. -1 keeps WAL without limit, which can fill the volumes
           during a long outage.
-        pattern: '^(-1|[0-9]+(kB|MB|GB|TB))$'
+        pattern: '^(-1|[1-9][0-9]*(kB|MB|GB|TB))$'
         patternMessage: Use a size such as 4GB or 512MB, or -1 for no limit.
     rules:
       - rule: "!has(self.postgres.username) && !has(self.postgres.password) && !has(self.postgres.database)"
@@ -333,7 +332,9 @@ steps:
             label: Who can connect
             widget: cards
             required: true
-            description: Applies to the pgEdge nodes, PgBouncer and HAProxy. Nothing in this template is public.
+            description: >-
+              Applies to PgBouncer, the endpoint applications use. The pgEdge nodes and HAProxy accept
+              only this release's own workloads. Nothing in this template is public.
             options:
               - value: same-gvc
                 label: Same GVC
@@ -344,8 +345,8 @@ steps:
               - value: workload-list
                 label: Specific workloads
                 description: Only the workloads listed below, plus this release's own workloads.
-          # workload-pgedge.yaml:104-105, workload-pgbouncer.yaml:129-130 and workload-proxy.yaml:126-127
-          # write any non-empty list into inboundAllowWorkload under Same GVC and Same org too.
+          # workload-pgbouncer.yaml writes any non-empty list into inboundAllowWorkload under Same GVC
+          # and Same org too.
           - path: internal_access.workloads
             type: list
             label: Allowed workloads
@@ -397,27 +398,6 @@ steps:
               context.gvc == null ? 'Applications connect to `' + context.releaseName +
               '-pgbouncer.GVC_NAME.cpln.local:5432`.' : 'Applications connect to `' + context.releaseName +
               '-pgbouncer.' + context.gvc + '.cpln.local:5432`.'
-          - type: note
-            severity: warning
-            when: >-
-              context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '3.0.0') < 0
-            text: >-
-              3.0.0 replaces the pgcat workload with PgBouncer, and the client endpoint changes from
-              `RELEASE_NAME-pgcat` to `RELEASE_NAME-pgbouncer` (port 5432 unchanged). After the upgrade,
-              point applications at `RELEASE_NAME-pgbouncer.GVC_NAME.cpln.local:5432`. On a 2.2.0 release
-              with the failover tier on, you can shorten the gap by pointing them at the HAProxy endpoint
-              `RELEASE_NAME-pgedge-proxy.GVC_NAME.cpln.local:5432` first; it is unpooled, so stay well
-              under about 97 connections per node.
-          - type: note
-            severity: warning
-            when: >-
-              context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '3.0.0') < 0
-            text: >-
-              `pgcat.routing: single-writer` has no equivalent in 3.0.0: every location writes to its own
-              node, and concurrent writes to one row from different locations resolve last-update-wins. If
-              your application needs one write target, route each entity's writes to one location.
           - path: pgbouncer.poolMode
             type: enum
             label: Pool mode
@@ -536,14 +516,6 @@ steps:
           location's other nodes, then to the other locations in list order.
         docs: "#haproxy-failover-tier"
         fields:
-          - type: note
-            when: >-
-              context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '3.0.0') < 0
-            text: >-
-              3.0.0 makes the failover tier permanent: a release that ran without it (before 2.2.0, or
-              with `proxy.enabled: false`) gains it with this upgrade. The pgEdge nodes and their data are
-              kept.
           - path: proxy.minReplicas
             type: integer
             label: Minimum HAProxy replicas per location
@@ -602,19 +574,6 @@ steps:
           listed location, so backups pause while that location is down.
         docs: "#backup"
         fields:
-          - type: note
-            severity: warning
-            when: >-
-              context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '3.0.0') < 0
-            text: >-
-              Backups change format in 3.0.0 (one database, `pg_dump` custom format, `.dump`), and the
-              restore reads only the new format. Run a backup right after upgrading:
-              `cpln workload cron start RELEASE_NAME-pgedge-backup --gvc GVC_NAME --location FIRST_LOCATION`.
-            textExpression: >-
-              'Backups change format in 3.0.0 (one database, `pg_dump` custom format, `.dump`), and the restore reads only the new format. Run a backup right after upgrading: `cpln workload cron start ' +
-              context.releaseName + '-pgedge-backup --gvc ' + (context.gvc == null ? 'GVC_NAME' : context.gvc) +
-              ' --location ' + (size(self.locations) == 0 || self.locations[0].name == null || self.locations[0].name == '' ? 'FIRST_LOCATION' : self.locations[0].name) + '`.'
           - path: backup.provider
             type: enum
             label: Destination
@@ -658,14 +617,13 @@ steps:
             required: true
             advanced: true
         rules:
-          # values.yaml: 128Mi measured OOM-killing the GCS upload.
+          # values.yaml: the GCS upload needs more than 128Mi.
           - when: self.backup.provider == 'gcp'
             rule: memoryBytes(self.backup.resources.memory) > memoryBytes('128Mi')
             severity: warning
             paths: [backup.resources.memory]
             message: >-
-              128Mi of memory or less was measured OOM-killing the GCS upload. Give the backup job more
-              memory.
+              The GCS upload can run out of memory at 128Mi or less. Give the backup job more memory.
           - rule: >-
               imageMajor(self.image) < 0 || imageMajor(self.backup.image) < 0 ||
               imageMajor(self.backup.image) >= imageMajor(self.image)
@@ -787,13 +745,9 @@ rules:
       release with backups on against the same bucket, and restore the backup with `RESTORE_FILE`.
   - rule: context.mode != 'upgrade' || context.fromVersion == null || semverCompare(context.fromVersion, '2.0.0') >= 0
     message: >-
-      Do not upgrade a 1.x release in place: 1.x created its own GVC, and the upgrade deletes that GVC
-      with every workload, volume set and identity in it, including your data. Back up the old cluster
-      with `pg_dump -Fc --no-owner --no-privileges --no-large-objects --exclude-extension=spock
-      --exclude-schema=spock` (the flags the chart's own backup uses; the restore job reads only that
-      format) into your backup bucket, install this version as a new release with another name in an
-      existing GVC with backups on, restore the file with `RESTORE_FILE`, then uninstall the old release
-      against the GVC you originally installed it into.
+      Never upgrade a 1.x release in place: 1.x created its own GVC, and the upgrade deletes that GVC
+      with every workload, volume set and identity in it, including your data. Follow "Upgrading from
+      4.x" in the README.
   - rule: "!has(self.gvc)"
     mirrors: pgedge.validateNoLegacyGvc
     message: >-
@@ -806,33 +760,3 @@ rules:
       `defaultPoolSize`, `minReplicas`, `maxReplicas` and `resources` under `pgbouncer`, and remove
       `pgcat` from the values.
 
-migrations:
-  # The data directory keeps the PostgreSQL major it was created with (17 before 4.0.0), so an
-  # upgrade keeps the installed image, default or not; the image rule blocks a hand-made change.
-  - fromVersions: ">=2.0.0 <4.0.0"
-    to: image
-    valueExpr: self.image
-    note: >-
-      The data directory is on the PostgreSQL major of the installed image, so the image stays on it.
-      To move to PostgreSQL 19, back up, install a new release and restore.
-  - { fromVersions: "<3.0.0", from: pgcat.poolMode, to: pgbouncer.poolMode }
-  - { fromVersions: "<3.0.0", from: pgcat.defaultPoolSize, to: pgbouncer.defaultPoolSize }
-  - { fromVersions: "<3.0.0", from: pgcat.minReplicas, to: pgbouncer.minReplicas }
-  - { fromVersions: "<3.0.0", from: pgcat.maxReplicas, to: pgbouncer.maxReplicas }
-  - { fromVersions: "<3.0.0", from: pgcat.resources.cpu, to: pgbouncer.resources.cpu }
-  - { fromVersions: "<3.0.0", from: pgcat.resources.memory, to: pgbouncer.resources.memory }
-  - fromVersions: "<3.0.0"
-    from: pgcat.image
-    note: >-
-      PgBouncer replaced pgcat in 3.0.0 and runs the chart's pinned PgBouncer image (PgBouncer image,
-      under Network and pooling).
-  - fromVersions: "<3.0.0"
-    from: pgcat.routing
-    note: >-
-      PgBouncer cannot split reads from writes, so `single-writer` has no equivalent; every location now
-      writes to its own node through HAProxy, as 2.2.0 did by default.
-  - fromVersions: "<3.0.0"
-    from: proxy.enabled
-    note: >-
-      The HAProxy failover tier is always on from 3.0.0; a release that ran without it gains it with
-      this upgrade.

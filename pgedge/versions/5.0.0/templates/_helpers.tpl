@@ -181,7 +181,7 @@ taking the GVC and everything inside it.
 */}}
 {{- define "pgedge.validateNoLegacyGvc" -}}
 {{- if hasKey .Values "gvc" -}}
-{{- fail "pgedge 2.0.0: the `gvc` values key was REMOVED. This chart no longer creates a GVC -- it deploys into the GVC you install into, and `gvc.locations` moved to the top-level `locations`. DO NOT `helm upgrade` a 1.x release onto 2.0.0: the upgrade drops `kind: gvc` from the manifest and Helm deletes what a chart no longer declares, which DESTROYS that GVC and every workload, volumeset and identity inside it. Install 2.0.0 as a NEW release against an existing GVC, move your data, then uninstall the old release. See `Upgrading from 4.x` in the README." -}}
+{{- fail "pgedge: the `gvc` values key was removed in 2.0.0. This chart deploys into the GVC you install into; list your locations under the top-level `locations` and remove `gvc`. A release before 5.0.0 cannot be upgraded in place to this version, and a 1.x release must never be (the upgrade would delete its GVC with everything in it): see `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- end -}}
 
@@ -192,7 +192,7 @@ know this upgrade is not a drop-in.
 */}}
 {{- define "pgedge.validateNoPgcat" -}}
 {{- if hasKey .Values "pgcat" -}}
-{{- fail "pgedge 3.0.0: the pgcat pooler was REPLACED by PgBouncer and the `pgcat` values key was removed. Rename `pgcat:` to `pgbouncer:` and keep poolMode, defaultPoolSize, minReplicas, maxReplicas and resources (cpu/memory); DELETE pgcat.image and pgcat.routing -- PgBouncer cannot split reads from writes, so every location now writes to its own node-0 through HAProxy (2.2.0's default behaviour). New: pgbouncer.maxClientConn (default 1000). The client endpoint CHANGES from RELEASE-pgcat to RELEASE-pgbouncer (port 5432 unchanged). The pgEdge nodes and their data are untouched by this upgrade. See `Upgrading from 4.x` in the README." -}}
+{{- fail "pgedge: the `pgcat` values key was removed in 3.0.0, when PgBouncer replaced pgcat. Move poolMode, defaultPoolSize, minReplicas, maxReplicas and resources (cpu/memory) under `pgbouncer`, drop pgcat.image and pgcat.routing, and remove `pgcat`. Applications connect to RELEASE-pgbouncer. A release before 5.0.0 cannot be upgraded in place: see `Upgrading from 4.x` in the README." -}}
 {{- end -}}
 {{- end -}}
 
@@ -202,7 +202,7 @@ nothing and is tolerated; `false` asks for a shape that no longer exists.
 */}}
 {{- define "pgedge.validateNoProxyToggle" -}}
 {{- if and (hasKey .Values.proxy "enabled") (not .Values.proxy.enabled) -}}
-{{- fail "pgedge 3.0.0: proxy.enabled was REMOVED -- the HAProxy failover tier is now always on (app -> PgBouncer -> HAProxy -> pgEdge node). Delete proxy.enabled from your values; the other proxy.* keys (image, resources, minReplicas, maxReplicas) still configure HAProxy. An upgrade adds the HAProxy tier to a release that ran without it; the pgEdge nodes and their data are untouched. See `Upgrading from 4.x` in the README." -}}
+{{- fail "pgedge: proxy.enabled was removed in 3.0.0 -- the HAProxy failover tier is always on (app -> PgBouncer -> HAProxy -> pgEdge node). Delete proxy.enabled from your values; the other proxy.* keys still configure HAProxy." -}}
 {{- end -}}
 {{- end -}}
 

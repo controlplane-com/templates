@@ -86,7 +86,7 @@ backup:
 
   resources:
     cpu: 100m
-    memory: 256Mi  # 128Mi measured OOM-killing the GCS upload
+    memory: 256Mi  # the GCS upload needs more than 128Mi
 
   provider: aws  # Options: aws or gcp
 

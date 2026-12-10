@@ -42,6 +42,8 @@ spec:
           value: pgedge_admin
         - name: PG_APP_USER
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
+        - name: PG_APP_PASSWORD
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
         - name: PG_DATABASE
           value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
         {{- include "pgedge.locationEnv" . | nindent 8 }}

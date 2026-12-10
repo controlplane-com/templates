@@ -329,8 +329,8 @@ checks:
 
   - id: refuses-app-functions-in-copied-code
     description: >-
-      A CHECK constraint that calls a function the application defined is refused, while one using only
-      built-in functions is accepted.
+      A CHECK constraint that calls a function the application defined, or a built-in that runs SQL text,
+      is refused, while one using only plain built-in functions is accepted.
     since: 5.0.0
     exec:
       workload: "{release}-pgedge"
@@ -344,6 +344,7 @@ checks:
         T="chk_$(date +%s%N)"
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create or replace function public.e2e_ok(int) returns bool language sql immutable as 'select \$1 > 0'" >/dev/null 2>&1
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_q (id int primary key check (query_to_xml('select 1', true, false, '') is not null))" 2>&1 | head -1
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
     expect:
-      stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*^BUILTIN_ACCEPTED$"
+      stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*calls query_to_xml\\(text.*^BUILTIN_ACCEPTED$"

@@ -70,9 +70,12 @@ checks:
     since: 2.0.0
     scenarios: "\\[public\\]"
     description: >-
-      The public gateway refuses POST /v1/enqueue with no key and with a wrong key (401), accepts it with
-      "Authorization: Bearer <enqueue key>" (201, enqueued), and passes /admin/clients through with X-Admin-Key
-      alone (200). The target is a .invalid host, so the worker never reaches anything.
+      The public gateway refuses POST /v1/enqueue with no key, a wrong key or the key under the Basic scheme (401),
+      refuses every path trick that could reach /v1/enqueue through the /admin/ pass-through or the health path
+      without a key (400 or 401, never enqueued), accepts "Authorization: Bearer <enqueue key>" (201, enqueued),
+      and passes /admin/clients through with X-Admin-Key alone (200). Requests go over raw /dev/tcp, so every path
+      is sent byte for byte (the Redis image has no curl). The target is a .invalid host, so the worker never
+      reaches anything.
     exec:
       workload: "{release}-redis"
       container: redis
@@ -81,14 +84,22 @@ checks:
         H={release}-task-runner-gateway.{gvc}.cpln.local
         req() { exec 3<>/dev/tcp/$H/8080 || return 1; printf '%b' "$1" >&3; timeout 15 cat <&3; exec 3>&-; }
         B='{"client_id":"e2e-gateway","queue":"default","task":{"url":"https://e2e-target.invalid/x","method":"GET"}}'
-        post() { req "POST /v1/enqueue HTTP/1.1\r\nHost: $H\r\nContent-Type: application/json\r\n$1Content-Length: ${#B}\r\nConnection: close\r\n\r\n$B"; }
-        echo "NOKEY $(post '' | head -1)"
-        echo "WRONGKEY $(post 'Authorization: Bearer wrong-{enqueue_key}\r\n' | head -1)"
-        R=$(post 'Authorization: Bearer {enqueue_key}\r\n')
-        echo "WITHKEY $(printf '%s' "$R" | head -1) $(printf '%s' "$R" | tail -1)"
+        post() { req "POST $1 HTTP/1.1\r\nHost: $H\r\nContent-Type: application/json\r\n$2Content-Length: ${#B}\r\nConnection: close\r\n\r\n$B"; }
+        line() { R=$(post "$1" "$2"); printf '%s' "$R" | grep -q '"status":"enqueued"' && E=ENQUEUED || E=no; echo "$(printf '%s' "$R" | head -1 | tr -d '\r') $E"; }
+        echo "NOKEY $(line /v1/enqueue '')"
+        echo "WRONGKEY $(line /v1/enqueue 'Authorization: Bearer wrong-{enqueue_key}\r\n')"
+        echo "BASIC $(line /v1/enqueue 'Authorization: Basic {enqueue_key}\r\n')"
+        n=0
+        for p in /admin/../v1/enqueue /admin/%2e%2e/v1/enqueue /admin//v1/enqueue /ADMIN/clients /gateway-health/../v1/enqueue; do
+          L=$(line "$p" ''); echo "BYPASS $p $L"
+          case "$L" in "HTTP/1.1 400 "*" no"|"HTTP/1.1 401 "*" no") n=$((n+1)) ;; esac
+        done
+        echo "BYPASS_REFUSED $n/5"
+        echo "WITHKEY $(line /v1/enqueue 'Authorization: Bearer {enqueue_key}\r\n')"
         echo "ADMIN $(req "GET /admin/clients HTTP/1.1\r\nHost: $H\r\nX-Admin-Key: {admin_key}\r\nConnection: close\r\n\r\n" | head -1)"
     expect:
-      stdout: '(?s)^NOKEY HTTP/1\.1 401.*^WRONGKEY HTTP/1\.1 401.*^WITHKEY HTTP/1\.1 201[^\n]*"status":"enqueued".*^ADMIN HTTP/1\.1 200'
+      stdout: '(?s)^NOKEY HTTP/1\.1 401 [^\n]* no$.*^WRONGKEY HTTP/1\.1 401 [^\n]* no$.*^BASIC HTTP/1\.1 401 [^\n]* no$.*^BYPASS_REFUSED 5/5$.*^WITHKEY HTTP/1\.1 201 [^\n]* ENQUEUED$.*^ADMIN HTTP/1\.1 200'
+      notStdout: '^BYPASS (?:\S+ HTTP/1\.1 (?!400 |401 )|.* ENQUEUED$)'
     retries: 8
     retryDelaySeconds: 20
     timeoutSeconds: 120

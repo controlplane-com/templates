@@ -274,7 +274,7 @@ steps:
               semverCompare(context.fromVersion, '1.3.0') < 0
             text: >-
               Public access now defaults to off (1.2.x defaulted to on), so this upgrade removes the public
-              endpoint unless you turn it on here. `/v1/enqueue` is unauthenticated either way.
+              endpoint unless you turn it on here. Turning it on adds the gateway, which requires the enqueue key.
           - path: api.replicas.min
             type: integer
             label: Minimum replicas
@@ -492,6 +492,9 @@ steps:
 rules:
   # The public gateway proxies to the API workload (cpln-task-runner.validatePublic). With the API section off its
   # fields are hidden, so this rule lives at the top level.
+  - rule: "!self.api.public.enabled || self.api.public.gateway.image != ''"
+    mirrors: cpln-task-runner.validatePublic
+    message: Public access needs the gateway's nginx image (api.public.gateway.image); restore the default.
   - rule: "!self.api.public.enabled || self.api.enabled"
     mirrors: cpln-task-runner.validatePublic
     message: >-

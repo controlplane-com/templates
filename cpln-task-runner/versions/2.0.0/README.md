@@ -150,7 +150,7 @@ Read the public endpoint, when enabled:
 cpln workload get RELEASE_NAME-task-runner-gateway --gvc GVC_NAME -o yaml
 ```
 
-The endpoint can answer `503` for a minute or two after install while it settles.
+The endpoint can answer `503` briefly after install while it settles.
 
 To reach the private API from your machine, open a tunnel:
 
@@ -308,7 +308,7 @@ Two behaviours change, and either will break an existing workflow if you relied 
 ## Important Notes
 
 - A missing prerequisite secret wedges the deployment **silently**: `cpln logs` returns zero lines because the container never starts. The only diagnostic is `status.versions[].message` from `cpln workload get-deployments RELEASE_NAME-task-runner-api --gvc GVC_NAME -o yaml` (or `RELEASE_NAME-task-runner-gateway` for the enqueue key), which names the missing secret. After creating it the workload recovers on its own after several minutes, or immediately with `cpln workload force-redeployment WORKLOAD --gvc GVC_NAME`.
-- **The API itself authenticates nothing on `/v1/enqueue`, and an unknown `client_id` is auto-registered rather than rejected.** Anything in the GVC that reaches port 8080 can make a worker issue outbound HTTP with a method, headers and body of its choosing. That is why the API is never public: with `public.enabled: true`, outside callers reach it only through the gateway, which requires the enqueue key. Everyone who holds the key shares one identity; per-client keys are not supported.
+- **The API itself authenticates nothing on `/v1/enqueue`, and an unknown `client_id` is auto-registered rather than rejected.** Anything in the GVC that reaches port 8080 can make a worker issue outbound HTTP with a method, headers and body of its choosing. That is why the API is never public: with `public.enabled: true`, outside callers reach it only through the gateway, which requires the enqueue key. Everyone who holds the key shares one identity; per-client keys are not supported. The gateway accepts request bodies up to 10 MiB (1 MiB on `/admin/*`).
 - Workers fetch the URLs they are given. `allowPrivateUrls: false` keeps them off internal addresses; turning it on lets any enqueued task reach anything the worker can route to.
 - Never change the Redis or Sentinel password by editing the secrets alone: Sentinel keeps the passwords it first started with on its volume, so that locks the API and Worker out. Follow [Rotating the Redis and Sentinel passwords](#rotating-the-redis-and-sentinel-passwords). After rotating the **admin key**, run `cpln workload force-redeployment RELEASE_NAME-task-runner-api --gvc GVC_NAME`; after rotating the **enqueue key**, the same for `RELEASE_NAME-task-runner-gateway`. A running workload keeps the old value until it is redeployed.
 - The first `helm upgrade` after an install can re-apply the bundled Redis resources even with identical values, which restarts them; the API returns errors while Redis comes back.

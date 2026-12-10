@@ -177,12 +177,14 @@ Credential-free, so it is inline in args; the key arrives as the ENQUEUE_KEY env
 from the enqueue key secret and is read by the auth check at request time, never
 written to a file or a log. Every path needs "Authorization: Bearer <key>" (scheme in
 any case) except /admin/*, which passes through with its X-Admin-Key header for the
-API to check (only plain /admin paths: anything else is a 400), and /gateway-health.
+API to check (only plain /admin/segment paths: dots, empty segments or encoded
+characters are a 400), and /gateway-health.
 The key is compared as SHA-256 digests in a loop over every character, so the time
 taken does not depend on where a wrong key differs. The Authorization header is not
 passed on. The API's address is resolved per request through the container's own
 nameserver, so nginx starts before the API is ready; Host stays the API's own name
-(the mesh routes http ports by Host).
+(the mesh routes http ports by Host). Bodies are capped at 10 MiB (1 MiB on /admin/*,
+streamed unbuffered, since the API checks X-Admin-Key only after the gateway accepts them).
 */}}
 {{- define "cpln-task-runner.gatewayScript" -}}
 set -eu
@@ -218,7 +220,7 @@ events { worker_connections 1024; }
 http {
   server_tokens off;
   access_log /dev/stdout;
-  client_max_body_size 0;
+  client_max_body_size 10m;
   js_import auth from /tmp/gateway/auth.js;
   js_set $enqueue_key_ok auth.ok;
   resolver __RESOLVER__ valid=10s ipv6=off;
@@ -234,7 +236,9 @@ http {
       return 200 "ok\n";
     }
     location /admin/ {
-      if ($request_uri !~ "^/admin/[A-Za-z0-9/_-]*(\?|$)") { return 400; }
+      if ($request_uri !~ "^/admin(/[A-Za-z0-9_-]+)+/?(\?|$)") { return 400; }
+      client_max_body_size 1m;
+      proxy_request_buffering off;
       proxy_set_header Connection "";
       proxy_pass $task_runner_api;
     }

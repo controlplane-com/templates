@@ -83,15 +83,9 @@ spec:
     capacityAI: false
     timeoutSeconds: 30
 
+  {{- /* Never public: /v1/enqueue authenticates nothing. With api.public.enabled the
+         gateway workload serves the public endpoint and requires the enqueue key. */}}
   firewallConfig:
-    {{- if .Values.api.public.enabled }}
-    external:
-      inboundAllowCIDR:
-        - 0.0.0.0/0
-      {{- if .Values.api.public.pathPrefix }}
-      outboundAllowHostname: []
-      {{- end }}
-    {{- end }}
     internal:
       inboundAllowType: same-gvc
 {{- end }}

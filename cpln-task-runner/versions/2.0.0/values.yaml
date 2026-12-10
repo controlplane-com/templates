@@ -11,16 +11,23 @@ api:
     max: 3
   # Container port
   port: 8080
-  # Public access configuration. DEFAULTS TO FALSE — see the README.
-  # /v1/enqueue has NO authentication whatsoever, and it does not merely accept
-  # registered client IDs: an UNKNOWN client_id is accepted and AUTO-REGISTERED
-  # (measured). So with this true, any stranger can make the worker issue arbitrary
-  # outbound HTTP with a method, headers and body of their choosing. There is no
-  # knob that closes that — the application has no client authentication at all.
-  # Turn this on only if you accept an open queue, or front it with an
-  # authenticating proxy of your own.
+  # ─── Public access (off by default) ──────────────────────────────────────────
+  # The application authenticates nothing on /v1/enqueue and auto-registers unknown
+  # client IDs, so the API itself is never public. With enabled: true the chart adds a
+  # gateway workload ({release}-task-runner-gateway, nginx) on the public endpoint that
+  # requires "Authorization: Bearer <key>" on every path except /admin/* (which the API
+  # guards with X-Admin-Key) and proxies to the API. In-GVC callers keep using the API
+  # on port 8080 with no key.
   public:
     enabled: false
+    # REQUIRED when enabled: an `opaque` secret (encoding: plain) whose payload is the
+    # enqueue key, e.g. my-cpln-task-runner-enqueue-key. It must exist BEFORE you install.
+    enqueueKeySecretName: ""
+    gateway:
+      image: nginx:1.30.8-alpine
+      resources:
+        cpu: 100m
+        memory: 128Mi
     # Not used for routing by this chart version (it does not change the endpoint path)
     pathPrefix: ""
   # ─── Admin API authentication (REQUIRED prerequisite secret) ─────────────────

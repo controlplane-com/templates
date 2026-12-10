@@ -15,6 +15,22 @@ Task Runner API Workload Name
 {{- end }}
 
 {{/*
+Task Runner public gateway (rendered only with api.public.enabled): workload, and its
+own identity and policy, which reveal the enqueue key secret and nothing else.
+*/}}
+{{- define "task-runner-gateway.name" -}}
+{{- printf "%s-task-runner-gateway" .Release.Name }}
+{{- end }}
+
+{{- define "task-runner-gateway.identity.name" -}}
+{{- printf "%s-task-runner-gateway-identity" .Release.Name }}
+{{- end }}
+
+{{- define "task-runner-gateway.policy.name" -}}
+{{- printf "%s-task-runner-gateway-policy" .Release.Name }}
+{{- end }}
+
+{{/*
 Task Runner Sentinel Workload Name
 */}}
 {{- define "task-runner-sentinel.name" -}}
@@ -67,6 +83,7 @@ always renders and renders before the redis subchart.
 */}}
 {{- define "cpln-task-runner.validate" -}}
 {{- include "cpln-task-runner.validateAdmin" . -}}
+{{- include "cpln-task-runner.validatePublic" . -}}
 {{- include "cpln-task-runner.validateRedisCredentials" . -}}
 {{- end }}
 
@@ -133,6 +150,119 @@ silently changing what public.enabled means.
 {{- end -}}
 {{- end }}
 
+
+{{/*
+Validate public access. The application authenticates nothing on /v1/enqueue and
+auto-registers unknown client IDs, so as of 2.0.0 a public install is served by the
+gateway workload, which requires the enqueue key from a user-created opaque secret.
+*/}}
+{{- define "cpln-task-runner.validatePublic" -}}
+{{- if .Values.api.public.enabled -}}
+  {{- if not .Values.api.enabled -}}
+    {{- fail "api.public.enabled is true while api.enabled is false: the public gateway proxies to the API workload. Turn the API on, or set api.public.enabled to false." -}}
+  {{- end -}}
+  {{- if not .Values.api.public.enqueueKeySecretName -}}
+    {{- fail "api.public.enabled is true but api.public.enqueueKeySecretName is empty. As of cpln-task-runner 2.0.0 the public endpoint requires an enqueue key: create an `opaque` secret (encoding: plain) whose payload is the key, set api.public.enqueueKeySecretName to its name, and send `Authorization: Bearer <key>` on every request. See \"Upgrading to 2.0.0\" in the README." -}}
+  {{- end -}}
+  {{- if not .Values.api.public.gateway.image -}}
+    {{- fail "api.public.gateway.image is required while api.public.enabled is true: the nginx image of the public gateway." -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
+
+{{/*
+Public gateway start script (nginx with its JavaScript module, both in the stock image).
+Credential-free, so it is inline in args; the key arrives as the ENQUEUE_KEY env var
+from the enqueue key secret and is read by the auth check at request time, never
+written to a file or a log. Every path needs "Authorization: Bearer <key>" (scheme in
+any case) except /admin/*, which passes through with its X-Admin-Key header for the
+API to check (only plain /admin paths: anything else is a 400), and /gateway-health.
+The key is compared as SHA-256 digests in a loop over every character, so the time
+taken does not depend on where a wrong key differs. The Authorization header is not
+passed on. The API's address is resolved per request through the container's own
+nameserver, so nginx starts before the API is ready; Host stays the API's own name
+(the mesh routes http ports by Host).
+*/}}
+{{- define "cpln-task-runner.gatewayScript" -}}
+set -eu
+if [ -z "${ENQUEUE_KEY:-}" ]; then
+  echo "task-runner gateway: the enqueue key secret is empty; refusing to start" >&2
+  exit 1
+fi
+NS="$(awk '/^nameserver/ { print $2; exit }' /etc/resolv.conf)"
+case "${NS}" in *:*) NS="[${NS}]" ;; esac
+mkdir -p /tmp/gateway
+cat > /tmp/gateway/auth.js <<'JS'
+var crypto = require('crypto');
+function sha256(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
+function ok(r) {
+  var key = process.env.ENQUEUE_KEY || '';
+  var h = r.headersIn.Authorization || '';
+  if (key.length === 0 || h.length <= 7 || h.substring(0, 7).toLowerCase() !== 'bearer ') { return '0'; }
+  var want = sha256(key);
+  var got = sha256(h.substring(7));
+  var diff = 0;
+  for (var i = 0; i < want.length; i++) { diff |= want.charCodeAt(i) ^ got.charCodeAt(i); }
+  return diff === 0 ? '1' : '0';
+}
+export default { ok };
+JS
+cat > /tmp/gateway/nginx.conf <<'NGINX'
+load_module modules/ngx_http_js_module.so;
+env ENQUEUE_KEY;
+worker_processes 1;
+error_log /dev/stderr warn;
+pid /tmp/gateway/nginx.pid;
+events { worker_connections 1024; }
+http {
+  server_tokens off;
+  access_log /dev/stdout;
+  client_max_body_size 0;
+  js_import auth from /tmp/gateway/auth.js;
+  js_set $enqueue_key_ok auth.ok;
+  resolver __RESOLVER__ valid=10s ipv6=off;
+  resolver_timeout 5s;
+  proxy_http_version 1.1;
+  proxy_read_timeout 60s;
+  server {
+    listen 8080;
+    set $task_runner_api http://{{ include "task-runner-api.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:{{ .Values.api.port }};
+    location = /gateway-health {
+      access_log off;
+      default_type text/plain;
+      return 200 "ok\n";
+    }
+    location /admin/ {
+      if ($request_uri !~ "^/admin/[A-Za-z0-9/_-]*(\?|$)") { return 400; }
+      proxy_set_header Connection "";
+      proxy_pass $task_runner_api;
+    }
+    location / {
+      default_type application/json;
+      if ($enqueue_key_ok != 1) {
+        add_header WWW-Authenticate 'Bearer realm="task-runner"' always;
+        return 401 '{"error":"Unauthorized"}\n';
+      }
+      proxy_set_header Connection "";
+      proxy_set_header Authorization "";
+      proxy_pass $task_runner_api;
+    }
+  }
+}
+NGINX
+sed -i "s|__RESOLVER__|${NS}|" /tmp/gateway/nginx.conf
+nginx -t -q -c /tmp/gateway/nginx.conf
+exec nginx -c /tmp/gateway/nginx.conf -g 'daemon off;'
+{{- end }}
+
+{{/*
+Render a script for a container arg. The platform, like Kubernetes, expands $(VAR)
+and turns $$ into $ inside container args, so every $ is doubled.
+*/}}
+{{- define "cpln-task-runner.inlineScript" -}}
+{{ . | replace "$" "$$" }}
+{{- end -}}
 
 {{/* Labeling */}}
 

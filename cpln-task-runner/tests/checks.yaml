@@ -1,6 +1,6 @@
 # Feature checks for the cpln-task-runner template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}, and the
-# baseline vars (redis_password, admin_key).
+# baseline vars (redis_password, admin_key, enqueue_key).
 #
 # The API and Worker images carry no shell tools, so every check runs in a bundled Redis node (bash + redis-cli)
 # and speaks HTTP/1.1 to the API over bash's /dev/tcp.
@@ -64,3 +64,31 @@ checks:
     expect:
       stdout: "WRONGPASS|invalid username-password|NOAUTH"
       notStdout: "^PONG$"
+
+  - id: gateway-requires-key
+    issue: "#5630"
+    since: 2.0.0
+    scenarios: "\\[public\\]"
+    description: >-
+      The public gateway refuses POST /v1/enqueue with no key and with a wrong key (401), accepts it with
+      "Authorization: Bearer <enqueue key>" (201, enqueued), and passes /admin/clients through with X-Admin-Key
+      alone (200). The target is a .invalid host, so the worker never reaches anything.
+    exec:
+      workload: "{release}-redis"
+      container: redis
+      shell: bash
+      script: |
+        H={release}-task-runner-gateway.{gvc}.cpln.local
+        req() { exec 3<>/dev/tcp/$H/8080 || return 1; printf '%b' "$1" >&3; timeout 15 cat <&3; exec 3>&-; }
+        B='{"client_id":"e2e-gateway","queue":"default","task":{"url":"https://e2e-target.invalid/x","method":"GET"}}'
+        post() { req "POST /v1/enqueue HTTP/1.1\r\nHost: $H\r\nContent-Type: application/json\r\n$1Content-Length: ${#B}\r\nConnection: close\r\n\r\n$B"; }
+        echo "NOKEY $(post '' | head -1)"
+        echo "WRONGKEY $(post 'Authorization: Bearer wrong-{enqueue_key}\r\n' | head -1)"
+        R=$(post 'Authorization: Bearer {enqueue_key}\r\n')
+        echo "WITHKEY $(printf '%s' "$R" | head -1) $(printf '%s' "$R" | tail -1)"
+        echo "ADMIN $(req "GET /admin/clients HTTP/1.1\r\nHost: $H\r\nX-Admin-Key: {admin_key}\r\nConnection: close\r\n\r\n" | head -1)"
+    expect:
+      stdout: '(?s)^NOKEY HTTP/1\.1 401.*^WRONGKEY HTTP/1\.1 401.*^WITHKEY HTTP/1\.1 201[^\n]*"status":"enqueued".*^ADMIN HTTP/1\.1 200'
+    retries: 8
+    retryDelaySeconds: 20
+    timeoutSeconds: 120

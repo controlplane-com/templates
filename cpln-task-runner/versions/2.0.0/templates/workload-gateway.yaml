@@ -1,0 +1,65 @@
+{{- if and .Values.api.enabled .Values.api.public.enabled }}
+kind: workload
+name: {{ include "task-runner-gateway.name" . }}
+description: Task Runner public gateway - requires the enqueue key, then proxies to the API
+tags: {{- include "cpln-task-runner.tags" . | nindent 4 }}
+spec:
+  type: serverless
+
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "task-runner-gateway.identity.name" . }}
+
+  containers:
+    - name: gateway
+      image: {{ .Values.api.public.gateway.image }}
+      port: 8080
+      cpu: {{ .Values.api.public.gateway.resources.cpu | quote }}
+      memory: {{ .Values.api.public.gateway.resources.memory | quote }}
+      inheritEnv: false
+      command: /bin/sh
+      args:
+        - -c
+        - {{ include "cpln-task-runner.inlineScript" (include "cpln-task-runner.gatewayScript" .) | quote }}
+      env:
+        - name: ENQUEUE_KEY
+          value: "cpln://secret/{{ .Values.api.public.enqueueKeySecretName }}.payload"
+
+      readinessProbe:
+        httpGet:
+          path: /gateway-health
+          port: 8080
+          scheme: HTTP
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+        successThreshold: 1
+
+      livenessProbe:
+        httpGet:
+          path: /gateway-health
+          port: 8080
+          scheme: HTTP
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        timeoutSeconds: 5
+        failureThreshold: 3
+        successThreshold: 1
+
+  defaultOptions:
+    autoscaling:
+      metric: concurrency
+      maxConcurrency: 0
+      target: 100
+      minScale: {{ .Values.api.replicas.min }}
+      maxScale: {{ .Values.api.replicas.max }}
+      scaleToZeroDelay: 300
+    capacityAI: false
+    timeoutSeconds: 30
+
+  firewallConfig:
+    external:
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+    internal:
+      inboundAllowType: same-gvc
+{{- end }}

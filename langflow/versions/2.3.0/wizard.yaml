@@ -504,8 +504,9 @@ steps:
             pattern: '^[a-z][a-z0-9-]*$'
             patternMessage: Use the GVC name only, lowercase letters, digits and dashes.
             description: >-
-              Your org's sandbox GVC, where every sandbox runs. `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints
-              its name.
+              Your org's sandbox GVC, where every sandbox runs, on the sandbox location (currently
+              `oci-us-ashburn-1`); Langflow itself can run in any GVC. `cpln rest get /org/ORG_NAME/gvc/-sandbox`
+              prints its name. If it prints `"exists": false`, create one sandbox under **Sandboxes** first.
           - path: executionSandbox.runtime
             type: enum
             label: Isolation

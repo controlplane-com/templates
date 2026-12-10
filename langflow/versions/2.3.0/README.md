@@ -48,7 +48,7 @@ Secret names are org-wide, so give each release its own secrets. Langflow refuse
 - Provider keys: a dictionary secret whose keys (such as `OPENAI_API_KEY`) you list in `variableSecrets.keys`.
 - A Redis password: a dictionary secret with a URL-safe `password` key.
 - Backups: a bucket and a Control Plane cloud account, set up as in the [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) template. On AWS you also need a bucket-scoped IAM policy.
-- The execution sandbox: your org's sandbox GVC (placed on `oci-us-ashburn-1`), named in `executionSandbox.gvc`; see **Execution sandbox**.
+- The execution sandbox: your org's sandbox GVC, on the sandbox location (currently `oci-us-ashburn-1`), named in `executionSandbox.gvc`; see **Execution sandbox**.
 - The Control Plane MCP server: an opaque secret holding a service-account key, named in `cplnMcp.keySecretName`. Langflow's MCP client cannot sign in with OAuth, so every flow that uses the server acts as this service account. Give it only what your flows need. This example lets it view one GVC:
 
 ```bash
@@ -126,10 +126,17 @@ executionSandbox:
 
 Each run of a **Python Interpreter** component (or the legacy **Python REPL** tool, including when an agent calls it as a tool) opens a session on the worker, runs the code with `python3` and deletes the session. The code sees none of Langflow's environment, secrets or files, and its output, errors and exit code come back to the flow. Size `worker.memory` for `maxConcurrent` runs of `memoryMb` each, plus 256 MiB; a run is refused while the worker has no room for it.
 
-Every sandbox in an org lives in its sandbox GVC, placed on `oci-us-ashburn-1`. Find its name before you install and set `executionSandbox.gvc` to it:
+Every sandbox in an org lives in the org's sandbox GVC, placed on the sandbox location (currently `oci-us-ashburn-1`); your org needs that location enabled. Langflow itself can run in any GVC. Find the sandbox GVC before you install and set `executionSandbox.gvc` to the `name` it prints:
 
 ```bash
 cpln rest get /org/ORG_NAME/gvc/-sandbox
+```
+
+If it prints `"exists": false`, your org has no sandbox GVC yet: older orgs get one with their first sandbox. Create one sandbox first (in the Console under **Sandboxes**, or with CLI 3.20 or later as below, where `SANDBOX_GVC` is the `name` printed above), then install. Creating it needs `create` on GVCs. You can delete that sandbox afterwards; the GVC stays.
+
+```bash
+cpln sandbox dev create --name first-sandbox --gvc SANDBOX_GVC
+cpln sandbox dev delete first-sandbox --gvc SANDBOX_GVC
 ```
 
 The worker is billed while awake and sleeps after `scaleToZeroDelay` idle seconds. A change of `egress` takes a few minutes to reach the worker. See [Sandboxes](https://docs.controlplane.com/concepts/sandbox).

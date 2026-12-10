@@ -117,7 +117,7 @@ prerequisites:
     valuesPath: executionSandbox.gvc
     required: false
     when: executionSandbox.enabled
-    description: The name of the org's sandbox GVC (cpln rest get /org/ORG_NAME/gvc/-sandbox prints it); the template creates its sandbox worker there.
+    description: The org's sandbox GVC (on oci-us-ashburn-1 today; an org gets it with its first sandbox), where the template creates its worker.
   - kind: other
     valuesPath: langflow.image
     required: false

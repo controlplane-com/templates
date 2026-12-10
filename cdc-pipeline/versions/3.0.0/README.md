@@ -62,9 +62,8 @@ cpln secret create-dictionary --name RELEASE_NAME-cdc-credentials \
 lines — the containers never start. The only diagnostic is `status.versions[].message` in
 `cpln workload get-deployments RELEASE_NAME-postgres-ha --gvc GVC_NAME -o yaml` (and `RELEASE_NAME-cluster`,
 `RELEASE_NAME-debezium`);
-plain `cpln workload get` has no `versions` key. Create the secret and it recovers on its own, but it can take
-up to about 12 minutes to serve again — poll rather than giving up — or skip the wait with
-`cpln workload force-redeployment`.
+plain `cpln workload get` has no `versions` key. Create the secret, then run `cpln workload force-redeployment`
+on those workloads.
 
 ## Configuration
 
@@ -208,8 +207,7 @@ credentials and connection endpoints are unchanged, and Debezium keeps streaming
   etcd stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you
   upgrade. Debezium already connects through HAProxy. `postgres-highly-available.internal_access` now
   governs only HAProxy (and PgBouncer), and `postgres-highly-available.etcd.internal_access` is set by the
-  chart; a value you set there is ignored. A firewall change takes from about 30 seconds to 10 minutes to
-  apply everywhere.
+  chart; a value you set there is ignored. The firewall change can take a few minutes to apply everywhere.
 - **Patroni's REST API on port 8008 needs basic auth for every change** (user `patroni`, the `password` key
   of the credentials secret): switchover, restart, reinitialize and configuration changes. Reads such as
   `/cluster` stay open. Inside a member, `patronictl -c /tmp/patroni_config.yml` uses those credentials for
@@ -291,9 +289,9 @@ pipeline does not use the `vector` extension; if you created it in your database
 
 ## Upgrading from 1.0.4
 
-1.0.4 never delivered change events (`wal_level` was `replica` and Debezium had no Kafka permissions), so
-**a fresh install of 1.1.0 is the simplest path**: install it as a new release, move any data the database
-holds, then uninstall the old release. To upgrade in place instead:
+A 1.0.4 release has no change events in Kafka to keep, so **a fresh install is the simplest path**: install
+it as a new release, move any data the database holds, then uninstall the old release. To upgrade in place
+instead:
 
 1. 1.0.4 created the database secret itself, and **this upgrade deletes it**; it also kept Kafka's passwords
    as values, which 1.1.0 reads from the secret instead. **Before upgrading**, create the new secret under a
@@ -367,7 +365,7 @@ pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PAS
 cpln secret edit SECRET_NAME
 cpln secret reveal SECRET_NAME -o yaml   # confirm password AND sourcePassword hold the new value BEFORE redeploying
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
-# 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1).
+# 6. Once the members are back, confirm one leader and two "streaming" replicas on one timeline (repeat step 1).
 #    -0 restarts last, so the leader moves once more, to another member.
 # 7. Optional, for a release upgraded from 1.0.4 that skipped "authentication":null in its upgrade:
 #    remove the install-time password Patroni kept in its cluster config
@@ -376,8 +374,8 @@ pgx 0 patronictl -c /tmp/patroni_config.yml edit-config RELEASE_NAME --force -s 
 
 The procedure moves the leader twice (step 2 and step 5). Debezium's replication slot is a failover slot that
 every replica keeps a synchronized copy of, so it resumes on each new leader from where it stopped; changes
-around a leader change can be delivered twice. The database drops connections for roughly 10–60 s at each
-leader change. Debezium fails to authenticate from the `ALTER ROLE` until you have edited the secret: its
+around a leader change can be delivered twice. The database drops connections briefly at each leader
+change. Debezium fails to authenticate from the `ALTER ROLE` until you have edited the secret: its
 container then restarts by itself and reads the new `sourcePassword`, so it needs no redeploy of its own. If
 it still logs `password authentication failed` a few minutes after the edit, run
 `cpln workload force-redeployment RELEASE_NAME-debezium --gvc GVC_NAME`.
@@ -398,7 +396,6 @@ redeployments, with no `helm upgrade`. The brokers and Debezium keep the passwor
 they restart, so run the steps back to back: a broker that restarts on its own in between comes back with
 passwords its peers do not have yet.
 
-
 ```bash
 cpln secret edit SECRET_NAME                    # 1. new values for any of kafkaSaslPassword, kafkaAdminPassword, kafkaInterBrokerPassword, kafkaControllerPassword
 cpln secret reveal SECRET_NAME -o yaml          # 2. confirm the new values BEFORE redeploying
@@ -418,16 +415,13 @@ needs the new password too.
 - **Upgrading from 2.x cuts off direct connections to the database members and to etcd.** Move such clients to the HAProxy endpoint first (see [Upgrading from 2.x](#upgrading-from-2x)).
 - **Patroni REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **A release first installed with 1.0.x may still run the passwords 1.0.x shipped as defaults** (`change-me-cdc-pipeline-…`), if its upgrade copied them into the credentials secret. They are published, so change them: [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode) and [Rotating the Kafka passwords](#rotating-the-kafka-passwords).
-- **Upgrading from 2.0.0 or earlier turns on daily snapshots of the etcd volumes** of its highly available database, kept 7 days; its database volumes already snapshot daily. Set `postgres-highly-available.etcd.volumeset.snapshots.schedule: ""` to keep them off.
+- **The database, etcd and Debezium offsets volumes are snapshotted daily at 03:00 UTC**, each snapshot kept seven days (`postgres-highly-available.volumeset.snapshots`, `postgres-highly-available.etcd.volumeset.snapshots`, `debezium-server.volumeset.snapshots`; `schedule: ""` turns one off). Upgrading from 1.x turns the database and offsets schedules on, and upgrading from 2.0.0 or earlier the etcd one.
 - **Never turn `postgres-highly-available.multiZone`, `postgres-highly-available.etcd.multiZone` or `kafka.kafka.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
-- **Rotating the database password in HA mode needs a leader switchover first** — follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A plain redeploy can promote a member still holding the old password and split the cluster.
-- **Rotating a Kafka password needs both redeployments** — edit the secret, then redeploy `RELEASE_NAME-cluster` and `RELEASE_NAME-debezium` as in [Rotating the Kafka passwords](#rotating-the-kafka-passwords), straight after the edit.
+- **Password rotations follow their own procedures:** the database password needs a leader switchover first ([Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode)), and a Kafka password needs both redeployments straight after the edit ([Rotating the Kafka passwords](#rotating-the-kafka-passwords)).
 - **This template runs no Kafka exporter, health sidecar or REST Proxy** (`kafka.kafka_exporter`, `kafka.kafka_orchestrator` stay `false`, `kafka.kafka_rest_proxy.enabled` stays `false`); broker metrics come from the JMX exporter. Kafka Connect (`kafka.kafka_connectors`) is refused at render: its worker login and plugin configs take credentials inline, and Debezium Server is this pipeline's connector — install the `kafka` template on its own to run Kafka Connect.
 - **A replication slot is left behind when the connector is removed.** PostgreSQL retains WAL for it until `max_slot_wal_keep_size` (a quarter of the volume) invalidates it; drop it explicitly (`SELECT pg_drop_replication_slot('debezium');`).
 - **A 1.x database stays on PostgreSQL 17 after the upgrade; new clusters run 18.** Moving to 18 is a copy into a new release — see [Moving to PostgreSQL 18](#moving-to-postgresql-18).
 - **Debezium's replication slot follows a database switchover.** It is a PostgreSQL 17+ failover slot (`debezium-server.source.postgres.slotFailover`), so every replica holds a synchronized copy and Debezium resumes on the new leader; changes around a leader change can be delivered twice, so consumers must tolerate duplicates.
-- **Dependency versions are pinned in `Chart.yaml`** and move only with a new version of this template.
-- **The database and Debezium offsets volumes are snapshotted daily at 03:00 UTC** and each snapshot is kept seven days (`postgres-highly-available.volumeset.snapshots`, `debezium-server.volumeset.snapshots`; `schedule: ""` turns one off). Upgrading from 1.x turns these schedules on.
 - **Uninstalling deletes every volume set** (database, Kafka topics, Debezium offsets); final snapshots are kept for seven days.
 
 ## Links

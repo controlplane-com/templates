@@ -1,8 +1,13 @@
 CDC pipeline {{ .Release.Name }} is deploying in GVC {{ .Values.global.cpln.gvc }}.
   Source database: {{ .Release.Name }}-postgres-ha-proxy.{{ .Values.global.cpln.gvc }}.cpln.local:5432
-    (postgres-highly-available 3.1.0, {{ index .Values "postgres-highly-available" "image" }})
+    (postgres-highly-available 4.0.0, {{ index .Values "postgres-highly-available" "image" }})
   Change events:   {{ .Release.Name }}-cluster.{{ .Values.global.cpln.gvc }}.cpln.local:9092
     (topics {{ index .Values "debezium-server" "source" "serverName" }}.<schema>.<table>)
+
+UPGRADING FROM cdc-pipeline 2.x? The database members and etcd now accept connections only from this
+release's own database workloads: anything that connected to a member or to etcd directly must use the
+HAProxy endpoint above. Patroni REST API changes on :8008 need user patroni and the secret's password.
+Broker JMX (5557) is reachable only inside each broker. README: "Upgrading from 2.x".
 
 UPGRADING FROM cdc-pipeline 1.x? New database clusters run PostgreSQL 18; an existing cluster keeps
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members restart

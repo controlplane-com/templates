@@ -115,7 +115,7 @@ CDC_KAFKA_CONTROLLER_PASSWORD: kafkaControllerPassword
 {{- end -}}
 
 {{/*
-The kafka subchart's identity: kafka 4.3.0 names it after its "kafka.name"
+The kafka subchart's identity: kafka (4.3.0 to 5.0.0) names it after its "kafka.name"
 helper, which is the release name. The policy that lets the brokers reveal the
 credentials secret targets it, so the derivation lives here, once, by calling
 the subchart's own helper.
@@ -144,15 +144,21 @@ the subchart's own helper.
 {{- fail "cdc-pipeline: kafka.kafka_ui must stay off. It writes the Kafka admin password into its own settings as a plain value, and this template keeps that password only in the credentials secret. Use Kafbat UI (kafka.kafbat_ui) instead; see the README." -}}
 {{- end -}}
 {{- if ($k.kafka_rest_proxy).enabled -}}
-{{- fail "cdc-pipeline: kafka.kafka_rest_proxy must stay off. In kafka 4.3.0 the REST Proxy takes its Kafka login (jaas_conf) with the password inline in values, so cdc-pipeline does not offer it: every Kafka password here lives only in the credentials secret. Remove kafka_rest_proxy from your values." -}}
+{{- fail "cdc-pipeline: kafka.kafka_rest_proxy must stay off. cdc-pipeline does not offer the REST Proxy: Debezium writes to Kafka directly, and the REST Proxy's Kafka login (jaas_conf) would need the admin password, which this template keeps only in the credentials secret. Remove kafka_rest_proxy from your values. To run the REST Proxy, install the kafka template on its own." -}}
 {{- end -}}
 {{- /* Kafka Connect (1.1.1): the pipeline's connector is Debezium Server, so it needs no Kafka Connect. In
-kafka 4.3.0 a Connect group's worker login (connector_properties, e.g. sasl.jaas.config) and its plugins'
+the kafka template a Connect group's worker login (connector_properties, e.g. sasl.jaas.config) and its plugins'
 config (passwords, accessKey/secretKey, private keys) are free-form maps written from the values, so a
 plaintext credential there would land in the Helm release and in the -props/-init secrets. Refused whole:
 nothing narrower can tell a password from a setting in an arbitrary connector config. */ -}}
 {{- if $k.kafka_connectors -}}
-{{- fail "cdc-pipeline: kafka.kafka_connectors must stay empty. This pipeline's connector is Debezium Server, and in kafka 4.3.0 a Kafka Connect group takes its Kafka login (connector_properties, e.g. sasl.jaas.config) and its plugins' credentials (plugins[].config: passwords, access and secret keys, private keys) inline in the values, where they would sit in the Helm release as plain text. cdc-pipeline does not offer Kafka Connect; remove kafka_connectors from your values. To run Kafka Connect, install the kafka template on its own." -}}
+{{- fail "cdc-pipeline: kafka.kafka_connectors must stay empty. This pipeline's connector is Debezium Server, and a Kafka Connect group of the kafka template takes its Kafka login (connector_properties, e.g. sasl.jaas.config) and its plugins' credentials (plugins[].config: passwords, access and secret keys, private keys) inline in the values, where they would sit in the Helm release as plain text. cdc-pipeline does not offer Kafka Connect; remove kafka_connectors from your values. To run Kafka Connect, install the kafka template on its own." -}}
+{{- end -}}
+{{- /* The kafka chart's own credentials-secret mode (kafka 4.4.0+) reads keys this pipeline's secret does
+not have (inter-broker-password, client-admin-password, ...) and ignores the references below; the brokers
+would wait on a missing key. This pipeline stays on its own CDC_KAFKA_* references. */ -}}
+{{- if trim (toString ($k.kafka.credentialsSecretName | default "")) -}}
+{{- fail "cdc-pipeline: kafka.kafka.credentialsSecretName must stay \"\". The brokers read their passwords from the pipeline credentials secret through the four CDC_KAFKA_* variables in kafka.kafka.env (keys kafkaAdminPassword, kafkaSaslPassword, kafkaInterBrokerPassword, kafkaControllerPassword); the kafka chart's own credentials-secret mode expects other keys and would ignore them. Remove kafka.kafka.credentialsSecretName from your values." -}}
 {{- end -}}
 {{- /* 2. Every password value is the broker-resolved reference, never a password. */ -}}
 {{- $client := ($k.kafka.listeners).client | default dict -}}

@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     title: Bundled PostgreSQL
     after: capture
     steps:
@@ -32,10 +32,11 @@ imports:
           keeps PostgreSQL 17. Tags 0.1 to 0.7 are refused (CVE-2026-103484).
       internal_access.type:
         description: >-
-          Debezium connects to the database through the HAProxy endpoint like any other workload: keep
-          Same GVC, or add the Debezium workload under Allowed workloads.
+          Who can connect to the HAProxy endpoint. Debezium connects through it like any other workload: keep
+          Same GVC, or add the Debezium workload under Allowed workloads. The database members and etcd admit
+          only this release's own database workloads.
   - template: kafka
-    version: 4.3.0
+    version: 5.0.0
     title: Bundled Kafka
     after: capture
     steps:
@@ -45,6 +46,10 @@ imports:
       - { id: ui, title: Kafka UI, description: "An optional web console for topics, consumer groups and messages." }
       - { id: advanced, title: Kafka advanced, description: "The JMX exporter and other advanced settings. The health sidecar and the Kafka exporter stay off in this pipeline." }
     exclude:
+      # The kafka chart's own credentials-secret mode (choice and secret): this pipeline hands the brokers their
+      # passwords through the CDC_KAFKA_* references instead, from the pipeline credentials secret.
+      - kafkaPasswords
+      - kafka.credentialsSecretName
       # Bound in the Credentials step: the passwords are references to the credentials secret.
       - kafka.secrets.kraft_cluster_id
       - kafka.secrets.inter_broker_password
@@ -54,10 +59,12 @@ imports:
       - kafka_orchestrator
       - kafka_exporter
       - kafka_ui
-      # Its Kafka login (jaas_conf) carries the password inline in kafka 4.3.0; the chart refuses it.
+      # Not offered: Debezium writes to Kafka directly, and the REST Proxy's login needs the admin password; the chart refuses it.
       - kafka_rest_proxy
-      # Kafka Connect (the whole Kafka Connect step): its worker login and plugin configs carry credentials inline
-      # in kafka 4.3.0, and the pipeline's connector is Debezium Server; the chart refuses it (1.1.1).
+      - restProxyJaas
+      - restProxyUsers
+      # Kafka Connect (the whole Kafka Connect step): its worker login and plugin configs can carry credentials
+      # inline, and the pipeline's connector is Debezium Server; the chart refuses it (1.1.1).
       - kafka_connectors
     override:
       kafka.listeners:
@@ -116,6 +123,16 @@ steps:
         text: >-
           This upgrade turns on a daily snapshot of every database member's volume and of the Debezium offsets
           volume at 03:00 UTC, kept for 7 days. Clear the schedules to keep scheduled snapshots off.
+      - type: note
+        severity: warning
+        when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0
+        text: >-
+          From 3.0.0 the database members and etcd accept connections only from this release's own database
+          workloads: anything that connected to a member or to etcd directly stops working, so connect through
+          the HAProxy endpoint, as Debezium does. Patroni's REST API needs user `patroni` and the secret's
+          `password` for changes, and the brokers' JMX port 5557 is no longer reachable from other workloads
+          (the JMX exporter's metrics are unchanged). The database members and the brokers restart one after
+          another. See "Upgrading from 2.x" in the README.
       - path: postgres-highly-available.config.credentialsSecretName
         type: ref
         label: Pipeline credentials secret
@@ -246,14 +263,14 @@ steps:
         mirrors: cdc.validateKafkaSecretRefs
         paths: [kafka.kafka_rest_proxy.enabled]
         message: >-
-          kafka.kafka_rest_proxy must stay off: in kafka 4.3.0 its Kafka login (jaas_conf) carries the password
-          inline in the values, and this pipeline keeps every Kafka password only in the credentials secret.
+          kafka.kafka_rest_proxy must stay off: this pipeline does not offer the REST Proxy (Debezium writes to
+          Kafka directly, and its login needs the admin password, which lives only in the credentials secret).
       - rule: "!has(self.kafka.kafka_connectors) || size(self.kafka.kafka_connectors) == 0"
         mirrors: cdc.validateKafkaSecretRefs
         paths: [postgres-highly-available.config.credentialsSecretName]
         message: >-
-          kafka.kafka_connectors must stay empty: this pipeline's connector is Debezium Server, and in kafka 4.3.0
-          a Kafka Connect group carries its Kafka login and its plugins' credentials inline in the values. Remove
+          kafka.kafka_connectors must stay empty: this pipeline's connector is Debezium Server, and a Kafka Connect
+          group can carry its Kafka login and its plugins' credentials inline in the values. Remove
           kafka_connectors from the values; install the kafka template on its own to run Kafka Connect.
       - rule: >-
           self.kafka.kafka.secrets.inter_broker_password == '${env:CDC_KAFKA_INTER_BROKER_PASSWORD}' &&
@@ -574,8 +591,12 @@ yamlOnly:
       Kafbat UI (Kafka UI and REST Proxy) is the supported UI.
   - path: kafka.kafka_rest_proxy
     reason: >-
-      Off, and refused by the chart: in kafka 4.3.0 the REST Proxy's Kafka login (jaas_conf) carries the password
-      inline in the values, which this pipeline does not allow.
+      Off, and refused by the chart: this pipeline does not offer the REST Proxy. Debezium writes to Kafka
+      directly, and the REST Proxy's Kafka login needs the admin password, which lives only in the credentials secret.
+  - path: kafka.kafka.credentialsSecretName
+    reason: >-
+      Stays "", refused otherwise by the chart: the brokers read their passwords from the pipeline credentials
+      secret through the CDC_KAFKA_* variables; the kafka chart's own credentials-secret mode expects other keys.
   - path: debezium-server.source.type
     reason: The pipeline's source is the bundled PostgreSQL.
   - path: debezium-server.source.database.hostname

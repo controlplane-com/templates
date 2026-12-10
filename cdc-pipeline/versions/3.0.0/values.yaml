@@ -55,6 +55,8 @@ postgres-highly-available:
       minFreePercentage: 10
       scalingFactor: 1.2
 
+  # Who can connect to the HAProxy endpoint Debezium reads through. The PostgreSQL members and etcd
+  # admit only this release's own database workloads (postgres-highly-available 4.0.0).
   internal_access:
     type: same-gvc
 
@@ -66,8 +68,6 @@ postgres-highly-available:
     multiZone: false
     volumeset:
       capacity: 10
-    internal_access:
-      type: same-gvc
 
   pgbouncer:
     enabled: false
@@ -98,6 +98,9 @@ kafka:
     debug: false
     multiZone: false
     logDirs: /opt/kafka/logs-0,/opt/kafka/logs-1
+    # Keep "": this pipeline hands the brokers their passwords through the CDC_KAFKA_* variables below, from
+    # the pipeline credentials secret. The kafka chart's own credentials-secret mode needs different keys.
+    credentialsSecretName: ""
     # The brokers read their SASL passwords from the credentials secret through these variables (the
     # `${env:...}` references below). Keep all four; the secret name must equal credentialsSecretName.
     env:
@@ -236,12 +239,14 @@ kafka:
     replicas: 1
     timeoutSeconds: 30
     configuration_secret: kafka-kafbat-ui-config
+    # Public to the whole internet when on: keep the login (`auth:`) in its configuration file, or narrow
+    # external_inboundAllowCIDR to your own addresses.
     firewall:
       external_inboundAllowCIDR: "0.0.0.0/0"
       external_outboundAllowCIDR: "0.0.0.0/0"
 
   kafka_rest_proxy:
-    enabled: false # refused: in kafka 4.3.0 it needs its Kafka password inline in values
+    enabled: false # refused: this pipeline does not offer the REST Proxy (Debezium writes to Kafka directly)
 
   kafka_client:
     name: client

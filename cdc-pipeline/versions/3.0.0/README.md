@@ -1,5 +1,8 @@
 # CDC Pipeline
 
+> **Upgrading from 2.x:** the database members and etcd stop accepting connections from outside the release,
+> and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x:** the database upgrades in place and keeps PostgreSQL 17 (new clusters run 18); no
 > pin is needed — see [Upgrading from 1.x](#upgrading-from-1x).
 
@@ -12,12 +15,13 @@ from the database into Kafka topics.
 An umbrella chart. It deploys and wires together three existing templates rather than reimplementing them;
 each component's own README is the reference for its knobs, storage and backups:
 
-- **`postgres-highly-available`** (3.1.0) — the CDC source: three Patroni-managed PostgreSQL 18 members with
+- **`postgres-highly-available`** (4.0.0) — the CDC source: three Patroni-managed PostgreSQL 18 members with
   `wal_level = logical`, etcd, and an HAProxy endpoint that always reaches the leader. A cluster created by
-  1.x keeps PostgreSQL 17.
-- **`kafka`** — the transport: a three-broker KRaft cluster with SASL users, the `debezium` user among its
-  super users, and a client workload. Its SASL passwords come from the credentials secret. Kafbat UI is
-  available but off (optional).
+  1.x keeps PostgreSQL 17. The members and etcd accept connections only from the release's own database
+  workloads; everything else, Debezium included, connects through HAProxy.
+- **`kafka`** (5.0.0) — the transport: a three-broker KRaft cluster with SASL users, the `debezium` user among
+  its super users, and a client workload. Its SASL passwords come from the credentials secret. Broker JMX
+  answers only inside each broker, for the JMX exporter. Kafbat UI is available but off (optional).
 - **`debezium-server`** — the connector: reads the replication stream through HAProxy and writes each
   change to the topic `<serverName>.<schema>.<table>`. Its offsets live on a volume set.
 
@@ -182,12 +186,43 @@ kafka:
       external_inboundAllowCIDR: "203.0.113.0/24" # default 0.0.0.0/0 is the whole internet
 ```
 
+Keep the login (`auth:`) of the kafka README's example in the configuration file while the UI is reachable
+from the internet: without it, anyone who finds the address can read and write every topic.
+
 ## Connecting
 
 | What | Where | Credentials |
 |---|---|---|
 | Change events | Kafka topics `<serverName>.<schema>.<table>` at `RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092` (SASL_PLAINTEXT, PLAIN) | `admin` with the secret's `kafkaAdminPassword`, or another user of `kafka.kafka.listeners.client.sasl` |
 | Source database | `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` | `username`/`password`/`database` of the credentials secret |
+
+## Upgrading from 2.x
+
+3.0.0 moves the database to `postgres-highly-available` 4.0.0 and Kafka to `kafka` 5.0.0, which close parts
+of the pipeline that were open to every workload in the GVC. No new secret or value is needed, the data,
+credentials and connection endpoints are unchanged, and Debezium keeps streaming. What changes:
+
+- **The database members and etcd accept connections only from the release's own database workloads**
+  (the members, HAProxy and, when on, PgBouncer and the logical backup). Anything else that connected to a
+  member directly (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for example to read from a replica) or to
+  etcd stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you
+  upgrade. Debezium already connects through HAProxy. `postgres-highly-available.internal_access` now
+  governs only HAProxy (and PgBouncer), and `postgres-highly-available.etcd.internal_access` is set by the
+  chart; a value you set there is ignored. A firewall change takes from about 30 seconds to 10 minutes to
+  apply everywhere.
+- **Patroni's REST API on port 8008 needs basic auth for every change** (user `patroni`, the `password` key
+  of the credentials secret): switchover, restart, reinitialize and configuration changes. Reads such as
+  `/cluster` stay open. Inside a member, `patronictl -c /tmp/patroni_config.yml` uses those credentials for
+  you; the commands in this README use it.
+- **The brokers' JMX port 5557 answers only inside each broker.** The JMX exporter's metrics on 5556 are
+  unchanged; an external JMX tool on 5557 stops working.
+- **The upgrade restarts the database members and the Kafka brokers, one after another.** Writes pause
+  briefly while the database leader changes; Debezium reconnects and resumes from its failover replication
+  slot, so changes around the leader change can be delivered twice. Debezium retries while a broker
+  restarts.
+
+The Kafka chart's new refusal of its own published example passwords does not apply to this template: its
+Kafka passwords are references to your credentials secret, never values.
 
 ## Upgrading from 1.x
 
@@ -322,10 +357,11 @@ The HA database (`postgres-highly-available`) needs its own order. The replicati
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+# 1. Find the leader (Role "Leader"); the other two must be "streaming" on the same TL (timeline)
+pgx 0 patronictl -c /tmp/patroni_config.yml list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pgx 0 patronictl -c /tmp/patroni_config.yml switchover RELEASE_NAME \
+  --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the new password in the secret as BOTH password and sourcePassword, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
@@ -335,7 +371,7 @@ cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 #    -0 restarts last, so the leader moves once more, to another member.
 # 7. Optional, for a release upgraded from 1.0.4 that skipped "authentication":null in its upgrade:
 #    remove the install-time password Patroni kept in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pgx 0 patronictl -c /tmp/patroni_config.yml edit-config RELEASE_NAME --force -s postgresql.authentication=null
 ```
 
 The procedure moves the leader twice (step 2 and step 5). Debezium's replication slot is a failover slot that
@@ -352,7 +388,7 @@ its leader changes), even when no value changed, because they are rolled wheneve
 changed since the last upgrade. Plan the next upgrade into the same window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pgx 0 patronictl -c /tmp/patroni_config.yml reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Rotating the Kafka passwords
@@ -379,6 +415,9 @@ needs the new password too.
 
 ## Important Notes
 
+- **Upgrading from 2.x cuts off direct connections to the database members and to etcd.** Move such clients to the HAProxy endpoint first (see [Upgrading from 2.x](#upgrading-from-2x)).
+- **Patroni REST API changes need the credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
+- **A release first installed with 1.0.x may still run the passwords 1.0.x shipped as defaults** (`change-me-cdc-pipeline-…`), if its upgrade copied them into the credentials secret. They are published, so change them: [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode) and [Rotating the Kafka passwords](#rotating-the-kafka-passwords).
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the etcd volumes** of its highly available database, kept 7 days; its database volumes already snapshot daily. Set `postgres-highly-available.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never turn `postgres-highly-available.multiZone`, `postgres-highly-available.etcd.multiZone` or `kafka.kafka.multiZone` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning one on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
 - **Rotating the database password in HA mode needs a leader switchover first** — follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A plain redeploy can promote a member still holding the old password and split the cluster.

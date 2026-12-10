@@ -33,6 +33,14 @@ spec:
         - name: TRIVY_PASSWORD
           value: cpln://secret/{{ .Values.trivyAuth.secretName }}.payload
   defaultOptions:
+    # Declared as the API stores it (cron workloads get these defaults), so the Drift tab stays clean.
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 5
+      metric: concurrency
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
     capacityAI: false
     debug: false
     suspend: false

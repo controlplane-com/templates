@@ -37,3 +37,8 @@ _Reconciled against 1.3.0 `values.yaml` on 2026-12-10 (security bundle C, ticket
 - `trivyApi` at 2 CPU / 4 GiB is the cost driver, and it only exists while the cron job runs.
 - **Image releases:** the three images are built by the `cpln-trivy` repo's manual workflow; from 1.3.0 it moves `latest` only for a tag without `-`, so a pre-release (`1.3.0-rc.1`) built from a branch never becomes `latest`. All three images are bumped together even when one is unchanged (trivy-api in 1.3.0).
 - **E2E (onboarded at 1.3.0):** CI has no cloud account, bucket or service account, so the baseline names non-existent ones and runs the daemon yearly; checks call the web-server on loopback (token refusal, `/URL/v2/`-only routing). The scan → HMAC link → served report path needs a real bucket and lives in the live test report.
+
+## Known limits (found in the 1.3.0 live round, pre-existing)
+- The platform request log of the web-server records `GET /URL/v2/<name>`, so log-view access on that workload reveals report names (README says so).
+- One very large image can exceed trivy-api's 2Gi ephemeral storage and fail the whole daemon job.
+- Reports over the web-server's 30 MB upload cap are refused (413); those images never get a `/URL/v2/` tag and are re-scanned on every run.

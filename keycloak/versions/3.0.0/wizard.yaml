@@ -483,8 +483,8 @@ yamlOnly:
     reason: Keycloak connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.adopt
     reason: >-
-      Adopting an existing PostgreSQL data volume is a postgres-highly-available feature this template has not
-      been tested with; a new Keycloak release starts on an empty database.
+      Keycloak starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 # A 1.x release that never set postgres.image runs postgres:18 (the default of the postgres 3.x subchart every
 # 1.x bundled; 1.x's values.yaml has no postgres.image, so the old values may lack the key), and its data

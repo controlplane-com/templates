@@ -50,6 +50,12 @@ spec:
           value: 'true'
         - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
           value: 'true'
+        {{- if .Values.hostname }}
+        # Read by the start script. In the workload spec (not only the mounted script) so that a change rolls
+        # the replicas; a secret change alone would not, and replicas would serve different issuers.
+        - name: KC_HOSTNAME_URL
+          value: {{ .Values.hostname | toString | quote }}
+        {{- end }}
         - name: CLUSTERED
           value: {{ gt (int .Values.replicas) 1 | quote }}
       ports:

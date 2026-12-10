@@ -19,7 +19,7 @@ UPGRADING FROM Keycloak 1.x? New HA clusters run PostgreSQL 18; an existing clus
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members
 restart one after another. With AWS backups, the backup identity no longer carries
 aws::ReadOnlyAccess: your bucket IAM policy needs the action list in the
-postgres-highly-available 3.0.0 README (AWS S3).
+postgres-highly-available 4.0.0 README (AWS S3).
   To move an existing cluster to PostgreSQL 18: README, "Upgrading from 1.x".
 {{- else if .Values.postgres.enabled }}
 

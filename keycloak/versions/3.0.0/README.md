@@ -16,7 +16,7 @@ This app deploys [Keycloak](https://www.keycloak.org/) — open-source identity 
 - **PostgreSQL (dev/test, optional)**: The single-instance `postgres` template (PostgreSQL 19) instead, for lighter deployments.
 - **Admin secret** (dictionary) — *not created by this template*; you create it before install and reference it by name. Holds the bootstrap admin login.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The database initializes from it and Keycloak connects with it, in either store mode.
-- **Startup script** (opaque secret) — waits for the database and configures clustering; mounted into the container.
+- **Startup script** (opaque secret) — waits for the database, configures clustering and pins the hostname (`hostname`, else the canonical endpoint); mounted into the container.
 - **Identity + policy**: a least-privilege policy granting the workload `reveal` on exactly three secrets — your admin secret, your database credentials secret, and the startup script.
 
 All durable state — realms, users, and active sessions — lives in PostgreSQL; the Keycloak tier is stateless on disk.
@@ -174,7 +174,7 @@ Applications inside the GVC can keep fetching the discovery document, tokens and
 | What | Value |
 |---|---|
 | Public URL | `status.canonicalEndpoint` from `cpln workload get RELEASE_NAME-keycloak --gvc GVC_NAME -o yaml` |
-| Admin console | `https://{canonical-endpoint}/admin` |
+| Admin console | `https://{canonical-endpoint}/admin`, or `{hostname}/admin` when `hostname` is set |
 | OIDC issuer | `https://{canonical-endpoint}/realms/{realm}`, or `{hostname}/realms/{realm}` when `hostname` is set |
 | OIDC discovery | `https://{canonical-endpoint}/realms/{realm}/.well-known/openid-configuration` |
 | In-GVC (internal) | `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` (discovery, token and key endpoints; the issuer is still `hostname`) |
@@ -197,14 +197,14 @@ Tokens and sessions issued before the upgrade under a different issuer are refus
 
 ## Upgrading from 1.x
 
-**HA mode (the default)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**HA mode (the default)** moves to the `postgres-highly-available` 4.0.0 template; also read the database paragraph of [Upgrading from 2.x](#upgrading-from-2x). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so writes pause briefly while the leader changes, even with 2 or more Keycloak replicas.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters, and the backup job gets 512Mi of memory.
-- The backup identity no longer carries `cpln-connector` or `aws::ReadOnlyAccess`. With AWS backups, **update your bucket's IAM policy to the action list in the [postgres-highly-available README](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#aws-s3) before upgrading.**
+- The backup identity no longer carries `cpln-connector` or `aws::ReadOnlyAccess`. With AWS backups, **update your bucket's IAM policy to the action list in the [postgres-highly-available README](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#aws-s3) before upgrading.**
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Keycloak release (same two prerequisite secrets) in place of the second database release, and both Keycloak workloads stopped during the copy.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Keycloak release (same two prerequisite secrets) in place of the second database release, and both Keycloak workloads stopped during the copy.
 
 **Single-instance mode** (`postgres.enabled: true`) now installs PostgreSQL 19, while a 1.x release's database is PostgreSQL 18. A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, Keycloak waits for its database, and the logs repeat `[pg-guard] REFUSING TO START` every 30 seconds:
 

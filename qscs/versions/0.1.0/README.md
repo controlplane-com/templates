@@ -24,6 +24,7 @@ QSCS (QSCSCore, by Spook Systems) is a self-hosted CDN: an HTTP edge cache that 
 origin: https://origin.example.com # REQUIRED: http(s) URL or host[:port] (bare = HTTP); no path, query or credentials
 frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
 upstream: "" # Host header sent to the origin; empty = the origin's own host
+requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600
 ```
 
 A custom `frontend` hostname also needs a Control Plane [domain](https://docs.controlplane.com/reference/domain) routed to this workload.
@@ -57,7 +58,6 @@ resources:
 browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
 telemetryEnabled: true # false = send no operational telemetry to Spook Systems
-publicTopology: false # true = publish node IDs, roles and placement on the public endpoint
 ```
 
 With `browserNavigation: true`, QSCS adds two script tags to every HTML page (`/.qscs/helpers/client.js` and `/.qscs/browser/loader.js`) so repeat page loads transfer only what changed. Set it to `false` when your pages use a strict Content-Security-Policy.
@@ -112,6 +112,7 @@ A new install is anonymous. To manage it from the Spook Systems control panel, c
 - **Nodes enroll with `spooksystems.org`** when the release is installed and when a node is added. Running and restarted nodes keep serving if it is unreachable.
 - **Telemetry is on by default**: nodes send operational reports to Spook Systems. Set `telemetryEnabled: false` to stop them.
 - **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC.
+- **Slow origins:** a node waits only a few seconds for the origin to start answering, then returns 503 if it has no saved copy. A response that has started may take up to `requestTimeoutSeconds` (default 60) to finish.
 - Every cache miss on a thin node goes through the master, so the master's location needs access to the origin.
 - Changes to `publicCIDRs` can take several minutes to apply.
 

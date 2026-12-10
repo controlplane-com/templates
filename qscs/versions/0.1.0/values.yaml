@@ -8,6 +8,7 @@ resources:
 origin: https://origin.example.com # REQUIRED: your application, as an http(s) URL or host[:port] (bare = HTTP); no path
 frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
 upstream: "" # Host header sent to the origin; empty = the origin's own host
+requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
 
 # ─── Nodes ────────────────────────────────────────────────────────────────────
 initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
@@ -17,7 +18,6 @@ additionalNodes: [] # one GVC location per extra node; repeat a location for sev
 browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
 telemetryEnabled: true # false = send no operational telemetry to Spook Systems
-publicTopology: false # true = publish node IDs, roles and placement on the public endpoint
 metrics:
   enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
 

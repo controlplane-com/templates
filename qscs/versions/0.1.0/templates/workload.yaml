@@ -27,10 +27,6 @@ spec:
           value: {{ .Values.initialLocation | quote }}
         - name: QSCS_REPLICA_NAME
           value: cpln://reference/metadata.name
-        {{- if .Values.publicTopology }}
-        - name: QSCS_PUBLIC_TOPOLOGY
-          value: "1"
-        {{- end }}
         {{- with .Values.frontend }}
         - name: FRONTEND
           value: {{ . | quote }}
@@ -94,7 +90,7 @@ spec:
     capacityAI: false
     debug: false
     suspend: false
-    timeoutSeconds: 5
+    timeoutSeconds: {{ .Values.requestTimeoutSeconds | int }}
   localOptions:
     {{- range $location, $count := (include "qscs.replicasByLocation" . | fromJson) }}
     - location: //location/{{ $location }}
@@ -108,7 +104,7 @@ spec:
       capacityAI: false
       debug: false
       suspend: false
-      timeoutSeconds: 5
+      timeoutSeconds: {{ $.Values.requestTimeoutSeconds | int }}
     {{- end }}
   rolloutOptions:
     scalingPolicy: OrderedReady

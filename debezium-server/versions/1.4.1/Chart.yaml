@@ -2,12 +2,12 @@ apiVersion: v2
 name: debezium-server
 description: Standalone Debezium Server streaming database change events to Kafka, Redis, NATS or cloud sinks
 type: application
-version: 1.4.0
+version: 1.4.1
 appVersion: "3.0.8.Final"
 
 annotations:
   created: "2026-04-03"
-  lastModified: "2026-11-25"
+  lastModified: "2026-12-10"
   createsGvc: false
 
 dependencies:

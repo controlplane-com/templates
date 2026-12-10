@@ -38,6 +38,11 @@ Does not create a GVC.
 - Volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Earlier versions rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`debezium.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply.
 - No `tests/` of its own: the install becomes ready only with a reachable source database and sink, which a one-chart CI run cannot stand up. It is exercised as a subchart by `cdc-pipeline/tests` (still pinned to 1.3.0; 1.4.0 is covered when cdc-pipeline bumps its dependency).
 
+## What 1.4.1 changed
+
+- Drift fix only: the workload's `defaultOptions.autoscaling` block now declares `maxConcurrency: 0`, `scaleToZeroDelay: 300` and `target: 95`, the values the API stored for the partial block (seen as Console drift in cdc-pipeline testing). Behaviour is unchanged.
+- Still no `tests/` of its own, for the reason above; `cdc-pipeline/tests` covers it once cdc-pipeline pins 1.4.1.
+
 ## Troubleshooting traps
 
 - **The source must be configured for CDC first.** PostgreSQL needs `wal_level = logical`; MySQL needs binary

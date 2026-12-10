@@ -6,8 +6,8 @@ Automated vulnerability scanning for images stored in a Control Plane image regi
 
 - **daemon** (cron workload): runs on `schedule`, queries the registry for images that have never been scanned (or whose scan is older than `rescanAfter`), and orchestrates the scans.
 - **trivy-api** (sidecar on the daemon): wraps the Trivy CLI and returns an HTML report per image.
-- **web-server** (serverless workload): receives each report from the daemon over an authenticated POST, stores it in S3 or the Azure file share, and serves the HTML publicly by URL.
-- **Identity and policies**: one identity carrying the AWS or Azure cloud-account binding for report storage, plus least-privilege policies — `reveal` on exactly the two prerequisite secrets, `manage` on images so scan tags can be written, and `pull`/`view` for the scanning service account.
+- **web-server** (serverless workload): receives each report from the daemon over an authenticated POST, stores it in S3 or the Azure file share, and serves the HTML publicly at `/URL/v2/{name}`, where the name is an HMAC of the image reference keyed with the post token.
+- **Identity and policies**: one identity carrying the AWS or Azure cloud-account binding for report storage, plus least-privilege policies — `reveal` on exactly the two prerequisite secrets, `edit` on images so scan tags can be written (it cannot delete images or change anything but tags), and `pull`/`view` for the scanning service account.
 - **Storage**: your own S3 bucket (keyless, via the cloud account) or Azure file share mounted at `/app/data`.
 
 After each scan the daemon tags the image with `cpln/trivy-scan` (the report URL) and `cpln/trivy-scan-time` (the scan timestamp).
@@ -95,7 +95,7 @@ rescanAfter: 7d          # rescan images last scanned longer ago than this; "" =
 
 ```yaml
 daemon:
-  image: ghcr.io/controlplane-com/cpln-trivy-daemon:1.2.0
+  image: ghcr.io/controlplane-com/cpln-trivy-daemon:1.3.0
   resources:
     cpu: 1
     memory: 1Gi
@@ -104,13 +104,13 @@ daemon:
       - 0.0.0.0/0 # must reach the Control Plane API and the web-server
 
 trivyApi:
-  image: ghcr.io/controlplane-com/cpln-trivy-trivy-api:1.2.0
+  image: ghcr.io/controlplane-com/cpln-trivy-trivy-api:1.3.0
   resources:
     cpu: 2      # scanning is CPU-bound; lowering this lengthens every run
     memory: 4Gi
 
 webServer:
-  image: ghcr.io/controlplane-com/cpln-trivy-web-server:1.2.0
+  image: ghcr.io/controlplane-com/cpln-trivy-web-server:1.3.0
   resources:
     cpu: 150m
     memory: 128Mi
@@ -128,7 +128,7 @@ webServer:
 
 | What | Value |
 |---|---|
-| A report | the `cpln/trivy-scan` tag on the scanned image, in the console or via `cpln image get` |
+| A report | the `cpln/trivy-scan` tag on the scanned image (`https://…/URL/v2/{name}`), in the console or via `cpln image get` |
 | Web-server (public) | `status.canonicalEndpoint` from `cpln workload get web-server --gvc GVC_NAME -o yaml` |
 | Web-server (internal) | not reachable inside the GVC (internal access is closed; the daemon uses the public endpoint) |
 | Report upload | `POST /URL` on the web-server with `Authorization: Bearer <token>`, the token being your `postToken.secretName` secret's payload |
@@ -222,11 +222,22 @@ cpln workload force-redeployment web-server --gvc GVC_NAME
 
 ## Important Notes
 
-- **Reports are readable by anyone with the URL.** The URLs contain an unguessable SHA-256 hash but there is no authentication on reads — narrow `webServer.firewall.inboundAllowCIDR` to your own network if reports must stay private. Narrowing it also blocks the daemon, so add the daemon's egress range when you do.
+- **Reports are readable by anyone with the URL.** There is no authentication on reads. The report name is an HMAC-SHA256 of the image reference keyed with the post token, so it cannot be computed from an image name without the token, but anyone the URL is shared with (or who can read the image's tags) can open the report. Narrow `webServer.firewall.inboundAllowCIDR` to your own network if reports must stay private. Narrowing it also blocks the daemon, so add the daemon's egress range when you do.
+- **Upgrading from 1.2.0 or earlier**: report links change. Earlier versions named each report with a plain SHA-256 of the image reference, which anyone who knows an image name can compute, so 1.3.0 serves only the new `/URL/v2/` links and every old link returns 404 even though the old report is still in storage. On its first run after the upgrade the daemon re-scans every image whose `cpln/trivy-scan` tag is an old link, whatever `rescanAfter` says, and re-tags it with the new link; over a large registry that run is long. No values change. Once the run has finished, delete the old reports, which are the objects outside `v2/` (run this only if the bucket or share holds nothing but cpln-trivy reports):
+
+  ```bash
+  # AWS S3
+  aws s3 rm s3://YOUR_BUCKET_NAME --recursive --exclude 'v2/*'
+  # Azure file share: old reports are files named with 64 hex characters at the share root
+  az storage file delete-batch --account-name YOUR_STORAGE_ACCOUNT --source YOUR_FILE_SHARE --pattern '[0-9a-f]*'
+  ```
+
+  Add the authentication flags you normally use for that storage account to the `az` command (for example `--account-key`). The images policy also changes from `manage` to `edit` in this version.
 - **Upgrading from 1.1.0**: `postToken` is no longer a value, and the render fails naming the replacement if it is still set. Copy the token your install already uses into the opaque secret (`cpln secret reveal RELEASE_NAME-secret -o json | jq -j .data.POST_TOKEN | cpln secret create-opaque --name SECRET_NAME --encoding plain -f -`) before upgrading, since the upgrade deletes the secret that holds it. A new random token works too, because the daemon and the web-server both switch to the secret in the same upgrade; use one if your token is the published default `changeme`.
 - **After rotating the post token, force-redeploy both workloads** (see [Rotating secrets](#rotating-secrets)). Updating the secret alone redeploys nothing, and the daemon and the web-server must agree; a rotation that reaches only one of them fails uploads with 401.
+- **Rotating the post token changes every report URL.** The report name is keyed with the token, so each image gets a new link when it is next scanned. Until then its tag keeps the old link, which still works because the old report stays in storage. To withdraw links that were shared too widely, rotate the token, delete everything under `v2/` in the bucket or share, and clear the scan tags (see [Maintenance](#maintenance)) so the next run re-scans every image.
 - **A run covers every image in the organization**, not only images this install created, so the first run over a large registry is long. Overlapping runs are prevented (`concurrencyPolicy: Forbid`), so a long run simply delays the next scheduled one.
-- **Rescans overwrite in place** — the report keeps its URL and `cpln/trivy-scan-time` is refreshed, so links saved from the console stay valid.
+- **Rescans overwrite in place** — the report keeps its URL (as long as the post token is unchanged) and `cpln/trivy-scan-time` is refreshed, so links saved from the console stay valid.
 - **Images deleted mid-run log a 404 tagging error** and the run continues. This is harmless.
 - **Rotating the service account key**: add a new key to the service account, put it in the `trivyAuth.secretName` secret, force-redeploy `daemon`, then delete the old key. No reinstall needed.
 - **The workloads are named `daemon` and `web-server` regardless of release name** — install this template only once per GVC.

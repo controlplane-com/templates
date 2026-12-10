@@ -41,7 +41,7 @@ NO compatibility fallbacks — the version bump IS the migration path.
 */}}
 {{- define "cpln-trivy.validatePostToken" -}}
 {{- if kindIs "string" .Values.postToken -}}
-  {{- fail "cpln-trivy: postToken is no longer a plain value in 1.2.0. Put the token in an opaque secret (encoding: plain) and set postToken.secretName to its name — see the README. Reuse the SAME token your install already has, or the daemon's uploads start returning 401." -}}
+  {{- fail "cpln-trivy: postToken is no longer a plain value in 1.2.0. Put the token in an opaque secret (encoding: plain) and set postToken.secretName to its name — see the README. A new random token works: the daemon and the web-server switch to the secret in the same upgrade." -}}
 {{- end -}}
 {{- if not .Values.postToken.secretName -}}
   {{- fail "cpln-trivy: postToken.secretName is required — the name of a pre-created opaque secret holding the bearer token the daemon posts with. Create the secret BEFORE installing." -}}

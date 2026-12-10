@@ -1,12 +1,13 @@
 ---
 kind: policy
 name: {{ include "cpln-trivy.policy.images.name" . }}
-description: Allows the Trivy identity to manage image tags in the org registry
+description: Allows the Trivy identity to read images and write their scan tags in the org registry
 tags:
   {{- include "cpln-trivy.tags" . | nindent 2 }}
 bindings:
+  # edit = view + change tags only; the daemon never deletes images or changes anything else.
   - permissions:
-      - manage
+      - edit
     principalLinks:
       - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "cpln-trivy.identity.name" . }}
 target: all

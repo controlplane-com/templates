@@ -2,7 +2,7 @@ apiVersion: v2
 name: qscs
 description: Self-hosted CDN and edge cache that replicates cached HTTP responses across locations
 type: application
-version: 0.1.0
+version: 1.0.0
 appVersion: "4.3.41"
 
 annotations:

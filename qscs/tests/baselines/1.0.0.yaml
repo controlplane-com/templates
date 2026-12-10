@@ -1,4 +1,4 @@
-# qscs 0.1.0 — the production shape at the smallest size that runs: two nodes in two locations (the
+# qscs 1.0.0 — the production shape at the smallest size that runs: two nodes in two locations (the
 # master in the first, a thin node in the second), default behavior, caching https://example.com.
 # Needs no secret and no account: the nodes enroll anonymously with the vendor's service.
 locations: [aws-us-east-1, aws-us-east-2]

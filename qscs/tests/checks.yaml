@@ -2,7 +2,7 @@
 driftBlocks: true
 checks:
   - id: initializer-serving-and-persistent-identity
-    since: 0.1.0
+    since: 1.0.0
     description: The initializer enrolls, admits its peer and serves the example application.
     exec:
       workload: "{release}-qscs"
@@ -31,7 +31,7 @@ checks:
     retryDelaySeconds: 15
     timeoutSeconds: 120
   - id: second-location-serving-and-replication
-    since: 0.1.0
+    since: 1.0.0
     description: The second location joins as a thin node, receives state and serves the application.
     exec:
       workload: "{release}-qscs"
@@ -67,7 +67,7 @@ checks:
     retryDelaySeconds: 15
     timeoutSeconds: 120
   - id: default-response-shape
-    since: 0.1.0
+    since: 1.0.0
     description: By default a page is served with the QSCS browser scripts added and no CORS header from QSCS.
     exec:
       workload: "{release}-qscs"

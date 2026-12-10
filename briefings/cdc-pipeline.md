@@ -12,8 +12,8 @@ database.
 
 | Component | Source | Role |
 |---|---|---|
-| `postgres-highly-available` | dependency, pinned **3.1.0** since 2.0.0 (image `patroni-postgres:0.9`: new clusters PG 18, 1.x clusters stay PG 17) | the CDC source (`walLevel: logical`), with automatic failover |
-| `kafka` | dependency, pinned **4.3.0** | the transport; `User:debezium` is a super user; SASL passwords from the credentials secret; health sidecar and Kafka exporter off |
+| `postgres-highly-available` | dependency, pinned **4.0.0** since 3.0.0 (3.1.0 in 2.0.0, 3.2.0 in 2.1.0; image `patroni-postgres:0.9`: new clusters PG 18, 1.x clusters stay PG 17) | the CDC source (`walLevel: logical`), with automatic failover; members and etcd closed to everything outside the release, Patroni REST writes need auth |
+| `kafka` | dependency, pinned **5.0.0** since 3.0.0 (4.3.0 before) | the transport; `User:debezium` is a super user; SASL passwords from the credentials secret (inline mode, `credentialsSecretName: ""`); health sidecar and Kafka exporter off; JMX loopback-only |
 | `debezium-server` | dependency, pinned **1.4.0** since 2.0.0 | reads the replication stream through HAProxy, writes to Kafka; creates its slot as a PG 17+ failover slot |
 | `validation.yaml` | this chart | cross-component checks at render |
 | `policy-kafka-credentials.yaml` | this chart | its only resource: `reveal` on the credentials secret for the kafka identity (`<release>`, from kafka's own `kafka.name` helper, via `cdc.kafka.identityName`) |
@@ -142,6 +142,44 @@ database.
 - **E2E:** baseline 2.0.0 (`upgradeFrom` 1.1.2); new checks `ha-postgres-major` (18 fresh, 17 upgraded, every
   member) and `slot-on-leader-synced-to-replicas` (failover slot active on the leader, `synced` on both
   replicas). `change-event-delivered` re-proves streaming after the upgrade.
+
+## What 3.0.0 changed (security bundle B: 5592 §3, 5632, 5630; 2026-12-10)
+
+- **postgres-highly-available 3.2.0 → 4.0.0, kafka 4.3.0 → 5.0.0**; debezium-server 1.4.0 unchanged. MAJOR because a
+  client path breaks on upgrade: direct connections to a Patroni member (`replica-N…:5432`) or to etcd, and external JMX
+  tools on broker 5557. No value change is needed for the shipped defaults; data, credentials and endpoints unchanged.
+- **Debezium is unaffected by the pg-ha lockdown:** it reaches the database only through `<rel>-postgres-ha-proxy`
+  (debezium-server's computed hostname), and HAProxy keeps `internal_access` (same-gvc). Patroni's firewall is now
+  `workload-list` [postgres-ha, postgres-ha-proxy]; the replicas' failover-slot sync is member-to-member, which that
+  list admits. etcd is [etcd, postgres-ha] via pg-ha's override of `etcd.validateReplicas` — it works one level deeper
+  (cdc → pg-ha → etcd) because Helm parses shallower charts' defines last (rendered and checked).
+  `postgres-highly-available.etcd.internal_access` was dropped from cdc's values (ignored by 4.0.0; pg-ha's wizard
+  migration resets a carried value).
+- **Patroni REST auth:** nothing in the chart, Debezium or the E2E checks makes an unsafe REST call (checks use GETs).
+  The README's HA rotation (`switchover`, `reinit`, the `authentication:null` cleanup) now uses
+  `patronictl -c /tmp/patroni_config.yml` (switchover/reinit syntax read from `patronictl --help` in
+  `patroni-postgres:0.9`). The "Upgrading from 1.0.4" `curl` calls stay unauthenticated: they run on the 1.0.4
+  cluster BEFORE the upgrade.
+- **kafka 5.0.0 stays in inline mode.** cdc's broker passwords are `${env:CDC_KAFKA_*}` references, none of which is in
+  `kafka.examplePasswords`, so the render refusal and the broker start check never fire (start check renders with
+  `EXAMPLE_INTERNAL=""` and no secret block). Switching to kafka's own credentials-secret mode was rejected: it needs
+  different secret keys (`inter-broker-password`, `client-admin-password`, `client-debezium-password`), i.e. every
+  existing user would have to edit their secret, for no gain over the references. New render `fail` (in
+  `cdc.validateKafkaSecretRefs`, via the deep guard) refuses a non-empty `kafka.kafka.credentialsSecretName`; the
+  wizard import excludes `kafkaPasswords` + `kafka.credentialsSecretName` (yamlOnly) — a rule cannot see an excluded
+  path, so the refusal is chart-only, like `kafka_orchestrator`.
+- **Gap left open:** in inline mode kafka's start check sees only rendered values, never the secret's. A release first
+  installed on 1.0.x whose upgrade copied the published `change-me-cdc-pipeline-…` passwords into the secret keeps
+  running on them; README Important Notes now tells them to rotate. Enforcing it would need a kafka-chart hook.
+- **4.4.x-4.6.0 Kafka changes that do not reach cdc:** Connect REST auth / `dir` provider / env allowlist (Connect is
+  refused here), REST Proxy secrets (REST Proxy refused; 5.0.0's `jaas_conf_secret` would make it offerable — not done).
+  The broker's `EnvVarConfigProvider` still has no allowlist (as in kafka's own secret mode).
+- **Upgrade (2.1.0 → 3.0.0):** Patroni members roll (REST auth config, exec readiness probe) with a leader change;
+  brokers roll (`KAFKA_JMX_OPTS`, start script); HAProxy may print `Updated`. Firewall changes take 30 s-10 min.
+- **E2E:** baseline 3.0.0 (`upgradeFrom` 2.1.0); new checks `patroni-rest-write-needs-auth`,
+  `database-internals-closed-to-other-workloads` (from the Kafka client: proxy answers, member 5432 and etcd do not;
+  broker 5556 metrics as the HTTP control) and `jmx-unreachable-from-gvc`, all `since: 3.0.0`.
+  `change-event-delivered` and `slot-on-leader-synced-to-replicas` re-prove the flow through the lockdown.
 
 ## Troubleshooting traps
 

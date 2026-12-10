@@ -745,11 +745,11 @@ list, and a duplicated etcd member name two subcharts down.
 {{/*
 Grafana reaches its database ONLY through the subchart's leader-routing proxy
 ({release}-postgres-proxy, see grafana-ml.postgres.host), which runs in every
-location. postgres-multi-location renders that proxy unless proxy.enabled and
-pgbouncer.enabled are both false, and from 3.0.0 its PostgreSQL members admit
-only the database's own workloads whenever the proxy runs. With the proxy off
-there is no endpoint Grafana is pointed at, and the members would fall back to
-internalAccess and become the entry point, so refuse that render. This chart's
+location. From 3.0.0 postgres-multi-location's PostgreSQL members admit only
+the database's own workloads whenever an entry tier runs. proxy.enabled: false
+is refused outright, even with PgBouncer on (which would still render the
+proxy): Grafana is wired to the proxy only, and keeping one supported shape
+is simpler than reasoning about which combination still renders it. This chart's
 values.yaml does not expose the key; it can only arrive from a YAML override.
 */}}
 {{- define "grafana-ml.validateDatabaseEntry" -}}

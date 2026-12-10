@@ -63,7 +63,7 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
-## Upgrading from 2.x
+## Upgrading to 3.0.0 (from 2.x)
 
 3.0.0 moves the bundled app database to postgres-multi-location 3.0.0 (from 2.2.0), which locks down the
 database's internals. `helm upgrade` in place with the same values file and secrets; there is nothing to
@@ -84,7 +84,7 @@ add. Grafana itself is unaffected: it reaches the database only through the prox
 - The upgrade restarts every database member together, like every upgrade of this chart: stop alert-rule
   and dashboard edits first (see Important Notes).
 
-## Upgrading from 2.0.0
+## Upgrading to 2.1.0 (from 2.0.0)
 
 2.1.0 moves the bundled app database to postgres-multi-location 2.1.0 (from 2.0.0) and the alerting-HA Redis to redis-multi-location 3.1.0 (from 3.0.0). Keep the same values file and secrets.
 
@@ -713,7 +713,7 @@ time; with HA on, `alerting.location` and `alerting.resources` are ignored.
 
 ## Important Notes
 
-- **Upgrading from 2.x closes the database members and etcd to everything outside the database.** Grafana is unaffected; a client of yours that connected to a member or to etcd directly must move to the proxy. See [Upgrading from 2.x](#upgrading-from-2x).
+- **Upgrading from 2.x closes the database members and etcd to everything outside the database.** Grafana is unaffected; a client of yours that connected to a member or to etcd directly must move to the proxy. See [Upgrading to 3.0.0](#upgrading-to-300-from-2x).
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the multi-location database, kept 7 days; its database volumes already snapshot daily. Set `postgresML.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **There is no upgrade path from 1.x.** 1.x created its own GVC; 2.0.0 deploys into an existing one, and a `helm upgrade` across that boundary deletes the old GVC and everything in it — the database volume sets included. The chart refuses to render on the 1.x `global.gvc` key, but the guard cannot see an upgrade run with no values at all. Follow [Migrating from 1.x](#migrating-from-1x): new release, restore the database, uninstall the old one.
 - **Create the admin password, encryption key and database credentials secrets before installing.** The chart does not create them; without them the deployment waits forever on secrets that do not exist.

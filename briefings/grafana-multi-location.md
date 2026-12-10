@@ -39,8 +39,8 @@
 | subchart `postgres-multi-location` (aliased `postgresML`, 3.0.0) | The app database: HAProxy leader endpoint per location (Grafana's only path in), one Patroni primary, async replicas. From 3.0.0 the members and etcd admit only the database's own workloads |
 | subchart `redis-multi-location` (aliased `redisML`) | **Only with alerting HA on.** `{release}-redis` + `{release}-sentinel`, 1 each per location, plus 2 volumesets, 2 identities, 2 policies, 2 config secrets |
 
-- Document count: **17** with HA off (identical to 1.0.0), **26** with HA on at 3 locations.
-- Four charts in the release, three of them `.Chart.IsRoot`-gated — still **exactly one `kind: gvc`**
+- Document count: **19** with HA off, **29** with HA on at 3 locations (2.0.0 onward).
+- Four charts in the release, three of them `.Chart.IsRoot`-gated — **no `kind: gvc`** since 2.0.0
   (verified by render). Chart *depth* is unchanged at 3 (grafana → postgres → etcd); Redis sits beside
   postgres at depth 2.
 
@@ -85,7 +85,7 @@
 - **The readiness probe was deliberately NOT changed** (10 s + 20 × 10 s = 210 s, shorter than the
   gate). It is the fast unhealthy signal: an instance still waiting on the database must read
   not-ready rather than look fine. Only liveness needs to outlast the gate.
-- `postgresML` stays pinned at **1.0.2**, which was edited in place with the same rename.
+- `postgresML` is pinned at **3.0.0** (postgres-multi-location; see the 3.0.0 section).
 
 ## Troubleshooting traps
 
@@ -441,8 +441,7 @@ the UI down over an alerting misconfiguration; leaving it a warning is the curre
   `postgresML.internalAccess.type` or `redisML.firewall.internalAllowType` is `workload-list` without
   the Grafana links, and prints the exact strings to paste. Without it the failure is silent: Grafana
   hangs in its 300 s database gate and restart-loops, or boots fine and duplicates every alert.
-- `inboundAllowWorkload` is emitted **only** under `workload-list`. 1.1.1's drift gate ran clean on
-  the `same-gvc` default with the key absent, so declaring it would be unverified churn.
+- `inboundAllowWorkload` is always emitted (`_helpers.tpl`), empty unless `workload-list`.
 
 ### Verified at build time (renders and image probes, NOT a deploy)
 

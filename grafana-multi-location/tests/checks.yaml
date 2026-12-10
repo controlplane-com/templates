@@ -2,8 +2,9 @@
 # every version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}
 # {locations.N}, and the baseline vars (admin_password, pg_user, pg_password, pg_db).
 #
-# The Grafana image has no shell tools worth relying on, so every check runs in a Patroni member of the bundled
-# postgres-multi-location cluster (bash, curl, python3, psql) and calls Grafana over its service DNS.
+# Most checks run in a Patroni member of the bundled postgres-multi-location cluster (bash, curl, python3, psql)
+# and call Grafana over its service DNS; grafana-reaches-only-the-proxy runs in the grafana container (bash and
+# curl ship in 13.1.3), because it must prove what a non-database workload can reach.
 checks:
   - id: grafana-database-ok
     description: >-
@@ -102,8 +103,8 @@ checks:
     expect:
       stdout: "(?s)^PROXY=200$.*^MEMBER_BLOCKED$.*^ETCD_BLOCKED$"
       notStdout: "MEMBER_OPEN|ETCD_OPEN"
-    # Firewall changes reach every location within a few minutes of the upgrade.
-    retries: 12
+    # Firewall changes reach every location within minutes of the upgrade (up to ~10 min measured), so allow 10.
+    retries: 40
     retryDelaySeconds: 15
 
   - id: patroni-rest-needs-auth
@@ -111,7 +112,7 @@ checks:
       The Patroni REST API refuses a change without credentials (401) or with a wrong password (401) and
       accepts it with user patroni and the credentials secret's password (a no-op PATCH /config rewriting
       the current loop_wait, 200). The same member reaches etcd (positive control for
-      grafana-reaches-only-the-proxy).
+      grafana-reaches-only-the-proxy), and so does the member address that check probes on 8008.
     issue: "#5592"
     since: 3.0.0
     exec:
@@ -127,8 +128,10 @@ checks:
         echo "AUTH=$(code -u 'patroni:{pg_password}')"
         curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version \
           | grep -q '"etcdserver"' && echo ETCD_ANSWERS || echo ETCD_SILENT
+        curl -s --max-time 5 http://replica-0.{release}-postgres.{locations.0}.{gvc}.cpln.local:8008/patroni \
+          | grep -q '"role"' && echo MEMBER_ANSWERS || echo MEMBER_SILENT
     expect:
-      stdout: "(?s)^NOAUTH=401$.*^WRONG=401$.*^AUTH=200$.*^ETCD_ANSWERS$"
+      stdout: "(?s)^NOAUTH=401$.*^WRONG=401$.*^AUTH=200$.*^ETCD_ANSWERS$.*^MEMBER_ANSWERS$"
     retries: 6
     retryDelaySeconds: 15
 

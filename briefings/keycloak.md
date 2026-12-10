@@ -65,3 +65,9 @@
 - 1.1.0 admin login → prerequisite secret · 1.2.0 postgres 3.4.1 · 1.3.0 pg-ha 2.5.0 · 1.3.1 HA MinIO keys → secret · 1.4.0 `resources.cpu/memory` → `maxCpu/maxMemory` · 1.5.0 DB credentials → prerequisite secret (an upgrade from 1.4.0 deletes the chart-made secret: new NAME required, wizard-enforced), first wizard · 1.5.1 Keycloak 26.8.1 (CVE-2026-18963) and `patroni-postgres:0.8` (CVE-2026-103484) · 2.0.0, 3.0.0 above.
 
 - **Volume snapshots (2.1.0, work item 5219):** subcharts move postgres-highly-available 3.0.0 → 3.2.0, postgres 4.0.2 → 4.1.0, which snapshot the database volumes (and, in highly available mode, its etcd volumes) daily at 03:00 UTC with 7d retention (none was ever scheduled before). Turn off with `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.
+- **Backchannel URLs follow forged headers (measured 12-10, accepted):** with `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`,
+  discovery `token_endpoint`/`jwks_uri`/`userinfo_endpoint`/`mtls_endpoint_aliases` follow `X-Forwarded-Host`
+  (internal and public, with or without `hostname`); `issuer`, `authorization_endpoint`, `end_session_endpoint` and
+  reset links stay pinned. Reflected to the requester only, so no stored/emailed poisoning; dropping the flag would
+  send in-GVC callers to the public URL. Internal backchannel URL is `http://REL-keycloak.GVC.cpln.local/...` (no
+  `:8080`). Probes declare `scheme: HTTP` and liveness `successThreshold: 1` (stored defaults, drift-diff).

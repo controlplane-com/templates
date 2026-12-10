@@ -36,7 +36,7 @@ Does not create a GVC.
 ## What 1.4.0 changed
 
 - Volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Earlier versions rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`debezium.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply.
-- No `tests/` of its own: the install becomes ready only with a reachable source database and sink, which a one-chart CI run cannot stand up. It is exercised as a subchart by `cdc-pipeline/tests` (still pinned to 1.3.0; 1.4.0 is covered when cdc-pipeline bumps its dependency).
+- No `tests/` of its own: the install becomes ready only with a reachable source database and sink, which a one-chart CI run cannot stand up. It is exercised as a subchart by `cdc-pipeline/tests` (cdc-pipeline 2.1.0 and 3.0.0 pin 1.4.0; 1.4.1 is covered once cdc-pipeline re-pins).
 
 ## What 1.4.1 changed
 
@@ -80,4 +80,4 @@ Does not create a GVC.
   connector stopped — verified locally on PG 17.
 - **Delivery across a leader change is at-least-once.** Locally (Patroni 4.0.4, PG 17, 3 leader changes, 400
   rows): 0 missing, 2 duplicates. Consumers must tolerate replays.
-- **`cdc-pipeline` 1.1.0 pins this at 1.3.0** (one prerequisite secret shared with its PostgreSQL); a later bump here does not affect that chart until it re-pins.
+- **`cdc-pipeline` 2.1.0 and 3.0.0 pin this at 1.4.0** (one prerequisite secret shared with its PostgreSQL); a later bump here does not affect that chart until it re-pins.

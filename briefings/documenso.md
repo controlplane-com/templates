@@ -4,7 +4,7 @@
 - Documenso: open-source e-signature (a DocuSign alternative). Upload a PDF, place fields, send it to signers, get back a PDF signed with your own certificate plus an audit trail.
 - AGPL-3.0, whole repository, no `/ee` gate on anything this template uses. Free to self-host, no registration. The enterprise surface (CSC/HSM signing, billing, license-key features) is not shipped.
 - Image `documenso/documenso:v2.22.0` (Docker Hub, official). Tags carry the `v`; `appVersion` is `"2.22.0"`. Runs as `nodejs`, `start.sh` applies Prisma migrations and starts the server on :3000.
-- Versions: 1.0.0 = v2.21.1; 1.1.0 = v2.22.0 (image bump only; the upgrade applies three schema migrations at boot: envelope contents and lowercased user/recipient emails); 2.0.0 = same app image, single-instance database moves to PostgreSQL 19 (major bump: a 1.x upgrade needs the image pinned to 18).
+- Versions: 1.0.0 = v2.21.1; 1.1.0 = v2.22.0 (image bump only; the upgrade applies three schema migrations at boot: envelope contents and lowercased user/recipient emails); 2.0.0 = same app image, single-instance database moves to PostgreSQL 19 (major bump: a 1.x upgrade needs the image pinned to 18); 2.1.0 = daily volume snapshots (postgres 4.1.0, postgres-highly-available 3.2.0); 3.0.0 = same app image, postgres 4.2.0 and postgres-highly-available 4.0.0 (major bump: the HA members and etcd close to other workloads, Patroni REST changes need a login).
 
 ## Common use cases
 - Contracts, NDAs and offer letters signed in-house instead of through a per-seat SaaS.
@@ -41,6 +41,8 @@
 - **Signing certificate:** a `-legacy` (RC2) `.p12` loads at v2.22.0. A wrong passphrase or unreadable `.p12` reports `isAvailable: false` and health `warning`, but the workload stays ready; check the certificate status after install.
 
 ## Status
+3.0.0: postgres 4.2.0 (verified backups, backup image 19.2.0) and postgres-highly-available 4.0.0 (members and etcd closed to everything outside the release's database workloads; Patroni REST login), README "Upgrading from 2.x", NOTES.txt HA warning, `postgresHA.adopt` yamlOnly. CI: upgrade from 2.1.0, `ha-patroni-rest-auth` and `ha-db-internals-closed` on the `ha` variant.
+
 2.0.0: single-instance PostgreSQL 19 (postgres 4.0.2, backup image 19.1.0), HA on postgres-highly-available 3.0.0 (new clusters 18, logical backup image 18.2.0), `cpln-connector` dropped from the identity, NOTES.txt upgrade warning, wizard image carry-over + cross-major warning, README "Upgrading from 1.x". CI: `fresh-is-19`, refused-then-pinned upgrade from 1.1.0 (`guard-holds`, `pinned-stays-18`, `signed-document-survives`), and an `ha` variant (fresh HA install, `ha-is-18`).
 
 - **Volume snapshots (2.1.0, work item 5219):** subcharts move postgres 4.0.2 → 4.1.0, postgres-highly-available 3.0.0 → 3.2.0, which snapshot the database volumes (and, in highly available mode, its etcd volumes) daily at 03:00 UTC with 7d retention (none was ever scheduled before). Turn off with `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.

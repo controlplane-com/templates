@@ -10,7 +10,7 @@ Nextcloud Server is licensed AGPL-3.0 and this is the free community edition. Ab
 - **`{release}-nextcloud-cron`** — a `standard` workload with one replica that runs Nextcloud's background jobs (`cron.php`) every 5 minutes. It never installs or upgrades; it waits for the web tier.
 - **`{release}-nextcloud-data`** — a shared (read-write-many) volume set mounted by every replica and the cron worker at `/srv/nextcloud`: `config/` (including the instance secret), `custom_apps/` (apps installed from the app store), and with `storage.type: local` (default) every user file under `data/`. With `storage.type: s3` files go to your bucket instead.
 - **`{release}-postgres`** — the bundled `postgres` template (default), PostgreSQL 18, holding users, shares, calendars, contacts and the file index. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
-- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
+- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint that Nextcloud connects through; the members and etcd accept connections only from the release's own workloads. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
 - **`{release}-redis`** — the `redis` template as one password-protected node: file locks, the shared cache and browser sessions. Required for 2 or more replicas. It holds no data of record.
 - **Identity and policies** — `reveal` on exactly the secrets Nextcloud reads, `view` on its own GVC (a boot-time location check), and the AWS cloud-account link in keyless S3 mode.
 
@@ -71,7 +71,7 @@ postgresHA:
   backup: { enabled: false }     # mode logical (logical.schedule) | wal-g (walg.intervalSeconds)
 ```
 
-The full `backup` blocks in `values.yaml` pass straight through to the `postgres` and `postgres-highly-available` templates, whose READMEs carry the bucket, cloud account and IAM policy setup and the restore steps. A database backup holds neither the files nor `config/config.php`; see **Important Notes**.
+The full `backup` blocks in `values.yaml` pass straight through to the `postgres` and `postgres-highly-available` templates, whose READMEs carry the bucket, cloud account and IAM policy setup and the restore steps; on the single-instance database with S3 or MinIO, `postgres.backup.retention` deletes old verified backups ([postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)). A database backup holds neither the files nor `config/config.php`; see **Important Notes**.
 
 ## Storage setup
 
@@ -118,6 +118,14 @@ cpln secret create-dictionary --name my-nextcloud-s3-keys \
   --entry accessKeyId=ACCESS_KEY --entry secretAccessKey=SECRET_KEY
 ```
 
+## Upgrading from 2.x
+
+3.0.0 moves the bundled PostgreSQL to template version 4.1.0 → 4.2.0 (single instance) and 3.2.0 → 4.0.0 (highly available), and the bundled Redis from 3.9.2 to 4.0.0. Keep the same values file and secrets; Nextcloud, its data and its endpoints are unchanged.
+
+- **Highly available database (`postgresHA`):** the members restart one after another, so writes pause briefly while the leader changes. Afterwards the members and etcd accept connections only from this release's own database workloads. Both Nextcloud workloads and anything else on the HAProxy endpoint (`RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432`) are unaffected, but a client that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…`) or to etcd directly stops working, so move it to the HAProxy endpoint first. Changes through Patroni's REST API on port 8008 now need user `patroni` and the `password` of your database credentials secret ([postgres-highly-available README](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md)). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+- **Single-instance backups** (`postgres.backup`): backup image 19.2.0 verifies each backup and records it with a manifest, and `postgres.backup.retention` can delete old ones ([Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres template). Backups keep working with your current bucket permissions; to stop the backup job from deleting, follow [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres template.
+- **Redis:** Nextcloud requires a Redis password and keeps Redis off public access, so nothing that Redis 4.0.0 refuses applies.
+
 ## Upgrading from 2.0.0
 
 2.1.0 moves the bundled PostgreSQL to template version 4.0.2 → 4.1.0 (single instance) and 3.0.0 → 3.1.0 (highly available), and the bundled Redis from 3.9.1 to 3.9.2. Keep the same values file and secrets.
@@ -129,7 +137,7 @@ The upgrade restarts the database and Redis workloads one replica at a time.
 
 ## Upgrading from 1.x
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release is a new Nextcloud release installed as in step 1 of **Moving to PostgreSQL 19** below, but with `postgresHA.enabled: true` and `postgres.enabled: false`; its database workloads are `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so those commands apply as written. Its `pg_dumpall` takes the place of step 3 there; steps 2, 4 and 5 (maintenance mode, the volume copy, the restart) still apply.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release is a new Nextcloud release installed as in step 1 of **Moving to PostgreSQL 19** below, but with `postgresHA.enabled: true` and `postgres.enabled: false`; its database workloads are `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so those commands apply as written. Its `pg_dumpall` takes the place of step 3 there; steps 2, 4 and 5 (maintenance mode, the volume copy, the restart) still apply.
 
 **Single-instance database (`postgres.enabled: true`, the default):** stays on PostgreSQL 18, the 1.x default, so a plain upgrade needs no action. A data directory only opens with its own PostgreSQL major, and a guard checks that before the server starts: with a `postgres.image` of another major the server is not started, nothing on the volume changes, `RELEASE_NAME-postgres` stays not ready, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run. The Console upgrade wizard keeps the installed image (**Advanced → Database server → Postgres image**) and warns before a change to another major.
 

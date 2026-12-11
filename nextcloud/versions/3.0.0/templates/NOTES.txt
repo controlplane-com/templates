@@ -7,6 +7,8 @@ Nextcloud {{ .Chart.Version }} is deploying as {{ include "nextcloud.name" . }} 
 UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster
 keeps PostgreSQL 17 in place, so no pin is needed. The database members restart one after another.
   To move an existing cluster to PostgreSQL 18: README, "Upgrading from 1.x".
+From 3.0.0 the database members and etcd accept connections only from this release's own workloads:
+connect through {{ include "nextcloud.postgres.host" . }}:5432, never a member (README, "Upgrading from 2.x").
 {{- else if .Values.postgres.enabled }}
 {{- if regexMatch ":18([.-]|$)" .Values.postgres.image }}
 

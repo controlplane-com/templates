@@ -87,7 +87,7 @@ postgres:
 
   backup:                          # pass-through to the postgres template's backup feature
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0   # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0   # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
     schedule: "0 2 * * *"          # daily at 02:00 UTC
     resources:
       cpu: 100m
@@ -111,6 +111,7 @@ postgres:
 
 # ─── Database: highly available PostgreSQL (opt-in) ───────────────────────────
 # 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint; enable exactly one of postgres / postgresHA.
+# Nextcloud connects through the HAProxy endpoint; the members and etcd admit only this release's own database workloads.
 # New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on 17 (README, "Upgrading from 1.x").
 postgresHA:
   enabled: false

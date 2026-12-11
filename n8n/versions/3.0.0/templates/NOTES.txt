@@ -1,7 +1,12 @@
 n8n is deploying as {{ include "n8n.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
 {{- if .Values.postgresHA.enabled }}
 
-  Database: highly available PostgreSQL (postgres-highly-available 3.0.0, {{ .Values.postgresHA.image }}).
+  Database: highly available PostgreSQL (postgres-highly-available 4.0.0, {{ .Values.postgresHA.image }}).
+
+UPGRADING FROM n8n 2.x? The database members and etcd now accept connections only from the
+database's own workloads: anything that connected to a member or to etcd directly must use
+{{ .Release.Name }}-postgres-ha-proxy.{{ .Values.global.cpln.gvc }}.cpln.local:5432. Patroni REST API changes on :8008
+need user patroni and the database password. README, "Upgrading from 2.x".
 
 UPGRADING FROM n8n 1.x? New HA clusters run PostgreSQL 18; an existing cluster keeps
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members

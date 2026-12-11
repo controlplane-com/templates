@@ -238,3 +238,93 @@ checks:
       stdout: '(?s)^GOOD .*"email":"e2e@example\.com".*^BAD .*Wrong username or password'
     retries: 8
     retryDelaySeconds: 15
+
+  # ─── 3.0.0: postgres-highly-available 4.0.0 (#5592 §3) ───────────────────────────────────────────────────
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-app answers this member. Through 2.2.0 (postgres-highly-available 3.2.0) the
+      call without credentials returned 200.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        # Positive control for database-internals-closed-to-app: the etcd address that check probes answers a
+        # database member (an allowed workload).
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s" % (patch(False), patch(True), etcd))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+
+  - id: database-internals-closed-to-app
+    description: >-
+      From the n8n container ({release}-n8n: in the release, but not a database workload), n8n reports
+      itself ready (it serves from its database) and a Postgres SSLRequest to the HAProxy endpoint it uses is
+      answered, while the same request to a Patroni member and an HTTP GET to etcd get nothing. Through 2.2.0 both
+      answered. The positive controls are the app and proxy probes here and the etcd answer in
+      patroni-rest-write-needs-auth. The container has node but no bash or curl.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-n8n"
+      container: n8n
+      shell: sh
+      script: |
+        cat > /tmp/e2e-lockdown.js <<'EOF'
+        const net = require('net');
+        const ssl = (host) => new Promise((done) => {
+          const s = net.connect(5432, host);
+          const t = setTimeout(() => { s.destroy(); done('BLOCKED'); }, 10000);
+          s.on('connect', () => s.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])));
+          s.on('data', (b) => { clearTimeout(t); s.destroy(); done('SN'.includes(String.fromCharCode(b[0])) ? 'REACHED' : 'BLOCKED'); });
+          s.on('error', () => { clearTimeout(t); done('BLOCKED'); });
+          s.on('close', () => { clearTimeout(t); done('BLOCKED'); });
+        });
+        const get = (url) => fetch(url, { signal: AbortSignal.timeout(10000) }).then((r) => r.text()).catch(() => '');
+        (async () => {
+          const app = new RegExp(process.argv[2]).test(await get(process.argv[3])) ? 'OK' : 'FAIL';
+          const etcd = (await get('http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version')).includes('etcdserver') ? 'REACHED' : 'BLOCKED';
+          const proxy = await ssl('{release}-postgres-ha-proxy.{gvc}.cpln.local');
+          const member = await ssl('replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local');
+          console.log(`APP=${app} PROXY=${proxy} PATRONI=${member} ETCD=${etcd}`);
+        })();
+        EOF
+        node /tmp/e2e-lockdown.js '"status" *: *"ok"' 'http://localhost:5678/healthz/readiness'
+    expect:
+      stdout: "^APP=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

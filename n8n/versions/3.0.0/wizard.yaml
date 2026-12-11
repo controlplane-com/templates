@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: database
@@ -32,7 +32,7 @@ imports:
           Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -52,6 +52,8 @@ imports:
       - config.credentialsSecretName
       # n8n connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of n8n's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -433,6 +435,10 @@ yamlOnly:
     reason: n8n connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: n8n connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      n8n starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 migrations:
   - fromVersions: "<1.4.0"

@@ -18,7 +18,7 @@
 | `{release}-polaris-bootstrap` (standard, always 1) | Runs `apache/polaris-admin-tool:1.7.0` until it succeeds, then `sleep infinity`. Creates the realm schema + root principal |
 | secret `{release}-polaris-bootstrap-script` (opaque, plain) | The bootstrap shell script; writes the root credentials to a 0600 file in `/tmp` at runtime (deleted when the admin tool exits), so they enter neither a workload spec nor a command line or log (2.2.0) |
 | 2 × identity + 2 × policy | Split principals: **only** bootstrap can reveal the root credentials; **only** the server can reveal the signing key and object-storage credentials |
-| `postgres` 4.0.2 subchart (default, `postgres:19`) **or** `postgres-highly-available` 3.0.0 (`alias: postgresHA`, `patroni-postgres:0.9`, PG 18 for new clusters) | The metastore — every catalog, namespace, table pointer, principal and grant, all in one schema `polaris_schema` owned by the secret's `username` (no extra roles, no extensions) |
+| `postgres` 4.2.0 subchart (default, `postgres:19`) **or** `postgres-highly-available` 4.0.0 (`alias: postgresHA`, `patroni-postgres:0.9`, PG 18 for new clusters; members + etcd admit only the release's own database workloads, Polaris and the bootstrap connect via `{r}-postgres-ha-proxy`) | The metastore — every catalog, namespace, table pointer, principal and grant, all in one schema `polaris_schema` owned by the secret's `username` (no extra roles, no extensions) |
 | metastore credentials secret (dictionary, **user-created prerequisite since 1.3.0**) | `username`/`password`/`database`, named by `postgres.config.credentialsSecretName` (single) or `postgresHA.config.credentialsSecretName` (HA). Read by the database subchart, the server and the bootstrap admin tool; both Polaris policies grant `reveal` on it by name. 1.1.0–1.2.1 rendered it from `postgres.credentials.*` (`templates/secret-db.yaml`, deleted in 1.3.0) |
 
 - A default render is **11 resources** (was 12 in 1.2.1: the chart-created metastore secret is gone), with exactly one database subchart. No GVC, no volumeset of its own.
@@ -50,7 +50,7 @@ All three are render-validated as required, and the placeholder defaults keep th
 | `postgres.image` | `postgres:19` | single-instance metastore image; a 1.x release must pin `postgres:18` (boot guard, below) |
 | `postgres.upgradeHint` | `imageKey: postgres.image`, `consoleField: "Upgrade > Metastore server > Postgres image"` | what the postgres boot guard prints as the fix; leave as is |
 | `postgresHA.image` | `controlplanecorporation/patroni-postgres:0.9` | 0.1-0.7 refused at render (`polaris.validatePostgresHAImage`) |
-| `postgres.backup.image` / `postgresHA.backup.logical.image` | `postgres-backup:19.1.0` / `18.2.0` | HA backup memory 512Mi (128Mi OOM-kills wal-g) |
+| `postgres.backup.image` / `postgresHA.backup.logical.image` | `postgres-backup:19.2.0` / `18.2.0` | HA backup memory 512Mi (128Mi OOM-kills wal-g) |
 | `postgres.volumeset.capacity`, `.backup.*`, `postgresHA.replicas`, `.backup.*` | 10 GiB, backups off | straight pass-through to the database subchart |
 
 ## Availability posture
@@ -114,3 +114,10 @@ All three are render-validated as required, and the placeholder defaults keep th
 - **Proven locally in Docker** (admin-tool + server 1.7.0, Postgres 17): fresh bootstrap with a secret holding `,` `"` `\` `$` succeeds and the server issues a token with it; the re-run skips; the log holds 0 copies of the secret (2.1.0's script: 1); `/tmp` holds no credentials file afterwards. Not yet deployed on the platform.
 - **Upgraders must rotate** (README "Upgrading from 2.1.0 or earlier": token, `reset`, `cpln secret edit`, force-redeploy Trino). Old log lines stay in the platform's log retention.
 - **E2E:** baseline 2.2.0 (`upgradeFrom: 2.1.0`), new check `bootstrap-keeps-secret-out-of-logs` (since 2.2.0): runs the workload's own mounted script in the bootstrap container and asserts `Bootstrap completed`, the `--credentials-file=` form, 0 occurrences of `$CLIENT_SECRET` in its output and no leftover file. Fails on 2.1.0's script (simulated locally).
+
+## 3.0.0 — postgres-highly-available 4.0.0, postgres 4.2.0 (dependency sweep 2026-12-11)
+- **MAJOR because of the HA metastore:** pg-ha 4.0.0 closes the Patroni members and etcd to everything outside the release's database workloads and puts basic auth (user `patroni`, the DB password) on Patroni REST writes. Polaris and the bootstrap already used the HAProxy endpoint; an external client on `replica-N` or etcd breaks. In-place upgrade, members restart one by one. Single-instance (default) changes nothing user-visible.
+- **postgres 4.2.0:** verified backups, optional `postgres.backup.retention` (AWS/MinIO; declared in values, `my-polaris-backup-cleanup-policy` / `my-polaris-minio-cleanup-credentials`), backup credential write + read only, GCS Creator + Viewer; `postgres.backup.image` → `19.2.0`. Catalog lists the two retention prerequisites.
+- README HA rotation uses `patronictl -c /tmp/patroni_config.yml`; "Upgrading from 2.x" added. Wizard: postgres import 4.2.0; HA step upgrade note (< 3.0.0). pg-ha keys are parent fields (no pg-ha import), so `adopt` is simply not exposed.
+- **E2E (`since: 3.0.0`, `[ha]`):** `patroni-rest-write-needs-auth`, `database-internals-closed-to-app` (polaris container: proxy answers SSLRequest, member + etcd do not). `upgradeFrom: 2.2.0` (single); the HA 2.2.0 → 3.0.0 upgrade is a live row.
+

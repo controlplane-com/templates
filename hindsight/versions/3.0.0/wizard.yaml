@@ -34,7 +34,7 @@ imports:
           Hindsight connects to its database like any other workload: keep Same GVC, or add the Hindsight
           workloads under Allowed workloads.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -51,6 +51,8 @@ imports:
       - config.credentialsSecretName
       # Hindsight connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Hindsight's tested paths (yamlOnly below).
+      - adopt
     override:
       internal_access.type:
         description: >-
@@ -800,3 +802,7 @@ yamlOnly:
     reason: Hindsight connects inside the GVC; the database stays private.
   - path: postgresHA.pgbouncer
     reason: Hindsight connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Hindsight starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.

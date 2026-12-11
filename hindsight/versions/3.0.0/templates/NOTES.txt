@@ -19,3 +19,10 @@ later upgrade. To move existing data to PostgreSQL 19: README, "Upgrading from 1
 A new install needs nothing: it starts on PostgreSQL 19.
 {{- end }}
 {{- end }}
+{{- if .Values.postgresHA.enabled }}
+
+UPGRADING FROM 2.x? The database (postgres-highly-available 4.0.0) members and etcd now accept
+connections only from this release's own database workloads: anything that connected to a member or
+to etcd directly must use the HAProxy endpoint above. Patroni REST API changes on :8008 need user
+patroni and the secret's password. README: "Upgrading from 2.x".
+{{- end }}

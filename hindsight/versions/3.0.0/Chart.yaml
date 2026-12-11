@@ -2,12 +2,12 @@ apiVersion: v2
 name: hindsight
 description: Hindsight agent memory with retain, recall and reflect over REST and MCP
 type: application
-version: 2.1.0
+version: 3.0.0
 appVersion: "1.2.1"
 
 annotations:
   created: "2026-11-12"
-  lastModified: "2026-12-03"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:
@@ -20,6 +20,6 @@ dependencies:
     condition: pgvector.enabled
   - name: postgres-highly-available
     alias: postgresHA
-    version: 3.2.0
+    version: 4.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgresHA.enabled

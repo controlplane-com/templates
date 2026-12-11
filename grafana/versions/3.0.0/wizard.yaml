@@ -12,7 +12,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -37,7 +37,7 @@ imports:
           workload under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -57,6 +57,8 @@ imports:
       - config.credentialsSecretName
       # Grafana connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Grafana's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -64,7 +66,8 @@ imports:
           multiple zones.
       internal_access.type:
         description: >-
-          Grafana connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the
+          Who can connect to the HAProxy endpoint; the database members and etcd admit only this release's own
+          database workloads. Grafana connects through it like any other workload: keep Same GVC, or add the
           Grafana workload under Allowed workloads.
 
 steps:
@@ -493,6 +496,17 @@ steps:
               old policy the backups fail.
           - type: note
             severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0 &&
+              self.postgresHA.enabled
+            text: >-
+              From 3.0.0 the database members and etcd accept connections only from this release's own database
+              workloads: anything that connected to a member or to etcd directly stops working, so connect through
+              the HAProxy endpoint, as Grafana does. Patroni's REST API needs user `patroni` and the secret's
+              `password` for changes. The members restart one after another. See
+              [Upgrading from 2.x](#upgrading-from-2x).
+          - type: note
+            severity: warning
             text: >-
               The database credentials secret must exist **before** you install. If it is missing, the deployment
               waits and `cpln logs` shows nothing at all.
@@ -686,6 +700,10 @@ yamlOnly:
     reason: Grafana connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Grafana connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Grafana starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 migrations:
   # 2.1.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory.

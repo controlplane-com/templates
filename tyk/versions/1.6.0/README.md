@@ -236,6 +236,10 @@ for n in 0 1; do rx $n redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER d
 
 The Sentinel password itself is kept in Sentinel's configuration on its volume, and this template has no procedure for changing it: keep the value it was installed with.
 
+## Upgrading from 1.5.0
+
+1.6.0 moves the bundled Redis from template version 3.9.2 to 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password; this template never turns it on and keeps both passwords on, so only a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` with that tier's password turned off is refused at render.
+
 ## Upgrading from 1.4.0
 
 1.5.0 moves the bundled Redis from template version 3.4.2 to 3.9.2. Keep the same secrets.

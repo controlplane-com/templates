@@ -1,5 +1,8 @@
 # Twenty
 
+> **Upgrading from 3.x:** in HA mode the database members and etcd stop accepting connections from outside the
+> release, and Patroni's REST API needs a password for changes — see [Upgrading from 3.x](#upgrading-from-3x).
+>
 > **Upgrading from 2.x:** 3.0.0 installs private. To keep a public release public, add `publicAccess.enabled: true`
 > to your values file and keep it there (with your `twenty.serverUrl`) — see [Upgrading from 2.x](#upgrading-from-2x).
 >
@@ -14,7 +17,7 @@
 - **Twenty server** — one image serving the React front end and the NestJS API on HTTP `:3000`; scales horizontally via `twenty.replicas`.
 - **Background worker** — the same image running `yarn worker:prod`; always exactly one replica (it registers cron jobs, and owns boot migrations when `twenty.replicas > 1`).
 - **Redis** — bundled single node with AOF persistence and `maxmemory-policy noeviction`, for BullMQ job queues and cache.
-- **PostgreSQL** — the `postgres` template (single instance, PostgreSQL 19) by default, or the `postgres-highly-available` template (3 Patroni replicas, 3 etcd replicas, HAProxy leader endpoint; PostgreSQL 18 for new clusters) as an opt-in. Twenty keeps its data in one database, in the `core` and `public` schemas plus one `workspace_…` schema per workspace. The single-instance database has a boot guard that refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
+- **PostgreSQL** — the `postgres` template (single instance, PostgreSQL 19) by default, or the `postgres-highly-available` template (3 Patroni replicas, 3 etcd replicas, HAProxy leader endpoint; PostgreSQL 18 for new clusters) as an opt-in, whose members and etcd accept connections only from the release's own database workloads; Twenty and its worker connect through HAProxy. Twenty keeps its data in one database, in the `core` and `public` schemas plus one `workspace_…` schema per workspace. The single-instance database has a boot guard that refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Volume sets** — Redis AOF at `/data`; local attachment storage at `/app/packages/twenty-server/.local-storage` (*only* in `storage.type: local`).
 - **Identity + policy** — one identity shared by the three workloads, granted `reveal` on exactly the secrets they mount.
 - **Secrets** — template-created secrets for the server and worker start scripts; the app key, the database credentials, the Redis password and any S3 static keys come from secrets you create.
@@ -239,7 +242,7 @@ cpln secret create-dictionary --name my-twenty-s3-keys \
 
 Scheduled database backups are configured on whichever database path you enabled — `postgres.backup.*` (single instance) or `postgresHA.backup.*` (highly available). They are off by default.
 
-**AWS S3** — create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to that bucket, then set `…backup.enabled: true`, `…backup.provider: aws`, and `…backup.aws.{bucket,region,cloudAccountName,policyName}`. The backup identity carries only this policy, so it needs the full action list below (replace `YOUR_BUCKET_NAME` with the backup bucket):
+**AWS S3** — create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to that bucket, then set `…backup.enabled: true`, `…backup.provider: aws`, and `…backup.aws.{bucket,region,cloudAccountName,policyName}`. The backup identity carries only this policy. On the single-instance path the backup job only writes and reads back what it uploaded, so it needs just `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on `arn:aws:s3:::YOUR_BUCKET_NAME/PREFIX/*`, with no delete (the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3) has the JSON). The HA path needs the full action list below (replace `YOUR_BUCKET_NAME` with the backup bucket):
 
 ```json
 {
@@ -270,14 +273,14 @@ Scheduled database backups are configured on whichever database path you enabled
 
 **MinIO / S3-compatible** — set `…backup.provider: minio` and `…backup.minio.{endpoint,bucket}`; no cloud account is involved because keys authenticate directly. The two database paths take those keys differently:
 
-- **Single instance** — create a dictionary secret and name it in `postgres.backup.minio.credentialsSecretName`:
+- **Single instance** — create a dictionary secret with the keys of a MinIO user that can write and read under the prefix but not list or delete ([postgres README, MinIO](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#minio--s3-compatible)), and name it in `postgres.backup.minio.credentialsSecretName`:
 
   ```bash
   cpln secret create-dictionary --name my-twenty-minio-credentials \
     --entry accessKey=ACCESS_KEY \
     --entry secretKey=SECRET_KEY
   ```
-- **Highly available** — set `postgresHA.backup.minio.credentialsSecretName` to the same secret created above.
+- **Highly available** — set `postgresHA.backup.minio.credentialsSecretName` to a dictionary secret of the same form.
 
 The backing database template's own README carries the full per-provider walkthrough.
 
@@ -285,11 +288,11 @@ The backing database template's own README carries the full per-provider walkthr
 
 1. Create the bucket and set `postgres.backup.gcp.bucket` (or `postgresHA.backup.gcp.bucket`).
 2. Create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for GCP and set `…backup.gcp.cloudAccountName`.
-3. Grant that account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket. The template binds the identity to `roles/storage.objectAdmin` on exactly that bucket.
+3. Grant that account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket. The template binds the identity to exactly that bucket: Storage Object Creator and Storage Object Viewer on the single-instance path, `roles/storage.objectAdmin` on the HA path.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. On the single-instance path with AWS S3 or MinIO, `postgres.backup.retention` can run a separate cleanup job with its own delete-only credential that removes old verified backups (see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres README). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -378,28 +381,29 @@ Connections the app already has open keep working after `ALTER ROLE`; new ones f
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-twenty-worker`, then `RELEASE_NAME-twenty`, which keep the old password until they restart. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Rotating the Redis password
@@ -410,6 +414,14 @@ Redis keeps no password on disk: it takes the password from the secret each time
 2. Redeploy Redis, the worker and the server together: `cpln workload force-redeployment RELEASE_NAME-twenty-redis --gvc GVC_NAME`, then the same for `RELEASE_NAME-twenty-worker` and `RELEASE_NAME-twenty`. None of them picks up the change without its redeploy.
 
 Expect a short interruption: until all three have restarted, Redis and the app hold different passwords, so queued jobs wait and the server cannot reach its cache.
+
+## Upgrading from 3.x
+
+4.0.0 moves the bundled databases to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. Twenty itself, its values and its data are unchanged.
+
+**HA mode (`postgresHA.enabled: true`)** upgrades in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Twenty and its worker already connect through that endpoint. Changes through Patroni's REST API on port 8008 now need user `patroni` and the database `password`: use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance mode (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in [Database backups](#database-backups-aws-s3-and-minio); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing (the chart now grants Storage Object Creator and Viewer instead of Storage Object Admin). If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
 
 ## Upgrading from 2.x
 
@@ -428,14 +440,14 @@ The database volumes (and, in highly available mode, the etcd volumes) get a dai
 
 New single-instance databases (the default) run PostgreSQL 19 and new HA clusters PostgreSQL 18. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. An existing HA cluster keeps PostgreSQL 17 with no action.
 
-**Highly available database (`postgresHA.enabled: true`):** this version moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**Highly available database (`postgresHA.enabled: true`):** this version moves to the `postgres-highly-available` 3.0.0 template (4.0.0 from this version; also read [Upgrading from 3.x](#upgrading-from-3x)). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so writes pause briefly while the leader changes. Twenty reconnects by itself.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters, and the backup job gets 512Mi of memory.
 - The backup identity no longer carries `aws::ReadOnlyAccess`. With AWS backups, **update your IAM policy to the action list in [Database backups](#database-backups-aws-s3-and-minio) before upgrading.**
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Twenty release (same app key and database secret) in place of the second database release, and the old release's `-twenty` and `-twenty-worker` workloads stopped during the copy. Attachments move as in step 2 below.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Twenty release (same app key and database secret) in place of the second database release, and the old release's `-twenty` and `-twenty-worker` workloads stopped during the copy. Attachments move as in step 2 below.
 
 **Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Twenty waits for its database (`twenty: waiting for Postgres`), and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
@@ -533,7 +545,8 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 ## Important Notes
 
 - **Keep `publicAccess.enabled: true` in your values file once you go public** — every upgrade without it closes the endpoint. See [First run](#first-run).
-- **Upgrading from an earlier version:** read the matching Upgrading section above (database snapshots from 2.0.0 or earlier, the PostgreSQL major from 1.x).
+- **Upgrading from an earlier version:** read the matching Upgrading section above (the HA database's closed members from 3.x, database snapshots from 2.0.0 or earlier, the PostgreSQL major from 1.x).
+- **In HA mode, connect only through `RELEASE_NAME-postgres-ha-proxy`** — the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 
 - **First boot logs `relation "core.appToken" does not exist` and similar errors while migrations run** — wait for `ready: true` before intervening. The highly-available path takes longer, because the server retries the HAProxy endpoint until Patroni has elected a leader.
 

@@ -12,7 +12,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -37,7 +37,7 @@ imports:
           and worker workloads under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -57,6 +57,8 @@ imports:
       - config.credentialsSecretName
       # Twenty connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Twenty's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -64,8 +66,9 @@ imports:
           multiple zones.
       internal_access.type:
         description: >-
-          Twenty connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the
-          Twenty server and worker workloads under Allowed workloads.
+          Who can connect to the HAProxy endpoint. Twenty connects through it like any other workload: keep Same
+          GVC, or add the Twenty server and worker workloads under Allowed workloads. The database members and
+          etcd admit only this release's own database workloads.
 
 steps:
   - id: twenty
@@ -537,6 +540,14 @@ steps:
           cluster, storage, consensus, network and backups follow in the next steps.
         fields:
           - type: note
+            severity: warning
+            when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
+            text: >-
+              From 4.0.0 the database members and etcd accept connections only from this release's own database
+              workloads: anything that connected to a member or to etcd directly stops working, so connect through
+              the HAProxy endpoint, as Twenty does. Patroni's REST API needs user `patroni` and the secret's
+              `password` for changes. The members restart one after another. See "Upgrading from 3.x" in the README.
+          - type: note
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '2.0.0') < 0
@@ -735,6 +746,10 @@ yamlOnly:
     reason: Twenty connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Twenty connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Twenty starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 # A 1.x release runs postgres:18 (1.x's default), and its data directory is PostgreSQL 18. Carry-over would hand
 # it the new default postgres:19, which refuses to start on that data: keep the installed image instead. Claims

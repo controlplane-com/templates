@@ -157,6 +157,13 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 
 The proxy is briefly unavailable while it restarts (with `litellm.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled PostgreSQL to template version 4.2.0 and the bundled Redis to 4.0.0. Keep the same values file and secrets; nothing else changes on upgrade.
+
+- **Database backups are verified** (see [Backing up the bundled database](#backing-up-the-bundled-database)). If backups are on, you can also take the delete permission away from the backup credential, as in "Upgrading to 4.2.0" in the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md); the backups keep working with the credential you have.
+- **The bundled Redis refuses public access without a password.** This template never turns it on; a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` itself is refused at render.
+
 ## Upgrading from 1.x
 
 New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, the proxy stays not ready without its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
@@ -241,7 +248,7 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy for the backup job: write + read, no delete
       prefix: postgres/backups
 ```
 
@@ -251,9 +258,9 @@ bundled database's identity picks up the bucket-scoped policy automatically.
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
 provider — follow the Backup Prerequisites section of the [`postgres` template docs](https://docs.controlplane.com/template-catalog/templates/postgres#backup-prerequisites).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Only a dump with a manifest is a backup.** Each run checks the upload (size, checksum, gzip
+stream, a complete dump) and only then writes `<backup>.sql.gz.manifest.json` next to it. Restore
+from a dump that has one; a dump without one is a failed run (or was taken before 2.1.0).
 
 ## Important Notes
 

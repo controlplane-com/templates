@@ -1,5 +1,8 @@
 # Hatchet
 
+> **Upgrading from 1.x:** the highly available database's members and etcd stop accepting connections from outside
+> the release, and Patroni's REST API needs a password for changes — see [Upgrading from 1.x](#upgrading-from-1x).
+
 This app deploys [Hatchet](https://hatchet.run/), the open-source (MIT) task queue and durable workflow engine: your code defines tasks and workflows with the Python, TypeScript, Go or Ruby SDK, and Hatchet queues, retries, schedules and records every run. The template runs the Hatchet engine, its REST API and dashboard on a highly available PostgreSQL by default. Your workers are your own code and connect to the engine over gRPC.
 
 ## Architecture
@@ -7,7 +10,7 @@ This app deploys [Hatchet](https://hatchet.run/), the open-source (MIT) task que
 - **Engine** (`RELEASE_NAME-hatchet-engine`): standard workload serving gRPC to workers on port 7070. Replicas share only the database, so they are interchangeable (`engine.replicas`, 1-3). A `bootstrap` sidecar applies database migrations, creates the admin account on first boot and holds the `hatchet-admin` CLI.
 - **Dashboard** (`RELEASE_NAME-hatchet`): standard workload serving the web dashboard and REST API on port 80, public by default with login required. Self-signup is off.
 - **Example worker** (`RELEASE_NAME-hatchet-example-worker`, optional, off by default): Hatchet's load-test worker, which creates its own API token and registers sample workflows. It starts no runs itself: trigger one from the dashboard's Workflows page to watch it end to end.
-- **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint. Hatchet also uses it as its message queue.
+- **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint Hatchet connects through. Hatchet also uses it as its message queue. The members and etcd accept connections only from the release's own database workloads.
 - **PostgreSQL (single instance, optional)**: the `postgres` template (PostgreSQL 19) for development or lighter installs.
 - **Identity + policy**: `reveal` on exactly the prerequisite secrets.
 - Every task, run, event and account lives in PostgreSQL; the Hatchet workloads are stateless.
@@ -151,8 +154,18 @@ cpln workload exec RELEASE_NAME-hatchet-engine --gvc GVC_NAME --container bootst
   bash -c "printf '%s' 'NEW_PASSWORD' | hatchet-admin user set-password --email admin@example.com --password-stdin"
 ```
 
+## Upgrading from 1.x
+
+2.0.0 moves the highly available database to `postgres-highly-available` 4.0.0 and the single-instance one to `postgres` 4.2.0, in place: same data, credentials and endpoints. No new secret or value is needed.
+
+- **HA mode: the members and etcd accept connections only from this release's own database workloads** (the members, HAProxy and, when on, the logical backup). Hatchet already connects through `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` and is unaffected. Anything else that connected to a member directly (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd stops working: point it at the HAProxy endpoint before you upgrade. `postgresHA.internal_access` now governs only HAProxy; a value under `postgresHA.etcd.internal_access` is ignored. The firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+- **HA mode: Patroni's REST API on port 8008 needs basic auth for every change** (user `patroni`, the `password` key of your database credentials secret). Reads such as `/cluster` stay open. Inside a member, `patronictl -c /tmp/patroni_config.yml` uses those credentials for you, for example `cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- patronictl -c /tmp/patroni_config.yml list`.
+- **HA mode: the members restart one after another**, so writes pause briefly while the leader changes; the engine and dashboard reconnect by themselves.
+- **Single-instance mode: backups are verified** (each upload is read back and checked against a manifest), and the backup job needs less. Your current backup credential keeps working; to tighten it, see "Upgrading to 4.2.0" in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential).
+
 ## Important Notes
 
+- **Clients outside Hatchet reach the HA database only through `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432`:** the members and etcd accept only this release's own database workloads. Patroni REST API changes need the database secret's `password` (user `patroni`); `patronictl -c /tmp/patroni_config.yml` inside a member uses it for you.
 - **High availability:** `engine.replicas: 2` keeps tasks dispatching while a replica restarts. The PostgreSQL connection budget caps the engine at 3 replicas with one dashboard replica, or 2 with two; the chart refuses other combinations.
 - **The keys secret is permanent.** Changing or losing it invalidates every API token and every value Hatchet has encrypted.
 - With `engine.publicAccess.enabled`, narrow `allowedCIDRs` to your workers' egress IPs where you can; every call still needs a valid API token.

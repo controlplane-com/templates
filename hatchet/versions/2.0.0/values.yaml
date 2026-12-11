@@ -78,7 +78,9 @@ internalAccess: # internal firewall for the engine (gRPC :7070) and dashboard (:
 
 # ─── Database: Highly Available PostgreSQL (default) ─────────────────────────
 # Deploys the postgres-highly-available template: 3 Patroni replicas, 3 etcd
-# replicas and an HAProxy leader endpoint Hatchet connects to.
+# replicas and an HAProxy leader endpoint Hatchet connects to. The members and
+# etcd accept connections only from the release's own database workloads; other
+# clients connect through the HAProxy endpoint too.
 # set postgresHA.enabled: false and postgres.enabled: true for a lighter single instance
 postgresHA:
   enabled: true
@@ -143,7 +145,7 @@ postgres:
     capacity: 10 # initial capacity in GiB (minimum is 10)
   backup: # optional database backups (postgres template docs)
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0
     schedule: "0 2 * * *" # daily at 2am UTC
     resources:
       cpu: 100m

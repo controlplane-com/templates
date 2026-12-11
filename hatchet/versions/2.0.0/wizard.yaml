@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -31,6 +31,8 @@ imports:
       - config.credentialsSecretName
       # Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks (the chart refuses it; yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Hatchet's tested paths (yamlOnly below).
+      - adopt
     override:
       backup.enabled:
         description: >-
@@ -38,10 +40,11 @@ imports:
           turn this on.
       internal_access.type:
         description: >-
-          Hatchet connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Hatchet
-          workloads under Allowed workloads.
+          Who can connect to the HAProxy endpoint; the database members and etcd admit only this release's own
+          database workloads. Hatchet connects through it like any other workload: keep Same GVC, or add the
+          Hatchet workloads under Allowed workloads.
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: database
@@ -166,6 +169,17 @@ steps:
         title: Prerequisite secrets
         docs: "#prerequisites"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '2.0.0') < 0 &&
+              self.postgresHA.enabled
+            text: >-
+              From 2.0.0 the database members and etcd accept connections only from this release's own database
+              workloads: anything that connected to a member or to etcd directly stops working, so connect through
+              the HAProxy endpoint, as Hatchet does. Patroni's REST API needs user `patroni` and the database
+              secret's `password` for changes. The members restart one after another. See
+              [Upgrading from 1.x](#upgrading-from-1x).
           - type: note
             severity: warning
             text: >-
@@ -558,3 +572,7 @@ yamlOnly:
     reason: Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks; the chart refuses PgBouncer.
   - path: postgresHA.pgbouncer
     reason: Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks; the chart refuses PgBouncer.
+  - path: postgresHA.adopt
+    reason: >-
+      Hatchet starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.

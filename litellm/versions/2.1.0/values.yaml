@@ -45,7 +45,7 @@ internalAccess:
 #   postgres.backup.enabled: true
 #   postgres.backup.provider: aws | gcp | minio
 #   postgres.backup.aws.bucket / .region / .cloudAccountName / .policyName
-# The backup image defaults to postgres-backup:19.1.0 (a PostgreSQL 19 client; also backs up a server pinned to 17 or 18).
+# The backup image defaults to postgres-backup:19.2.0 (a PostgreSQL 19 client; also backs up a server pinned to 17 or 18).
 # See "Backing up the bundled database" in the README.
 postgres:
   image: postgres:19          # new installs; a release upgraded from 1.x keeps postgres:18, its data's major (README, "Upgrading from 1.x")

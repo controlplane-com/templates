@@ -34,7 +34,7 @@
 | `postgres.config.credentialsSecretName` | `my-infisical-db-credentials` | REQUIRED prerequisite dictionary secret (`username`/`password`/`database`) — must exist before install. `postgres.credentials` was removed in 1.2.0 and now fails the render |
 | `redis.redis.auth.fromSecret.enabled` / `.name` | `false` / `""` | Redis AUTH off by default; on = password from the named prerequisite secret. `redis.redis.auth.password` was removed in 1.2.0 and fails the render |
 | `postgres.image` | `postgres:19` | 2.0.0+; a 1.x release must keep `postgres:18` (boot guard). `postgres.upgradeHint` names this path/wizard field/README section in the guard's log — leave it |
-| `postgres.*` / `redis.*` | bundled | Pass-through to the dependency templates (backup image default `postgres-backup:19.1.0` from the subchart) |
+| `postgres.*` / `redis.*` | bundled | Pass-through to the dependency templates (backup image default `postgres-backup:19.2.0` from the subchart, since 3.1.0) |
 
 ## Troubleshooting / considerations
 - **Prerequisite secret must exist BEFORE install.** `secrets.name` is a dictionary secret with `ENCRYPTION_KEY` (`openssl rand -hex 16`), `AUTH_SECRET` (`openssl rand -base64 32`) and, from 3.0.0, `INSTANCE_SETUP_TOKEN` (`openssl rand -hex 16`; Infisical accepts 6-32 characters and fails startup validation otherwise). Missing (this one or the DB secret) → deployment wedges with zero log lines; diagnose via `status.versions[].message` in `cpln workload get-deployments`.

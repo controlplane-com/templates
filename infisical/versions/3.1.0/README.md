@@ -161,7 +161,7 @@ Without the right token the page shows "The setup token is missing or incorrect.
 3.1.0 moves the bundled PostgreSQL to template version 4.2.0 and the bundled Redis to 4.0.0. Keep the same values file and secrets; nothing else changes on upgrade.
 
 - **Database backups are verified** (see [Backing up the bundled database](#backing-up-the-bundled-database)). If backups are on, you can also take the delete permission away from the backup credential, as in "Upgrading to 4.2.0" in the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md); the backups keep working with the credential you have.
-- **The bundled Redis refuses public access without a password.** This template never turns it on; a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` itself is refused at render.
+- **The bundled Redis refuses public access without a password.** This template never turns it on; a values file that turns on public access for a Redis tier (`redis.redis.publicAccess` or `redis.sentinel.publicAccess`) without that tier's password is refused at render.
 
 ## Upgrading from 2.0.0
 
@@ -323,6 +323,8 @@ provider — follow the Backup Prerequisites section of the [`postgres` template
 **Only a dump with a manifest is a backup.** Each run checks the upload (size, checksum, gzip
 stream, a complete dump) and only then writes `<backup>.sql.gz.manifest.json` next to it. Restore
 from a dump that has one; a dump without one is a failed run (or was taken before 3.1.0).
+
+To delete old backups, use the postgres template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket; see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention).
 
 ## Important Notes
 

@@ -158,7 +158,7 @@ Keep `limiter.enabled: false` for this: the limiter's bot detection rejects requ
 
 ## Upgrading from 1.2.0
 
-1.3.0 moves the bundled Redis from template version 3.9.2 to 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password; this template never turns it on, so only a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` itself is refused at render.
+1.3.0 moves the bundled Redis from template version 3.9.2 to 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password; this template never turns it on, so only a values file that turns on public access for a Redis tier (`redis.redis.publicAccess` or `redis.sentinel.publicAccess`) without that tier's password is refused at render.
 
 ## Upgrading from 1.1.0
 

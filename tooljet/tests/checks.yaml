@@ -144,8 +144,10 @@ checks:
   - id: guard-passes
     description: >-
       On its own data the major-version guard hands over to the server: no guard file, and postgres is
-      PID 1.
+      PID 1. Not on the in-place row: there the upgrade image's entrypoint stays PID 1 and runs postgres
+      as its child.
     since: 2.0.0
+    scenarios: "^(?!.*\\[in-place\\])"
     exec:
       workload: "{release}-postgres"
       container: postgresql

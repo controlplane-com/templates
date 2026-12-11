@@ -5,7 +5,7 @@ title: GlitchTip
 
 # GlitchTip's web tier and worker are stateless, but both bundled databases and the Redis + Sentinel tier are
 # single-location stateful workloads with no location handling: postgres and postgres-highly-available bring
-# this limit with their imports, and redis 3.4.3 (no descriptor of its own, so its keys are parent fields
+# this limit with their imports, and redis 4.0.0 (not imported, so its keys are parent fields
 # below) needs the same.
 gvc:
   minLocations: 1
@@ -13,7 +13,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -38,7 +38,7 @@ imports:
           and worker workloads under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -58,6 +58,8 @@ imports:
       - config.credentialsSecretName
       # GlitchTip connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of GlitchTip's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -65,7 +67,8 @@ imports:
           multiple zones.
       internal_access.type:
         description: >-
-          GlitchTip connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the
+          Who can connect to the HAProxy endpoint; the database members and etcd admit only this release's own
+          database workloads. GlitchTip connects through it like any other workload: keep Same GVC, or add the
           GlitchTip web and worker workloads under Allowed workloads.
 
 steps:
@@ -413,6 +416,17 @@ steps:
               backups fail.
           - type: note
             severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0 &&
+              self.postgresHA.enabled
+            text: >-
+              From 3.0.0 the database members and etcd accept connections only from this release's own database
+              workloads: anything that connected to a member or to etcd directly stops working, so connect through
+              the HAProxy endpoint, as GlitchTip does. Patroni's REST API needs user `patroni` and the secret's
+              `password` for changes. The members restart one after another. See
+              [Upgrading from 2.x](#upgrading-from-2x).
+          - type: note
+            severity: warning
             text: >-
               The database credentials secret must exist **before** you install; if it is missing, the
               deployment waits and `cpln logs` shows nothing at all.
@@ -613,6 +627,10 @@ yamlOnly:
     reason: GlitchTip connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: GlitchTip connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      GlitchTip starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 # A 1.x release that never set postgres.image runs postgres:18 (1.x's default), and its data directory is
 # PostgreSQL 18. Carry-over would hand it the new default postgres:19, which refuses to start on that data:

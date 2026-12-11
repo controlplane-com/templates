@@ -1,0 +1,11 @@
+pgEdge {{ .Chart.Version }} — image {{ .Values.image }}
+
+Connect through PgBouncer in each location, as the user in {{ .Values.postgres.credentialsSecretName }}:
+  {{ include "pgedge.pgbouncer.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432
+
+Each node serves applications once it is in sync with the cluster. Schema changes replicate to
+every node; give every table a primary key.
+
+IF THIS IS AN UPGRADE OF A RELEASE BEFORE 5.0.0: its nodes refuse to start on this version and
+change nothing on their volumes. Roll back (cpln helm rollback {{ .Release.Name }}), then move with a
+backup and a restore into a new release (README, "Upgrading from 4.x").

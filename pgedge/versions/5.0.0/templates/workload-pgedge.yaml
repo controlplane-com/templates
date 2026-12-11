@@ -1,0 +1,148 @@
+---
+kind: workload
+name: {{ include "pgedge.name" . }}
+description: pgEdge distributed multi-master PostgreSQL
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: pgedge
+      image: {{ .Values.image | quote }}
+      command: "/bin/bash"
+      args:
+        - "/pgedge/start.sh"
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      inheritEnv: false
+      env:
+        - name: PGDATA
+          value: /pgvol/pgdata
+        - name: PG_USERNAME
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
+        - name: PG_PASSWORD
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
+        - name: PG_DATABASE
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
+        - name: PG_ADMIN_PASSWORD
+          value: cpln://secret/{{ .Values.postgres.adminCredentialsSecretName }}.password
+        - name: PGEDGE_MAX_SLOT_WAL_KEEP_SIZE
+          value: {{ .Values.postgres.maxSlotWalKeepSize | toString | quote }}
+        - name: PGEDGE_RELEASE
+          value: {{ .Release.Name | quote }}
+        {{- /* The start script and add-node procedure are mounted from a secret,
+               and a secret change alone restarts nothing: this checksum rolls
+               the nodes when they change (the topology is left out on purpose). */}}
+        - name: PGEDGE_SCRIPT_CHECKSUM
+          value: {{ print (.Files.Get "files/start.sh") (.Files.Get "files/zodan.sql") | sha256sum | trunc 16 | quote }}
+        {{- /*
+          No topology env here: a changed env restarts every node, and a scale
+          change must not. The topology is a file in the startup secret.
+        */}}
+      ports:
+        - number: 5432
+          protocol: tcp
+      {{- /*
+        Readiness is LOCAL only (loopback, no quorum), so a concurrent restart of
+        every node still lets each become ready on its own. Ready means the final
+        server is up: the start script writes /tmp/pgedge-serving just before
+        `exec postgres`, so the fresh-boot setup server never counts. While the
+        major-version guard holds a node, the probe prints the guard's first lines
+        and fails, so a refused upgrade stops at that node instead of rolling onto
+        every node (maxUnavailableReplicas cannot limit this: the API drops it on a
+        stateful workload). The implied startup kill is about
+        initialDelaySeconds + 30 x periodSeconds = 310 s, which covers the GVC
+        check (<= 40 s), initdb and node setup. Every field is declared so the
+        stored probe equals the rendered one.
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - sh
+            - '-c'
+            - 'if [ -f /tmp/pgedge-major-guard ]; then head -n 3 /tmp/pgedge-major-guard; exit 1; fi; [ -s /tmp/pgedge-serving ] || exit 1; read -r b < /tmp/pgedge-serving; "${b}/pg_isready" -h 127.0.0.1 -p 5432 -U pgedge_admin -d postgres -q'
+        failureThreshold: 3
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 5
+      volumes:
+        - path: /pgvol
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "pgedge.volume.name" . }}
+        - path: /pgedge/start.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.start
+        - path: /pgedge/topology
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.topology
+        - path: /pgedge/zodan.sql
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "pgedge.secretStartup.name" . }}.zodan
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pgedge.identity.name" . }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 0   # a GVC location this release did not ask for runs NOTHING
+      metric: disabled
+      minScale: 0   # localOptions below supplies the real count for each configured location
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    {{- /* the empty lists are API backfills, declared so rendered == stored */}}
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0  # Required for inter-node Spock replication across locations
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      {{- /*
+        5.0.0: the nodes accept ONLY this release's own workloads -- other nodes
+        (Spock replication), HAProxy, and the backup job. Applications connect
+        through PgBouncer, which follows internal_access. The list must name
+        every own workload: a list missing one silently breaks replication or
+        routing (measured in etcd-multi-location and clickhouse, 2026-08-27).
+      */}}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        {{- /* in the order the API stores them (sorted), so rendered == stored */}}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.name" . }}
+        {{- if .Values.backup.enabled }}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.backup.name" . }}
+        {{- end }}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "pgedge.proxy.name" . }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true  # Each replica gets its own addressable DNS endpoint
+  localOptions:
+    {{- range $location := .Values.locations }}
+    - location: //location/{{ $location.name }}
+      autoscaling:
+        maxConcurrency: 0
+        maxScale: {{ $location.replicas | int }}
+        metric: disabled
+        minScale: {{ $location.replicas | int }}
+        scaleToZeroDelay: 300
+        target: 100
+      capacityAI: false
+      debug: false
+      multiZone:
+        enabled: {{ $.Values.multiZone }}
+      suspend: false
+      timeoutSeconds: 5
+    {{- end }}
+  securityOptions:
+    filesystemGroupId: 1000
+    runAsUser: 26
+  supportDynamicTags: false

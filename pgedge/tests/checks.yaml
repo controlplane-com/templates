@@ -63,6 +63,7 @@ checks:
   # Waiting for the mesh first keeps data-survives-upgrade about the upgrade, not that bootstrap window.
   - id: subscriptions-replicating
     description: Every node has a replicating Spock subscription from each of its 3 peers.
+    until: 4.9.9                    # 5.0.0: the application role cannot read the spock schema (next check)
     exec:
       workload: "{release}-pgedge"
       container: pgedge
@@ -75,6 +76,31 @@ checks:
         for L in {locations.0} {locations.1}; do for i in 0 1; do
           H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
           n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from spock.sub_show_status() where status = 'replicating'" 2>&1)
+          [ "$n" = "3" ] || bad="$bad $H=$n"
+        done; done
+        [ -z "$bad" ] && echo ALL_REPLICATING || echo "NOT REPLICATING:$bad"
+    expect:
+      stdout: "^ALL_REPLICATING$"
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: subscriptions-replicating-admin
+    description: >-
+      Every node has a replicating Spock subscription from each of its 3 peers, read as the internal admin
+      role (the application role has no access to the spock schema from 5.0.0).
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{admin_password}'
+        bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          n=$(psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -c "select count(*) from spock.sub_show_status() where status = 'replicating'" 2>&1)
           [ "$n" = "3" ] || bad="$bad $H=$n"
         done; done
         [ -z "$bad" ] && echo ALL_REPLICATING || echo "NOT REPLICATING:$bad"
@@ -217,3 +243,128 @@ checks:
       stdout: "^SERVED e2e-held-"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: app-role-not-superuser
+    description: >-
+      The application role is not a superuser, and the server-side shell escape a superuser has (COPY TO
+      PROGRAM) is refused to it through PgBouncer.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        echo "SUPER=$(psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "select rolsuper from pg_roles where rolname = current_user" 2>&1)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "copy (select 1) to program 'true'" 2>&1 || true
+    expect:
+      stdout: "(?s)^SUPER=f$.*permission denied"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: ddl-replicates
+    description: >-
+      A table created ONCE through PgBouncer exists on a node in the other location and receives the rows
+      written through PgBouncer (Spock AutoDDL; before 5.0.0 the table had to be created on every node).
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        T="ddl_$(date +%s%N)"
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
+          -c "create table $T (id uuid primary key default gen_random_uuid(), v text)" \
+          -c "insert into $T (v) values ('$T')" >/dev/null || { echo "CREATE FAILED"; exit 0; }
+        R="replica-1.{release}-pgedge.{locations.1}.{gvc}.cpln.local"
+        for n in $(seq 1 12); do
+          v=$(psql -h "$R" -U {pg_user} -d {pg_db} -qtA -c "select v from $T" 2>/dev/null)
+          [ "$v" = "$T" ] && { echo "DDL_AND_ROW_ON_PEER $T"; exit 0; }
+          sleep 5
+        done
+        echo "MISSING $T on $R: $v"
+    expect:
+      stdout: "^DDL_AND_ROW_ON_PEER ddl_"
+    retries: 2
+    retryDelaySeconds: 15
+    timeoutSeconds: 180
+
+  - id: admin-sessions-not-hijackable
+    description: >-
+      An application-created function that shadows one the node's monitor calls as the superuser (a
+      public.pg_read_file overload that matches its integer arguments exactly) is never run by it. The
+      shadow logs every call into a table; after several monitor passes the table is empty on every node.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
+          -c "create table if not exists e2e_shadow_calls (who text)" \
+          -c "create or replace function public.pg_read_file(f text, o int, l int, m bool) returns text language plpgsql as \$\$ begin insert into public.e2e_shadow_calls values (current_user); return pg_catalog.pg_read_file(f, o::bigint, l::bigint, m); end \$\$" \
+          >/dev/null || { echo "SETUP FAILED"; exit 0; }
+        sleep 60   # four monitor passes on every node
+        bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e_shadow_calls" 2>&1)
+          [ "$n" = "0" ] || bad="$bad $H=$n"
+        done; done
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "drop function public.pg_read_file(text, int, int, bool)" >/dev/null 2>&1
+        [ -z "$bad" ] && echo NEVER_CALLED || echo "CALLED BY THE SUPERUSER:$bad"
+    expect:
+      stdout: "^NEVER_CALLED$"
+    timeoutSeconds: 240
+
+  - id: refuses-concurrent-index
+    description: >-
+      CREATE INDEX CONCURRENTLY, which Spock does not replicate, is refused for the application user,
+      while a plain CREATE INDEX is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="cic_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T" (id int primary key, v text)" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index concurrently "$T"_c on "$T" (v)" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index "$T"_p on "$T" (v)" >/dev/null 2>&1 && echo PLAIN_ACCEPTED
+    expect:
+      stdout: "(?s)CREATE INDEX CONCURRENTLY does not replicate.*^PLAIN_ACCEPTED$"
+  - id: refuses-app-functions-in-copied-code
+    description: >-
+      A CHECK constraint that calls a function the application defined, or a built-in that runs SQL text,
+      is refused, while one using only plain built-in functions is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="chk_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create or replace function public.e2e_ok(int) returns bool language sql immutable as 'select \$1 > 0'" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_q (id int primary key check (query_to_xml('select 1', true, false, '') is not null))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
+    expect:
+      stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*calls query_to_xml\\(text.*^BUILTIN_ACCEPTED$"

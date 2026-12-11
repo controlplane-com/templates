@@ -1,0 +1,53 @@
+# pgedge 5.0.0 — production shape at the smallest size that runs: two nearby locations with 2 nodes each
+# (2 per location is what keeps a rolling node restart to a short failover), PgBouncer and HAProxy 2 per
+# location, the application and admin credentials in two prerequisite secrets. Cross-location checks move
+# a handful of rows only.
+locations: [aws-us-east-1, aws-us-east-2]
+timeoutSeconds: 900
+
+generated:
+  pgpw: hex
+  adminpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.pgpw}"
+      database: e2e
+  admin:
+    type: dictionary
+    entries:
+      password: "{gen.adminpw}"
+
+vars:
+  pg_user: e2e
+  pg_password: "{gen.pgpw}"
+  pg_db: e2e
+  admin_password: "{gen.adminpw}"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      replicas: 2
+    - name: aws-us-east-2
+      replicas: 2
+  resources:
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1
+    maxMemory: 2Gi
+  postgres:
+    credentialsSecretName: "{secrets.creds.name}"
+    adminCredentialsSecretName: "{secrets.admin.name}"
+  proxy:
+    minReplicas: 2
+    maxReplicas: 2
+  pgbouncer:
+    minReplicas: 2
+    maxReplicas: 2
+
+# No upgradeFrom: a 4.x data directory is refused at boot (the application role is its bootstrap
+# superuser, which cannot be demoted in place) and there is no value that makes the upgrade work; moving
+# to 5.x is a backup and a restore into a new release. The refusal is proven live, not in CI.

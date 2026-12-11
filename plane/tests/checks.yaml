@@ -139,17 +139,27 @@ checks:
   - id: ha-worker-consumed
     description: >-
       In HA mode, Plane's data is in the highly available cluster: the work item the API wrote and the
-      "created" activity row the Celery worker wrote are read back through the HAProxy leader endpoint.
+      "created" activity row the Celery worker wrote are read back through the HAProxy leader endpoint, from
+      the Plane API container (psycopg in the backend image). The [ha] variant's internal_access lists only the
+      three Plane workloads, so this also proves a listed app workload reaches HAProxy (a database member is
+      not on the list and is refused).
     since: 2.0.0
     scenarios: "\\[ha\\]"
     exec:
-      workload: "{release}-postgres-ha"
-      container: patroni-postgres
-      shell: bash
+      workload: "{release}-plane"
+      container: api
       script: |
-        export PGPASSWORD='{pg_password}'
-        psql -h {release}-postgres-ha-proxy.{gvc}.cpln.local -U {pg_user} -d {pg_db} -qtA \
-          -c "SELECT 'ACTIVITY ' || count(*) FROM issue_activities a JOIN issues i ON i.id = a.issue_id WHERE i.name = 'e2e-{version}' AND a.verb = 'created'" 2>&1
+        python - <<'PY'
+        import psycopg
+        try:
+            with psycopg.connect(host="{release}-postgres-ha-proxy.{gvc}.cpln.local", port=5432, user="{pg_user}",
+                                 password="{pg_password}", dbname="{pg_db}", connect_timeout=10) as c:
+                n = c.execute("SELECT count(*) FROM issue_activities a JOIN issues i ON i.id = a.issue_id "
+                              "WHERE i.name = 'e2e-{version}' AND a.verb = 'created'").fetchone()[0]
+            print("ACTIVITY %d" % n)
+        except Exception as e:
+            print("ERR %s: %s" % (type(e).__name__, str(e).splitlines()[0] if str(e) else ""))
+        PY
     expect:
       stdout: "^ACTIVITY [1-9][0-9]*$"
     retries: 6

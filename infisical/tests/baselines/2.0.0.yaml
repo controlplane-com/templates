@@ -19,6 +19,7 @@ secrets:
 
 vars:
   admin_password: "{gen.adminpw}"
+  setup_token: ""   # the shared app script sends a setup token only when one is set (3.0.0+)
 
 values:
   secrets:

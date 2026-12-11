@@ -4,8 +4,9 @@
 #
 # The app checks run one Node script in the Infisical container against 127.0.0.1:8080 (the image is
 # Node-based; fetch is built in). The script bootstraps the admin account on first run (later runs get a
-# refusal and go on; from 3.0.0 a fresh install's admin is created earlier by admin-setup-token, since
-# bootstrap without the setup token is refused), signs in with email and password, writes the secret E2E_<version> into the project
+# refusal and go on). From 3.0.0 bootstrap needs the setup token, so the script sends {setup_token} when the
+# baseline sets one (3.0.0+; older baselines set it empty and older servers need none); on a fresh 3.0.0+
+# install admin-setup-token has already created the admin by then. It signs in with email and password, writes the secret E2E_<version> into the project
 # "e2e" and reads it back, reads E2E_<installed version> (written before any upgrade), and tries a wrong
 # password and an anonymous read. Each check runs the same script and asserts on its own line. Stored
 # secrets are encrypted with ENCRYPTION_KEY from the keys secret, so a read-back proves the key works.
@@ -90,7 +91,7 @@ checks:
       workload: "{release}-infisical"
       container: infisical
       script: &app |
-        E2E_PW='{admin_password}' E2E_V='{version}' E2E_IV='{installed_version}' node - <<'JS'
+        E2E_PW='{admin_password}' E2E_TOKEN='{setup_token}' E2E_V='{version}' E2E_IV='{installed_version}' node - <<'JS'
         const B = 'http://127.0.0.1:8080';
         const E = 'e2e-admin@example.com';
         // Dashes between the hex characters keep the default password policy (from v0.167: no character
@@ -108,7 +109,9 @@ checks:
           return { s: r.status, d: d };
         }
         async function main() {
-          await call('POST', '/api/v1/admin/bootstrap', { email: E, password: P, organization: 'e2e' });
+          const boot = { email: E, password: P, organization: 'e2e' };
+          if (process.env.E2E_TOKEN) boot.setupToken = process.env.E2E_TOKEN;
+          await call('POST', '/api/v1/admin/bootstrap', boot);
           const l = await call('POST', '/api/v3/auth/login', { email: E, password: P });
           if (!l.d || !l.d.accessToken) throw new Error('LOGIN ' + l.s + ' ' + JSON.stringify(l.d));
           const o = await call('GET', '/api/v1/organization', null, l.d.accessToken);

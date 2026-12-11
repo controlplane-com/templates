@@ -28,7 +28,7 @@
 | `identity` + `policy` | One identity for every Grafana workload; `reveal` on exactly the mounted secrets; byte-identical in both modes. No cloud bindings |
 | `secret` `{release}-grafana-datasources` | Provisioning file; only when `datasources.definitions` is set |
 | subchart `postgresML` (postgres-multi-location **3.0.0**) | HAProxy leader endpoint per location (Grafana's only path in); members admit only the database's own workloads, etcd only the members; Patroni REST writes need `patroni` + the secret's password |
-| subchart `redisML` (redis-multi-location) | **Only with HA on:** Redis + Sentinel, one each per location |
+| subchart `redisML` (redis-multi-location 4.0.0 since 3.1.0) | **Only with HA on:** Redis + Sentinel, one each per location |
 
 Render: **19** documents HA off, **29** HA on at 3 locations; **no `kind: gvc`**.
 
@@ -91,6 +91,8 @@ Render: **19** documents HA off, **29** HA on at 3 locations; **no `kind: gvc`**
 
 ## E2E
 
-`grafana-multi-location/tests/`, baseline 3.0.0 (`upgradeFrom` 2.2.0): `grafana-database-ok`, `admin-login`,
+`grafana-multi-location/tests/`, baselines 3.0.0 (`upgradeFrom` 2.2.0) and 3.1.0 (`upgradeFrom` 3.0.0): `grafana-database-ok`, `admin-login`,
 `dashboard-reaches-every-location`; since 3.0.0 `grafana-reaches-only-the-proxy`, `patroni-rest-needs-auth`,
-`dcs-has-no-password`. Our test slots have no 2+-location GVC, so CI is the live multi-location proof.
+`dcs-has-no-password`. Our test slots have no 2+-location GVC, so CI is the live multi-location proof. No baseline turns alerting HA on, so CI never installs redisML.
+
+**3.1.0 (2026-12-11, dependency sweep, minor):** redis-multi-location 3.1.0 → 4.0.0, which refuses public access without a password; redisML is never public here (Grafana reaches Sentinel in-GVC), so only a values file passing `redisML.*.publicAccess` through itself is affected. Render identical to 3.0.0 apart from chart-version labels, HA on or off.

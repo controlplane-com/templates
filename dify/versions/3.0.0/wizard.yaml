@@ -53,15 +53,14 @@ imports:
       - config.credentialsSecretName
       # Dify connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
-      # Adopting a bare PostgreSQL data volume is not part of Dify's tested paths (yamlOnly below).
+      # Not offered: Dify starts on an empty database or its own release's data (yamlOnly below).
       - adopt
     override:
       internal_access.type:
         description: >-
           Who can connect to the HAProxy endpoint. Keep Same GVC: Dify's tiers connect through it like any other
-          workload. The database password is the guard against code run in the sandbox; narrowing this to Dify's
-          own workloads is a planned follow-up. The database members and etcd admit only this release's own
-          database workloads.
+          workload, and the database password guards it against code run in the sandbox. The database members
+          and etcd admit only this release's own database workloads.
   - template: redis
     version: 4.0.0
     when: self.redis.enabled

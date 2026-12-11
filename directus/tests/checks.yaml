@@ -328,8 +328,8 @@ checks:
     description: >-
       postgres-highly-available 4.0.0: a change through Patroni's REST API without credentials is refused (401)
       and accepted with user patroni and the database password (200); on 3.2.0 the same PATCH without
-      credentials returned 200. ETCD=ANSWERS is the positive control for ha-database-internals-closed: the
-      etcd address that check probes answers a database member, an allowed workload.
+      credentials returned 200. ETCD=ANSWERS and MEMBER=REACHED are the positive controls for ha-database-internals-closed:
+      the etcd and member addresses that check probes answer a database member, an allowed workload.
     issue: "#5592"
     since: 3.0.0
     scenarios: "\\[ha\\]"
@@ -361,10 +361,21 @@ checks:
             etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
         except Exception:
             etcd = "SILENT"
-        print("NOCRED=%s CRED=%s ETCD=%s" % (patch(False), patch(True), etcd))
+        # Must-succeed control for ha-database-internals-closed: the member answers the same SSLRequest
+        # from a database workload, an allowed one.
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=10)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
         PY
     expect:
-      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS$"
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
     # An exec can land on a member that is still restarting.
     retries: 12
     retryDelaySeconds: 20

@@ -199,7 +199,7 @@ If an upgrade ran without the pin, run the same upgrade again with `--set postgr
 
 **Move to PostgreSQL 19** (a dump and restore into a new release in the same GVC; Dify gets a new endpoint and cannot write while the copy runs):
 
-1. Install 2.0.0 as a **new release** with the **same** `dify.secretName`, `postgres.config.credentialsSecretName` and `codeExecution.apiKeySecretName`. Wait until `NEW_RELEASE-dify-api` and `NEW_RELEASE-dify-plugin-daemon` are ready (they create empty schemas); do not open its `/install` page.
+1. Install this version (3.0.0) as a **new release** with the **same** `dify.secretName`, `postgres.config.credentialsSecretName` and `codeExecution.apiKeySecretName`. Wait until `NEW_RELEASE-dify-api` and `NEW_RELEASE-dify-plugin-daemon` are ready (they create empty schemas); do not open its `/install` page.
 2. Copy the file storage (uploads and the keys that decrypt saved model credentials) and the installed plugins through your machine while the old release still runs (`./cwd`, the plugins' Python environments, is left out: the plugin daemon rebuilds it).
 
    The files travel in 8 MB pieces, each checked against its checksum, because `cpln workload exec` can cut off long output without reporting an error. The old container needs free space in `/tmp` for one compressed copy of each volume's files. `--no-overwrite-dir` leaves each volume's root directory, which belongs to root, as it is. First the file storage:

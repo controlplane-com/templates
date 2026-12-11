@@ -56,7 +56,7 @@ imports:
       - config.credentialsSecretName
       # Nextcloud connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
       - pgbouncer
-      # Adopting a bare PostgreSQL data volume is not part of Nextcloud's tested paths (yamlOnly below).
+      # Not offered: Nextcloud starts on an empty database or its own release's data (yamlOnly below).
       - adopt
     override:
       volumeset.capacity:

@@ -57,7 +57,7 @@ imports:
       - config.credentialsSecretName
       # Aegra connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
-      # Adopting a bare PostgreSQL data volume is not part of Aegra's tested paths (yamlOnly below).
+      # Not offered: Aegra starts on an empty database or its own release's data (yamlOnly below).
       - adopt
     override:
       internal_access.type:

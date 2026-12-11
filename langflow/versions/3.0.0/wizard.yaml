@@ -55,7 +55,7 @@ imports:
       - config.credentialsSecretName
       # Langflow connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
-      # Adopting a bare PostgreSQL data volume is not part of Langflow's tested paths (yamlOnly below).
+      # Not offered: Langflow starts on an empty database or its own release's data (yamlOnly below).
       - adopt
     override:
       internal_access.type:

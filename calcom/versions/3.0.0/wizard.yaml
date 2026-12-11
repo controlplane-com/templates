@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -48,7 +48,7 @@ imports:
           Optional with Same GVC: workloads in other GVCs that may also connect. Cal.com itself needs no entry
           here.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -67,6 +67,8 @@ imports:
       - config.credentialsSecretName
       # Cal.com connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Cal.com's tested paths (yamlOnly below).
+      - adopt
     override:
       volumeset.capacity:
         description: >-
@@ -551,3 +553,7 @@ yamlOnly:
     reason: Cal.com connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Cal.com connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Cal.com starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.

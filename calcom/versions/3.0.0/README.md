@@ -7,7 +7,7 @@ Open-source scheduling: public booking pages, event types, availability and cale
 - **`{release}-calcom`**: a `standard` workload on HTTP :3000 serving the UI, booking pages and `/api/*`. Each start waits for PostgreSQL, applies database migrations and seeds the app store before serving. Pinned to `location`.
 - **`{release}-calcom-cron`** *(optional, on by default)*: one replica of the same image that calls Cal.com's scheduled-job endpoints every minute (queued email, calendar sync, credential refresh). Cal.com runs no scheduler of its own.
 - **`{release}-postgres`**: the bundled `postgres` template (default), PostgreSQL 19, holding all Cal.com data. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
-- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)*: the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
+- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)*: the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17. The members and etcd accept connections only from the release's own database workloads; Cal.com connects through HAProxy.
 - **Identity and policies**: `reveal` on exactly the secrets Cal.com reads, and `view` on the install GVC so the app can log a warning when the GVC has other locations.
 
 ## Prerequisites
@@ -107,7 +107,7 @@ The full `backup` blocks in `values.yaml` pass straight through to the `postgres
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. With the single-instance database on AWS S3 or MinIO, `postgres.backup.retention` can delete old verified backups instead (see Backup retention in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -144,9 +144,15 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 2.x
+
+**Highly available database (`postgresHA.enabled: true`)** moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from the release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Cal.com already connects through HAProxy. Changes through Patroni's REST API on port 8008 (switchover, restart, reinitialize, configuration) now need user `patroni` and the credentials secret's `password`; inside a member, `patronictl -c /tmp/patroni_config.yml` supplies them. `postgresHA.internal_access` now governs only HAProxy, and `postgresHA.etcd.internal_access` is set by the chart. A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance database (the default)** moves to `postgres` 4.2.0 with nothing to do. With backups on, the job now writes verified backups (image `postgres-backup:19.2.0`) and needs less access: to make sure it can no longer delete your backups, replace its credential as in [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres README.
+
 ## Upgrading from 1.x
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template.
 
 **Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `{release}-postgres` then stays not ready, Cal.com waits for its database (restarting with `[calcom] FATAL: PostgreSQL ... did not answer`), and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
@@ -200,6 +206,7 @@ Whoever completes `/auth/setup` first becomes the instance admin, so the install
 
 ## Important Notes
 
+- **Upgrading from 2.x with the highly available database cuts off direct connections to its members and etcd**, and Patroni REST API changes need the credentials secret's password. Move such clients to the HAProxy endpoint first (see **Upgrading from 2.x**).
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading a 1.x release with the single-instance database needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See **Upgrading from 1.x**.
 - **Install into a GVC with one location** and set `location` to it: if the GVC lacks that location, Cal.com runs no replica at all. The bundled PostgreSQL starts in every GVC location; the app logs `also has locations this release does not use` when that happens.

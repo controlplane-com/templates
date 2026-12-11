@@ -80,9 +80,11 @@ checks:
   - id: calls-disabled
     description: >-
       The bootstrap turned off the prepackaged Calls plugin (needs UDP) and Playbooks plugin (paid license):
-      both are listed as installed but inactive. Prints each plugin's state (ACTIVE, INACTIVE, or ABSENT when
-      not listed yet) and the /api/v4/plugins HTTP code, so a failure tells a plugin still loading apart from
-      one that is on.
+      neither is active, and the stored configuration (PluginStates) has Enable false for both (the
+      must-succeed control). Each plugin is INACTIVE (installed, off) after the first boot, and ABSENT after any
+      restart, because Mattermost does not reinstall a prepackaged plugin whose stored state is disabled
+      ("Not installing prepackaged plugin: not previously enabled"); both mean off. ACTIVE, or an error from
+      /api/v4/plugins, fails.
     exec:
       workload: "{release}-mattermost"
       container: bootstrap
@@ -93,6 +95,7 @@ checks:
           -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
         CODE=$(curl -sS -m 10 -o /tmp/e2e-plugins.json -w "$WC" -H "Authorization: Bearer $T" "$B/api/v4/plugins")
         J=$(cat /tmp/e2e-plugins.json 2>/dev/null); rm -f /tmp/e2e-plugins.json
+        CFG=$(curl -sS -m 10 -H "Authorization: Bearer $T" "$B/api/v4/config" | tr -d ' \n')
         ACTIVE=$(echo "$J" | sed 's/"inactive":.*//')
         INACTIVE=$(echo "$J" | sed -n 's/.*"inactive"://p')
         echo "PLUGINS_HTTP $CODE"
@@ -100,10 +103,11 @@ checks:
           if echo "$ACTIVE" | grep -q "\"id\":\"$p\""; then s=ACTIVE
           elif echo "$INACTIVE" | grep -q "\"id\":\"$p\""; then s=INACTIVE
           else s=ABSENT; fi
-          echo "$s $p"
+          if echo "$CFG" | grep -qF "\"$p\":{\"Enable\":false}"; then c=off; else c=not-off; fi
+          echo "$s $p config=$c"
         done
     expect:
-      stdout: "(?s)^PLUGINS_HTTP 200\nINACTIVE com\\.mattermost\\.calls\nINACTIVE playbooks$"
+      stdout: "(?s)^PLUGINS_HTTP 200\n(INACTIVE|ABSENT) com\\.mattermost\\.calls config=off\n(INACTIVE|ABSENT) playbooks config=off$"
     retries: 12
     retryDelaySeconds: 15
 

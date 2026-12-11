@@ -110,7 +110,7 @@ postgres:            # dev/test: single-instance PostgreSQL
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. In single-instance mode the optional retention cleanup (`postgres.backup.retention`, S3 and MinIO) can delete old verified backups instead; see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the `postgres` README. Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -180,6 +180,17 @@ Applications inside the GVC can keep fetching the discovery document, tokens and
 | In-GVC (internal) | `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` (discovery, token and key endpoints; the issuer is still `hostname`) |
 | Admin credentials | `username` / `password` from your `admin.secretName` secret — `cpln secret reveal my-keycloak-admin -o yaml` |
 | Database credentials | the `username` / `password` / `database` keys of your secret named by `postgresHA.config.credentialsSecretName` (HA path) or `postgres.config.credentialsSecretName` (single-instance path) — `cpln secret reveal SECRET_NAME -o yaml` |
+
+## Upgrading from 3.0.0
+
+3.1.0 moves the single-instance database to `postgres` 4.2.0; HA mode (the default) is unchanged.
+
+**Single-instance mode:** each backup now uploads a manifest and is checked after upload (the default backup
+image moves to `postgres-backup:19.2.0`; keep 19.2.0 or later if you set `postgres.backup.image`). An
+optional cleanup job, `postgres.backup.retention` (S3 and MinIO), deletes old verified backups with its own
+credential. The backup job no longer needs permission to delete: to narrow its credential, follow [Upgrading
+to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential)
+in the `postgres` README. Backups keep working with the credential you have.
 
 ## Upgrading from 2.x
 

@@ -71,3 +71,7 @@
   reset links stay pinned. Reflected to the requester only, so no stored/emailed poisoning; dropping the flag would
   send in-GVC callers to the public URL. Internal backchannel URL is `http://REL-keycloak.GVC.cpln.local/...` (no
   `:8080`). Probes declare `scheme: HTTP` and liveness `successThreshold: 1` (stored defaults, drift-diff).
+
+## 3.1.0 (2026-12-11, dependency sweep): postgres 4.2.0
+- **MINOR:** only the single-instance subchart moves, postgres 4.1.0 → 4.2.0 (verified backups with a manifest, optional `postgres.backup.retention` cleanup with its own credential, narrower backup credential); the parent's `postgres.backup.image` default moves to `postgres-backup:19.2.0` (19.1.0 writes no manifest). HA (pg-ha 4.0.0) unchanged; nothing an existing values file sets is refused. README "Upgrading from 3.0.0" says what changed and links postgres's credential-tightening steps.
+- **E2E:** baseline 3.1.0 (upgrade from 3.0.0). Adds the pg-ha 4.0.0 lockdown checks 3.0.0 never had, `since: 3.0.0`: `patroni-rest-write-needs-auth` and `database-internals-closed-to-app` (from the Keycloak container, bash /dev/tcp: `/health/ready` UP on :9000 + proxy reached, member and etcd blocked). The single-instance upgrade path (4.1.0 → 4.2.0) is not expressible in the harness (the starting install uses the HA baseline); postgres's own checks cover 4.2.0.

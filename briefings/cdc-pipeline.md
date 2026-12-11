@@ -14,7 +14,7 @@ database.
 |---|---|---|
 | `postgres-highly-available` | dependency **4.0.0** (image `patroni-postgres:0.9`: new clusters PG 18, 1.x clusters stay PG 17) | the CDC source (`walLevel: logical`), automatic failover; members admit only `[postgres-ha, postgres-ha-proxy]`, etcd only `[etcd, postgres-ha]`; Patroni REST writes need user `patroni` + the secret's `password` |
 | `kafka` | dependency **5.0.0**, inline mode (`kafka.kafka.credentialsSecretName: ""`) | the transport; `User:debezium` is a super user; SASL passwords are `${env:CDC_KAFKA_*}` references to the credentials secret; health sidecar and Kafka exporter off; JMX 5557 loopback-only |
-| `debezium-server` | dependency **1.4.0** (`quay.io/debezium/server:3.0.8.Final`) | reads through `<rel>-postgres-ha-proxy`, writes to Kafka; creates its slot as a PG 17+ failover slot |
+| `debezium-server` | dependency **1.4.1** (`quay.io/debezium/server:3.0.8.Final`) | reads through `<rel>-postgres-ha-proxy`, writes to Kafka; creates its slot as a PG 17+ failover slot |
 | `validation.yaml` | this chart | cross-component checks at render |
 | `policy-kafka-credentials.yaml` | this chart | its only resource: `reveal` on the credentials secret for the kafka identity (`cdc.kafka.identityName`) |
 

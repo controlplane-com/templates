@@ -461,7 +461,7 @@ Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzippe
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](../../../postgres). To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket (its Backup retention section).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md). To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket (its Backup retention section).
 
 **Restore only from a verified backup:** the job checks each upload and then writes
 `<backup>.sql.gz.manifest.json` next to it. A dump without a manifest is a failed run, or predates

@@ -144,8 +144,8 @@ postgres:
     minio:
       endpoint: http://my-minio-workload:9000
       bucket: my-constructive-backup-bucket
-      # REQUIRED prerequisite dictionary secret holding `accessKey` and `secretKey`,
-      # only when backup is enabled with provider: minio.
+      # REQUIRED prerequisite dictionary secret holding `accessKey` and `secretKey` of a user that can
+      # write and read, with no list or delete; only when backup is enabled with provider: minio.
       credentialsSecretName: my-constructive-minio-credentials
       prefix: postgres/backups
 ```
@@ -178,7 +178,7 @@ EOF
 gcloud storage buckets update gs://BUCKET_NAME --lifecycle-file=lifecycle.json
 ```
 
-**MinIO** (adds a rule alongside existing ones; the access key needs `s3:PutLifecycleConfiguration`, which the built-in `readwrite` policy grants):
+**MinIO** (adds a rule alongside existing ones; run it as the MinIO root user, not the backup user):
 
 ```bash
 mc ilm rule add --expire-days 30 --noncurrent-expire-days 1 --prefix "postgres/backups/" ALIAS/BUCKET_NAME

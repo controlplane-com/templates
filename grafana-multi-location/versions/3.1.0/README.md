@@ -60,6 +60,14 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
+## Upgrading to 3.1.0 (from 3.0.0)
+
+3.1.0 moves the alerting-HA Redis (only with `alerting.highAvailability.enabled`) to redis-multi-location
+4.0.0. Keep the same values file and secrets; nothing changes on upgrade. redis-multi-location 4.0.0 refuses
+public access without a password; this template never turns it on, so only a values file that sets
+`redisML.redis.publicAccess` or `redisML.sentinel.publicAccess` itself without that tier's
+`passwordSecretName` is refused at render.
+
 ## Upgrading to 3.0.0 (from 2.x)
 
 3.0.0 moves the bundled app database to postgres-multi-location 3.0.0 (from 2.2.0), which locks down the

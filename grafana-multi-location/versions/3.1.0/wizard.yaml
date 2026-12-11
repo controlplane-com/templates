@@ -8,7 +8,7 @@ title: Grafana (multi-location)
 gvc:
   minLocations: 2
 
-# No `imports`. Both subcharts (postgres-multi-location 3.0.0 as postgresML, redis-multi-location 3.1.0
+# No `imports`. Both subcharts (postgres-multi-location 3.0.0 as postgresML, redis-multi-location 4.0.0
 # as redisML) read their location roster from Helm's `global.locations`, which the parent supplies at
 # the top level. Imported, their `global.locations` fields and every expression over them would bind to
 # `postgresML.global.locations` / `redisML.global.locations`, which Helm ignores (measured: setting

@@ -80,23 +80,31 @@ checks:
   - id: calls-disabled
     description: >-
       The bootstrap turned off the prepackaged Calls plugin (needs UDP) and Playbooks plugin (paid license):
-      both are listed as installed but inactive.
+      both are listed as installed but inactive. Prints each plugin's state (ACTIVE, INACTIVE, or ABSENT when
+      not listed yet) and the /api/v4/plugins HTTP code, so a failure tells a plugin still loading apart from
+      one that is on.
     exec:
       workload: "{release}-mattermost"
       container: bootstrap
       script: |
         B=http://127.0.0.1:8065
+        WC="%{"'http_code}'
         T=$(printf '%s' '{ "login_id": "{admin_user}", "password": "{admin_password}" }' | curl -sS -m 15 -D - -o /dev/null \
           -H 'Content-Type: application/json' --data-binary @- "$B/api/v4/users/login" | tr -d '\r' | sed -n 's/^[Tt]oken: //p')
-        J=$(curl -sS -m 10 -H "Authorization: Bearer $T" "$B/api/v4/plugins")
+        CODE=$(curl -sS -m 10 -o /tmp/e2e-plugins.json -w "$WC" -H "Authorization: Bearer $T" "$B/api/v4/plugins")
+        J=$(cat /tmp/e2e-plugins.json 2>/dev/null); rm -f /tmp/e2e-plugins.json
         ACTIVE=$(echo "$J" | sed 's/"inactive":.*//')
         INACTIVE=$(echo "$J" | sed -n 's/.*"inactive"://p')
+        echo "PLUGINS_HTTP $CODE"
         for p in com.mattermost.calls playbooks; do
-          if echo "$INACTIVE" | grep -q "\"id\":\"$p\"" && ! echo "$ACTIVE" | grep -q "\"id\":\"$p\""; then echo "OFF $p"; else echo "NOT_OFF $p"; fi
+          if echo "$ACTIVE" | grep -q "\"id\":\"$p\""; then s=ACTIVE
+          elif echo "$INACTIVE" | grep -q "\"id\":\"$p\""; then s=INACTIVE
+          else s=ABSENT; fi
+          echo "$s $p"
         done
     expect:
-      stdout: "(?s)^OFF com\\.mattermost\\.calls\nOFF playbooks$"
-    retries: 4
+      stdout: "(?s)^PLUGINS_HTTP 200\nINACTIVE com\\.mattermost\\.calls\nINACTIVE playbooks$"
+    retries: 12
     retryDelaySeconds: 15
 
   - id: post-written

@@ -248,6 +248,10 @@ Redis keeps no password on disk: it takes the password from the secret each time
 
 Docmost cannot reach Redis between the two redeploys, so expect a short interruption and rotate in a quiet window.
 
+## Upgrading from 3.0.0
+
+3.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace its credential as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) (AWS: the IAM policy's JSON; MinIO: a new writer user and secret; Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
+
 ## Upgrading from 2.0.0
 
 Up to 2.0.0, the first person to open a new install created the workspace and became its owner, and the endpoint is public by default. 3.0.0 creates the workspace and its owner from a secret before Docmost serves any traffic.
@@ -365,19 +369,19 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy: write + read, no delete
       prefix: postgres/backups
 ```
 
-Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. Its default image (`postgres-backup:19.1.0`) also backs up a server pinned to PostgreSQL 18. The
+Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. Its default image (`postgres-backup:19.2.0`) also backs up a server pinned to PostgreSQL 18. The
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md). To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket (its Backup retention section).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Restore only from a verified backup:** the job checks each upload and then writes
+`<backup>.sql.gz.manifest.json` next to it. A dump without a manifest is a failed run, or predates
+verified backups.
 
 ## Important Notes
 

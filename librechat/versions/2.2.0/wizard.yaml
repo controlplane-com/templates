@@ -63,7 +63,7 @@ imports:
       # Chosen in Access > Bundled datastores, so the Network step (which held nothing else) goes.
       - internalAccess
   - template: redis
-    version: 3.9.2
+    version: 4.0.0
     when: self.redis.enabled
     title: Redis
     after: advanced

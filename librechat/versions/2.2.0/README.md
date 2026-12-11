@@ -152,6 +152,10 @@ internalAccess:
   workloads: []
 ```
 
+## Upgrading from 2.1.0
+
+2.2.0 moves the bundled Redis (with `redis.enabled`) to template version 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password, and this template already refuses Redis public access.
+
 ## Upgrading from 2.0.0
 
 2.1.0 moves the bundled MongoDB to template version 1.5.0 (from 1.4.2), pgvector to 2.1.0 (from 2.0.1, with `rag.enabled`) and Redis to 3.9.2 (from 3.9.1, with `redis.enabled`). Keep the same values file and secrets.

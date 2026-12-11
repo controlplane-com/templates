@@ -2,12 +2,12 @@ apiVersion: v2
 name: librechat
 description: LibreChat multi-provider AI chat with search and optional chat over your files
 type: application
-version: 2.1.0
+version: 2.2.0
 appVersion: "0.8.8"
 
 annotations:
   created: "2026-11-09"
-  lastModified: "2026-12-02"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:
@@ -26,6 +26,6 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: rag.enabled
   - name: redis
-    version: 3.9.2
+    version: 4.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: redis.enabled

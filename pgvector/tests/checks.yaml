@@ -72,8 +72,9 @@ checks:
       script: |
         export PGPASSWORD='{pg_password}'
         H=$(hostname -i | awk '{print $1}')
-        n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where version = '{installed_version}'" 2>&1)
-        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (rows for {installed_version}: ${n:-none})"
+        # stderr kept apart: the upgrade image warns about the collation version on every connection.
+        n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where version = '{installed_version}'" 2>/tmp/e2e-err)
+        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (rows for {installed_version}: ${n:-none}) $(cat /tmp/e2e-err)"
     expect:
       stdout: "^PERSISTED$"
     # An in-place major upgrade reports ready while it converts the data (2.2.0), before TCP opens.

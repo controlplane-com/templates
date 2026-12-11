@@ -5,6 +5,11 @@ Apache Polaris {{ .Chart.Version }} is deploying as {{ include "polaris.name" . 
   Metastore: {{ include "polaris.postgres.host" . }}:5432
 {{- if .Values.postgresHA.enabled }}
 
+UPGRADING FROM 2.x? The metastore (postgres-highly-available 4.0.0) now accepts connections to its
+members and etcd only from this release's own database workloads: connect through
+{{ include "polaris.postgres.host" . }}:5432. Patroni REST changes need user `patroni` and the
+database password: README, "Upgrading from 2.x".
+
 UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster
 keeps PostgreSQL 17 in place, so no pin is needed. The database members restart one after another.
   To move an existing cluster to PostgreSQL 18: README, "Upgrading from 1.x".

@@ -1,5 +1,8 @@
 # Apache Polaris
 
+> **Upgrading from 2.x:** with the HA metastore, the database members and etcd stop accepting connections from
+> outside the release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 2.1.0 or earlier:** those versions printed the root client secret in the bootstrap
 > workload's logs. Rotate it after upgrading — see [Upgrading from 2.1.0 or earlier](#upgrading-from-210-or-earlier).
 >
@@ -19,7 +22,7 @@ This app deploys [Apache Polaris](https://polaris.apache.org/) — an Apache Ice
 - **Bootstrap script secret**: The shell script the bootstrap workload runs (opaque secret, mounted as a file).
 - **Two identities and two policies**: Least privilege — only the bootstrap principal can reveal the root credentials; only the server principal can reveal the token signing key and the object-storage credentials. Both can reveal your metastore credentials secret.
 - **PostgreSQL (single-instance, default)**: The `postgres` template (PostgreSQL 19) — every catalog, namespace, table pointer, principal and grant lives here. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched.
-- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader endpoint.
+- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader endpoint that Polaris connects through. The members and etcd accept connections only from the release's own database workloads.
 - **Metastore credentials secret** (dictionary) — *not created by this template*; you create it before install. The database initializes from it, and the Polaris server and bootstrap workload connect with it, in either metastore mode.
 - **No volumeset**: The Polaris server writes nothing to local disk that must survive a restart.
 
@@ -304,7 +307,7 @@ Then `CREATE SCHEMA iceberg.demo`, `CREATE TABLE`, `INSERT` and `SELECT` work ag
 
 Backups are off by default and need no cloud account. To turn them on, set `<store>.backup.enabled: true` (where `<store>` is `postgres` or `postgresHA`) and configure a provider. The backup runs inside the backing Postgres store, so this is that template's setup.
 
-**AWS S3** — create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket. The backup identity carries only this policy, so it must hold every action below (WAL-G mode uses the multipart and version actions):
+**AWS S3** — create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket. The backup identity carries only this policy. For the single-instance metastore the backup job only writes and reads back what it uploaded, so it needs just `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on `arn:aws:s3:::my-polaris-backup-bucket/postgres/backups/*`, with no delete (the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3) has the JSON). The HA metastore needs every action below (WAL-G mode uses the multipart and version actions):
 
 ```json
 {
@@ -321,9 +324,9 @@ Backups are off by default and need no cloud account. To turn them on, set `<sto
 
 Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
 
-**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to exactly that bucket: Storage Object Creator and Viewer for the single-instance metastore, `roles/storage.objectAdmin` for HA), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
-**MinIO / S3-compatible** — set `provider: minio` and `minio.{endpoint,bucket}` (no cloud account needed; the keys authenticate directly). Replace the default endpoint with the full address, e.g. `http://MINIO_WORKLOAD_NAME.GVC_NAME.cpln.local:9000` for an in-GVC MinIO. On both paths the keys are a prerequisite dictionary secret, named by `postgresHA.backup.minio.credentialsSecretName` or `postgres.backup.minio.credentialsSecretName`. The same secret serves either:
+**MinIO / S3-compatible** — set `provider: minio` and `minio.{endpoint,bucket}` (no cloud account needed; the keys authenticate directly). Replace the default endpoint with the full address, e.g. `http://MINIO_WORKLOAD_NAME.GVC_NAME.cpln.local:9000` for an in-GVC MinIO. On both paths the keys are a prerequisite dictionary secret, named by `postgresHA.backup.minio.credentialsSecretName` or `postgres.backup.minio.credentialsSecretName`. For the single-instance metastore, use a MinIO user that can write and read under the prefix but not list or delete ([postgres README, MinIO](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#minio--s3-compatible)):
 
 ```bash
 cpln secret create-dictionary --name my-polaris-minio-credentials \
@@ -333,7 +336,7 @@ cpln secret create-dictionary --name my-polaris-minio-credentials \
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. For the single-instance metastore with AWS S3 or MinIO, `postgres.backup.retention` can run a separate cleanup job with its own delete-only credential that removes old verified backups (see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres README). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -370,6 +373,14 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 2.x
+
+3.0.0 moves the bundled metastore to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. Polaris itself, its values and its catalogs are unchanged.
+
+**HA metastore (`postgresHA.enabled: true`)** upgrades in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Polaris and its bootstrap workload already connect through that endpoint. Changes through Patroni's REST API on port 8008 now need user `patroni` and the database `password`: use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance metastore (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in [Storage setup](#storage-setup-only-if-you-enable-backups); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing (the chart now grants Storage Object Creator and Viewer instead of Storage Object Admin). If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
+
 ## Upgrading from 2.1.0 or earlier
 
 Nothing to change in your values: the bootstrap workload re-runs, finds the realm already bootstrapped, and changes nothing. It now hands the root credentials to the admin tool in a private file instead of on its command line, so they no longer reach the logs. Versions 2.1.0 and earlier logged the root client secret on every bootstrap start, so anyone who can read this GVC's logs may have it. Once the upgrade is ready, rotate it:
@@ -388,14 +399,14 @@ The path names the principal, which is always `root` whatever your `CLIENT_ID` i
 
 ## Upgrading from 1.x
 
-**HA metastore (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**HA metastore (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template (4.0.0 from this version; also read [Upgrading from 2.x](#upgrading-from-2x)). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so writes pause briefly while the leader changes. Polaris reconnects by itself.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters, and the backup job gets 512Mi of memory.
 - The backup identity no longer carries `aws::ReadOnlyAccess`. With AWS backups, **update your IAM policy to the action list in [Storage setup](#storage-setup-only-if-you-enable-backups) before upgrading.**
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Polaris release (same three prerequisite secrets, same `realm`) in place of the second database release, and the old release's `-polaris` workload stopped during the copy.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Polaris release (same three prerequisite secrets, same `realm`) in place of the second database release, and the old release's `-polaris` workload stopped during the copy.
 
 **Single-instance metastore (`postgres.enabled: true`, the default)** now installs PostgreSQL 19, while a 1.x release's database is PostgreSQL 18. A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, Polaris and its bootstrap workload wait for the metastore, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
@@ -474,32 +485,34 @@ The HA metastore moved to `postgres-highly-available` 2.5.0, which removed `post
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-polaris`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Important Notes
 
+- **With the HA metastore, connect only through `RELEASE_NAME-postgres-ha-proxy`** — the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading a 1.x release with the single-instance metastore needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. An HA metastore keeps PostgreSQL 17 with no action. See [Upgrading from 1.x](#upgrading-from-1x).
 - **Create all three prerequisite secrets before installing** — without them the workloads wait on a secret that does not exist, with zero log lines; see Prerequisites for how to diagnose it.

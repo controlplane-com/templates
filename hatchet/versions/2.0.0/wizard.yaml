@@ -1,0 +1,560 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: Hatchet
+
+# Both bundled databases are single-location stateful workloads with no location handling, and every
+# Hatchet process shares one database: one location.
+gvc:
+  minLocations: 1
+  maxLocations: 1
+
+imports:
+  - template: postgres-highly-available
+    version: 3.2.0
+    alias: postgresHA
+    when: self.postgresHA.enabled
+    title: Highly available PostgreSQL
+    after: database
+    steps:
+      - { id: cluster, title: Database cluster, description: The Patroni-managed PostgreSQL members that hold Hatchet's runs and queue. }
+      - { id: storage, title: Database storage }
+      - { id: etcd, title: Database consensus }
+      - id: network
+        title: Database network
+        description: Who can connect to the bundled PostgreSQL, and its HAProxy leader endpoint.
+      - id: backup
+        title: Database backups
+        description: Optional scheduled backups to object storage. Create the bucket and the Control Plane cloud account first (for AWS also the IAM policy); the steps are in the postgres-highly-available template docs.
+    exclude:
+      # Chosen in the Database step, next to the single-instance mode's secret, so both modes ask in one place.
+      - config.credentialsSecretName
+      # Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks (the chart refuses it; yamlOnly below).
+      - pgbouncer
+    override:
+      backup.enabled:
+        description: >-
+          The bucket and the Control Plane cloud account (for AWS also the IAM policy) must exist before you
+          turn this on.
+      internal_access.type:
+        description: >-
+          Hatchet connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Hatchet
+          workloads under Allowed workloads.
+  - template: postgres
+    version: 4.1.0
+    when: self.postgres.enabled
+    title: Single-instance PostgreSQL
+    after: database
+    steps:
+      - { id: server, title: Database server }
+      - { id: storage, title: Database storage }
+      - { id: network, title: Database network, description: Who can connect to the bundled PostgreSQL. }
+      - id: backup
+        title: Database backups
+        description: Optional scheduled backups to object storage. Create the bucket and the Control Plane cloud account first (for AWS also the IAM policy); the steps are in the postgres template docs.
+    exclude:
+      - config.credentialsSecretName
+      - pgbouncer
+    override:
+      backup.enabled:
+        description: >-
+          The bucket and the Control Plane cloud account (for AWS also the IAM policy) must exist before you
+          turn this on.
+      internalAccess.type:
+        description: >-
+          Hatchet connects to its database like any other workload: keep Same GVC, or add the Hatchet workloads
+          under Allowed workloads.
+
+steps:
+  - id: hatchet
+    title: Hatchet
+    description: The Hatchet release, and the replicas and compute of the engine and the dashboard.
+    sections:
+      - title: Release
+        fields:
+          - path: images.repository
+            type: string
+            label: Image repository
+            required: true
+            advanced: true
+            description: Every Hatchet image (engine, dashboard, tooling) is pulled from this repository.
+          - path: images.tag
+            type: string
+            label: Hatchet version
+            required: true
+            suggestions: [v0.120.24]
+            description: One release tag, with the leading `v`, for every Hatchet image.
+            help: >-
+              Hatchet's database migrations are one-way: upgrade the tag forward only, never to an older release.
+        rules:
+          - rule: self.images.tag.matches('^v[0-9]+[.][0-9]+[.][0-9]+$')
+            mirrors: hatchet.validateImage
+            paths: [images.tag]
+            message: Use a Hatchet release tag such as v0.120.24, with the leading v.
+          - rule: >-
+              oldSelf == null || !has(oldSelf.images.tag) || !oldSelf.images.tag.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') ||
+              !self.images.tag.matches('^v[0-9]+[.][0-9]+[.][0-9]+$') ||
+              semverCompare(self.images.tag.substring(1), oldSelf.images.tag.substring(1)) >= 0
+            severity: warning
+            paths: [images.tag]
+            message: >-
+              This is an older Hatchet release than the installed one. Database migrations are one-way; going back
+              is not supported.
+      - title: Engine
+        description: The gRPC server your workers connect to. Replicas share only the database, so they are interchangeable.
+        fields:
+          - path: engine.replicas
+            type: integer
+            label: Engine replicas
+            required: true
+            min: 1
+            max: 3
+            suggestions: [1, 2]
+            description: 2 keeps tasks dispatching while a replica restarts; 1 is the lighter shape.
+          - path: engine.resources
+            type: resources
+            label: Engine resources
+            required: true
+            cpu: { min: 25m }
+            memory: { min: 128Mi }
+      - title: Dashboard
+        description: The web dashboard and REST API.
+        fields:
+          - path: dashboard.replicas
+            type: integer
+            label: Dashboard replicas
+            required: true
+            min: 1
+            max: 2
+          - path: dashboard.resources
+            type: resources
+            label: Dashboard resources
+            required: true
+            cpu: { min: 25m }
+            memory: { min: 64Mi }
+      - id: example-worker
+        title: Example worker
+        description: An optional worker with Hatchet's sample workflows. It starts no runs itself, so trigger one from the dashboard's Workflows page to watch it end to end.
+        fields:
+          - path: exampleWorker.enabled
+            type: boolean
+            label: Run the example worker
+            description: >-
+              Runs Hatchet's own load-test worker in this GVC; it creates its own API token at boot. Your real workers
+              are your own code.
+    rules:
+      - rule: self.engine.replicas >= 1 && self.engine.replicas <= 3
+        mirrors: hatchet.validateReplicas
+        paths: [engine.replicas]
+        message: Use between 1 and 3 engine replicas; each holds its own database connection pools.
+      - rule: self.dashboard.replicas >= 1 && self.dashboard.replicas <= 2
+        mirrors: hatchet.validateReplicas
+        paths: [dashboard.replicas]
+        message: Use 1 or 2 dashboard replicas.
+      - rule: ((80 - 12 * (self.dashboard.replicas + 1)) / (self.engine.replicas + 1)) - 6 >= 6
+        mirrors: hatchet.validateReplicas
+        paths: [engine.replicas, dashboard.replicas]
+        message: >-
+          This many replicas exceed the bundled PostgreSQL's 100-connection budget; use at most 2 engine replicas with
+          2 dashboard replicas.
+
+  - id: database
+    title: Secrets and database
+    description: The prerequisite secrets, and which PostgreSQL holds Hatchet's data and queue.
+    sections:
+      - id: secrets
+        title: Prerequisite secrets
+        docs: "#prerequisites"
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              The keys, admin and database credentials secrets must exist **before** you install. If one is
+              missing, the deployment waits and `cpln logs` shows nothing at all.
+          - path: keys.secretName
+            type: ref
+            label: Keys secret
+            required: true
+            description: >-
+              A dictionary secret with `masterKeyset`, `jwtPrivateKeyset` and `jwtPublicKeyset` (made with the
+              `hatchet-admin keyset create-local-keys` command in the README) and `cookieSecrets` (two random
+              32-character hex values separated by a space).
+            help: >-
+              Never change it after install: a new keyset invalidates every API token and every value Hatchet has
+              encrypted. Keep a copy.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [masterKeyset, jwtPrivateKeyset, jwtPublicKeyset, cookieSecrets]
+              create:
+                suggestName: "context.releaseName + '-hatchet-keys'"
+          - path: admin.secretName
+            type: ref
+            label: Admin secret
+            required: true
+            description: >-
+              A dictionary secret with `email` and `password` (8-64 characters with an upper-case letter, a lower-case
+              letter and a digit). The dashboard login.
+            help: >-
+              Read on first boot only; editing it later changes nothing. Reset a password with `hatchet-admin user
+              set-password` (README, Connecting).
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [email, password]
+              create:
+                suggestName: "context.releaseName + '-hatchet-admin'"
+        rules:
+          - rule: has(self.admin.secretName) && self.admin.secretName != ''
+            mirrors: hatchet.validateSecrets
+            paths: [admin.secretName]
+            message: The admin secret is required.
+          - rule: has(self.keys.secretName) && self.keys.secretName != ''
+            mirrors: hatchet.validateSecrets
+            paths: [keys.secretName]
+            message: The keys secret is required.
+          - rule: oldSelf == null || !has(oldSelf.keys.secretName) || self.keys.secretName == oldSelf.keys.secretName
+            severity: warning
+            paths: [keys.secretName]
+            message: >-
+              Pointing at another keys secret invalidates every API token and every value Hatchet has encrypted; keep the
+              installed one unless it holds the same keys.
+      - fields:
+          - id: dbMode
+            virtual: true
+            type: enum
+            label: Database
+            widget: cards
+            docs: "#database"
+            required: true
+            init: "self.postgres.enabled && !self.postgresHA.enabled ? 'single' : 'ha'"
+            options:
+              - value: ha
+                label: Highly available PostgreSQL
+                description: Three Patroni replicas with automatic failover, etcd and an HAProxy leader endpoint.
+                set: { postgresHA.enabled: true, postgres.enabled: false }
+              - value: single
+                label: Single-instance PostgreSQL
+                description: One PostgreSQL replica; lighter, without failover.
+                set: { postgresHA.enabled: false, postgres.enabled: true }
+          # Declared so the imports' conditions are fields; the chooser above writes them, so they are never shown.
+          - path: postgres.enabled
+            type: boolean
+            label: Single-instance PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgres.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - path: postgresHA.enabled
+            type: boolean
+            label: Highly available PostgreSQL on
+            readOnly: true
+            advanced: true
+            when: self.postgresHA.enabled == null   # never shown: the Database choice writes it
+            description: Set by the database choice above.
+          - type: note
+            text: Uninstalling deletes the database volumes, and with them every run, event and account.
+      - id: ha
+        title: Highly available PostgreSQL
+        when: self.postgresHA.enabled
+        description: >-
+          3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint that Hatchet connects through.
+          Recommended for production.
+        fields:
+          - type: note
+            when: >-
+              (self.postgresHA.config.credentialsSecretName == null || self.postgresHA.config.credentialsSecretName == '') &&
+              self.postgres.config.credentialsSecretName != null && self.postgres.config.credentialsSecretName != ''
+            text: Each database type keeps its own secret setting; pick the secret you chose for the single-instance database again.
+            textExpression: >-
+              'Each database type keeps its own secret setting. To use the one you chose for the single-instance database,
+              pick ' + self.postgres.config.credentialsSecretName + ' again.'
+          - path: postgresHA.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            description: A dictionary secret with the keys `username`, `password` and `database`.
+            help: >-
+              PostgreSQL reads these values only when its data is first initialized, and Hatchet connects with them.
+              Changing it later is a database operation: follow the postgres-highly-available template's password
+              rotation steps, then update the secret and force a redeployment of the Hatchet workloads.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-hatchet-db-credentials'"
+      - id: single
+        title: Single-instance PostgreSQL
+        when: self.postgres.enabled
+        description: >-
+          One PostgreSQL replica, for development and light use. Its server, storage, network and backups follow
+          in the next steps.
+        fields:
+          - type: note
+            when: >-
+              (self.postgres.config.credentialsSecretName == null || self.postgres.config.credentialsSecretName == '') &&
+              self.postgresHA.config.credentialsSecretName != null && self.postgresHA.config.credentialsSecretName != ''
+            text: Each database type keeps its own secret setting; pick the secret you chose for the highly available database again.
+            textExpression: >-
+              'Each database type keeps its own secret setting. To use the one you chose for the highly available database,
+              pick ' + self.postgresHA.config.credentialsSecretName + ' again.'
+          - path: postgres.config.credentialsSecretName
+            type: ref
+            label: Database credentials secret
+            required: true
+            description: A dictionary secret with the keys `username`, `password` and `database`.
+            help: >-
+              PostgreSQL reads these values only when its data directory is first initialized, and Hatchet connects
+              with them. To change the password later, run `ALTER ROLE ... PASSWORD` first, then update the secret
+              and force a redeployment.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-hatchet-db-credentials'"
+    rules:
+      - rule: >-
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) != null &&
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) != ''
+        mirrors: hatchet.validateDatabase
+        paths: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
+        message: The database credentials secret is required.
+      - rule: >-
+          oldSelf == null ||
+          (self.postgresHA.enabled ? self.postgresHA.config.credentialsSecretName : self.postgres.config.credentialsSecretName) ==
+          (oldSelf.postgresHA.enabled ? oldSelf.postgresHA.config.credentialsSecretName : oldSelf.postgres.config.credentialsSecretName)
+        severity: info
+        paths: [postgresHA.config.credentialsSecretName, postgres.config.credentialsSecretName]
+        message: >-
+          PostgreSQL reads the credentials only when its data is first initialized; pointing at another secret
+          does not change the existing user or password.
+
+# Rules over the imported values: their issues show on the imported fields' steps.
+
+  - id: access
+    title: Access
+    description: The public dashboard, the optional public engine for workers outside Control Plane, and internal access.
+    sections:
+      - title: Public dashboard
+        toggle: dashboard.publicAccess.enabled
+        docs: "#connecting"
+        description: >-
+          The dashboard and REST API on the canonical HTTPS endpoint. Login is required and signup is off. Off, the API
+          is reachable only inside Control Plane.
+        fields:
+          - path: dashboard.publicAccess.allowedCIDRs
+            type: list
+            label: Allowed IP ranges
+            required: true
+            widget: tags
+            item: { type: string, placeholder: 203.0.113.0/24 }
+            description: IPv4 ranges allowed to open the dashboard; 0.0.0.0/0 is anywhere.
+      - title: Public engine
+        toggle: engine.publicAccess.enabled
+        description: >-
+          Opens the engine's gRPC on its canonical endpoint (port 443, TLS) so workers outside Control Plane can
+          connect. Every connection still needs an API token.
+        fields:
+          - type: note
+            severity: info
+            text: >-
+              API tokens carry the engine address. Tokens created before you change this setting point at the old
+              address: create new ones, or set `HATCHET_CLIENT_HOST_PORT` on the workers.
+          - path: engine.publicAccess.allowedCIDRs
+            type: list
+            label: Allowed IP ranges
+            required: true
+            widget: tags
+            item: { type: string, placeholder: 203.0.113.0/24 }
+            description: IPv4 ranges your workers connect from; 0.0.0.0/0 is anywhere.
+      - title: Internal access
+        fields:
+          - path: internalAccess.type
+            type: enum
+            label: Who can connect internally
+            widget: cards
+            required: true
+            description: >-
+              To the engine (gRPC on 7070) and the dashboard (80). This chart's own workloads are always allowed.
+              Firewall changes take 30 seconds to a few minutes to take effect.
+            options:
+              - value: none
+                label: Only this release
+                description: No other workload can connect.
+              - value: same-gvc
+                label: Same GVC
+                description: Any workload in this GVC, such as your workers.
+              - value: same-org
+                label: Same org
+                description: Any workload in this org.
+              - value: workload-list
+                label: Specific workloads
+                description: Only the workloads listed below.
+          - path: internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            when: self.internalAccess.type == 'workload-list'
+            widget: tags
+            item:
+              type: ref
+              ref:
+                kind: workload
+                gvc: any
+                format: relativeLink
+                mustExist: warning
+        rules:
+          - rule: self.internalAccess.type in ['none', 'same-gvc', 'same-org', 'workload-list']
+            mirrors: hatchet.validateAccess
+            paths: [internalAccess.type]
+            message: Choose None, Same GVC, Same org or Specific workloads.
+          - rule: self.internalAccess.type != 'workload-list' || size(self.internalAccess.workloads) > 0
+            severity: info
+            paths: [internalAccess.workloads]
+            message: With "Specific workloads" and an empty list, only this release's own workloads can connect.
+    rules:
+      - rule: "!self.dashboard.publicAccess.enabled || size(self.dashboard.publicAccess.allowedCIDRs) > 0"
+        mirrors: hatchet.validateAccess
+        paths: [dashboard.publicAccess.allowedCIDRs]
+        message: List at least one IP range (0.0.0.0/0 for anywhere), or turn the public dashboard off.
+      - rule: "!self.engine.publicAccess.enabled || size(self.engine.publicAccess.allowedCIDRs) > 0"
+        mirrors: hatchet.validateAccess
+        paths: [engine.publicAccess.allowedCIDRs]
+        message: List at least one IP range (0.0.0.0/0 for anywhere), or turn the public engine off.
+      - rule: self.dashboard.publicAccess.allowedCIDRs.all(c, c.matches('^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$'))
+        mirrors: hatchet.validateAccess
+        paths: [dashboard.publicAccess.allowedCIDRs]
+        message: Each entry must be an IPv4 CIDR such as 203.0.113.0/24.
+      - rule: self.engine.publicAccess.allowedCIDRs.all(c, c.matches('^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$'))
+        mirrors: hatchet.validateAccess
+        paths: [engine.publicAccess.allowedCIDRs]
+        message: Each entry must be an IPv4 CIDR such as 203.0.113.0/24.
+
+  - id: email
+    title: Email
+    description: Optional SMTP for member invites and failure alerts.
+    sections:
+      - title: Send email
+        toggle: smtp.enabled
+        docs: "#email"
+        description: Without email, members still see their invites in the dashboard after they log in.
+        fields:
+          - path: smtp.serverAddress
+            type: string
+            label: SMTP server
+            required: true
+            placeholder: smtp.example.com:587
+            description: host:port. STARTTLS is used when the server offers it.
+          - path: smtp.fromEmail
+            type: string
+            label: From address
+            required: true
+          - path: smtp.fromName
+            type: string
+            label: From name
+          - path: smtp.supportEmail
+            type: string
+            label: Support address
+            description: Shown in emails as the address to contact.
+          - path: smtp.credentialsSecretName
+            type: ref
+            label: SMTP login secret
+            description: >-
+              Optional dictionary secret with `username` and `password` (PLAIN auth). Leave empty for a server that
+              accepts mail without authentication.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password]
+              create:
+                suggestName: "context.releaseName + '-hatchet-smtp'"
+    rules:
+      - rule: "!self.smtp.enabled || self.smtp.serverAddress.matches('^[^:\\\\s]+:[0-9]+$')"
+        mirrors: hatchet.validateSmtp
+        paths: [smtp.serverAddress]
+        message: Use host:port, such as smtp.example.com:587.
+      - rule: "!self.smtp.enabled || (has(self.smtp.fromEmail) && self.smtp.fromEmail != '')"
+        mirrors: hatchet.validateSmtp
+        paths: [smtp.fromEmail]
+        message: The from address is required when email is on.
+      # The chart ships change-me placeholders for these; replacing them is the user's job (wizard-only checks).
+      - rule: "!self.smtp.enabled || !self.smtp.serverAddress.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.serverAddress]
+        message: Replace the example SMTP server with your own host:port.
+      - rule: "!self.smtp.enabled || !has(self.smtp.fromEmail) || !self.smtp.fromEmail.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.fromEmail]
+        message: Replace the example from address with one your SMTP server may send from.
+      - rule: "!self.smtp.enabled || !has(self.smtp.supportEmail) || !self.smtp.supportEmail.startsWith('change-me')"
+        severity: warning
+        paths: [smtp.supportEmail]
+        message: Replace the example support address with your own.
+
+rules:
+  # Root rules without paths: the Database choice writes postgres.enabled / postgresHA.enabled (hidden
+  # fields), so these only trip on YAML edits; they block Install and show on Review.
+  - rule: self.postgresHA.enabled != self.postgres.enabled
+    mirrors: hatchet.validateDatabase
+    message: Enable exactly one database, either the highly available or the single-instance PostgreSQL.
+  - rule: >-
+      !self.postgresHA.enabled || !has(self.postgresHA.proxy) || !has(self.postgresHA.proxy.enabled) ||
+      dyn(self.postgresHA)['proxy']['enabled'] == true
+    mirrors: hatchet.validateDatabase
+    message: postgresHA.proxy.enabled must stay true; the HAProxy leader endpoint is Hatchet's database endpoint.
+  - rule: >-
+      !self.postgresHA.enabled || !has(self.postgresHA.pgbouncer) || !has(self.postgresHA.pgbouncer.enabled) ||
+      dyn(self.postgresHA)['pgbouncer']['enabled'] != true
+    mirrors: hatchet.validateDatabase
+    message: PgBouncer must stay off; Hatchet's PostgreSQL message queue uses LISTEN/NOTIFY, which a transaction pooler breaks.
+  - rule: >-
+      !self.postgres.enabled || !has(self.postgres.pgbouncer) || !has(self.postgres.pgbouncer.enabled) ||
+      dyn(self.postgres)['pgbouncer']['enabled'] != true
+    mirrors: hatchet.validateDatabase
+    message: PgBouncer must stay off; Hatchet's PostgreSQL message queue uses LISTEN/NOTIFY, which a transaction pooler breaks.
+  - when: self.postgres.enabled
+    rule: self.postgres.internalAccess.type != 'none'
+    paths: [postgres.internalAccess.type]
+    message: '"None" also blocks Hatchet, which connects to its database like any other workload.'
+  - when: self.postgres.enabled && self.postgres.internalAccess.type == 'workload-list' && context.gvc != null
+    rule: >-
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet') in self.postgres.internalAccess.workloads &&
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet-engine') in self.postgres.internalAccess.workloads
+    severity: warning
+    paths: [postgres.internalAccess.workloads]
+    messageExpression: >-
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet and //gvc/' + context.gvc +
+      '/workload/' + context.releaseName + '-hatchet-engine, or Hatchet cannot reach its database.'
+    message: Add the Hatchet engine and dashboard workloads to the list, or Hatchet cannot reach its database.
+  - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
+    rule: >-
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet') in self.postgresHA.internal_access.workloads &&
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet-engine') in self.postgresHA.internal_access.workloads
+    severity: warning
+    paths: [postgresHA.internal_access.workloads]
+    messageExpression: >-
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-hatchet and //gvc/' + context.gvc +
+      '/workload/' + context.releaseName + '-hatchet-engine, or Hatchet cannot reach its database.'
+    message: Add the Hatchet engine and dashboard workloads to the list, or Hatchet cannot reach its database.
+
+yamlOnly:
+  - path: postgres.pgbouncer
+    reason: Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks; the chart refuses PgBouncer.
+  - path: postgresHA.pgbouncer
+    reason: Hatchet's queue uses LISTEN/NOTIFY, which a transaction pooler breaks; the chart refuses PgBouncer.

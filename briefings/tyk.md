@@ -14,7 +14,7 @@
 | Resource | Purpose |
 |---|---|
 | workload `{release}-tyk-api-gateway` (standard, autoscale 1-3 on CPU) | Tyk Gateway, HTTP on `listenPort` (8080) |
-| workload `{release}-redis` (subchart `redis` 3.4.2, 2 replicas, persistent) | Token / rate-limit / quota / analytics store |
+| workload `{release}-redis` (subchart `redis` 4.0.0 since 1.6.0, 2 replicas, persistent) | Token / rate-limit / quota / analytics store |
 | workload `{release}-sentinel` (subchart, 3 replicas, persistent) | Redis failover; the gateway connects **through Sentinel**, not Redis |
 | identity `{release}-tyk-identity` + policy `{release}-tyk-api-gateway-policy` | `reveal` on exactly: the user's admin, API, policy, Redis-password and Sentinel-password secrets (deduplicated if the two password names are the same) |
 
@@ -40,3 +40,4 @@
 - **Firewall changes take ~30 s to several minutes to propagate.** A user flipping `externalAccess` and testing immediately sees stale behaviour.
 - **The first `helm upgrade` after an install re-applies the bundled Redis** and bounces it, briefly breaking rate-limit and key lookups. Catalog-wide behaviour, not tyk-specific.
 - **1.5.0 (2026-12-02): bundled redis 3.4.2 → 3.9.2.** Redis/Sentinel move `redis:7.4` → `redis:8` (one-way); the passthrough `redis.redis.resources`/`redis.sentinel.resources` limits renamed `cpu`/`memory` → `maxCpu`/`maxMemory` (values, README, wizard fields + rename migrations; old names refused at render by the subchart); the 1.3.0 password-key guard now compares against redis 3.9.x's defaults (`change-me-redis-password`/`change-me-sentinel-password`); the Redis backup identity no longer carries `cpln-connector` (work item 5619). Wizard docs links moved off steps. E2E onboarded: `tyk/tests/` (/hello reports Redis pass, API definitions listed with the admin key and 403 without, created key lands in Redis, Redis wrong-password control; upgrade from 1.4.0); `driftBlocks: true`. Open lint warning PREREQUISITE_WITHOUT_KEYS on the API-definitions secret (its keys are free-form `*.json`).
+- **1.6.0 (2026-12-11, dependency sweep, minor): bundled redis 3.9.2 → 4.0.0.** Redis 4.0.0 refuses public access without a password; tyk never exposes Redis and ships both passwords on (`fromSecret`), so only a values file that turns a tier public with its password off is affected. Render identical to 1.5.0 apart from chart-version labels. Baseline upgrades from 1.5.0. PREREQUISITE_WITHOUT_KEYS warning still carried.

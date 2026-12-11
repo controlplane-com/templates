@@ -6,7 +6,7 @@ Open-source e-signature: upload a PDF, place signature fields, send it to recipi
 
 - **`{release}-documenso`** — a `standard` workload on HTTP :3000: UI, REST API, signing pages and background jobs in one image; applies database migrations on every start. Pinned to `location`.
 - **`{release}-postgres`** — the bundled `postgres` template (default), PostgreSQL 19, holding all data, and the PDFs too when `storage.type: database`. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
-- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
+- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17. The members and etcd accept connections only from the release's own database workloads; Documenso connects through HAProxy.
 - **Identity and policy** — `reveal` on exactly the secrets Documenso reads, plus the AWS cloud-account link in keyless S3 mode.
 
 ## Prerequisites
@@ -122,7 +122,7 @@ cpln secret create-dictionary --name my-documenso-s3-keys \
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. With the single-instance database on AWS S3 or MinIO, `postgres.backup.retention` can delete old verified backups instead (see Backup retention in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -159,9 +159,15 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
 
+## Upgrading from 2.x
+
+**Highly available database (`postgresHA.enabled: true`)** moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from the release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Documenso already connects through HAProxy. Changes through Patroni's REST API on port 8008 (switchover, restart, reinitialize, configuration) now need user `patroni` and the credentials secret's `password`; inside a member, `patronictl -c /tmp/patroni_config.yml` supplies them. `postgresHA.internal_access` now governs only HAProxy, and `postgresHA.etcd.internal_access` is set by the chart. A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance database (the default)** moves to `postgres` 4.2.0 with nothing to do. With backups on, the job now writes verified backups (image `postgres-backup:19.2.0`) and needs less access: to make sure it can no longer delete your backups, replace its credential as in [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres README.
+
 ## Upgrading from 1.x
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template.
 
 **Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `{release}-postgres` then stays not ready, Documenso stays not ready without its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
@@ -214,6 +220,7 @@ In HA mode run the same `psql` in `{release}-postgres-ha`, container `patroni-po
 
 ## Important Notes
 
+- **Upgrading from 2.x with the highly available database cuts off direct connections to its members and etcd**, and Patroni REST API changes need the credentials secret's password. Move such clients to the HAProxy endpoint first (see **Upgrading from 2.x**).
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Sign-up is open on a fresh install**: anyone who reaches the endpoint can register until you close it. Install with `signup.allowedDomains` set to your domain, and set `signup.disabled: true` as soon as your account exists.
 - **Check the certificate after installing**: `/api/certificate-status` must return `{"isAvailable":true}`. The boot line `Certificate not found or not readable` refers to a certificate file and can be ignored.

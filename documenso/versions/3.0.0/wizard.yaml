@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the parent's Database server step, which binds the image and compute of the same database.
@@ -50,7 +50,7 @@ imports:
           Optional with Same GVC: workloads in other GVCs that may also connect. Documenso itself needs no
           entry here.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -69,6 +69,8 @@ imports:
       - config.credentialsSecretName
       # Documenso connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Documenso's tested paths (yamlOnly below).
+      - adopt
     override:
       volumeset.capacity:
         description: >-
@@ -676,6 +678,10 @@ yamlOnly:
     reason: Documenso connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Documenso connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Documenso starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 migrations:
   # A 1.x release that never set postgres.image runs postgres:18 (1.x's default), and its data directory is

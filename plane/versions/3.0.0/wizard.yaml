@@ -14,7 +14,7 @@ imports:
   # step, so the database sits in one step with the cache and the broker. The import supplies the child's
   # backup step, defaults, location limits and migrations.
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: datastores
@@ -38,7 +38,7 @@ imports:
       - pgbouncer
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -58,6 +58,8 @@ imports:
       - config.credentialsSecretName
       # Plane connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Plane's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -65,9 +67,9 @@ imports:
           multiple zones.
       internal_access.type:
         description: >-
-          The Plane API, worker and scheduler connect through the HAProxy endpoint like any other workload, and
-          the database's own members, HAProxy and backup job connect to each other: keep Same GVC, or list all of
-          them under Allowed workloads.
+          Who can connect to the HAProxy endpoint. The Plane API, worker and scheduler connect through it like any
+          other workload: keep Same GVC, or list the three under Allowed workloads. The database members and etcd
+          admit only this release's own database workloads.
 
 steps:
   - id: plane
@@ -221,6 +223,16 @@ steps:
               requiredKeys: [username, password, database]
               create:
                 suggestName: "context.releaseName + '-plane-db-credentials'"
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.0.0') < 0 &&
+              self.postgresHA.enabled
+            text: >-
+              From 3.0.0 the database members and etcd accept connections only from this release's own database
+              workloads: anything that connected to a member or to etcd directly stops working, so connect through
+              the HAProxy endpoint, as Plane does. Patroni's REST API needs user `patroni` and the secret's
+              `password` for changes. The members restart one after another. See "Upgrading from 2.x" in the README.
           - path: postgresHA.config.credentialsSecretName
             type: ref
             label: Database credentials secret
@@ -963,26 +975,28 @@ rules:
       Keep the installed database mode. Switching an existing release starts an empty database and deletes the
       current one with its data; to move, install a new release in the other mode and copy the data (README,
       Switching database mode).
-  # The imported postgres-highly-available rule covers its HAProxy, PgBouncer and backup workloads but not
-  # the members, which replicate to each other through the same firewall.
+  # From postgres-highly-available 4.0.0 the list governs only the HAProxy endpoint (the members and etcd
+  # admit the database's own workloads by themselves), so only Plane's three workloads need to be on it.
   - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
     rule: >-
       ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane') in self.postgresHA.internal_access.workloads &&
       ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-worker') in self.postgresHA.internal_access.workloads &&
-      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-beat') in self.postgresHA.internal_access.workloads &&
-      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-ha') in self.postgresHA.internal_access.workloads
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane-beat') in self.postgresHA.internal_access.workloads
     severity: warning
     paths: [postgresHA.internal_access.workloads]
     messageExpression: >-
-      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane, -plane-worker, -plane-beat and -postgres-ha,' +
-      ' or Plane cannot reach its database and the database members stop replicating.'
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-plane, -plane-worker and -plane-beat,' +
+      ' or Plane cannot reach its database.'
     message: >-
-      Add the Plane, worker and scheduler workloads and the database members' own workload to the list, or Plane
-      cannot reach its database and the members stop replicating.
+      Add the Plane, worker and scheduler workloads to the list, or Plane cannot reach its database.
 
 yamlOnly:
   - path: postgres.pgbouncer
     reason: Plane connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Plane starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
   - path: postgresHA.pgbouncer
     reason: Plane connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
 

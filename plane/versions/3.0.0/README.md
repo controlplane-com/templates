@@ -1,5 +1,8 @@
 # Plane
 
+> **Upgrading from 2.x:** in HA mode the database members and etcd stop accepting connections from outside the
+> release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+
 [Plane](https://plane.so) is an open-source project tracker: work items, cycles, modules, roadmaps and wiki pages with a real-time collaborative editor. This template deploys **Plane Community Edition** (AGPL-3.0) with its PostgreSQL (single-instance, or highly available as an option), Redis, RabbitMQ and object store. It installs **private**: you claim the instance over a port-forward, then publish.
 
 ## Architecture
@@ -11,7 +14,7 @@
 - **`{release}-plane-mq`**: RabbitMQ on a volume set, the Celery broker.
 - **`{release}-plane-minio`**: a single-node object store on a volume set ([Silo](https://github.com/pgsty/silo), the maintained MinIO fork). Not created with `storage.type: s3`.
 - **`{release}-postgres`** (default): the bundled `postgres` template, on PostgreSQL 19. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched. Optional scheduled backups to object storage.
-- **`{release}-postgres-ha`** (optional, instead of `{release}-postgres`): the `postgres-highly-available` template, on PostgreSQL 18: 3 Patroni members with automatic failover, 3 etcd members and an HAProxy leader endpoint (`{release}-postgres-ha-proxy`) that Plane connects through. Optional scheduled backups (`pg_dumpall` or WAL-G).
+- **`{release}-postgres-ha`** (optional, instead of `{release}-postgres`): the `postgres-highly-available` template, on PostgreSQL 18: 3 Patroni members with automatic failover, 3 etcd members and an HAProxy leader endpoint (`{release}-postgres-ha-proxy`) that Plane connects through. The members and etcd accept connections only from the release's own database workloads. Optional scheduled backups (`pg_dumpall` or WAL-G).
 - Every Plane workload is pinned to the single `location`; the database is not (see Important Notes).
 - **Identity and policies**: `reveal` on exactly the secrets this release reads, and `view` on the install GVC, which the scheduler reads at start to report GVC locations Plane does not use.
 
@@ -147,7 +150,7 @@ internalAccess:
   workloads: []           # workload-list only; this release's own workloads are always allowed
 ```
 
-The bundled PostgreSQL has its own `postgres.internalAccess`. With `workload-list` there, list `//gvc/{gvc}/workload/{release}-plane`, `{release}-plane-worker` and `{release}-plane-beat`; the chart refuses a list without them. The HA database's setting is `postgresHA.internal_access`; with `workload-list` it applies to the database's own workloads too, so list the same three plus `{release}-postgres-ha` (the members replicate to each other), `{release}-postgres-ha-proxy` and, with logical backups, `{release}-postgres-ha-backup`. A member missing from the list stops replicating.
+The bundled PostgreSQL has its own `postgres.internalAccess`. With `workload-list` there, list `//gvc/{gvc}/workload/{release}-plane`, `{release}-plane-worker` and `{release}-plane-beat`; the chart refuses a list without them. The HA database's setting is `postgresHA.internal_access`, which governs its HAProxy endpoint only; with `workload-list` there, list the same three (the logical backup is added automatically). The members and etcd always admit only the database's own workloads, so the list no longer needs them.
 
 ## Connecting
 
@@ -204,7 +207,7 @@ Only for `storage.type: s3`. Browsers upload to and download from the bucket dir
 
 Off by default. Set `postgres.backup.enabled: true` (single-instance) or `postgresHA.backup.enabled: true` (HA) and configure a `provider`; the job runs in the database template and uploads under `plane/backups` in your bucket. Back up the attachments separately: they live in the object store, not the database.
 
-**AWS S3.** Create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for its AWS account, and this IAM policy scoped to the bucket (replace `my-backup-bucket`). The backup identity carries no other AWS policy. Set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
+**AWS S3.** Create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for its AWS account, and this IAM policy scoped to the bucket (replace `my-backup-bucket`). The backup identity carries no other AWS policy. Set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`. The single-instance backup needs less: only `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on `arn:aws:s3:::my-backup-bucket/plane/backups/*`, with no delete (the [`postgres` README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3) has the JSON).
 
 ```json
 {
@@ -219,16 +222,24 @@ Off by default. Set `postgres.backup.enabled: true` (single-instance) or `postgr
 }
 ```
 
-**Google Cloud Storage.** Create the bucket and a cloud account for its project, and grant the cloud account's service account **Storage Admin** (`roles/storage.admin`); the chart binds the backup identity to `roles/storage.objectAdmin` on that bucket only. Set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+**Google Cloud Storage.** Create the bucket and a cloud account for its project, and grant the cloud account's service account **Storage Admin** (`roles/storage.admin`); the chart binds the backup identity to that bucket only (Storage Object Creator and Viewer for the single-instance database, `roles/storage.objectAdmin` for HA). Set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
-**MinIO / S3-compatible.** No cloud account. Create the bucket and a `dictionary` secret with the endpoint's keys, then set `provider: minio`, `minio.{endpoint,bucket}` and `minio.credentialsSecretName`:
+**MinIO / S3-compatible.** No cloud account. Create the bucket and a `dictionary` secret with the endpoint's keys (for the single-instance database, a user that can write and read under the prefix but not list or delete), then set `provider: minio`, `minio.{endpoint,bucket}` and `minio.credentialsSecretName`:
 
 ```bash
 cpln secret create-dictionary --name my-plane-backup-minio-credentials \
   --entry accessKey=MINIO_ACCESS_KEY --entry secretKey=MINIO_SECRET_KEY
 ```
 
-The job only uploads and never deletes old backups; expire them with a lifecycle rule on the `plane/backups/` prefix. Retention rules and restore steps are in the [`postgres`](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.0.2/README.md) and [`postgres-highly-available`](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md) READMEs.
+The job only uploads and never deletes old backups; expire them with a lifecycle rule on the `plane/backups/` prefix. On the single-instance database with AWS S3 or MinIO, `postgres.backup.retention` can instead run a separate cleanup job with its own delete-only credential. Retention rules and restore steps are in the [`postgres`](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md) and [`postgres-highly-available`](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md) READMEs.
+
+## Upgrading from 2.x
+
+3.0.0 moves the bundled databases to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. Plane itself, its values and its data are unchanged.
+
+**HA mode (`postgresHA.enabled: true`)** upgrades in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Plane already connects through that endpoint. With `postgresHA.internal_access.type: workload-list`, the list now governs only the HAProxy endpoint: keep the three Plane workloads; the database's own entries can go. Changes through Patroni's REST API on port 8008 now need user `patroni` and the database `password` (inside a member, `patronictl -c /tmp/patroni_config.yml` reads them from its configuration). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance mode (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in [Backups](#backups); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing. If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
 
 ## Upgrading from 1.x
 
@@ -295,6 +306,7 @@ cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql --
 
 ## Important Notes
 
+- **In HA mode, connect only through `{release}-postgres-ha-proxy`**: the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database and object store volumes.** Earlier versions never scheduled any. Set `storage.minio.volumeset.snapshots.schedule: ""`, `postgres.volumeset.snapshots.schedule: ""` and `postgresHA.volumeset.snapshots.schedule: ""` to keep them off.
 - **A `location` the GVC lacks runs nothing**: every Plane workload reports *"deactivated because maxScale is set to 0"* under `status.versions[].message` and logs nothing.

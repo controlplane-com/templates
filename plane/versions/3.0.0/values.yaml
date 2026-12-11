@@ -114,7 +114,7 @@ postgres:
   # Pass-through to the postgres template's native backup — see README "Backups".
   backup:
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client (pg_dumpall)
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client (pg_dumpall); verifies each upload
     schedule: "0 2 * * *"  # daily at 2am UTC
     resources:
       cpu: 100m
@@ -137,6 +137,24 @@ postgres:
       # only when backup is enabled with provider: minio. See README "Backups".
       credentialsSecretName: my-plane-backup-minio-credentials
       prefix: plane/backups
+    # Optional cleanup job with its own credential that deletes old verified backups (aws or minio
+    # only); starts in dry run. See the postgres README, "Backup retention".
+    retention:
+      enabled: false
+      dryRun: true           # true = only log what would be deleted
+      schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
+      keepDaily: 7
+      keepWeekly: 4
+      maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+      resources:
+        cpu: 100m
+        memory: 128Mi
+      aws:
+        policyName: my-plane-backup-cleanup-policy   # list + read + delete, no write; not the backup's policy
+      minio:
+        # REQUIRED prerequisite dictionary secret (accessKey, secretKey) of a list/read/delete user,
+        # only when retention is on with provider: minio. Not the backup's keys.
+        credentialsSecretName: my-plane-backup-minio-cleanup-credentials
 
 # ─── PostgreSQL: highly available (opt-in; subchart: postgres-highly-available) ─
 # Enable this and disable postgres for a Patroni-managed 3-replica cluster with automatic

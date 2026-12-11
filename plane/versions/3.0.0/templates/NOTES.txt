@@ -5,6 +5,11 @@ Plane {{ .Chart.Version }} is deploying as {{ include "plane.name" . }} in GVC {
 {{- if .Values.postgresHA.enabled }}
   Mode:     highly available PostgreSQL (3 Patroni members behind {{ .Release.Name }}-postgres-ha-proxy, PostgreSQL 18)
 
+UPGRADING FROM 2.x? The database (postgres-highly-available 4.0.0) now accepts connections to its
+members and etcd only from this release's own database workloads: connect through
+{{ .Release.Name }}-postgres-ha-proxy. Patroni REST changes need user `patroni` and the database
+password: README, "Upgrading from 2.x".
+
 SWITCHED AN EXISTING RELEASE TO HA? The switch does not move data: the HA cluster starts empty, and
 the single-instance database and its volume are deleted. Copy the data first: README, "Switching
 database mode".

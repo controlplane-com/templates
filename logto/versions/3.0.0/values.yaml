@@ -47,7 +47,9 @@ webhooks:
 
 # ─── Database: Highly Available PostgreSQL (default) ──────────────────────────
 # Deploys the postgres-highly-available template: 3 Patroni replicas, 3 etcd
-# replicas, and an HAProxy leader endpoint Logto connects to. New clusters run
+# replicas, and an HAProxy leader endpoint Logto connects to. The members and
+# etcd accept connections only from the release's own database workloads; other
+# clients connect through the HAProxy endpoint too. New clusters run
 # PostgreSQL 18; a cluster created by an earlier version of this chart keeps
 # PostgreSQL 17 (README, "Upgrading from 1.x").
 postgresHA:
@@ -115,7 +117,7 @@ postgres:
 
   backup: # pass-through to the postgres template's backup feature (Postgres 17+)
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client, verified uploads; also backs up a server pinned to 18
     schedule: "0 2 * * *" # daily at 2am UTC
     resources:
       cpu: 100m

@@ -1,12 +1,15 @@
 # Logto
 
+> **Upgrading from 2.x:** the highly available database's members and etcd stop accepting connections from outside
+> the release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+
 This app deploys [Logto](https://logto.io/), the open-source auth and identity platform: OIDC and OAuth sign-in pages, users, roles, organizations, connectors and a Management API, with an Admin Console to manage them. It runs two interchangeable Logto replicas on a highly available PostgreSQL by default, and creates the Admin Console account from a secret you provide.
 
 ## Architecture
 
 - **Logto** (`RELEASE_NAME-logto`): standard workload, 2 replicas by default, serving the sign-in pages, OIDC and the Management API on port 3001. Replicas share only the database, so they are interchangeable.
 - **Admin Console** (`RELEASE_NAME-logto-admin`, default on): a second workload that serves the Admin Console on its own public URL. It does not start serving until the admin account exists.
-- **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18 for new clusters): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint Logto connects through.
+- **PostgreSQL (HA, default)**: the `postgres-highly-available` template (PostgreSQL 18 for new clusters): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint Logto connects through; the members and etcd accept connections only from the release's own database workloads.
 - **PostgreSQL (single instance, optional)**: the `postgres` template (PostgreSQL 19) instead, for development or lighter installs.
 - **Custom domains (optional)**: one `domain` resource per hostname you set, routed to the matching workload.
 - **Identity + policy**: `reveal` on exactly two secrets, your admin secret and your database credentials secret.
@@ -111,7 +114,9 @@ Highly available PostgreSQL is the default; new clusters run PostgreSQL 18. For 
 ```yaml
 # ─── Database: Highly Available PostgreSQL (default) ──────────────────────────
 # Deploys the postgres-highly-available template: 3 Patroni replicas, 3 etcd
-# replicas, and an HAProxy leader endpoint Logto connects to. New clusters run
+# replicas, and an HAProxy leader endpoint Logto connects to. The members and
+# etcd accept connections only from the release's own database workloads; other
+# clients connect through the HAProxy endpoint too. New clusters run
 # PostgreSQL 18; a cluster created by an earlier version of this chart keeps
 # PostgreSQL 17 (README, "Upgrading from 1.x").
 postgresHA:
@@ -181,7 +186,7 @@ postgres:
 
   backup: # pass-through to the postgres template's backup feature (Postgres 17+)
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client, verified uploads; also backs up a server pinned to 18
     schedule: "0 2 * * *" # daily at 2am UTC
     resources:
       cpu: 100m
@@ -259,16 +264,25 @@ Logto serves two URLs. Give each audience only its own:
 
 Find a canonical endpoint with `cpln workload get RELEASE_NAME-logto --gvc GVC_NAME -o yaml` (`status.canonicalEndpoint`).
 
+## Upgrading from 2.x
+
+3.0.0 moves the highly available database to `postgres-highly-available` 4.0.0 and the single-instance one to `postgres` 4.2.0, in place: same data, credentials and endpoints. No new secret or value is needed.
+
+- **HA mode: the members and etcd accept connections only from this release's own database workloads** (the members, HAProxy and, when on, the logical backup). Logto already connects through `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` and is unaffected. Anything else that connected to a member directly (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for example to read from a replica) or to etcd stops working: point it at the HAProxy endpoint before you upgrade. `postgresHA.internal_access` now governs only HAProxy; a value under `postgresHA.etcd.internal_access` is ignored. The firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+- **HA mode: Patroni's REST API on port 8008 needs basic auth for every change** (user `patroni`, the `password` key of your database credentials secret): switchover, restart, reinitialize and configuration changes. Reads such as `/cluster` stay open. Inside a member, `patronictl -c /tmp/patroni_config.yml` uses those credentials for you, for example `cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- patronictl -c /tmp/patroni_config.yml list`.
+- **HA mode: the members restart one after another**, so writes pause briefly while the leader changes; sign-in pauses briefly and Logto reconnects by itself.
+- **Single-instance mode: backups are verified** (each upload is read back and checked against a manifest), and the backup job needs less: GCS backups get create and read only, and on AWS or MinIO its credential can be narrowed to write and read. Your current credential keeps working; to tighten it, see "Upgrading to 4.2.0" in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential).
+
 ## Upgrading from 1.x
 
-**HA mode (the default)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**HA mode (the default)** moves to the `postgres-highly-available` 3.0.0 template (4.0.0 from Logto 3.0.0; also read [Upgrading from 2.x](#upgrading-from-2x)). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so sign-in pauses briefly while the leader changes.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters.
 - The backup identity no longer carries `cpln-connector`; your bucket-scoped IAM policy needs no change.
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Logto release (same two prerequisite secrets) in place of the second database release, and both Logto workloads stopped during the copy.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Logto release (same two prerequisite secrets) in place of the second database release, and both Logto workloads stopped during the copy.
 
 **Single-instance mode** (`postgres.enabled: true`) now installs PostgreSQL 19, while a 1.x release's database is PostgreSQL 18. A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, and the logs repeat `[pg-guard] REFUSING TO START` every 30 seconds:
 
@@ -334,6 +348,8 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 ## Important Notes
 
+- **Upgrading from 2.x cuts off direct connections to the HA database's members and to etcd.** Move such clients to the HAProxy endpoint first (see [Upgrading from 2.x](#upgrading-from-2x)).
+- **Patroni REST API changes need the database credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).
 - The admin secret is read once, when the database is first initialized. Afterwards change the admin password in the Admin Console; editing the secret changes nothing. There is no supported reset for a lost admin password, so store it safely.

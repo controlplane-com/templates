@@ -1116,3 +1116,106 @@ checks:
       stdout: "^ADMINS 1 MODE SignIn$"
     retries: 4
     retryDelaySeconds: 15
+
+  # ── 3.0.0: postgres-highly-available 4.0.0 (#5592 §3) ──
+  # The Logto checks above re-prove that Logto works through the proxy on 3.0.0 (fresh, and after the 2.1.0
+  # upgrade).
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-logto answers this member (its positive control). Through 2.1.0
+      (postgres-highly-available 3.2.0) the call without credentials returned 200.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s" % (patch(False), patch(True), etcd))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: database-internals-closed-to-logto
+    description: >-
+      From the Logto core container (in the release, not a database workload), a Postgres SSLRequest to a Patroni
+      member's 5432 gets no answer and GET :2379/version on etcd gets no etcd answer, while the same SSLRequest
+      through HAProxy is answered and a query on Logto's own DB_URL (the proxy) through Logto's pg client returns
+      its users (the controls: the probe, DNS and Logto's own path all work). Through 2.1.0 the member and etcd
+      both answered.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-logto"
+      container: logto
+      script: |
+        cat > /tmp/e2e-lock.mjs <<'EOF'
+        import net from 'node:net';
+        import { createRequire } from 'node:module';
+        const require = createRequire('/etc/logto/');
+        const ssl = (host) => new Promise((resolve) => {
+          const s = net.connect({ host: host, port: 5432 });
+          const done = (v) => { s.destroy(); resolve(v); };
+          s.setTimeout(5000, () => done('BLOCKED'));
+          s.on('error', () => done('BLOCKED'));
+          s.on('close', () => done('BLOCKED'));
+          s.on('connect', () => s.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])));
+          s.on('data', (b) => done(b.length > 0 && (b[0] === 0x53 || b[0] === 0x4e) ? 'REACHED' : 'BLOCKED'));
+        });
+        const etcd = async (host) => {
+          try {
+            const r = await fetch('http://' + host + ':2379/version', { signal: AbortSignal.timeout(5000) });
+            return (await r.text()).includes('etcdserver') ? 'REACHED' : 'BLOCKED';
+          } catch (e) { return 'BLOCKED'; }
+        };
+        const appdb = async () => {
+          try {
+            const { Client } = require('pg');
+            const c = new Client({ connectionString: process.env.DB_URL, connectionTimeoutMillis: 10000 });
+            await c.connect();
+            const r = await c.query('select count(*)::int as n from users');
+            await c.end();
+            return r.rows[0].n >= 1 ? 'OK' : 'EMPTY';
+          } catch (e) { return 'FAIL-' + (e.code || e.message); }
+        };
+        console.log('APPDB=' + (await appdb()) +
+          ' PROXY=' + (await ssl('{release}-postgres-ha-proxy.{gvc}.cpln.local')) +
+          ' PATRONI=' + (await ssl('replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local')) +
+          ' ETCD=' + (await etcd('replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local')));
+        EOF
+        node /tmp/e2e-lock.mjs
+    expect:
+      stdout: "^APPDB=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

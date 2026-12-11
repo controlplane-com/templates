@@ -3,7 +3,13 @@ Logto {{ .Chart.Version }} is deploying as {{ include "logto.name" . }} in GVC {
   Status: cpln workload get-deployments {{ include "logto.name" . }} --gvc {{ .Values.global.cpln.gvc }}
 {{- if .Values.postgresHA.enabled }}
 
-  Database: highly available PostgreSQL (postgres-highly-available 3.0.0, {{ .Values.postgresHA.image }}).
+  Database: highly available PostgreSQL (postgres-highly-available 4.0.0, {{ .Values.postgresHA.image }}),
+  reached through {{ .Release.Name }}-postgres-ha-proxy.{{ .Values.global.cpln.gvc }}.cpln.local:5432.
+
+UPGRADING FROM Logto 2.x? The database members and etcd now accept connections only from this
+release's own database workloads: anything that connected to a member or to etcd directly must use
+the HAProxy endpoint above. Patroni REST API changes on :8008 need user patroni and the database
+secret's password. README: "Upgrading from 2.x".
 
 UPGRADING FROM Logto 1.x? New HA clusters run PostgreSQL 18; an existing cluster keeps
 PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members

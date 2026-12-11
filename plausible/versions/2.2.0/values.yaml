@@ -65,7 +65,7 @@ postgres:
   # "Storage setup (backups only)".
   backup:
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
     schedule: "0 2 * * *"  # daily at 2am UTC
     resources:
       cpu: 100m
@@ -75,7 +75,7 @@ postgres:
       bucket: my-backup-bucket
       region: us-east-1
       cloudAccountName: my-backup-cloudaccount
-      policyName: my-backup-policy # bucket-scoped IAM policy, see README
+      policyName: my-backup-policy # IAM policy: write + read, no delete, see README
       prefix: plausible/backups
     gcp:
       bucket: my-backup-bucket

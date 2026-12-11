@@ -135,25 +135,24 @@ Every knob of the `postgres` template is available under `postgres`. ClickHouse 
 
 Backups are off by default and need no cloud account. They cover PostgreSQL (accounts, sites, goals), not the analytics events in ClickHouse.
 
-**AWS S3**: create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket, then set `postgres.backup.aws.{bucket,region,cloudAccountName,policyName}`:
+**AWS S3**: create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy that can write and read (to verify each upload) under the backup prefix but not delete, then set `postgres.backup.aws.{bucket,region,cloudAccountName,policyName}` (replace the bucket name and the default prefix `plausible/backups` in the JSON with yours):
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
-    { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::my-backup-bucket" },
-    { "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject","s3:DeleteObject"], "Resource": "arn:aws:s3:::my-backup-bucket/*" }
+    { "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject","s3:AbortMultipartUpload"], "Resource": "arn:aws:s3:::my-backup-bucket/plausible/backups/*" }
   ]
 }
 ```
 
-**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
+**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectCreator` and `roles/storage.objectViewer` on exactly that bucket, so it cannot delete backups), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
 
-**MinIO or S3-compatible**: create a dictionary secret with `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
+**MinIO or S3-compatible**: create a user with the AWS policy above (not the root keys, which can delete every backup) and a dictionary secret with its `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+Old backups are removed either by the postgres template's **retention cleanup** (`postgres.backup.retention`, AWS S3 and MinIO, with its own credential; see its [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)) or by a **lifecycle rule** on the bucket (any provider). Use one, not both. For a lifecycle rule, expire objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `plausible/backups/`; change it if you changed `postgres.backup.<provider>.prefix`.
 
@@ -187,6 +186,10 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 ```
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
+
+## Upgrading from 2.1.0
+
+2.2.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload (a `<backup>.sql.gz.manifest.json` next to each dump) and needs only write and read: to take delete away from it, replace the AWS policy's JSON with the one in [Storage setup](#storage-setup-backups-only), or on MinIO create a user with it and switch `postgres.backup.minio.credentialsSecretName` to a NEW secret holding its keys. Google Cloud Storage: nothing to do. If you set `postgres.backup.image` yourself, use 19.2.0 or later.
 
 ## Upgrading from 2.0.0
 

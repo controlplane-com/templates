@@ -227,7 +227,6 @@ steps:
             type: ref
             label: Enqueue key secret
             when: self.api.public.enabled
-            required: true
             description: >-
               An opaque secret whose payload is the key public callers send as `Authorization: Bearer <key>`.
               It must exist before you install.

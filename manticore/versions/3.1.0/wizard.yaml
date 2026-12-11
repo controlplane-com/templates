@@ -706,7 +706,7 @@ steps:
             label: Hostname
             required: true
             placeholder: manticore.example.com
-            description: The chart creates the Control Plane domain; add its ownership TXT and CNAME records before you install.
+            description: The chart creates the Control Plane domain; add its DNS records before you install (in CNAME mode the ownership TXT record and a CNAME, in NS mode an NS delegation of the zone to Control Plane).
           - path: domain.dnsMode
             type: enum
             label: DNS mode

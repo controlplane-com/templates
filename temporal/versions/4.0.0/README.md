@@ -1,5 +1,8 @@
 # Temporal
 
+> **Upgrading from 3.x:** the HA database's members and etcd stop accepting connections from outside its own
+> workloads, and Patroni's REST API needs a password for changes — see [Upgrading from 3.x](#upgrading-from-3x).
+>
 > **Upgrading from 2.x:** the default HA database upgrades in place and keeps PostgreSQL 17; a single-instance
 > database needs `postgres.image: postgres:18` in your values — see [Upgrading from 2.x](#upgrading-from-2x).
 >
@@ -21,7 +24,7 @@ This app deploys [Temporal](https://temporal.io/), an open-source (MIT) durable-
 - **Temporal server**: `replicas` replicas (default 1), each running all four services (frontend, history, matching, worker) in one process; gRPC on 7233, HTTP API on 7243, internal-only. With more than one replica they form a single Temporal cluster. Stateless: all state lives in PostgreSQL.
 - **`admin` sidecar** (in every server replica): creates the databases, migrates the schema (one replica at a time), refuses an upgrade that skips a minor version, creates the `default` namespace, then serves as an in-cluster `temporal` CLI.
 - **Temporal Web UI** (optional, default on): serves the UI on port 8080, internal-only unless you list IP ranges in `ui.allowedCIDRs` (the UI has no built-in authentication).
-- **PostgreSQL (HA, default)** (subchart): the `postgres-highly-available` template (PostgreSQL 18 for new clusters): 3 Patroni Postgres replicas, 3 etcd replicas, and an HAProxy leader endpoint Temporal connects through.
+- **PostgreSQL (HA, default)** (subchart): the `postgres-highly-available` template (PostgreSQL 18 for new clusters): 3 Patroni Postgres replicas, 3 etcd replicas, and an HAProxy leader endpoint Temporal connects through. The members and etcd accept connections only from the database's own workloads; everything else, Temporal included, connects through HAProxy.
 - **PostgreSQL (single-instance, optional)** (subchart): the `postgres` template (PostgreSQL 19) instead, for lighter deployments. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched.
 - **Two databases** in either mode: `temporal` (workflow state, histories and task queues) and `temporal_visibility` (the index behind workflow lists and queries), both created by the `admin` sidecar.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled PostgreSQL initializes from it and Temporal connects with it, in either database mode.
@@ -194,9 +197,33 @@ postgres: # dev/lightweight: single-instance PostgreSQL
 - **Python workers must guard their entrypoint with `if __name__ == "__main__":`**: the Temporal Python SDK's workflow sandbox re-imports the worker module, and an unguarded module-level `main()` crashes the worker.
 - `cpln port-forward` suits curl-level checks; a browser through it can stop loading pages after some navigation. For browser use, list your address in `ui.allowedCIDRs`.
 
+## Upgrading from 3.x
+
+4.0.0 moves the HA database to `postgres-highly-available` 4.0.0 and the single-instance database to `postgres`
+4.2.0. No new secret or value is needed, and the data, credentials and connection endpoints are unchanged.
+
+**HA mode (the default):**
+
+- **The members and etcd accept connections only from the database's own workloads** (the members, HAProxy
+  and, when on, the logical backup). Temporal's server, including its database setup step, already connects through HAProxy and is unaffected. Anything else that connected to a member directly
+  (`replica-N.RELEASE_NAME-postgres-ha…:5432`, for example to read from a replica) or to etcd stops working:
+  point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. A firewall change
+  takes from about 30 seconds to 10 minutes to apply everywhere.
+- **Patroni's REST API on port 8008 needs basic auth for every change** (user `patroni`, the `password` key of
+  the database credentials secret): switchover, restart, reinitialize and configuration changes. Reads such as
+  `/cluster` stay open. Use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode).
+- **The members restart one after another**, so writes pause briefly while the leader changes.
+
+**Single-instance mode:** each backup now uploads a manifest and is checked after upload (the default backup
+image moves to `postgres-backup:19.2.0`; keep 19.2.0 or later if you set `postgres.backup.image`). An
+optional cleanup job, `postgres.backup.retention` (S3 and MinIO), deletes old verified backups with its own
+credential. The backup job no longer needs permission to delete: to narrow its credential, follow [Upgrading
+to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential)
+in the `postgres` README. Backups keep working with the credential you have.
+
 ## Upgrading from 2.x
 
-**HA mode (the default)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**HA mode (the default)** moves to the `postgres-highly-available` 4.0.0 template; also read [Upgrading from 3.x](#upgrading-from-3x). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so the Temporal API is briefly unavailable while the leader changes; running workflows and schedules continue.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
@@ -380,7 +407,7 @@ Only needed when backups are enabled (`postgresHA.backup.enabled` or `postgres.b
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. In single-instance mode the optional retention cleanup (`postgres.backup.retention`, S3 and MinIO) can delete old verified backups instead; see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the `postgres` README. Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -429,32 +456,34 @@ Temporal keeps serving on the database connections it already has open, so this 
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-temporal`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Important Notes
 
+- **Upgrading from 3.x cuts off direct connections to the HA database's members and to etcd.** Move such clients to the HAProxy endpoint first; Patroni REST API changes need the database password (user `patroni`) — see [Upgrading from 3.x](#upgrading-from-3x).
 - **Upgrading from 3.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **3.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 2.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Create the database credentials secret before installing**, with `database` set to `temporal`. A missing secret leaves the workload waiting with zero log lines — see Prerequisites for how to diagnose it.

@@ -12,7 +12,7 @@ This app deploys [Keycloak](https://www.keycloak.org/) — open-source identity 
 ## Architecture
 
 - **Keycloak**: Stateful workload, 2 replicas by default, clustered via embedded Infinispan (JGroups JDBC_PING through the shared database — no extra infrastructure). `replicas: 1` runs a dev mode with clustering fully disabled.
-- **PostgreSQL (HA, default)**: The `postgres-highly-available` template (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader-routing endpoint Keycloak connects through. The members and etcd accept connections only from the release's own workloads.
+- **PostgreSQL (HA, default)**: The `postgres-highly-available` template (PostgreSQL 18 for new clusters) — 3 Patroni replicas, 3 etcd replicas, and an HAProxy leader-routing endpoint Keycloak connects through. The members and etcd accept connections only from the database's own workloads.
 - **PostgreSQL (dev/test, optional)**: The single-instance `postgres` template (PostgreSQL 19) instead, for lighter deployments.
 - **Admin secret** (dictionary) — *not created by this template*; you create it before install and reference it by name. Holds the bootstrap admin login.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The database initializes from it and Keycloak connects with it, in either store mode.
@@ -193,7 +193,7 @@ Applications inside the GVC can keep fetching the discovery document, tokens and
 
 Tokens and sessions issued before the upgrade under a different issuer are refused afterwards, so those users sign in again.
 
-**The database** (HA mode) moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own workloads, so anything else that connected to a member or to etcd directly stops working; Keycloak and the HAProxy endpoint are unaffected. Changes through Patroni's REST API on port 8008 now need the database `password` (user `patroni`): use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+**The database** (HA mode) moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from the database's own workloads (the members, HAProxy and, when on, the logical backup), so anything else that connected to a member or to etcd directly stops working; Keycloak connects through HAProxy and is unaffected. Changes through Patroni's REST API on port 8008 now need the database `password` (user `patroni`): use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
 
 ## Upgrading from 1.x
 

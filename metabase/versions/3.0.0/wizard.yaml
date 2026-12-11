@@ -453,10 +453,6 @@ rules:
     paths: [postgres.internalAccess.workloads]
     messageExpression: "'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-metabase, or Metabase cannot reach its database.'"
     message: Add the Metabase workload to the list, or Metabase cannot reach its database.
-  - when: self.postgresHA.enabled
-    rule: self.postgresHA.internal_access.type != 'none'
-    paths: [postgresHA.internal_access.type]
-    message: '"None" also blocks Metabase, which connects to the HAProxy endpoint like any other workload.'
   - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
     rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-metabase') in self.postgresHA.internal_access.workloads
     severity: warning

@@ -18,7 +18,7 @@
 | user's `admin.secretName` secret (dictionary, **prerequisite**) | Bootstrap admin `username` + `password`; first boot only |
 | user's DB credentials secret (dictionary, **prerequisite** since 1.5.0) | `username`/`password`/`database`, named by `postgresHA.config.credentialsSecretName` (HA) or `postgres.config.credentialsSecretName` (single). The active subchart initializes from it; `KC_DB_URL` is assembled at start from `$(POSTGRES_DB_NAME)`, so the database name must be URL-safe |
 | identity + policy | `reveal` on exactly three secrets: admin, startup, DB credentials. No `cpln-connector` anywhere (keycloak's identity never had it; both subcharts' backup identities dropped it) |
-| `postgresHA` subchart (default) — postgres-highly-available **4.0.0** since 3.0.0 | 3 Patroni + 3 etcd + HAProxy on `patroni-postgres:0.9`. New clusters PostgreSQL 18; a 1.x cluster keeps 17 in place (the image bundles 14-18). Members + etcd admit only the release's own workloads; Patroni REST changes need the DB password |
+| `postgresHA` subchart (default) — postgres-highly-available **4.0.0** since 3.0.0 | 3 Patroni + 3 etcd + HAProxy on `patroni-postgres:0.9`. New clusters PostgreSQL 18; a 1.x cluster keeps 17 in place (the image bundles 14-18). Members + etcd admit only the database's own workloads (Keycloak itself goes through HAProxy); Patroni REST changes need the DB password |
 | `postgres` subchart (opt-in) — postgres **4.0.2** since 2.0.0 | One PostgreSQL 19 instance with a major-version boot guard |
 
 - Exactly one store enabled (XOR at render). **No volumeset** — realms, users and sessions all live in Postgres.

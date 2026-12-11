@@ -370,6 +370,8 @@ Only needed when backups are enabled (`postgresHA.backup.enabled` or `postgres.b
 
 ### AWS S3
 
+The steps and policy below are for the HA database (`postgresHA`, the `postgres-highly-available` template). In single-instance mode, follow [Storage setup](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#storage-setup) in the `postgres` README instead: its backup policy grants only write and read on `BUCKET/PREFIX/*`, and the optional retention cleanup uses a separate policy of its own (`postgres.backup.retention.aws.policyName`).
+
 1. Create your S3 bucket. Set `backup.aws.bucket` and `backup.aws.region`.
 2. If you do not have one, create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for your AWS account. Set `backup.aws.cloudAccountName`.
 3. Create an AWS IAM policy with the JSON below (replace `YOUR_BUCKET`), then set `backup.aws.policyName` to the policy's name:

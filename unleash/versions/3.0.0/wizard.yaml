@@ -433,10 +433,6 @@ rules:
     paths: [postgres.internalAccess.workloads]
     messageExpression: "'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-unleash, or Unleash cannot reach its database.'"
     message: Add the Unleash workload to the list, or Unleash cannot reach its database.
-  - when: self.postgresHA.enabled
-    rule: self.postgresHA.internal_access.type != 'none'
-    paths: [postgresHA.internal_access.type]
-    message: '"None" also blocks Unleash, which connects to the HAProxy endpoint like any other workload.'
   - when: self.postgresHA.enabled && self.postgresHA.internal_access.type == 'workload-list' && context.gvc != null
     rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-unleash') in self.postgresHA.internal_access.workloads
     severity: warning

@@ -11,7 +11,7 @@
 - Multi-step service or AI orchestration where a half-finished run is unacceptable.
 - Timers, reminders and human-approval waits that must survive deploys.
 
-## Architecture on Control Plane (3.0.0)
+## Architecture on Control Plane (4.0.0)
 
 | Resource | Purpose |
 |---|---|
@@ -79,7 +79,7 @@
 - **Workers need the full FQDN.** Python workers need the `__main__` guard.
 - **No rollback after a hop migrates the schema.** Back up first through `postgresHA.backup` / `postgres.backup` (logical → S3 and wal-g → GCS verified). **Volume set snapshots are not a recovery path for HA:** a pre-upgrade `volumeset snapshot create` makes one snapshot per volume, restore is per volume, and restoring all three onto the running Patroni cluster left members on different timelines with the leader still serving post-upgrade data (test round 1, m4). An uninstall while a snapshot restore is `Restoring` can leave the release half-deleted; a second uninstall finished it.
 - 1.32's visibility filters are stricter (type-mismatched or empty `Text` filters error). Upstream, not the template.
-- Snapshots never run on the bundled DB (no schedule, work item 5219). Use `backup.*`.
+- Since 3.1.0 the bundled DB volumes (and, in HA mode, etcd) are snapshotted daily at 03:00 UTC, kept 7 days (`*.volumeset.snapshots`, work item 5219); snapshots are not backups, so use `backup.*` for off-volume copies.
 - **pg-ha's local `max_connections: 100` is dead config** (Patroni takes it from the DCS only); flagged to the pg-ha owner. Raising the DB limit for throughput is the documented follow-up (D6 B), not built.
 - **2.1.1 (work item 5376):** set `postgresHA.image` to `patroni-postgres:0.8` (pgvector 0.8.7, CVE-2026-103484) over pg-ha 2.7.0's 0.7 default; `temporal.validatePostgresHAImage` refuses 0.1-0.7 and an empty value (kept in 3.0.0 for the Temporal-named error). The member restart cost ~6 s of writes and ~29 s of API 503s; workflows and schedules continued.
 

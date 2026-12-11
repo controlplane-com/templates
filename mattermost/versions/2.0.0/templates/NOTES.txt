@@ -10,3 +10,10 @@ Mattermost is deploying as {{ include "mattermost.name" . }} in GVC {{ .Values.g
 
 If the deployment stays unready with empty logs, a prerequisite secret is missing: see
 status.versions[].message in the Status command above.
+{{- if .Values.postgresHA.enabled }}
+
+UPGRADING FROM 1.0.0? The database (postgres-highly-available 4.0.0) members and etcd now accept
+connections only from this release's own database workloads: anything that connected to a member or
+to etcd directly must use the HAProxy endpoint. Patroni REST API changes on :8008 need user patroni
+and the secret's password. README: "Upgrading from 1.0.0".
+{{- end }}

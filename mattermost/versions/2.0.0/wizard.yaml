@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database step, which holds the server, storage and network of the same database.
@@ -39,7 +39,7 @@ imports:
           The bucket and the Control Plane cloud account (for AWS also the IAM policy) must exist before you
           turn this on.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -58,6 +58,8 @@ imports:
       - config.credentialsSecretName
       # Mattermost connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Mattermost's tested paths (yamlOnly below).
+      - adopt
     override:
       backup.enabled:
         description: >-
@@ -857,6 +859,10 @@ yamlOnly:
     reason: Mattermost connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Mattermost connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Mattermost starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 # No Mattermost release precedes 1.0.0. This claims the postgres import's own image migration (written for
 # postgres 3.x releases; the import excludes `image` and binds it in the Database step), so it never runs here.

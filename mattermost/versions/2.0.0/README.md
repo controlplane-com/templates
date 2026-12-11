@@ -11,7 +11,7 @@ Team Edition is the free build: its binary is MIT-licensed and there is nothing 
   - `bootstrap` creates the first administrator from your admin secret before the replica takes any traffic, then turns off the Calls and Playbooks plugins. Until an administrator exists the replica stays not ready and receives no requests, so nobody can sign up first and take over the server.
 - **`{release}-mattermost-data`** — a volume set at `/mattermost/data` for uploaded files and plugins, snapshotted daily, with `storage.type: local` (default). With `storage.type: s3` files go to your bucket instead.
 - **`{release}-postgres`** — the bundled `postgres` template (default), PostgreSQL 19, holding every message, user, channel and setting.
-- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint, PostgreSQL 18.
+- **`{release}-postgres-ha` + `{release}-postgres-ha-proxy`** *(optional)* — the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd and an HAProxy leader endpoint, PostgreSQL 18. The members and etcd accept connections only from the release's own database workloads; Mattermost connects through HAProxy.
 - **Identity and policies** — `reveal` on exactly the secrets Mattermost reads, `view` on its own GVC (a boot-time check that reports GVC locations it does not use), and the AWS cloud-account link in keyless S3 mode.
 
 ## Prerequisites
@@ -140,8 +140,15 @@ cpln workload exec {release}-mattermost --gvc {gvc} --container mattermost -- \
   mmctl --local user change-password sysadmin --password "$NEW_PASSWORD"
 ```
 
+## Upgrading from 1.0.0
+
+**Highly available database (`postgresHA.enabled: true`)** moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from the release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Mattermost already connects through HAProxy. Changes through Patroni's REST API on port 8008 (switchover, restart, reinitialize, configuration) now need user `patroni` and the credentials secret's `password`; inside a member, `patronictl -c /tmp/patroni_config.yml` supplies them. `postgresHA.internal_access` now governs only HAProxy, and `postgresHA.etcd.internal_access` is set by the chart. A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance database (the default)** moves to `postgres` 4.2.0 with nothing to do. With backups on, the job now writes verified backups (image `postgres-backup:19.2.0`) and needs less access: to make sure it can no longer delete your backups, replace its credential as in [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres README. Optional `postgres.backup.retention` deletes old verified backups on AWS S3 and MinIO ([Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)).
+
 ## Important Notes
 
+- **Upgrading from 1.0.0 with the highly available database cuts off direct connections to its members and etcd**, and Patroni REST API changes need the credentials secret's password. Move such clients to the HAProxy endpoint first (see **Upgrading from 1.0.0**).
 - **Push notifications** to the mobile apps go through Mattermost's free test push service with the message text, without an uptime guarantee. For privacy set System Console → Site Configuration → Notifications → **Push Notification Contents** to a generic description; to stop them, turn off push notifications in System Console → Environment → Push Notification Server. Usage diagnostics are sent to Mattermost by default; turn them off in System Console → Environment → Reporting → **Enable Diagnostics and Error Reporting**.
 - **Calls is off and cannot work here**: it needs UDP from every client. Re-enabling the plugin shows a call button that never connects.
 - **Restarts and upgrades briefly take Mattermost offline**: there is one replica, and clients reconnect on their own. `postgresHA` keeps the database up through its own restarts, not Mattermost's.

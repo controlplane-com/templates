@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database server step, which follows the Database, login and keys step that picks it.
@@ -37,7 +37,7 @@ imports:
           Langflow connects to its database like any other workload: keep Same GVC, or add the Langflow workload under
           Allowed workloads.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -55,13 +55,16 @@ imports:
       - config.credentialsSecretName
       # Langflow connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Langflow's tested paths (yamlOnly below).
+      - adopt
     override:
       internal_access.type:
         description: >-
-          Langflow connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Langflow
-          workload under Allowed workloads.
+          Who can connect to the HAProxy endpoint. Langflow connects through it like any other workload: keep Same
+          GVC, or add the Langflow workload under Allowed workloads. The database members and etcd admit only this
+          release's own database workloads.
   - template: redis
-    version: 3.9.2
+    version: 4.0.0
     when: self.redis.enabled
     title: Redis
     # Right after the Langflow step whose Redis job queue switch turns it on.
@@ -764,6 +767,10 @@ yamlOnly:
     reason: Langflow connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Langflow connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Langflow starts on an empty database or its own release's data; adopting an existing PostgreSQL data volume
+      is not supported here.
   - path: redis.redis.auth.password.enabled
     reason: The chart refuses a plaintext Redis password (it would land in the release); use Require a Redis password with a secret.
   - path: redis.redis.publicAccess

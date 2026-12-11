@@ -26,4 +26,6 @@ server REFUSES to start on it, and your data stays untouched.
 
 Highly available PostgreSQL: a new cluster starts on PostgreSQL 18; a cluster created by a 1.x
 release keeps PostgreSQL 17. To move a cluster to 18: README, "Upgrading from 1.x".
+From 3.0.0 the database members and etcd accept connections only from this release's own workloads:
+connect through {{ include "langflow.db.host" . }}:5432, never a member (README, "Upgrading from 2.x").
 {{- end }}

@@ -761,8 +761,8 @@ steps:
           # `0.8.7-pg18` both read 18), never imageMajor(), which reads the tag's leading digits. A tag without
           # one is not judged. The database's boot guard refuses a mismatch at runtime; this warns in the wizard first.
           - rule: >-
-              oldSelf == null || (has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) ||
-              (has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled) ||
+              oldSelf == null || (self.postgres.majorUpgrade.enabled == true) ||
+              (oldSelf.postgres.majorUpgrade.enabled == true) ||
               !has(oldSelf.postgres.image) ||
               size(('-' + self.postgres.image.split(':')[size(self.postgres.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))) == 0 ||
               size(('-' + oldSelf.postgres.image.split(':')[size(oldSelf.postgres.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))) == 0 ||

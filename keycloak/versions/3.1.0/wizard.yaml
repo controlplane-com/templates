@@ -437,8 +437,8 @@ steps:
             memory: { min: 32Mi }
         rules:
           - rule: >-
-              oldSelf == null || (has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) ||
-              (has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled) ||
+              oldSelf == null || (self.postgres.majorUpgrade.enabled == true) ||
+              (oldSelf.postgres.majorUpgrade.enabled == true) ||
               !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
               imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
             severity: warning

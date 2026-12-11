@@ -64,6 +64,9 @@ elif [ -s "$PGDATA/PG_VERSION" ]; then
 fi
 {{- if .Values.majorUpgrade.enabled }}
 {{ include "pg.script.majorUpgrade" . }}
+{{- if include "pg.isPgvectorImage" . }}
+{{ include "pg.script.pgvector" . }}
+{{- end }}
 {{- end }}
 exec docker-entrypoint.sh postgres
 {{- end -}}

@@ -436,7 +436,9 @@ server and changes nothing on the volume. You then convert the data in place, st
 with a dump and restore.
 
 **Move to PostgreSQL 19 in place** (recommended; same release, clients unchanged; the server is down
-while the data is converted):
+while the data is converted). With a `pgvector/pgvector` image, set `image` to the `-pg19` tag of the same pgvector
+version for the upgrade: the server installs that pgvector for both majors from the PostgreSQL apt repository, so it
+needs outbound HTTPS to `apt.postgresql.org` and `deb.debian.org`.
 
 1. Take a backup, or check that the latest volume snapshot is recent.
 2. Upgrade with the in-place upgrade on. The server starts on the

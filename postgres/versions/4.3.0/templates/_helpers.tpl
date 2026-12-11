@@ -92,6 +92,9 @@ majorUpgrade swaps the server onto majorUpgrade.image; it must name one.
 {{- if and .Values.majorUpgrade.enabled (not .Values.majorUpgrade.image) -}}
   {{- fail "majorUpgrade.image is required when majorUpgrade.enabled is true: the pgautoupgrade image that converts the data in place, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie (README, \"Upgrading from 3.x\")." -}}
 {{- end -}}
+{{- if and .Values.majorUpgrade.enabled (include "pg.isPgvectorImage" .) (not (include "pg.pgvectorVersion" .)) -}}
+  {{- fail (printf "majorUpgrade on a pgvector image needs the pgvector version from image, but %q has no version tag. Set image to the release you move to, e.g. pgvector/pgvector:0.8.7-pg19." (toString .Values.image)) -}}
+{{- end -}}
 {{- end }}
 
 {{/*

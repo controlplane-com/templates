@@ -67,6 +67,14 @@ steps:
         paths: [majorUpgrade.image]
         message: Name the image that converts the data, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie.
       - rule: >-
+          !self.majorUpgrade.enabled || !self.image.matches('(^|/)pgvector/pgvector(:|@|$)') ||
+          self.image.split(':')[size(self.image.split(':')) - 1].matches('^[0-9]+[.][0-9]+[.][0-9]+')
+        mirrors: pg.validateMajorUpgrade
+        paths: [image]
+        message: >-
+          The in-place upgrade installs pgvector at the version in this image's tag. Use a versioned tag such
+          as pgvector/pgvector:0.8.7-pg19.
+      - rule: >-
           oldSelf == null || !has(oldSelf.image) || self.majorUpgrade.enabled ||
           (has(oldSelf.majorUpgrade) && oldSelf.majorUpgrade.enabled) ||
           imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||

@@ -460,15 +460,22 @@ the platform does not restart it part-way.
 
 **If the upgrade is interrupted** before the conversion finished (the server restarted part-way, or
 `pg_upgrade` stopped on something it cannot convert), the server does not start again on its own: the
-logs repeat `[pg-upgrade] HOLDING` (or `[pg-guard] HOLDING` once the upgrade is turned off), and the
-original PostgreSQL 18 files are in `PGDATA/old`. Read why it stopped, then put the files back and
-start on 18:
+logs repeat `[pg-upgrade] HOLDING`, and the original PostgreSQL 18 files are in `PGDATA/old`. Read why it
+stopped, turn the upgrade off with the image on 18, then put the files back. Turn the upgrade off first:
+while it is on, a restart runs the conversion again.
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg_upgrade"' --since 1h
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+  --set majorUpgrade.enabled=false --set image=postgres:18
+```
+
+The server now holds with `[pg-guard] HOLDING` until the files are back. Restore them; it starts on
+PostgreSQL 18 by itself within a few seconds of the lock file going away:
+
+```bash
 cpln workload exec RELEASE_NAME-postgres --gvc GVC_NAME --container postgresql -- bash -c \
   'cd "$PGDATA" && rm -rf new && mv old/* . && rmdir old && { [ ! -f global/pg_control.old ] || mv global/pg_control.old global/pg_control; } && rm -f upgrade_in_progress.lock && cat PG_VERSION'
-cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set majorUpgrade.enabled=false --set image=postgres:18
 ```
 
 Fix the cause the logs named, then run the in-place upgrade again. An upgrade interrupted after the

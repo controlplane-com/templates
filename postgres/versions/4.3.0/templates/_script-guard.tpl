@@ -25,10 +25,17 @@ server_major=$(postgres -V 2>/dev/null | sed -nE 's/^postgres \(PostgreSQL\) ([0
 if [ -f "$PGDATA/upgrade_in_progress.lock" ]; then
   {
     echo "[pg-guard] HOLDING: an in-place major upgrade (majorUpgrade.enabled) has not finished on this volume, and PostgreSQL has not been started."
-    echo "[pg-guard] Set majorUpgrade.enabled back to true and run the upgrade again; turn it off only after the logs show \"Upgrade to PostgreSQL 19 complete\" ({{ .Values.upgradeHint.readme | replace "\"" "\\\"" }})."
+    echo "[pg-guard] If the upgrade stopped part-way, put the original files back as in \"If the upgrade is interrupted\" ({{ .Values.upgradeHint.readme | replace "\"" "\\\"" }}); this server starts by itself once the lock file is gone."
   } > "$G"
   trap 'exit 0' TERM INT
-  while :; do cat "$G" >&2; sleep 30 & wait $!; done
+  n=0
+  while [ -f "$PGDATA/upgrade_in_progress.lock" ]; do
+    [ $((n % 6)) -eq 0 ] && cat "$G" >&2
+    n=$((n + 1)); sleep 5 & wait $!
+  done
+  trap - TERM INT
+  rm -f "$G"
+  echo "[pg-guard] The upgrade lock is gone; starting."
 fi
 {{- end }}
 if [ -z "$server_major" ]; then
@@ -81,7 +88,7 @@ if [ -f "$L" ]; then
   else
     {
       echo "[pg-upgrade] HOLDING: an earlier in-place upgrade was interrupted before it finished, and PostgreSQL has not been started."
-      echo "[pg-upgrade] The original data is in ${PGDATA}/old. Follow \"If the upgrade is interrupted\" ({{ .Values.upgradeHint.readme | replace "\"" "\\\"" }})."
+      echo "[pg-upgrade] The original data is in ${PGDATA}/old. Turn majorUpgrade.enabled off first, then follow \"If the upgrade is interrupted\" ({{ .Values.upgradeHint.readme | replace "\"" "\\\"" }})."
     } > "$G"
     trap 'exit 0' TERM INT
     while :; do cat "$G" >&2; sleep 30 & wait $!; done

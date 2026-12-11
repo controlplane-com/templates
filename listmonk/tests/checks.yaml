@@ -295,3 +295,86 @@ checks:
       stdout: "(?s)^LOGIN 302$.*^LISTS e2e-single-\\S+ [1-9][0-9]*$.*^BAD (?!302)\\d+ SESSIONS 0$"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: ha-patroni-rest-auth
+    description: >-
+      Patroni's REST API refuses a configuration change without credentials (401) and accepts it with user
+      patroni and the database password (200); through 2.1.0 (postgres-highly-available 3.2.0) a change without
+      credentials returned 200. ETCD=ANSWERS and MEMBER=REACHED are the positive controls for ha-db-internals-closed:
+      the etcd and member addresses it probes answer a database member, an allowed workload.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for ha-db-internals-closed's PATRONI=BLOCKED: the same member hostname answers a
+        # PostgreSQL SSLRequest (one byte, S or N) from inside the release.
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5)
+            s.settimeout(5)
+            s.sendall(bytes([0, 0, 0, 8, 4, 210, 22, 47]))
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "SILENT"
+            s.close()
+        except Exception:
+            member = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # Members restart one by one on the upgrade from 2.1.0, the old leader last (~4 min after the wait).
+    retries: 20
+    retryDelaySeconds: 30
+
+  - id: ha-db-internals-closed
+    description: >-
+      From the listmonk workload, the HAProxy endpoint answers a PostgreSQL SSLRequest (the app's own path),
+      while a Patroni member and etcd do not: postgres-highly-available 4.0.0 admits only the release's own
+      database workloads there (through 2.1.0 every workload in the GVC reached both). The upgrade from 2.1.0
+      proves the same on an existing cluster.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-listmonk"
+      container: listmonk
+      shell: sh
+      script: |
+        # busybox: nc sends the 8-byte SSLRequest; a PostgreSQL server answers one byte, S or N.
+        ssl() {
+          r=$(printf '\000\000\000\010\004\322\026\057' | nc -w 8 "$1" 5432 2>/dev/null | head -c1)
+          case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
+        }
+        wget -q -O - -T 8 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version 2>/dev/null | grep -q etcdserver && e=REACHED || e=BLOCKED
+        echo "PROXY=$(ssl {release}-postgres-ha-proxy.{gvc}.cpln.local) PATRONI=$(ssl replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local) ETCD=$e"
+    expect:
+      stdout: "^PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

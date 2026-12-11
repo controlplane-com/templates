@@ -1,0 +1,53 @@
+# Default install: single-instance PostgreSQL 19, documents in the database, public endpoint, no SMTP.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  cert: pkcs12                      # throwaway self-signed .p12 → {gen.cert}, {gen.cert.passphrase}
+
+secrets:
+  app:
+    type: dictionary
+    keys: [nextAuthSecret, encryptionKey, encryptionSecondaryKey]
+    entries:
+      signingPassphrase: "{gen.cert.passphrase}"
+  cert:
+    type: opaque
+    payload: "{gen.cert}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: documenso, database: documenso}
+
+vars:
+  pg_user: documenso
+  pg_password: "{secrets.db.password}"
+  pg_db: documenso
+
+values:
+  location: aws-us-east-1
+  secrets:
+    name: "{secrets.app.name}"
+  signing:
+    certificateSecretName: "{secrets.cert.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# The highly available database (postgres-highly-available 4.0.0): a fresh HA install, where every Documenso
+# check runs against the HAProxy leader endpoint: ha-is-18 proves the new cluster's major, ha-patroni-rest-auth
+# and ha-db-internals-closed the 4.0.0 lockdown (REST API login; members and etcd closed to Documenso).
+variants:
+  - name: ha
+    values:
+      postgres:
+        enabled: false
+      postgresHA:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 1200
+
+# 2.1.0 is the previous release: a plain upgrade keeps the sealed document and the single-instance database.
+upgradeFrom:
+  - version: 2.1.0

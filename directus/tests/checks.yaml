@@ -323,3 +323,95 @@ checks:
       stdout: "(?s)^SERVER_VERSION_NUM=18[0-9]{4}$.*^DIRECTUS_TABLES=[1-9][0-9]*$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: ha-patroni-rest-needs-credentials
+    description: >-
+      postgres-highly-available 4.0.0: a change through Patroni's REST API without credentials is refused (401)
+      and accepted with user patroni and the database password (200); on 3.2.0 the same PATCH without
+      credentials returned 200. ETCD=ANSWERS and MEMBER=REACHED are the positive controls for ha-database-internals-closed:
+      the etcd and member addresses that check probes answer a database member, an allowed workload.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PW='{pg_password}'
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PW"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Must-succeed control for ha-database-internals-closed: the member answers the same SSLRequest
+        # from a database workload, an allowed one.
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=10)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: ha-database-internals-closed
+    description: >-
+      postgres-highly-available 4.0.0: from the Directus workload (in the GVC, not a database workload) the HAProxy
+      endpoint answers a Postgres SSLRequest (the control: Directus's own path to the database works), while a
+      Patroni member on 5432 and an etcd member on 2379 do not answer (on 3.2.0 both answered any workload in
+      the GVC). The Directus checks above prove the app itself works through the proxy.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-directus"
+      container: directus
+      script: |
+        node - <<'JS'
+        const net = require('net');
+        const ssl = (host) => new Promise((done) => {
+          const s = net.connect(5432, host);
+          const t = setTimeout(() => { s.destroy(); done('BLOCKED'); }, 10000);
+          s.on('connect', () => s.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])));
+          s.on('data', (d) => { clearTimeout(t); s.destroy(); done(d[0] === 83 || d[0] === 78 ? 'REACHED' : 'BLOCKED'); });
+          s.on('error', () => { clearTimeout(t); done('BLOCKED'); });
+          s.on('close', () => { clearTimeout(t); done('BLOCKED'); });
+        });
+        const etcd = () => fetch('http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version', { signal: AbortSignal.timeout(10000) })
+          .then((r) => r.text()).then((b) => (b.includes('etcdserver') ? 'REACHED' : 'BLOCKED')).catch(() => 'BLOCKED');
+        (async () => {
+          console.log('PROXY=' + (await ssl('{release}-postgres-ha-proxy.{gvc}.cpln.local')) + ' PATRONI=' + (await ssl('replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local')) + ' ETCD=' + (await etcd()));
+        })();
+        JS
+    expect:
+      stdout: "^PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere.
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

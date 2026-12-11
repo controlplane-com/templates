@@ -25,4 +25,9 @@ server REFUSES to start on it, and your data stays untouched.
 
 Highly available PostgreSQL: new clusters run PostgreSQL 18; a cluster created by a 1.x release stays
 on PostgreSQL 17 (README, "Upgrading from 1.x").
+
+UPGRADING FROM 2.x? The database (postgres-highly-available 4.0.0) members and etcd now accept
+connections only from this release's own database workloads: anything that connected to a member or
+to etcd directly must use the HAProxy endpoint. Patroni REST API changes on :8008 need user patroni
+and the secret's password. README: "Upgrading from 2.x".
 {{- end }}

@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the parent's Database server step, which binds the image and compute of the same database.
@@ -37,7 +37,7 @@ imports:
           workload under Allowed workloads.
 
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -57,6 +57,8 @@ imports:
       - config.credentialsSecretName
       # listmonk connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of listmonk's tested paths (yamlOnly below).
+      - adopt
     override:
       multiZone:
         description: >-
@@ -490,6 +492,10 @@ yamlOnly:
     reason: listmonk connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: listmonk connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      listmonk starts on an empty database; adopting an existing PostgreSQL data volume is not supported
+      here.
 
 migrations:
   # A 1.x release runs postgres:18 (1.x's default), and its data directory is PostgreSQL 18. Carry-over would

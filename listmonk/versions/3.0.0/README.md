@@ -1,5 +1,9 @@
 # Listmonk
 
+> **Upgrading from 2.x with the highly available database:** its members and etcd stop accepting connections
+> from outside the release, and Patroni's REST API needs a password for changes — see
+> [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x with the single-instance database (the default):** new installs run PostgreSQL 19,
 > and a 1.x database is PostgreSQL 18 — pin `postgres.image: postgres:18` or the database refuses to start
 > (data untouched). See [Upgrading from 1.x](#upgrading-from-1x).
@@ -11,7 +15,7 @@ This app deploys [listmonk](https://listmonk.app/) — a high-performance, self-
 - **Listmonk**: Stateful workload on port 9000 — single replica by upstream design (one listmonk instance per database, see Important Notes). Serves the admin UI and the public subscription/tracking pages over HTTPS.
 - **Uploads volumeset**: Persistent media store at `/listmonk/uploads` for images uploaded via the admin Media page.
 - **PostgreSQL (single-instance, default)**: The `postgres` template, PostgreSQL 19 — holds all lists, subscribers, campaigns, and settings. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see **Upgrading from 1.x**).
-- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead — 3 Patroni replicas with automatic failover and an HAProxy leader endpoint, for a durable production store. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
+- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead — 3 Patroni replicas with automatic failover and an HAProxy leader endpoint, for a durable production store. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17. The members and etcd accept connections only from the release's own database workloads; listmonk connects through HAProxy.
 - **Admin secret** (dictionary) — *not created by this template*; you create it before install and reference it by name. Holds the Super Admin login.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled database initializes from it and listmonk connects with it, in either store mode.
 - **Identity + policy**: a least-privilege policy granting the workload `reveal` on exactly two secrets — your admin secret and the active database credential secret.
@@ -160,9 +164,15 @@ Public access is **on** by default and is load-bearing: subscription forms, unsu
 | Postgres (internal, single mode) | `{release}-postgres.{gvc}.cpln.local:5432`, credentials from your `postgres.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 | Postgres (internal, HA mode) | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432`, credentials from your `postgresHA.config.credentialsSecretName` secret |
 
+## Upgrading from 2.x
+
+**Highly available database (`postgresHA.enabled: true`)** moves to `postgres-highly-available` 4.0.0, in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from the release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. listmonk already connects through HAProxy. Changes through Patroni's REST API on port 8008 (switchover, restart, reinitialize, configuration) now need user `patroni` and the credentials secret's `password`; inside a member, `patronictl -c /tmp/patroni_config.yml` supplies them, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). `postgresHA.internal_access` now governs only HAProxy, and `postgresHA.etcd.internal_access` is set by the chart. A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance database (the default)** moves to `postgres` 4.2.0 with nothing to do. With backups on, the job now writes verified backups (image `postgres-backup:19.2.0`) and needs less access: to make sure it can no longer delete your backups, replace its credential as in [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres README.
+
 ## Upgrading from 1.x
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. With AWS backups, first update the bucket's IAM policy to the action list under **Storage setup**: the HA backup identity no longer carries `aws::ReadOnlyAccess`, so with the old policy the backups fail.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. With AWS backups, first update the bucket's IAM policy to the action list under **Storage setup**: the HA backup identity no longer carries `aws::ReadOnlyAccess`, so with the old policy the backups fail.
 
 **Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, listmonk cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
@@ -287,9 +297,9 @@ Backups are off by default and need no cloud account. To turn them on, set `<sto
 }
 ```
 
-Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
+Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`. The single-instance store (`postgres`) needs less: only `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on the prefix, so the job cannot delete backups (the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3) has the JSON).
 
-**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+**GCP Cloud Storage** — create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity on exactly that bucket: `roles/storage.objectAdmin` for `postgresHA`, `roles/storage.objectCreator` and `roles/storage.objectViewer` for `postgres`), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
 **MinIO / S3-compatible** — no cloud account needed, but on either path the keys are a prerequisite secret. Create a `dictionary` secret with the endpoint's credentials, then set `provider: minio`, `minio.{endpoint,bucket}` and `minio.credentialsSecretName` to its name:
 
@@ -303,7 +313,7 @@ The backing template's README has the full per-provider walkthrough.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. With the single-instance database on AWS S3 or MinIO, `postgres.backup.retention` can delete old verified backups instead (see Backup retention in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -342,32 +352,34 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-listmonk`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
 ## Important Notes
 
+- **Upgrading from 2.x with the highly available database cuts off direct connections to its members and etcd**, and Patroni REST API changes need the credentials secret's password. Move such clients to the HAProxy endpoint first (see **Upgrading from 2.x**).
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading a 1.x release with the single-instance database needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See **Upgrading from 1.x**.
 - **Create both secrets before installing.** A missing prerequisite secret leaves the workload waiting on something that does not exist, with zero log lines — see Prerequisites for how to diagnose it.

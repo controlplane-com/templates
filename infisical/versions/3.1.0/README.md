@@ -156,6 +156,13 @@ cpln secret reveal my-infisical-secrets -o yaml   # data.INSTANCE_SETUP_TOKEN
 
 Without the right token the page shows "The setup token is missing or incorrect." and nothing is created. Until the admin exists, ordinary email sign-up (`/signup`) is open too: anyone can request a verification code. With `smtp` off the code goes only to the Infisical log, so nobody can finish; with `smtp` on, an outsider can finish and keep a normal account with its own organization. Such an account is never a server admin, but it stays after setup, so with `smtp` on create the admin right after install and check Server Console > Resource Overview for users you don't know. Once the admin exists, Infisical ignores the token and closes open sign-up: other people join by invitation, unless the admin re-opens sign-up in the Server Console (General). Automation can create the admin with `POST /api/v1/admin/bootstrap` instead, sending the token as `setupToken` with `email`, `password` and `organization`.
 
+## Upgrading from 3.0.0
+
+3.1.0 moves the bundled PostgreSQL to template version 4.2.0 and the bundled Redis to 4.0.0. Keep the same values file and secrets; nothing else changes on upgrade.
+
+- **Database backups are verified** (see [Backing up the bundled database](#backing-up-the-bundled-database)). If backups are on, you can also take the delete permission away from the backup credential, as in "Upgrading to 4.2.0" in the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md); the backups keep working with the credential you have.
+- **The bundled Redis refuses public access without a password.** This template never turns it on; a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` itself is refused at render.
+
 ## Upgrading from 2.0.0
 
 3.0.0 makes the setup token required and moves Infisical from v0.162.14 to v0.167.21.
@@ -303,7 +310,7 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy for the backup job: write + read, no delete
       prefix: postgres/backups
 ```
 
@@ -313,9 +320,9 @@ bundled database's identity picks up the bucket-scoped policy automatically.
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
 provider — follow the Backup Prerequisites section of the [`postgres` template docs](https://docs.controlplane.com/template-catalog/templates/postgres#backup-prerequisites).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Only a dump with a manifest is a backup.** Each run checks the upload (size, checksum, gzip
+stream, a complete dump) and only then writes `<backup>.sql.gz.manifest.json` next to it. Restore
+from a dump that has one; a dump without one is a failed run (or was taken before 3.1.0).
 
 ## Important Notes
 

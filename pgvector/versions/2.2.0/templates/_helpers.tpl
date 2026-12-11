@@ -60,6 +60,7 @@ Top-level validation - included by every rendered resource
 {{- include "pgvector.validateExtensions" . -}}
 {{- include "pgvector.validateBackupConfig" . -}}
 {{- include "pgvector.validateImage" . -}}
+{{- include "pgvector.validateMajorUpgrade" . -}}
 {{- end }}
 
 {{/*
@@ -76,6 +77,21 @@ non-version tags pass.
 {{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
 {{- if and $ver (semverCompare "<0.8.7" $ver) -}}
 {{- fail (printf "pgvector: image %s carries pgvector %s, which is open to CVE-2026-103484 (a database user who can create an IVFFlat index can run arbitrary code). Set image to pgvector/pgvector:0.8.7%s, keeping your PostgreSQL major version, or remove `image` from your values to use the chart default." $raw $ver (regexFind "-pg[0-9]+" $image | default "-pg19")) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+majorUpgrade swaps the server onto majorUpgrade.image and installs pgvector at
+the version of image, so both must be usable while it is on.
+*/}}
+{{- define "pgvector.validateMajorUpgrade" -}}
+{{- if .Values.majorUpgrade.enabled -}}
+{{- if not .Values.majorUpgrade.image -}}
+{{- fail "majorUpgrade.image is required when majorUpgrade.enabled is true: the pgautoupgrade image that converts the data in place, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie (README, \"Upgrading from 1.x\")." -}}
+{{- end -}}
+{{- if not (include "pgvector.imageExtVersion" .) -}}
+{{- fail (printf "majorUpgrade needs the pgvector version from image, but %q has no version tag. Set image to the release you move to, e.g. pgvector/pgvector:0.8.7-pg19 (README, \"Upgrading from 1.x\")." (toString .Values.image)) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

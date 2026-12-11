@@ -20,7 +20,9 @@ spec:
           value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.password'
         - name: POSTGRES_USER
           value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.username'
-      image: {{ .Values.image }}
+      {{- /* majorUpgrade swaps in the pgautoupgrade image only while it is on;
+      turning it off returns to `image`. */}}
+      image: {{ ternary .Values.majorUpgrade.image .Values.image .Values.majorUpgrade.enabled }}
       {{- /* The major-version guard (_script-guard.tpl) runs first and execs
       the image's own entrypoint, so on the pass path PostgreSQL is started
       exactly as the image would start it. */}}
@@ -60,7 +62,15 @@ spec:
             While the major-version guard holds, the probe prints the first
             lines of its message and fails, so the replica never reads ready.
             */}}
+            {{- if .Values.majorUpgrade.enabled }}
+            {{- /* While pgautoupgrade's lock file exists an upgrade is running
+            (no TCP listener yet). Reporting ready keeps the platform's startup
+            kill from interrupting it at 315 s; upstream's own healthcheck does
+            the same. */}}
+            - 'if [ -f /tmp/pg-major-guard ]; then head -n 3 /tmp/pg-major-guard; exit 1; fi; if [ -f "$PGDATA/upgrade_in_progress.lock" ]; then echo "upgrade in progress"; exit 0; fi; pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}'
+            {{- else }}
             - 'if [ -f /tmp/pg-major-guard ]; then head -n 3 /tmp/pg-major-guard; exit 1; fi; pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}'
+            {{- end }}
         failureThreshold: 18
         initialDelaySeconds: 15
         periodSeconds: 10

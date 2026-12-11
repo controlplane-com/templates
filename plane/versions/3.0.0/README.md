@@ -159,7 +159,7 @@ Plane has no bootstrap credential: whoever completes `/god-mode` first becomes t
 ```bash
 cpln port-forward {release}-plane 8080:80 --gvc {gvc}
 # open http://localhost:8080/god-mode/ and create the admin, then http://localhost:8080/ for your workspace
-cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 2.0.0 --gvc {gvc} \
+cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 3.0.0 --gvc {gvc} \
   -f values.yaml --set publicAccess.enabled=true   # the public firewall can take a few minutes to open
 ```
 
@@ -239,7 +239,7 @@ The job only uploads and never deletes old backups; expire them with a lifecycle
 
 **HA mode (`postgresHA.enabled: true`)** upgrades in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Plane already connects through that endpoint. With `postgresHA.internal_access.type: workload-list`, the list now governs only the HAProxy endpoint: keep the three Plane workloads; the database's own entries can go. Changes through Patroni's REST API on port 8008 now need user `patroni` and the database `password` (inside a member, `patronictl -c /tmp/patroni_config.yml` reads them from its configuration). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
 
-**Single-instance mode (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in [Backups](#backups); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing. If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
+**Single-instance mode (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing. If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
 
 ## Upgrading from 1.x
 
@@ -252,7 +252,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 **Stay on PostgreSQL 16:** run the upgrade with the image pinned, and keep `postgres.image: postgres:16` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you (Datastores, PostgreSQL image).
 
 ```bash
-cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 2.0.0 --gvc GVC_NAME \
+cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 3.0.0 --gvc GVC_NAME \
   -f my-values.yaml --set postgres.image=postgres:16
 ```
 

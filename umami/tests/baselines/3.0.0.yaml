@@ -32,7 +32,7 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
-# The highly available database (postgres-highly-available 3.2.0): a fresh HA install, whose new cluster runs
+# The highly available database (postgres-highly-available 4.0.0): a fresh HA install, whose new cluster runs
 # PostgreSQL 18 behind the HAProxy leader endpoint.
 variants:
   - name: ha

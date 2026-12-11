@@ -331,3 +331,100 @@ checks:
       stdout: "(?s)^LOCAL_OK\nAUTH_TYPE_UNSET$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: ha-patroni-rest-needs-credentials
+    description: >-
+      postgres-highly-available 4.0.0: a change through Patroni's REST API without credentials is refused (401)
+      and accepted with user patroni and the database password (200); on 3.2.0 the same PATCH without
+      credentials returned 200. ETCD=ANSWERS and MEMBER=REACHED are the positive controls for ha-database-internals-closed:
+      the etcd and member addresses that check probes answer a database member, an allowed workload.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PW='{pg_password}'
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PW"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Must-succeed control for ha-database-internals-closed: the member answers the same SSLRequest
+        # from a database workload, an allowed one.
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=10)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: ha-database-internals-closed
+    description: >-
+      postgres-highly-available 4.0.0: from the Aegra workload (in the GVC, not a database workload) the HAProxy
+      endpoint answers a Postgres SSLRequest (the control: Aegra's own path to the database works), while a
+      Patroni member on 5432 and an etcd member on 2379 do not answer (on 3.2.0 both answered any workload in
+      the GVC). The Aegra checks above prove the app itself works through the proxy.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-aegra"
+      container: aegra
+      script: |
+        python3 - <<'PY'
+        import socket, urllib.request
+        def ssl(host):
+            try:
+                s = socket.create_connection((host, 5432), timeout=10)
+                s.settimeout(5)
+                s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+                r = s.recv(1)
+                s.close()
+                return "REACHED" if r in (b"S", b"N") else "BLOCKED"
+            except Exception:
+                return "BLOCKED"
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=10).read().decode()
+            etcd = "REACHED" if "etcdserver" in body else "BLOCKED"
+        except Exception:
+            etcd = "BLOCKED"
+        print("PROXY=%s PATRONI=%s ETCD=%s" % (ssl("{release}-postgres-ha-proxy.{gvc}.cpln.local"),
+              ssl("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local"), etcd))
+        PY
+    expect:
+      stdout: "^PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere.
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

@@ -308,7 +308,7 @@ Only needed when backups are enabled (`postgresHA.backup.enabled` or `postgres.b
 
 1. Create your S3 bucket. Set `backup.aws.bucket` and `backup.aws.region`.
 2. If you do not have one, create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for your AWS account. Set `backup.aws.cloudAccountName`.
-3. Create an AWS IAM policy with the JSON below (replace `YOUR_BUCKET`), then set `backup.aws.policyName` to the policy's name:
+3. Create an AWS IAM policy with the JSON below (replace `YOUR_BUCKET`), then set `backup.aws.policyName` to the policy's name. The highly available database's backup needs every action listed; in single-instance mode the backup job uses only `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on the prefix, and the policy can be narrowed to those, as in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3):
 
 ```json
 {

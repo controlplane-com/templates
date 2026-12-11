@@ -61,7 +61,7 @@ cpln secret create-dictionary --name my-glitchtip-redis \
 
 Set `redis.redis.auth.fromSecret.name` to that name. To change the password later, see [Rotating the Redis password](#rotating-the-redis-password).
 
-**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments <release>-glitchtip --gvc <gvc> -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own, but GlitchTip can take up to about 12 minutes to serve again — poll rather than giving up — or clear it immediately with `cpln workload force-redeployment <release>-glitchtip --gvc <gvc>` (~90 s). The worker workload wedges the same way and needs the same treatment, and a missing Redis secret also wedges `<release>-redis` and `<release>-sentinel`.
+**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments <release>-glitchtip --gvc <gvc> -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then run `cpln workload force-redeployment <release>-glitchtip --gvc <gvc>`. The worker workload wedges the same way and needs the same treatment, and a missing Redis secret also wedges `<release>-redis` and `<release>-sentinel`.
 
 Also:
 
@@ -306,7 +306,7 @@ Only needed when backups are enabled (`postgresHA.backup.enabled` or `postgres.b
 
 1. Create your S3 bucket. Set `backup.aws.bucket` and `backup.aws.region`.
 2. If you do not have one, create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for your AWS account. Set `backup.aws.cloudAccountName`.
-3. Create an AWS IAM policy with the JSON below (replace `YOUR_BUCKET`), then set `backup.aws.policyName` to the policy's name:
+3. Create an AWS IAM policy with the JSON below (replace `YOUR_BUCKET`), then set `backup.aws.policyName` to the policy's name. The highly available database's backup needs every action listed; in single-instance mode the backup job uses only `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on the prefix, and the policy can be narrowed to those, as in the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3):
 
 ```json
 {
@@ -437,7 +437,7 @@ GlitchTip is briefly unavailable while it restarts. Redis and Sentinel need no r
 - **Patroni REST API changes need the database credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).
-- **The default HA stack takes about six and a half minutes to converge**, and the worker crash-loops with `Connection reset by peer` for the first several minutes while Patroni elects a database leader. This is expected and self-correcting — do not treat it as a failed install.
+- **The default HA stack takes several minutes to converge on first install**, and the worker crash-loops with `Connection reset by peer` until Patroni elects a database leader. This is expected and self-correcting: wait for `cpln workload get-deployments RELEASE_NAME-glitchtip-worker --gvc GVC_NAME` to report ready before treating it as a failed install, and read the worker logs if it does not.
 - **Create the prerequisite secrets before installing** (auth, database credentials and, with Redis enabled, the Redis password). A missing prerequisite secret leaves the workloads waiting on something that does not exist, with zero log lines — see Prerequisites for how to diagnose it.
 - **Never rotate `secretKey` on a live install unless you intend to** — it logs every user out and invalidates password-reset links in flight. Nothing is corrupted, but everyone has to sign in again.
 - **Changing the Redis password takes more than a secret edit** — the Sentinels keep the old one; follow [Rotating the Redis password](#rotating-the-redis-password).

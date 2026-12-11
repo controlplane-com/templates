@@ -135,7 +135,7 @@ checks:
     description: >-
       Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
       patroni and the credentials secret's password (200); the etcd address probed by
-      database-internals-closed-to-hatchet answers this member (its positive control). Through 1.0.0
+      database-internals-closed-to-hatchet answers this member, and so does the member address it probes (its positive controls). Through 1.0.0
       (postgres-highly-available 3.2.0) the call without credentials returned 200.
     issue: "#5592"
     since: 2.0.0
@@ -167,10 +167,21 @@ checks:
             etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
         except Exception:
             etcd = "SILENT"
-        print("NOCRED=%s CRED=%s ETCD=%s" % (patch(False), patch(True), etcd))
+        # Positive control for the member probe of database-internals-closed-to-*: the same address and
+        # SSLRequest answer a database member (an allowed workload).
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
         PY
     expect:
-      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS$"
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
     # An exec can land on a member that is still restarting after an upgrade.
     retries: 12
     retryDelaySeconds: 20

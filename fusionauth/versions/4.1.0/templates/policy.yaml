@@ -1,0 +1,17 @@
+kind: policy
+name: {{ include "fusionauth.policy.name" . }}
+description: FusionAuth policy
+tags:
+  {{- include "fusionauth.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "fusionauth.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "fusionauth.secretStartup.name" . }}
+  - //secret/{{ include "fusionauth.secretKickstart.name" . }}
+  # Prerequisite secrets the user creates — granted by name, nothing broader.
+  - //secret/{{ include "fusionauth.secretPostgres.name" . }}
+  - //secret/{{ include "fusionauth.secretAdmin.name" . }}

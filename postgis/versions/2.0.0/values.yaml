@@ -1,4 +1,4 @@
-image: postgis/postgis:18-3.6
+image: postgis/postgis:19-3.7 # PostgreSQL 19 + PostGIS 3.7 for new installs. Upgrading a 1.x release: set postgis/postgis:18-3.6, its data's major (README, "Upgrading from 1.x")
 
 resources:
   minCpu: 200m
@@ -25,9 +25,9 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
-backup: # compatible with Postgis 17+
+backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.1.0 # tag 18.1.0 = Postgres 18, 17.1.0 = Postgres 17
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 18
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
@@ -53,3 +53,18 @@ internalAccess: # Sets the internal firewall scope - if set to none, replicas wi
   workloads:  # Note: can only be used if type is same-gvc or workload-list
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+# In-place upgrade of an older data directory (PostgreSQL 18 or earlier) to PostgreSQL 19 (README, "Upgrading
+# from 1.x"). true: the server runs the pgautoupgrade image, which converts the data in place and then serves it;
+# PostGIS for both majors is installed at start, at the series of `image`. Set it back to false once the logs
+# show "Upgrade to PostgreSQL 19 complete"; the server then runs `image`.
+majorUpgrade:
+  enabled: false
+  image: pgautoupgrade/pgautoupgrade:19.0-trixie
+
+# How the major-version boot guard names the fix in its log. Leave these alone.
+upgradeHint:
+  imageKey: image
+  consoleField: "Upgrade > Server > PostGIS image"
+  moveHow: turn on majorUpgrade.enabled
+  readme: 'README, "Upgrading from 1.x"'

@@ -4,7 +4,7 @@ Creates a single replica PostGIS database with a dedicated persistent volume. Po
 
 ### Architecture
 
-- **Stateful PostGIS workload** (`RELEASE_NAME-postgis`) — one PostgreSQL 18 + PostGIS 3.6 replica on `5432`.
+- **Stateful PostGIS workload** (`RELEASE_NAME-postgis`) — one PostgreSQL 19 + PostGIS 3.7 replica on `5432`. A start-up guard refuses to start PostgreSQL on a data directory from another major version unless you turn on the in-place upgrade (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Volume set** (`RELEASE_NAME-postgis-vs`) — `PGDATA`, with optional autoscaling, snapshotted daily and kept 7 days by default (`volumeset.snapshots`).
 - **Identity and policy** — grants `reveal` on exactly the credentials secret you create, plus the backup config secret and Cloud Account binding when backups are on.
 - **Backup config secret** *(optional)* — the bucket and region only; created when `backup.enabled`.
@@ -44,6 +44,22 @@ Note this is `get-deployments` — plain `cpln workload get` has no `versions` f
 <b>Upgrading from 1.3.x:</b> delete `config.username`, `config.password` and `config.database` from your values and create the secret instead, using the credentials the database <b>already has</b> — they were applied when the data directory was first initialised, and a new value in the secret will not change them. An upgrade that still carries the old keys is refused at render. If the workload then stays at "transitioning to version …" with "not allowed to reveal the secret" in its deployment status, run `cpln workload force-redeployment RELEASE_NAME-postgis --gvc GVC_NAME` to resume it.
 
 ### Configuration
+
+**Image** — the tag is `{PostgreSQL major}-{PostGIS version}`. The PostgreSQL major is fixed once the volume holds data:
+```yaml
+image: postgis/postgis:19-3.7 # PostgreSQL 19 + PostGIS 3.7 for new installs. Upgrading a 1.x release: set postgis/postgis:18-3.6, its data's major (README, "Upgrading from 1.x")
+```
+
+**In-place major upgrade** — converts an older data directory to PostgreSQL 19 (see [Upgrading from 1.x](#upgrading-from-1x)):
+```yaml
+# In-place upgrade of an older data directory (PostgreSQL 18 or earlier) to PostgreSQL 19 (README, "Upgrading
+# from 1.x"). true: the server runs the pgautoupgrade image, which converts the data in place and then serves it;
+# PostGIS for both majors is installed at start, at the series of `image`. Set it back to false once the logs
+# show "Upgrade to PostgreSQL 19 complete"; the server then runs `image`.
+majorUpgrade:
+  enabled: false
+  image: pgautoupgrade/pgautoupgrade:19.0-trixie
+```
 
 **Database credentials** — set a username, password, and database name:
 ```yaml
@@ -93,6 +109,65 @@ Once deployed, PostGIS will be reachable at:
 ```
 RELEASE_NAME-postgis.GVC_NAME.cpln.local:5432
 ```
+
+## Upgrading from 1.x
+
+New installs of 2.0.0 run PostgreSQL 19 with PostGIS 3.7. A 1.x release's data directory is PostgreSQL 18,
+and a data directory only starts under the major version that created it. If a PostgreSQL 19 image meets
+an 18 data directory, the container does not start PostgreSQL and changes nothing on the volume: the
+replica stays not ready, and the logs repeat a `[pg-guard] REFUSING TO START` message with the exact fix.
+
+**Move to PostgreSQL 19 in place** (recommended; same release, clients unchanged; the server is down while
+the data is converted):
+
+1. Take a backup, or check that the latest volume snapshot is recent.
+2. Upgrade with the in-place upgrade on. The server starts on the
+   [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image, installs PostGIS for
+   PostgreSQL 18 and 19 at the series of `image` (it needs outbound HTTPS to `apt.postgresql.org` and
+   `deb.debian.org`), runs `pg_upgrade --link` on the volume, updates the PostGIS extensions and then
+   serves the converted data on PostgreSQL 19:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set majorUpgrade.enabled=true
+   ```
+3. Wait for the end of the conversion in the logs:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgis"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+4. Upgrade again with `majorUpgrade.enabled: false` and without an `image` pin, so the server moves to
+   `postgis/postgis:19-3.7`. Keep the upgrade off in your values from then on.
+
+The conversion keeps your indexes as they are (no reindex) and refreshes the planner statistics of every
+database before the server accepts connections. While it runs the replica reports ready, so the platform
+does not restart it part-way.
+
+**PostGIS 3.7 no longer ships `postgis_tiger_geocoder`.** The 1.x images created it in the first database
+by default, and after the upgrade it stays at its old version and cannot be updated. If you do not use the
+TIGER geocoder, drop it: `DROP EXTENSION postgis_tiger_geocoder CASCADE;` (this also drops its `tiger` and
+`tiger_data` schemas).
+
+**If the upgrade is interrupted** before the conversion finished (the server restarted part-way, or
+`pg_upgrade` stopped on something it cannot convert), the server does not start again on its own: the logs
+repeat `[pg-upgrade] HOLDING` (or `[pg-guard] HOLDING` once the upgrade is turned off), and the original
+PostgreSQL 18 files are in `PGDATA/old`. Read why it stopped, then put the files back and start on 18:
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgis"} |= "pg_upgrade"' --since 1h
+cpln workload exec RELEASE_NAME-postgis --gvc GVC_NAME --container postgis -- bash -c \
+  'cd "$PGDATA" && rm -rf new && mv old/* . && rmdir old && { [ ! -f global/pg_control.old ] || mv global/pg_control.old global/pg_control; } && rm -f upgrade_in_progress.lock && cat PG_VERSION'
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+  --set majorUpgrade.enabled=false --set image=postgis/postgis:18-3.6
+```
+
+Fix the cause the logs named, then run the in-place upgrade again. A `[pg-upgrade] HOLDING: could not
+install PostGIS` message stops before anything on the volume changes: allow the outbound traffic and
+upgrade again. An upgrade interrupted after the conversion finished needs nothing: the next start clears
+its lock and serves the PostgreSQL 19 data.
+
+**Stay on PostgreSQL 18 with this chart:** upgrade with `--set image=postgis/postgis:18-3.6` and keep that
+pin in your values file for every later upgrade (`cpln helm upgrade` does not reuse the release's values).
+Keep `backup.image` on a PostgreSQL 19 client; it backs up an 18 server too.
 
 ## Backing Up
 
@@ -192,7 +267,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ### Restoring Backup
 
-Each backup is a gzip-compressed `pg_dumpall` script; replay it against the `postgres` maintenance database as the superuser from your credentials secret. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-postgis 5432:5432 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname. `already exists` errors for the role and database the server created at first boot are expected.
+Each backup is a gzip-compressed `pg_dumpall` script, written by a PostgreSQL 19 client; replay it with a `psql` of version 19 or later against the `postgres` maintenance database as the superuser from your credentials secret. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-postgis 5432:5432 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname. `already exists` errors for the role and database the server created at first boot are expected.
 
 S3
 ```SH

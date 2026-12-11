@@ -1,14 +1,14 @@
 apiVersion: v2
 name: postgis
-description: PostGIS database app running on Control Plane
+description: Single-replica PostgreSQL 19 with PostGIS for spatial data, with optional backups
 
 type: application
-version: 1.5.0
-appVersion: "18-3.6"
+version: 2.0.0
+appVersion: "19-3.7"
 
 annotations:
   created: "2024-11-19"
-  lastModified: "2026-11-25"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:

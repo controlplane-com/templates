@@ -110,6 +110,22 @@ app.cpln.io/instance: {{ .Release.Name }}
 {{- if not .Values.config.credentialsSecretName -}}
 {{- fail "postgis: config.credentialsSecretName is required — it names the `dictionary` secret holding `username`, `password` and `database`. Create that secret BEFORE installing; see Prerequisites in the README." -}}
 {{- end -}}
+{{- include "postgis.validateMajorUpgrade" . -}}
+{{- end -}}
+
+{{/*
+majorUpgrade swaps the server onto majorUpgrade.image and installs PostGIS at
+the series of image, so both must be usable while it is on.
+*/}}
+{{- define "postgis.validateMajorUpgrade" -}}
+{{- if .Values.majorUpgrade.enabled -}}
+{{- if not .Values.majorUpgrade.image -}}
+{{- fail "majorUpgrade.image is required when majorUpgrade.enabled is true: the pgautoupgrade image that converts the data in place, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie (README, \"Upgrading from 1.x\")." -}}
+{{- end -}}
+{{- if not (include "postgis.imageExtVersion" .) -}}
+{{- fail (printf "majorUpgrade needs the PostGIS series from image, but %q has none in its tag. Set image to the release you move to, e.g. postgis/postgis:19-3.7 (README, \"Upgrading from 1.x\")." (toString .Values.image)) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*

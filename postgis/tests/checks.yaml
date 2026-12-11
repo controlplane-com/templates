@@ -71,3 +71,79 @@ checks:
         [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (rows for {installed_version}: ${n:-none})"
     expect:
       stdout: "^PERSISTED$"
+    # An in-place major upgrade reports ready while it converts the data (2.0.0), before TCP opens.
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: fresh-is-19
+    description: A fresh install runs PostgreSQL 19 with PostGIS 3.7.
+    since: 2.0.0
+    scenarios: "^install "
+    exec:
+      workload: "{pg_workload}"
+      container: postgis
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'show server_version_num')"
+        echo "POSTGIS=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select extversion from pg_extension where extname = 'postgis'")"
+    expect:
+      stdout: "(?s)^SERVER_VERSION_NUM=19[0-9]{4}$.*^POSTGIS=3\\.7\\."
+
+  - id: guard-passes
+    description: >-
+      On a matching data directory the major-version guard hands over to PostgreSQL: no guard file, and
+      postgres is PID 1 (the guard exec'd the image's entrypoint). The control for guard-holds.
+    since: 2.0.0
+    scenarios: "^(?!upgrade 1\\.5\\.0 )"
+    exec:
+      workload: "{pg_workload}"
+      container: postgis
+      shell: bash
+      script: |
+        [ -e /tmp/pg-major-guard ] && echo GUARD_FILE_PRESENT || echo NO_GUARD_FILE
+        echo "PID1=$(cat /proc/1/comm)"
+    expect:
+      stdout: "(?s)^NO_GUARD_FILE$.*^PID1=postgres$"
+
+  - id: guard-holds
+    description: >-
+      A plain upgrade of a 1.x release onto PostgreSQL 18 data is held by the guard: the data directory is
+      still 18, no postgres process runs, and the guard file names the exact pin.
+    since: 2.0.0
+    phase: refused
+    exec:
+      workload: "{pg_workload}"
+      container: postgis
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        grep -qx postgres /proc/[0-9]*/comm && echo POSTGRES_RUNNING || echo NO_POSTGRES
+        cat /tmp/pg-major-guard
+    expect:
+      stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set image=postgis/postgis:18-3.6"
+    retries: 8
+
+  - id: upgraded-in-place
+    description: >-
+      The 1.5.0 release, refused on its PostgreSQL 18 data and then upgraded with majorUpgrade.enabled, runs
+      PostgreSQL 19 on data converted to 19, PostGIS was updated to 3.7, and the upgrade's lock and work
+      directories are gone.
+    since: 2.0.0
+    scenarios: "^upgrade 1\\.5\\.0 "
+    exec:
+      workload: "{pg_workload}"
+      container: postgis
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'show server_version_num')"
+        echo "POSTGIS=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select extversion from pg_extension where extname = 'postgis'")"
+        ls -d "$PGDATA"/old "$PGDATA"/new "$PGDATA"/upgrade_in_progress.lock 2>/dev/null || echo NO_LEFTOVERS
+    expect:
+      stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^POSTGIS=3\\.7\\..*^NO_LEFTOVERS$"
+    retries: 8
+    retryDelaySeconds: 15

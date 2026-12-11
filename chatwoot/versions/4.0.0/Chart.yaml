@@ -2,12 +2,12 @@ apiVersion: v2
 name: chatwoot
 description: Chatwoot customer engagement platform — live chat and shared inbox, backed by PostgreSQL and Redis
 type: application
-version: 3.0.0
+version: 4.0.0
 appVersion: "4.16.2-ce"
 
 annotations:
   created: "2026-08-05"
-  lastModified: "2026-12-04"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:
@@ -16,10 +16,10 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres-highly-available
     alias: postgresHA
-    version: 3.2.0
+    version: 4.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgresHA.enabled
   - name: postgres
-    version: 4.1.0
+    version: 4.2.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgres.enabled

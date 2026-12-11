@@ -126,30 +126,17 @@ For the cron job to have access to a S3 bucket, ensure the following prerequisit
 
 2. If you do not have a Cloud Account set up, refer to the docs to [Create a Cloud Account](https://docs.controlplane.com/guides/create-cloud-account). Update the value `cloudAccountName`.
 
-3. Create a new AWS IAM policy with the following JSON (replace `YOUR_BUCKET_NAME`)
+3. Create the backup IAM policy with the following JSON (replace `BUCKET_NAME`, and `PREFIX` with your `postgres.backup.aws.prefix`, e.g. `postgres/backups`). The job can write and read back its uploads to verify them, and cannot delete:
 
 ```JSON
 {
     "Version": "2012-10-17",
     "Statement": [
         {
+            "Sid": "WriteAndVerifyPostgresBackups",
             "Effect": "Allow",
-            "Action": [
-                "s3:GetObject",
-                "s3:PutObject",
-                "s3:DeleteObject",
-                "s3:ListBucket",
-                "s3:GetObjectVersion",
-                "s3:DeleteObjectVersion",
-                "s3:GetBucketLocation",
-                "s3:AbortMultipartUpload",
-                "s3:ListBucketMultipartUploads",
-                "s3:ListMultipartUploadParts"
-            ],
-            "Resource": [
-                "arn:aws:s3:::YOUR_BUCKET_NAME",
-                "arn:aws:s3:::YOUR_BUCKET_NAME/*"
-            ]
+            "Action": ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"],
+            "Resource": "arn:aws:s3:::BUCKET_NAME/PREFIX/*"
         }
     ]
 }
@@ -167,11 +154,11 @@ For the cron job to have access to a GCS bucket, ensure the following prerequisi
 
 2. If you do not have a Cloud Account set up, refer to the docs to [Create a Cloud Account](https://docs.controlplane.com/guides/create-cloud-account). Update the value `cloudAccountName`.
 
-**Important**: You must add the `Storage Admin` role to the created GCP service account.
+**Important**: You must add the `Storage Admin` role to the created GCP service account. The chart then gives the backup job only Storage Object Creator and Storage Object Viewer on the bucket, so it cannot delete backups.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+Old backups are removed either by the postgres template's **retention cleanup** (`postgres.backup.retention`, AWS S3 and MinIO, with its own credential; see its [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)) or by a **lifecycle rule** on the bucket (any provider). Use one, not both. For a lifecycle rule, expire objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `postgres/backups/`; change it if you changed `postgres.backup.<provider>.prefix`.
 
@@ -201,7 +188,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ### Restoring Backup
 
-Run the following command from a client with access to the bucket and to the database (the internal hostname resolves only inside the GVC). `USERNAME` and `PASSWORD` are the `username` and `password` keys of your database credentials secret (`cpln secret reveal my-fusionauth-db-credentials -o yaml`).
+Run the following command from a client with access to the bucket and to the database (the internal hostname resolves only inside the GVC). Pick a backup with a `.manifest.json` next to it: the job writes one only after checking the upload. `USERNAME` and `PASSWORD` are the `username` and `password` keys of your database credentials secret (`cpln secret reveal my-fusionauth-db-credentials -o yaml`).
 S3
 ```SH
 export PGPASSWORD="PASSWORD"
@@ -231,6 +218,10 @@ gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 
 unset PGPASSWORD
 ```
+
+## Upgrading from 4.0.0
+
+4.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace the IAM policy's JSON with the one in [AWS S3](#aws-s3) step 3 (for MinIO, a new writer user and secret as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential); Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
 
 ## Upgrading from 3.0.0
 
@@ -325,4 +316,4 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - [FusionAuth Kickstart](https://fusionauth.io/docs/get-started/download-and-install/development/kickstart)
 - [FusionAuth API keys](https://fusionauth.io/docs/apis/authentication#managing-api-keys)
 - [FusionAuth configuration reference](https://fusionauth.io/docs/reference/configuration)
-- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md)
+- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md)

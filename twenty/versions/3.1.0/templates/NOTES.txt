@@ -1,0 +1,44 @@
+Twenty {{ .Chart.Version }} is deploying as {{ include "twenty.name" . }} and {{ include "twenty.worker.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+
+  Status:   cpln workload get-deployments {{ include "twenty.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  Database: {{ include "twenty.postgres.host" . }}:5432
+{{- if not .Values.publicAccess.enabled }}
+
+PRIVATE: no public endpoint. The first person to sign up creates the only workspace and owns the CRM,
+so claim it before you go public (README, "First run"):
+  1. cpln port-forward {{ include "twenty.name" . }} 3000:3000 --gvc {{ .Values.global.cpln.gvc }}
+  2. Open http://localhost:3000 and sign up. Further sign-ups are then refused.
+{{- if .Values.twenty.serverUrl }}
+     twenty.serverUrl is set, so the web app calls {{ .Values.twenty.serverUrl }} instead: leave it empty to claim.
+{{- end }}
+  3. To go public, put publicAccess.enabled: true in your values file and upgrade (twenty.serverUrl only
+     for a custom domain), then sign in at the public URL with the same account. Keep it in the file:
+     an upgrade without it closes the endpoint again.
+UPGRADED A PUBLIC 2.x RELEASE? 3.0.0 defaults to private, so its public endpoint is now closed: add
+publicAccess.enabled: true to your values file and upgrade again (README, "Upgrading from 2.x").
+{{- end }}
+{{- if .Values.postgresHA.enabled }}
+
+UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster
+keeps PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members
+restart one after another. With AWS backups, the backup identity no longer carries
+aws::ReadOnlyAccess: your bucket IAM policy needs the full action list in the README.
+  To move an existing cluster to PostgreSQL 18: README, "Upgrading from 1.x".
+{{- else if .Values.postgres.enabled }}
+
+UPGRADING A 1.x RELEASE? This chart's single-instance PostgreSQL defaults to PostgreSQL 19, and a
+1.x release's data directory is PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19
+server REFUSES to start on it, and your data stays untouched.
+{{- if regexMatch ":19([.-]|$)" .Values.postgres.image }}
+  If `cpln workload get-deployments {{ .Release.Name }}-postgres --gvc {{ .Values.global.cpln.gvc }}` stays not ready and
+  the logs say "REFUSING TO START", run this upgrade again with --set postgres.image=postgres:18
+  (the major the logs name), and keep that image in your values for every later upgrade.
+{{- else if regexMatch ":[0-9]+([.-][^@]*)?$" .Values.postgres.image }}
+  This release runs {{ .Values.postgres.image }}: the server stays on that major. Keep postgres.image in
+  your values for every later upgrade.
+{{- else }}
+  This release runs {{ .Values.postgres.image }}. If the database stays not ready and the logs say
+  "REFUSING TO START", set postgres.image to the image the logs name and keep it in your values.
+{{- end }}
+  To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (in place with postgres.majorUpgrade.enabled, or a copy into a new release).
+{{- end }}

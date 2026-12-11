@@ -71,3 +71,4 @@
   reset links stay pinned. Reflected to the requester only, so no stored/emailed poisoning; dropping the flag would
   send in-GVC callers to the public URL. Internal backchannel URL is `http://REL-keycloak.GVC.cpln.local/...` (no
   `:8080`). Probes declare `scheme: HTTP` and liveness `successThreshold: 1` (stored defaults, drift-diff).
+- **3.1.0** (2026-12, work item 5864): bundled `postgres` 4.1.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.

@@ -246,7 +246,7 @@ checks:
       A 1.0.0 release upgraded with postgres.image pinned to pgvector/pgvector:0.8.7-pg18 runs PostgreSQL 18 on
       its original data directory, with the pgvector extension still available. The counterpart of fresh-is-19.
     since: 2.0.0
-    scenarios: "^upgrade 1\\.0\\.0 "
+    scenarios: "^upgrade 1\\.0\\.0 (?!.*\\[in-place\\])"
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -330,4 +330,27 @@ checks:
     expect:
       stdout: "(?s)^LOCAL_OK\nAUTH_TYPE_UNSET$"
     retries: 4
+    retryDelaySeconds: 15
+
+  - id: upgraded-in-place
+    description: >-
+      A 1.0.0 release (pgvector on PostgreSQL 18), refused by the guard and then upgraded with
+      postgres.majorUpgrade.enabled, runs PostgreSQL 19 on a converted data directory with pgvector 0.8.7
+      still installed in the database and no upgrade leftovers.
+    since: 3.1.0
+    scenarios: "\\[in-place\\]"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD="$POSTGRES_PASSWORD"
+        H=$(hostname -i | awk '{print $1}')
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c 'show server_version_num')"
+        echo "VECTOR=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c "select extversion from pg_extension where extname = 'vector'")"
+        ls -d "$PGDATA"/old "$PGDATA"/new "$PGDATA"/upgrade_in_progress.lock 2>/dev/null || echo NO_LEFTOVERS
+    expect:
+      stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^VECTOR=0\\.8\\.7$.*^NO_LEFTOVERS$"
+    retries: 8
     retryDelaySeconds: 15

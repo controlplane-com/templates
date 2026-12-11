@@ -69,3 +69,4 @@ Prerequisite secrets (create BEFORE install; commands are verbatim-verified):
 - Backups are now usable on the default image (the subchart's backup needs PG 17+; 1.x on 16 could not use them).
 - Benign log noise: repeated `Invalid License Key:Parse error` (free-tier license checks) and `npm warn using --force` from the upstream entrypoint.
 - **Untested gap carried into v1:** an actual authored ToolJet *workflow* execution on the external Redis (queue coordination itself is proven).
+- **3.1.0** (2026-12, work item 5864): bundled `postgres` 4.1.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on. A 1.x release is on PostgreSQL 16: the same switch converts 16 → 19.

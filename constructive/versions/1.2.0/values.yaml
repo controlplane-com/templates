@@ -62,7 +62,7 @@ postgres:
 
   backup: # pass-through to the postgres template's backup feature
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; backs up this PostgreSQL 18 server
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client; backs up this PostgreSQL 18 server
     schedule: "0 2 * * *" # daily at 2am UTC
     resources:
       cpu: 100m

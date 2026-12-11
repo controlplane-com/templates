@@ -2,7 +2,7 @@ apiVersion: v2
 name: constructive
 description: Constructive pgpm Postgres modules with an auto-generated GraphQL API and row-level security
 type: application
-version: 1.1.0
+version: 1.2.0
 appVersion: "08e422d"
 
 dependencies:
@@ -10,10 +10,10 @@ dependencies:
     version: 1.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres
-    version: 4.1.0
+    version: 4.2.0
     repository: "oci://ghcr.io/controlplane-com/templates"
 
 annotations:
   created: "2026-11-04"
-  lastModified: "2026-12-02"
+  lastModified: "2026-12-11"
   createsGvc: false

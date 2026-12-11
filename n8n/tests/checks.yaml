@@ -328,7 +328,7 @@ checks:
           const etcd = (await get('http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version')).includes('etcdserver') ? 'REACHED' : 'BLOCKED';
           const proxy = await ssl('{release}-postgres-ha-proxy.{gvc}.cpln.local');
           const member = await ssl('replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local');
-          console.log(`APP=${app} PROXY=${proxy} PATRONI=${member} ETCD=${etcd}`);
+          console.log('APP=' + app + ' PROXY=' + proxy + ' PATRONI=' + member + ' ETCD=' + etcd);
         })();
         EOF
         node /tmp/e2e-lockdown.js '"status" *: *"ok"' 'http://localhost:5678/healthz/readiness'

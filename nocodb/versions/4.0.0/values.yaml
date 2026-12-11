@@ -153,7 +153,7 @@ postgres:
 
   backup:                     # optional database backups — see README storage setup
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0   # PostgreSQL 19 client; also backs up a server pinned to 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0   # PostgreSQL 19 client, verifies each upload; also backs up a server pinned to 18
     schedule: "0 2 * * *"     # daily at 2am UTC
     resources:
       cpu: 100m
@@ -176,10 +176,29 @@ postgres:
       # only when this backup is enabled with provider: minio. See README storage setup.
       credentialsSecretName: my-nocodb-minio-credentials
       prefix: postgres/backups
+    # Optional cleanup job with its own credential that deletes old verified backups (aws | minio only);
+    # starts in dry run. See the postgres README, "Backup retention".
+    retention:
+      enabled: false
+      dryRun: true            # true = only log what would be deleted
+      schedule: "0 8 * * *"   # daily at 8am UTC, some hours after the backup
+      keepDaily: 7
+      keepWeekly: 4
+      maxAgeHours: 36         # delete nothing (and fail) if the newest verified backup is older than this
+      resources:
+        cpu: 100m
+        memory: 128Mi
+      aws:
+        policyName: my-nocodb-pg-cleanup-policy   # list + read + delete, no write; not the backup's policy
+      minio:
+        # REQUIRED prerequisite dictionary secret (accessKey, secretKey) of a list/read/delete user,
+        # only when retention is on with provider: minio. Not the backup's keys.
+        credentialsSecretName: my-nocodb-minio-cleanup-credentials
 
 # ─── Database: Highly Available PostgreSQL (opt-in) ───────────────
 # Deploys the postgres-highly-available template: 3 Patroni replicas, 3 etcd
-# replicas, and an HAProxy leader endpoint NocoDB connects to. Recommended for
+# replicas, and an HAProxy leader endpoint NocoDB connects to (the members and
+# etcd admit only this release's own database workloads). Recommended for
 # production. Enable this and set postgres.enabled: false. New clusters run
 # PostgreSQL 18; a cluster created by an earlier version of this chart keeps
 # PostgreSQL 17 (README, "Upgrading from 1.x").

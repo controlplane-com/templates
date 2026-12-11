@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database settings step, which holds the server, storage and network of the same database.
@@ -34,7 +34,7 @@ imports:
       - volumeset
       - internalAccess
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -53,16 +53,19 @@ imports:
       - config.credentialsSecretName
       # Directus connects to the HAProxy leader endpoint directly: a pooler in front of it would sit unused.
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Directus's tested paths (yamlOnly below).
+      - adopt
     override:
       volumeset.capacity:
         description: >-
           Per member. A quarter of it caps the WAL that replication slots may hold back.
       internal_access.type:
         description: >-
-          Directus connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the
-          Directus workload under Allowed workloads.
+          Who can connect to the HAProxy endpoint. Directus connects through it like any other workload: keep Same
+          GVC, or add the Directus workload under Allowed workloads. The database members and etcd admit only this
+          release's own database workloads.
   - template: redis
-    version: 3.9.2
+    version: 4.0.0
     when: self.redis.enabled
     title: Redis
     # Its remaining steps only apply to production mode, which the chart refuses; in dev mode every setting
@@ -1035,6 +1038,10 @@ yamlOnly:
     reason: Directus connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Directus connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Directus starts on an empty database or its own release's data; adopting an existing PostgreSQL data volume
+      is not supported here.
   - path: redis.redis.auth.password.enabled
     reason: The chart refuses a plaintext Redis password (it would land in the release); use Require a Redis password with a secret.
   - path: redis.redis.publicAccess

@@ -21,3 +21,9 @@ server REFUSES to start on it, and your data stays untouched.
 {{- end }}
   To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (dump and restore).
 {{- end }}
+{{- if .Values.postgresHA.enabled }}
+
+Highly available database: from 3.0.0 its members and etcd accept connections only from this
+release's own workloads. Connect through {{ include "directus.postgres.host" . }}:5432, never a member
+(README, "Upgrading from 2.x").
+{{- end }}

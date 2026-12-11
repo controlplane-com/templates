@@ -76,7 +76,7 @@ steps:
           as pgvector/pgvector:0.8.7-pg19.
       - rule: >-
           oldSelf == null || !has(oldSelf.image) || self.majorUpgrade.enabled ||
-          (has(oldSelf.majorUpgrade) && oldSelf.majorUpgrade.enabled) ||
+          oldSelf.majorUpgrade.enabled == true ||
           imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) == imageMajor(oldSelf.image)
         severity: warning

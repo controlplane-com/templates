@@ -214,7 +214,7 @@ steps:
       # imageMajor(), which reads the tag's leading digits (the pgvector version, 0). A tag without one
       # is not judged. The chart's boot guard refuses a mismatch at runtime; this stops it in the wizard.
       - rule: >-
-          oldSelf == null || self.majorUpgrade.enabled || (has(oldSelf.majorUpgrade) && oldSelf.majorUpgrade.enabled) ||
+          oldSelf == null || self.majorUpgrade.enabled || oldSelf.majorUpgrade.enabled == true ||
           size(('-' + self.image.split(':')[size(self.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))) == 0 || size(('-' + oldSelf.image.split(':')[size(oldSelf.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))) == 0 ||
           ('-' + self.image.split(':')[size(self.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))[0].split('-')[0] == ('-' + oldSelf.image.split(':')[size(oldSelf.image.split(':')) - 1]).split('-pg').filter(x, x.matches('^[0-9]+(-|$)'))[0].split('-')[0]
         severity: warning

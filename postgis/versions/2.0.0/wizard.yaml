@@ -185,7 +185,7 @@ steps:
           The in-place upgrade installs PostGIS at the series in this image's tag. Use a tag such as
           postgis/postgis:19-3.7.
       - rule: >-
-          oldSelf == null || self.majorUpgrade.enabled || (has(oldSelf.majorUpgrade) && oldSelf.majorUpgrade.enabled) ||
+          oldSelf == null || self.majorUpgrade.enabled || oldSelf.majorUpgrade.enabled == true ||
           imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) == imageMajor(oldSelf.image)
         severity: warning

@@ -13,7 +13,7 @@
 | Resource | Purpose |
 |---|---|
 | workload `{release}-searxng` (standard, HTTP :8080) | the app; granian serving `searx.webapp` |
-| dependency `redis` subchart (optional, on by default) | limiter counters and shared state — **not** a cache of results |
+| dependency `redis` subchart 4.0.0 since 1.3.0 (optional, on by default) | limiter counters and shared state — **not** a cache of results |
 | secret `{release}-searxng-settings` (opaque, file mount) | rendered `settings.yml` at `/etc/searxng/settings.yml` |
 | inline start script (container `args`, `_script-startup.tpl`) | gates the boot on the datastore and/or applies the `/metrics` password — present when `redis.enabled` or `metrics.secretName`. 1.0.0 mounted it from a `{release}-searxng-startup` secret; 1.1.0 inlines it (every `$` doubled) |
 | *user-created* opaque secret | the signing key — a prerequisite, **not** created by the chart |
@@ -40,3 +40,4 @@
 - **Rotating the signing key invalidates every saved preference cookie**, so it is not a routine operation.
 - **The redis dependency runs 1 master + 1 sentinel**, unlike the 3+3 every other parent in the catalog uses. Proven healthy, and chart validation rejects `redis.redis.replicas != 1` — SearXNG's valkey client is not Sentinel-aware and must reach the master directly, so extra replicas would be read-only and would silently break the limiter.
 - **1.2.0 (2026-12-02): bundled redis 3.6.0 → 3.9.2.** No value changes (already `redis:8` and `maxCpu`/`maxMemory`); the Redis backup identity no longer carries `cpln-connector` (work item 5619). Wizard docs links moved off steps (lint DOCS_ON_STEP). E2E onboarded: `searxng/tests/` (JSON search answers; `[limiter]` variant: bot 429, browser 200, counters in Redis; upgrade from 1.1.0); `driftBlocks: true`. Open lint warning PREREQUISITES_SPLIT (metrics secret on the Search step) carried from 1.1.0.
+- **1.3.0 (2026-12-11, dependency sweep, minor): bundled redis 3.9.2 → 4.0.0.** Redis 4.0.0 refuses public access without a password; the template never exposes Redis (SearXNG talks to the master on 6379, which public access would move), so only a values file passing `redis.*.publicAccess` through itself is affected. Render identical to 1.2.0 apart from chart-version labels. Baseline upgrades from 1.2.0. PREREQUISITES_SPLIT warning still carried.

@@ -246,7 +246,7 @@ unset PGPASSWORD
 
 A 2.x release upgraded to 4.0.0 needs the admin secret too, and everything in [Upgrading from 3.0.0](#upgrading-from-3-0-0) applies to it. The rest of this section covers the database.
 
-New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -258,7 +258,37 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
-**Move to PostgreSQL 19, side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:18` in place of the keys shown there.
+
+**Or move to PostgreSQL 19 side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
 
 1. Install this version as a NEW release in the same GVC with the **same** `postgres.config.credentialsSecretName` (the copied database role keeps the old password) and, if you set it, the same `image` as the old release. It needs its own admin secret (it can be the same one): Kickstart creates an administrator and API key in the new database, and the copy in step 3 replaces them with the old release's.
 2. Once `NEW_RELEASE-fusionauth` is ready, stop both FusionAuth workloads, so nothing writes to either database (the databases keep running):

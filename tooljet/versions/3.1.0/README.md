@@ -225,7 +225,7 @@ The Console upgrade wizard keeps the installed setting for you. If a release tur
 
 ## Upgrading from 1.x
 
-New installs of this version run the bundled PostgreSQL on 19. A 1.x release's data directory was created by PostgreSQL 16, and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, ToolJet waits for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+New installs of this version run the bundled PostgreSQL on 19. A 1.x release's data directory was created by PostgreSQL 16, and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, ToolJet waits for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -239,7 +239,37 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Rename the Redis and Sentinel limits:** since 2.0.0 the bundled Redis is template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
 
-**Move to PostgreSQL 19, side by side** (ToolJet gets a new endpoint and cannot write while the copy runs). Everything ToolJet keeps is in PostgreSQL: the app database, the ToolJet Database (`tooljet_db`, with a schema and a login role per workspace whose passwords ToolJet stores encrypted with `LOCKBOX_MASTER_KEY`) and `sample_db`. `pg_dumpall` copies all three databases and every role with its password, so the workspaces' roles keep working:
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:16` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 16 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:16` in place of the keys shown there.
+
+**Or move to PostgreSQL 19 side by side** (ToolJet gets a new endpoint and cannot write while the copy runs). Everything ToolJet keeps is in PostgreSQL: the app database, the ToolJet Database (`tooljet_db`, with a schema and a login role per workspace whose passwords ToolJet stores encrypted with `LOCKBOX_MASTER_KEY`) and `sample_db`. `pg_dumpall` copies all three databases and every role with its password, so the workspaces' roles keep working:
 
 1. Install this version as a **new release** in the same GVC with the **same** `secrets.name` (its `LOCKBOX_MASTER_KEY` decrypts the stored datasource credentials and workspace role passwords) and the **same** `postgres.config.credentialsSecretName`. Keep its public access off (the default) until step 5: until the copy brings in your existing Super Admin, anyone who reaches it could claim it. Wait until `NEW_RELEASE-tooljet` is ready; do not complete its setup.
 2. Let running workflows finish (jobs still queued in the old release's Redis are not copied), then stop ToolJet in both releases (the databases keep running):

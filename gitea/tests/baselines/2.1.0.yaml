@@ -1,0 +1,54 @@
+# gitea 2.1.0 default install: one Gitea replica on its repository volume, public HTTPS endpoint, Git over
+# SSH off, and the bundled single-instance PostgreSQL, which 2.0.0 moves to PostgreSQL 19 (the postgres
+# 4.1.0 subchart). The auth secret and the database credentials are prerequisite secrets CI creates. The
+# repository volume runs at its 10 GiB minimum (the chart defaults 20 GiB).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  # jwtSecret: 32 random bytes as base64url (the fernet generator adds an `=` pad, which Gitea does not
+  # accept; it then signs OAuth2 tokens with a key of its own, which no check here uses).
+  jwt: fernet
+
+secrets:
+  auth:
+    type: dictionary
+    keys: [adminPassword, secretKey, internalToken]
+    entries:
+      adminUsername: gitea_admin
+      adminEmail: admin@example.com
+      jwtSecret: "{gen.jwt}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: gitea, database: gitea}
+
+vars:
+  admin_user: gitea_admin
+  admin_password: "{secrets.auth.adminPassword}"
+  pg_user: gitea
+  pg_password: "{secrets.db.password}"
+  pg_db: gitea
+
+values:
+  gitea:
+    auth:
+      secretName: "{secrets.auth.name}"
+  volumeset:
+    capacity: 10
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.0.0 runs the bundled PostgreSQL on 19, so a plain upgrade of a 1.x release (data on PostgreSQL 18) must
+# be REFUSED by the postgres boot guard with the data untouched; the upgrade pinned to postgres:18, as the
+# guard says, then succeeds, and the repository pushed on 1.x survives in the database and on the volume.
+# 1.4.0 is the newest 1.x; 1.3.0 is the oldest version with a plain upgrade path.
+upgradeFrom:
+  - version: 2.0.0
+  - version: 1.4.0
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}
+  - version: 1.3.0
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {image: "postgres:18"}}}

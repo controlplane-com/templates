@@ -156,7 +156,7 @@ The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 d
 
 ## Upgrading from 1.x
 
-The bundled database now installs PostgreSQL 19, while a 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran). A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Gitea cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+The bundled database now installs PostgreSQL 19, while a 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran). A data directory only opens with its own major, and the chart converts it only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Gitea cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -167,6 +167,36 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 ```bash
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
+
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:18` in place of the keys shown there.
 
 **Move to PostgreSQL 19, side by side.** Gitea keeps its state in two places, and both move: the database (users, organizations, issues, pull requests, access tokens) and the volume at `/var/lib/gitea` (the Git repositories, LFS objects, attachments, packages, the OAuth2 signing key and, with `ssh.enabled`, the SSH host keys). The new release gets a new endpoint, and pushes pause during the copy.
 

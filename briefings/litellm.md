@@ -59,3 +59,4 @@
 - **`main-stable` tag is deprecated (~Sept 2026).** Pin concrete tags (`v1.93.0`); never `main-stable`/`latest` in the template.
 - **Health:** `/health/readiness` (DB-aware) and `/health/liveliness` on :4000. If readiness never passes, suspect DB connectivity / the prerequisite secret, not the app.
 - **Admin UI** at `/ui` on the public endpoint; log in with the master key.
+- **2.1.0** (2026-12, work item 5864): bundled `postgres` 4.1.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.

@@ -164,7 +164,7 @@ Public access is **on** by default and is load-bearing: subscription forms, unsu
 
 **Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with; new HA releases start on PostgreSQL 18. Moving an existing cluster to 18 is a copy into a new release: see [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. With AWS backups, first update the bucket's IAM policy to the action list under **Storage setup**: the HA backup identity no longer carries `aws::ReadOnlyAccess`, so with the old policy the backups fail.
 
-**Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, listmonk cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+**Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, listmonk cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -176,7 +176,37 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
-**Move to PostgreSQL 19, side by side** (listmonk gets a new endpoint; sending and subscriptions pause during the copy):
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:18` in place of the keys shown there.
+
+**Or move to PostgreSQL 19 side by side** (listmonk gets a new endpoint; sending and subscriptions pause during the copy):
 
 1. Install this version as a NEW release in the same GVC with the **same** `admin.secretName` and `postgres.config.credentialsSecretName`, and the same `rootUrl`. listmonk initializes an empty database in it.
 2. Copy the uploaded media (the Media page's files, on the uploads volume) through your machine while the old listmonk is still running (do this in a quiet window: a file uploaded after this step is not copied):

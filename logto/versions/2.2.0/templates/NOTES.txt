@@ -30,5 +30,5 @@ PostgreSQL 18. A PostgreSQL 19 server REFUSES to start on it, and your data stay
   This release runs {{ .Values.postgres.image }}. If the database stays not ready and the logs say
   "REFUSING TO START", set postgres.image to the image the logs name and keep it in your values.
 {{- end }}
-  To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (dump and restore).
+  To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (in place with postgres.majorUpgrade.enabled, or a copy into a new release).
 {{- end }}

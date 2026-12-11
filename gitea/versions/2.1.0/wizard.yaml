@@ -10,7 +10,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.3.0
     title: Bundled PostgreSQL
     after: dbserver
     steps:
@@ -386,7 +386,9 @@ steps:
             memory: { min: 32Mi }
         rules:
           - rule: >-
-              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              oldSelf == null || (has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) ||
+              (has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled) ||
+              !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
               imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
             severity: warning
             paths: [postgres.image]

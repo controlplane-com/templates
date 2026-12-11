@@ -1,0 +1,71 @@
+# tooljet 3.1.0 default install: one ToolJet replica (in-image Redis and PostgREST), the bundled PostgreSQL 19
+# (postgres 4.1.0), PUBLIC ACCESS OFF (the 3.0.0 default), no SMTP, no bundled Redis. Both prerequisite secrets
+# are created by CI.
+locations: [aws-us-east-1]
+# First boot creates the app database, tooljet_db and sample_db and runs every migration before serving.
+timeoutSeconds: 1200
+
+generated:
+  # run.py generates 32 hex characters per value; the root keys are built from several (ToolJet reads
+  # LOCKBOX_MASTER_KEY as 32 bytes of hex, so 64 characters).
+  k1: hex
+  k2: hex
+  k3: hex
+  k4: hex
+  k5: hex
+  k6: hex
+  k7: hex
+  k8: hex
+  adminpw: hex
+
+secrets:
+  keys:
+    type: dictionary
+    entries:
+      SECRET_KEY_BASE: "{gen.k1}{gen.k2}{gen.k3}{gen.k4}"
+      LOCKBOX_MASTER_KEY: "{gen.k5}{gen.k6}"
+      PGRST_JWT_SECRET: "{gen.k7}{gen.k8}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: tooljet, database: tooljet}
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "Aa1-{gen.adminpw}"
+
+values:
+  secrets:
+    name: "{secrets.keys.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# allowSignups: true (sign-up open to anyone who reaches ToolJet): signup-open-when-allowed proves a stranger's
+# sign-up is accepted there; setup-refused-after-admin proves it refused everywhere else.
+variants:
+  - name: allow-signups
+    values:
+      tooljet:
+        allowSignups: true
+
+# 3.0.0 makes the UI private by default (a fresh public ToolJet hands its Super Admin to the first visitor).
+# A 2.0.0 release was public by default:
+#  - upgraded with its own values (which never set publicAccess), it turns private: endpoint-closed-after-upgrade proves
+#    the flip the README's "Upgrading from 2.0.0" warns about;
+#  - upgraded with publicAccess.enabled: true, as that section tells a user who wants to stay public, it stays
+#    public (public-when-enabled) and its existing Super Admin cannot be replaced (setup-refused-after-admin).
+upgradeFrom:
+  - version: 3.0.0
+  - version: 2.0.0
+  - version: 2.0.0
+    values: new
+    name: keep-public
+    set:
+      publicAccess:
+        enabled: true
+  # 3.1.0: a 1.3.0 release (data on PostgreSQL 16) is refused by the boot guard, then converted in place to 19.
+  - version: 1.3.0
+    name: in-place
+    refused: {timeoutSeconds: 420}
+    then: {set: {postgres: {majorUpgrade: {enabled: true}}}}

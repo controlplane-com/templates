@@ -197,7 +197,7 @@ The full per-release notes are in Infisical's [upgrade impact data](https://gith
 
 ## Upgrading from 1.x
 
-New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Infisical cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Infisical cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -211,7 +211,37 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Rename the Redis and Sentinel limits:** 2.0.0 moves the bundled Redis to template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
 
-**Move to PostgreSQL 19, side by side** (Infisical gets a new endpoint; secret reads and writes pause during the copy):
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:18` in place of the keys shown there.
+
+**Or move to PostgreSQL 19 side by side** (Infisical gets a new endpoint; secret reads and writes pause during the copy):
 
 1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` and the same `postgres.config.credentialsSecretName` (plus your `smtp` and Redis password settings); add `INSTANCE_SETUP_TOKEN` to the keys secret first, as in [Upgrading from 2.0.0](#upgrading-from-200). The keys secret is what matters: every stored secret is encrypted with its `ENCRYPTION_KEY`, so a new release with new keys reads none of the copied data. Infisical initializes an empty database in the new release; do not sign up there.
 2. Stop both Infisical workloads, so nothing writes to either database (the databases keep running): `cpln workload stop OLD_RELEASE-infisical --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-infisical --gvc GVC_NAME`.

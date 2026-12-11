@@ -14,7 +14,7 @@ imports:
   # step, so the database sits in one step with the cache and the broker. The import supplies the child's
   # backup step, defaults, location limits and migrations.
   - template: postgres
-    version: 4.1.0
+    version: 4.3.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: datastores
@@ -674,7 +674,9 @@ steps:
             memory: { min: 32Mi }
         rules:
           - rule: >-
-              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              oldSelf == null || (has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) ||
+              (has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled) ||
+              !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
               imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
             severity: warning
             paths: [postgres.image]

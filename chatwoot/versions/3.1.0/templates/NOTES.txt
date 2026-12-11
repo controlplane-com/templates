@@ -28,5 +28,5 @@ stays untouched.
   This release runs {{ .Values.postgres.image }}: the server stays on that major. Keep
   postgres.image in your values for every later upgrade.
 {{- end }}
-  To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (dump and restore).
+  To move existing data to PostgreSQL 19: README, "Upgrading from 1.x" (in place with postgres.majorUpgrade.enabled, or a copy into a new release).
 {{- end }}

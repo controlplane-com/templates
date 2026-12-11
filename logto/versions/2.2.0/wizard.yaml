@@ -35,7 +35,7 @@ imports:
           Logto connects through the HAProxy endpoint like any other workload: keep Same GVC, or add both Logto
           workloads under Allowed workloads.
   - template: postgres
-    version: 4.1.0
+    version: 4.3.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     after: dbserver
@@ -440,7 +440,9 @@ steps:
             memory: { min: 32Mi }
         rules:
           - rule: >-
-              oldSelf == null || !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
+              oldSelf == null || (has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) ||
+              (has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled) ||
+              !has(oldSelf.postgres.image) || imageMajor(self.postgres.image) < 0 ||
               imageMajor(oldSelf.postgres.image) < 0 || imageMajor(self.postgres.image) == imageMajor(oldSelf.postgres.image)
             severity: warning
             paths: [postgres.image]

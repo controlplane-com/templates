@@ -178,7 +178,7 @@ checks:
       A 1.3.0 release upgraded with postgres.image pinned to postgres:16 (the guard's fix) runs PostgreSQL 16
       on its original data directory. The counterpart of fresh-is-19.
     since: 2.0.0
-    scenarios: "^upgrade 1\\.3\\.0 "
+    scenarios: "^upgrade 1\\.3\\.0 (?!.*\\[in-place\\])"
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -391,4 +391,24 @@ checks:
     expect:
       stdout: "(?s)^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 406 .*^WS_SIGNUP 406 .*^STRANGER_LOGIN 401$"
     retries: 4
+    retryDelaySeconds: 15
+
+  - id: upgraded-in-place
+    description: >-
+      A 1.3.0 release (data on PostgreSQL 16), refused by the guard and then upgraded with
+      postgres.majorUpgrade.enabled, runs PostgreSQL 19 on a data directory converted to 19, with the
+      upgrade's lock and work directories gone.
+    since: 3.1.0
+    scenarios: "\\[in-place\\]"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'SERVER_VERSION_NUM=' || current_setting('server_version_num')"
+        ls -d "$PGDATA"/old "$PGDATA"/new "$PGDATA"/upgrade_in_progress.lock 2>/dev/null || echo NO_LEFTOVERS
+    expect:
+      stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^NO_LEFTOVERS$"
+    retries: 8
     retryDelaySeconds: 15

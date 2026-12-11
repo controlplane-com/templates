@@ -141,7 +141,37 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 
 Nextcloud 34 suggests PostgreSQL 14 to 18. PostgreSQL 19 runs, and Nextcloud's admin overview then lists a database-version warning that 19 is outside that range.
 
-The move is side by side. Nextcloud keeps state in two places: the database, and the volume's `config/` (`config.php` with the `instanceid`, `passwordsalt` and `secret` that app passwords and stored credentials depend on), `custom_apps/` and `data/`. Both move together. Nextcloud gets a new endpoint and answers 503 (maintenance mode) during the copy.
+**In place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, with `postgres.image: postgres:19` in your values from now on:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true --set postgres.image=postgres:19
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false --set postgres.image=postgres:19
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=postgres:18` in place of the keys shown there.
+
+**Or side by side.** Nextcloud keeps state in two places: the database, and the volume's `config/` (`config.php` with the `instanceid`, `passwordsalt` and `secret` that app passwords and stored credentials depend on), `custom_apps/` and `data/`. Both move together. Nextcloud gets a new endpoint and answers 503 (maintenance mode) during the copy.
 
 1. Install this version as a NEW release in the same GVC with `postgres.image: postgres:19`, the same `location`, the same secrets (`admin.secretName`, `postgres.config.credentialsSecretName`, the Redis password) and a `volumeset.capacity` that holds the old volume. With `storage.type: s3`, install the new release with `storage.type: local` for now: its own first install writes objects named by file ID, and a fresh database's file IDs would overwrite your files in the bucket. Wait until `NEW_RELEASE-nextcloud` is ready (do not sign in), then stop its cron worker:
 
@@ -228,7 +258,7 @@ cpln workload exec {release}-nextcloud --gvc {gvc} --container nextcloud -- \
 ## Important Notes
 
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
-- **The single-instance database stays on PostgreSQL 18** (Nextcloud 34 suggests 14 to 18), so a 1.x release upgrades with no action. Keep `postgres.image` at the installed major: another major refuses to start (data untouched). Moving to PostgreSQL 19 is optional, a dump and restore into a new release plus a copy of the volume, after which the admin overview warns about the database version. See **Upgrading from 1.x**.
+- **The single-instance database stays on PostgreSQL 18** (Nextcloud 34 suggests 14 to 18), so a 1.x release upgrades with no action. Keep `postgres.image` at the installed major: another major refuses to start (data untouched). Moving to PostgreSQL 19 is optional: in place with `postgres.majorUpgrade.enabled`, or a dump and restore into a new release plus a copy of the volume; afterwards the admin overview warns about the database version. See **Upgrading from 1.x**.
 - **Copy `config/config.php` somewhere safe after the first install.** It holds the instance `secret`, `passwordsalt` and `instanceid`, which are on the volume only: a database backup cannot fully restore Nextcloud without them. It also holds the Redis password (and S3 keys, if set), so store it as a secret: `cpln workload exec {release}-nextcloud --gvc {gvc} --container nextcloud -- cat /srv/nextcloud/config/config.php > config.php`. The database password is never written to it.
 - **The volume is not snapshotted and is deleted on uninstall,** with every file when `storage.type` is `local`. Use `storage.type: s3` for files that must outlive the release. `storage.type` and `storage.s3.bucket` are fixed at install: a changed value stops new replicas at boot while the old ones keep serving, since Nextcloud cannot move files between them.
 - **Nextcloud version upgrades take Nextcloud offline for a few minutes** while `occ upgrade` runs in maintenance mode (HTTP 503). Upgrade one major version at a time. If an upgrade is cut short and the 503 lingers after the next start, run `occ maintenance:mode --off` as shown above. The first `helm upgrade` can also briefly restart the single-instance PostgreSQL, and Nextcloud with it; use `postgresHA` when that matters.

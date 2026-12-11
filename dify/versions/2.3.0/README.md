@@ -189,6 +189,38 @@ postgres:
 
 If an upgrade ran without the pin, run the same upgrade again with `--set postgres.image=pgvector/pgvector:0.8.7-pg18`; the database comes back on its data. The Console upgrade wizard keeps the installed image and warns before a change to another major version.
 
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back. The upgrade installs pgvector for both majors from the PostgreSQL apt repository, so the database needs outbound HTTPS to `apt.postgresql.org` and `deb.debian.org`.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: pgvector/pgvector:0.8.7-pg18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `pgvector/pgvector:0.8.7-pg19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=pgvector/pgvector:0.8.7-pg18` in place of the keys shown there.
+
 **Move to PostgreSQL 19** (a dump and restore into a new release in the same GVC; Dify gets a new endpoint and cannot write while the copy runs):
 
 1. Install 2.0.0 as a **new release** with the **same** `dify.secretName`, `postgres.config.credentialsSecretName` and `codeExecution.apiKeySecretName`. Wait until `NEW_RELEASE-dify-api` and `NEW_RELEASE-dify-plugin-daemon` are ready (they create empty schemas); do not open its `/install` page.

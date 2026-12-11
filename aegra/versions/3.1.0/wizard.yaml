@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.3.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # The Database step comes first for its prerequisite secret; the server settings (the parent's Database
@@ -604,7 +604,10 @@ steps:
         rules:
           # The major is the tag's -pgNN suffix (else the plain postgres:NN major), never imageMajor() alone, which
           # reads a pgvector tag's leading digits (0.8.7 -> 0).
-          - when: oldSelf != null && has(oldSelf.postgres) && has(oldSelf.postgres.image)
+          - when: >-
+              oldSelf != null && has(oldSelf.postgres) && has(oldSelf.postgres.image) &&
+              !(has(self.postgres.majorUpgrade) && self.postgres.majorUpgrade.enabled) &&
+              !(has(oldSelf.postgres.majorUpgrade) && oldSelf.postgres.majorUpgrade.enabled)
             rule: >-
               (size(('-' + self.postgres.image.split(':')[size(self.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))) > 0 ? ('-' + self.postgres.image.split(':')[size(self.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))[0].split('-')[0] : (imageMajor(self.postgres.image) > 0 ? string(imageMajor(self.postgres.image)) : '')) == '' || (size(('-' + oldSelf.postgres.image.split(':')[size(oldSelf.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))) > 0 ? ('-' + oldSelf.postgres.image.split(':')[size(oldSelf.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))[0].split('-')[0] : (imageMajor(oldSelf.postgres.image) > 0 ? string(imageMajor(oldSelf.postgres.image)) : '')) == '' ||
               (size(('-' + self.postgres.image.split(':')[size(self.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))) > 0 ? ('-' + self.postgres.image.split(':')[size(self.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))[0].split('-')[0] : (imageMajor(self.postgres.image) > 0 ? string(imageMajor(self.postgres.image)) : '')) == (size(('-' + oldSelf.postgres.image.split(':')[size(oldSelf.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))) > 0 ? ('-' + oldSelf.postgres.image.split(':')[size(oldSelf.postgres.image.split(':')) - 1]).split('-pg').filter(t, t.matches('^[0-9]+(-|$)'))[0].split('-')[0] : (imageMajor(oldSelf.postgres.image) > 0 ? string(imageMajor(oldSelf.postgres.image)) : ''))

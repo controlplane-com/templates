@@ -2,12 +2,12 @@ apiVersion: v2
 name: docmost
 description: Docmost open-source knowledge base and wiki with real-time collaborative editing, spaces and permissions
 type: application
-version: 3.0.0
+version: 3.1.0
 appVersion: "0.95.0"
 
 annotations:
   created: "2026-07-31"
-  lastModified: "2026-12-04"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:
@@ -15,5 +15,5 @@ dependencies:
     version: 1.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres
-    version: 4.1.0
+    version: 4.3.0
     repository: "oci://ghcr.io/controlplane-com/templates"

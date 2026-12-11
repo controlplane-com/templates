@@ -2,7 +2,7 @@ apiVersion: v2
 name: metabase
 description: Metabase open-source BI — dashboards, SQL editor and scheduled reports, backed by PostgreSQL
 type: application
-version: 2.1.0
+version: 2.2.0
 appVersion: "0.63.1.3"
 
 dependencies:
@@ -15,11 +15,11 @@ dependencies:
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgresHA.enabled
   - name: postgres
-    version: 4.1.0
+    version: 4.3.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgres.enabled
 
 annotations:
   created: "2026-07-22"
-  lastModified: "2026-12-03"
+  lastModified: "2026-12-11"
   createsGvc: false

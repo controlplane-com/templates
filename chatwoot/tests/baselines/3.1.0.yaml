@@ -1,0 +1,81 @@
+# chatwoot 3.1.0 — the default install: highly available PostgreSQL (3 Patroni members, 3 etcd, HAProxy),
+# the bundled Redis and local attachment storage, at the chart's default sizes (the web tier needs its 2Gi to
+# survive the first boot's migrations). All four prerequisite secrets are generated per run; the admin
+# secret's password carries the upper-case, digit and symbol Chatwoot's password rules require.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  pgpw: hex
+  redispw: hex
+  skb1: hex
+  skb2: hex
+  arPrimary: hex
+  arDeterministic: hex
+  arSalt: hex
+  adminpw: hex
+
+secrets:
+  db:
+    type: dictionary
+    entries:
+      username: chatwoot
+      password: "{gen.pgpw}"
+      database: chatwoot
+  redis:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+  admin:
+    type: dictionary
+    entries:
+      email: e2e-admin@example.com
+      password: "Cw-{gen.adminpw}-A1"
+  root:
+    type: dictionary
+    entries:
+      SECRET_KEY_BASE: "{gen.skb1}{gen.skb2}"
+      ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: "{gen.arPrimary}"
+      ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: "{gen.arDeterministic}"
+      ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: "{gen.arSalt}"
+
+vars:
+  pg_user: chatwoot
+  pg_password: "{gen.pgpw}"
+  pg_db: chatwoot
+  admin_email: e2e-admin@example.com
+  admin_password: "Cw-{gen.adminpw}-A1"
+
+values:
+  secrets:
+    name: "{secrets.root.name}"
+  admin:
+    secretName: "{secrets.admin.name}"
+    accountName: E2E Account
+  postgresHA:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+  redis:
+    credentialsSecretName: "{secrets.redis.name}"
+
+# Single-instance PostgreSQL (the opt-in mode), which 2.0.0 moves to PostgreSQL 19 with pgvector: one more
+# fresh install.
+variants:
+  - name: single
+    values:
+      postgresHA:
+        enabled: false
+      postgres:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 900
+
+# 2.1.0 is the previous version. Its values have no admin secret, so the upgrade switches to this baseline's
+# values, as a user following "Upgrading from 2.x" would. Its starting install claims the onboarding page
+# first (check claim-onboarding-before-upgrade), so the upgrade proves an install with users keeps them and
+# skips the seed.
+upgradeFrom:
+  - version: 3.0.0
+  - version: 2.1.0
+    values: new

@@ -1,0 +1,51 @@
+# docmost 3.1.0 default install: bundled PostgreSQL 19 and Redis, local attachment storage, public endpoint,
+# no SMTP. The workspace and its owner come from the admin secret on first boot (5618); the owner's email and
+# password are the ones the page and login checks sign in with, and the owner and workspace names differ from
+# what page-write-read would set up, so the checks can tell who created the workspace.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: hex                       # the workspace owner's password (admin secret; also 2.0.0's page-write-read)
+  appsecret: hex                     # APP_SECRET: 32 hex characters, Docmost's minimum
+
+secrets:
+  admin:
+    type: dictionary
+    entries:
+      name: E2E Seeded Owner
+      email: e2e@example.com
+      password: "{gen.adminpw}"
+      workspaceName: E2E Seeded
+  app:
+    type: opaque
+    payload: "{gen.appsecret}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: docmost, database: docmost}
+  redis:
+    type: dictionary
+    keys: [password]
+
+vars:
+  admin_password: "{gen.adminpw}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  secrets:
+    name: "{secrets.app.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+  redis:
+    credentialsSecretName: "{secrets.redis.name}"
+
+# 3.0.0 adds a required secret, so the upgrade switches to this baseline's values (2.0.0's own values have no
+# admin.secretName). The 2.0.0 release already has a workspace (page-write-read set it up as the first
+# visitor), so the upgrade must keep it and leave the admin secret unused.
+upgradeFrom:
+  - version: 3.0.0
+  - version: 2.0.0
+    values: new

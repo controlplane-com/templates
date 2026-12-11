@@ -327,7 +327,7 @@ The upgrade restarts the database and Redis workloads one replica at a time.
 
 ## Upgrading from 1.x
 
-**Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19 (`pgvector/pgvector:0.8.7-pg19`). A 1.x release's data directory was created by PostgreSQL 18, and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Aegra restarts until its database is back, and the logs repeat `[pg-guard] REFUSING TO START`.
+**Single-instance database (`postgres.enabled: true`, the default):** new installs run PostgreSQL 19 (`pgvector/pgvector:0.8.7-pg19`). A 1.x release's data directory was created by PostgreSQL 18, and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Aegra restarts until its database is back, and the logs repeat `[pg-guard] REFUSING TO START`.
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -343,6 +343,38 @@ postgres:
 ```bash
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=pgvector/pgvector:0.8.7-pg18
 ```
+
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back. The upgrade installs pgvector for both majors from the PostgreSQL apt repository, so the database needs outbound HTTPS to `apt.postgresql.org` and `deb.debian.org`.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: pgvector/pgvector:0.8.7-pg18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `pgvector/pgvector:0.8.7-pg19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=pgvector/pgvector:0.8.7-pg18` in place of the keys shown there.
 
 **Move to PostgreSQL 19** (dump and restore into a new release in the same GVC; runs pause during the copy):
 

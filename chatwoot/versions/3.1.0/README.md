@@ -420,7 +420,7 @@ In highly available mode (`postgresHA.enabled: true`), the upgrade also turns on
 
 To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Chatwoot release (same prerequisite secrets) in place of the second database release, and the old release's `-chatwoot` and `-chatwoot-worker` workloads stopped during the copy.
 
-**Single-instance mode** (`postgres.enabled: true`) now installs PostgreSQL 19 (`pgvector/pgvector:0.8.7-pg19`), while a 1.x release's database is PostgreSQL 18 (`pgvector/pgvector:pg18`). A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, Chatwoot cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` every 30 seconds:
+**Single-instance mode** (`postgres.enabled: true`) now installs PostgreSQL 19 (`pgvector/pgvector:0.8.7-pg19`), while a 1.x release's database is PostgreSQL 18 (`pgvector/pgvector:pg18`). A data directory only opens with its own major, and the chart converts it only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, Chatwoot cannot reach its database, and the logs repeat `[pg-guard] REFUSING TO START` every 30 seconds:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -432,7 +432,39 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=pgvector/pgvector:0.8.7-pg18
 ```
 
-**Move to PostgreSQL 19, side by side** (Chatwoot gets a new endpoint; conversations are down during the copy). Do it in a quiet window: anything written to the old release after step 3 is not copied.
+**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
+(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
+and credentials. The database is down while its data is converted, and the app reconnects when it is back. The upgrade installs pgvector for both majors from the PostgreSQL apt repository, so the database needs outbound HTTPS to `apt.postgresql.org` and `deb.debian.org`.
+
+1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
+2. Upgrade with the in-place upgrade on, and remove any `postgres.image: pgvector/pgvector:0.8.7-pg18` pin from your values file:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=true \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+3. Wait until the logs show the conversion finished:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+
+4. Upgrade again with it off. The database restarts once more, on the `pgvector/pgvector:0.8.7-pg19` image:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
+     --set postgres.majorUpgrade.enabled=false \
+  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+   ```
+
+If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
+PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
+[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
+`postgres.image=pgvector/pgvector:0.8.7-pg18` in place of the keys shown there.
+
+**Or move to PostgreSQL 19 side by side** (Chatwoot gets a new endpoint; conversations are down during the copy). Do it in a quiet window: anything written to the old release after step 3 is not copied.
 
 1. Install this version as a NEW release in single-instance mode with the **same prerequisite secrets** (`secrets.name`, `postgres.config.credentialsSecretName`, `redis.credentialsSecretName`) and the same `storage` settings. The root keys must be the same, or the two-factor secrets in the copied database cannot be decrypted; with `s3` or `s3-compatible` storage both releases read the same bucket.
 2. With `storage.type: local` only, copy the attachments through your machine while both releases run:

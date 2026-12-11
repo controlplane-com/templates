@@ -2,12 +2,12 @@ apiVersion: v2
 name: dify
 description: Dify LLM app builder for workflows, agents, RAG knowledge bases and APIs
 type: application
-version: 2.2.0
+version: 2.3.0
 appVersion: "1.19.0"
 
 annotations:
   created: "2026-11-10"
-  lastModified: "2026-12-04"
+  lastModified: "2026-12-11"
   createsGvc: false
 
 dependencies:
@@ -15,7 +15,7 @@ dependencies:
     version: 1.0.0
     repository: "oci://ghcr.io/controlplane-com/templates"
   - name: postgres
-    version: 4.1.0
+    version: 4.3.0
     repository: "oci://ghcr.io/controlplane-com/templates"
     condition: postgres.enabled
   - name: postgres-highly-available

@@ -6,7 +6,7 @@ failing-over cluster use `postgres-highly-available`, or `postgres-multi-locatio
 
 ## Architecture
 
-- **Postgres workload** (`{release}-postgres`, stateful) — one replica, PostgreSQL 19, port 5432. A boot guard refuses to start on a data directory of another PostgreSQL major.
+- **Postgres workload** (`{release}-postgres`, stateful) — one replica, PostgreSQL 19, port 5432. A boot guard refuses to start on a data directory of another PostgreSQL major unless you turn on the in-place upgrade (`majorUpgrade.enabled`).
 - **Volume set** (`{release}-pg-vs`) — `PGDATA` on `ext4`, general-purpose SSD. Snapshotted daily (03:00 UTC) and kept 7 days by default; deleting it (uninstall) takes a final snapshot.
 - **PgBouncer workload** (`{release}-pgbouncer`, serverless) — connection pooler in front of Postgres. Optional (`pgbouncer.enabled`).
 - **Backup workload** (`{release}-postgres-backup`, cron) — scheduled, verified `pg_dumpall` to S3, GCS or MinIO. Optional (`backup.enabled`).
@@ -67,6 +67,17 @@ config:
   # silently — `cpln logs` returns nothing at all. See Prerequisites in the README
   # for the exact `cpln secret create-dictionary` command.
   credentialsSecretName: my-postgres-credentials
+```
+
+### In-place major upgrade
+
+```yaml
+# In-place upgrade of an older data directory (PostgreSQL 18 or earlier) to PostgreSQL 19 (README, "Upgrading
+# from 3.x"). true: the server runs the pgautoupgrade image, which converts the data in place and then serves it.
+# Set it back to false once the logs show "Upgrade to PostgreSQL 19 complete"; the server then runs `image`.
+majorUpgrade:
+  enabled: false
+  image: pgautoupgrade/pgautoupgrade:19.0-trixie
 ```
 
 ### Storage
@@ -419,9 +430,49 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 ## Upgrading from 3.x
 
 New installs run PostgreSQL 19. A 3.x release's data directory was created by PostgreSQL 18 (or the
-major of the image it ran), and a data directory only opens with its own major. The chart never
-converts data in place: before PostgreSQL starts, a guard compares the data's major with the image's,
-and on a mismatch it does not start the server and changes nothing on the volume.
+major of the image it ran), and a data directory only opens with its own major. Before PostgreSQL
+starts, a guard compares the data's major with the image's, and on a mismatch it does not start the
+server and changes nothing on the volume. You then convert the data in place, stay on 18, or move it
+with a dump and restore.
+
+**Move to PostgreSQL 19 in place** (recommended; same release, clients unchanged; the server is down
+while the data is converted):
+
+1. Take a backup, or check that the latest volume snapshot is recent.
+2. Upgrade with the in-place upgrade on. The server starts on the
+   [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image, which runs
+   `pg_upgrade --link` on the volume and then serves the converted data on PostgreSQL 19:
+
+   ```bash
+   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set majorUpgrade.enabled=true
+   ```
+3. Wait for the end of the conversion in the logs:
+
+   ```bash
+   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
+   ```
+4. Upgrade again with `majorUpgrade.enabled: false` and without an `image` pin, so the server moves to
+   `postgres:19`. Keep it off in your values from then on.
+
+The conversion keeps your indexes as they are (no reindex) and refreshes the planner statistics of
+every database before the server accepts connections. While it runs the replica reports ready, so
+the platform does not restart it part-way.
+
+**If the upgrade is interrupted** before the conversion finished (the server restarted part-way, or
+`pg_upgrade` stopped on something it cannot convert), the server does not start again on its own: the
+logs repeat `[pg-upgrade] HOLDING` (or `[pg-guard] HOLDING` once the upgrade is turned off), and the
+original PostgreSQL 18 files are in `PGDATA/old`. Read why it stopped, then put the files back and
+start on 18:
+
+```bash
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg_upgrade"' --since 1h
+cpln workload exec RELEASE_NAME-postgres --gvc GVC_NAME --container postgresql -- bash -c \
+  'cd "$PGDATA" && rm -rf new && mv old/* . && rmdir old && { [ ! -f global/pg_control.old ] || mv global/pg_control.old global/pg_control; } && rm -f upgrade_in_progress.lock && cat PG_VERSION'
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set majorUpgrade.enabled=false --set image=postgres:18
+```
+
+Fix the cause the logs named, then run the in-place upgrade again. An upgrade interrupted after the
+conversion finished needs nothing: the next start clears its lock and serves the PostgreSQL 19 data.
 
 **A refused upgrade** leaves `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME`
 not ready, and the logs repeat `[pg-guard] REFUSING TO START` with the exact fix every 30 seconds:
@@ -514,8 +565,10 @@ Internal only — this template exposes no public endpoint.
   `ALTER ROLE ... PASSWORD` instead, then update the secret to match.
 - **Do not scale this workload past one replica** — a single volume set backs a single server, and a
   second replica cannot mount it.
-- **Moving an existing release to a new PostgreSQL major is a dump and restore, never an image change**:
+- **Move an existing release to a new PostgreSQL major with `majorUpgrade.enabled` or a dump and restore, never an image change**:
   see [Upgrading from 3.x](#upgrading-from-3x). Once you pin `image`, keep it in your values on every upgrade.
+- **Turn `majorUpgrade.enabled` off once the conversion has finished.** Left on, the server keeps running the
+  pgautoupgrade image instead of `image`.
 - **`helm uninstall` deletes the volume set**, so the data does not survive a reinstall (its final
   snapshot is kept 7 days). The credentials secret is yours and is left alone.
 - **A `helm upgrade` restarts the server.** Nothing limits the rollout on a stateful workload, so

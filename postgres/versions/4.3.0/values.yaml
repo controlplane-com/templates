@@ -99,6 +99,13 @@ backup: # compatible with Postgres 17+
       # with `accessKey` and `secretKey` of a list/read/delete user, NOT the backup's. See Storage setup.
       credentialsSecretName: my-postgres-minio-cleanup-credentials
 
+# In-place upgrade of an older data directory (PostgreSQL 18 or earlier) to PostgreSQL 19 (README, "Upgrading
+# from 3.x"). true: the server runs the pgautoupgrade image, which converts the data in place and then serves it.
+# Set it back to false once the logs show "Upgrade to PostgreSQL 19 complete"; the server then runs `image`.
+majorUpgrade:
+  enabled: false
+  image: pgautoupgrade/pgautoupgrade:19.0-trixie
+
 # How the major-version boot guard names the fix in its log. Leave these alone when you install this
 # template directly. A template that bundles this one as a subchart sets them to its own values path
 # (e.g. `postgres.image`), its console field, how its data moves to the new major, and its README section.

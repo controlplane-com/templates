@@ -82,6 +82,16 @@ Top-level validation - included by every rendered resource
 {{- include "pg.validateCredentials" . -}}
 {{- include "pg.validateBackupConfig" . -}}
 {{- include "pg.validateRetention" . -}}
+{{- include "pg.validateMajorUpgrade" . -}}
+{{- end }}
+
+{{/*
+majorUpgrade swaps the server onto majorUpgrade.image; it must name one.
+*/}}
+{{- define "pg.validateMajorUpgrade" -}}
+{{- if and .Values.majorUpgrade.enabled (not .Values.majorUpgrade.image) -}}
+  {{- fail "majorUpgrade.image is required when majorUpgrade.enabled is true: the pgautoupgrade image that converts the data in place, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie (README, \"Upgrading from 3.x\")." -}}
+{{- end -}}
 {{- end }}
 
 {{/*

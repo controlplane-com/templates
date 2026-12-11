@@ -58,6 +58,30 @@ checks:
         [ "${n:-0}" -ge 1 ] && echo PERSISTED || echo "MISSING (rows for {installed_version}: ${n:-none})"
     expect:
       stdout: "^PERSISTED$"
+    # An in-place major upgrade reports ready while it converts the data (4.3.0), before TCP opens.
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: upgraded-in-place
+    description: >-
+      The 3.4.3 release, refused on its PostgreSQL 18 data and then upgraded with majorUpgrade.enabled, now
+      runs PostgreSQL 19 on a data directory converted to 19, with the upgrade's lock and work directories gone.
+    since: 4.3.0
+    scenarios: "^upgrade 3\\.4\\.3 "
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        H=$(hostname -i | awk '{print $1}')
+        echo "DATA=$(cat "$PGDATA/PG_VERSION")"
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c 'show server_version_num')"
+        ls -d "$PGDATA"/old "$PGDATA"/new "$PGDATA"/upgrade_in_progress.lock 2>/dev/null || echo NO_LEFTOVERS
+    expect:
+      stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^NO_LEFTOVERS$"
+    retries: 8
+    retryDelaySeconds: 15
 
   - id: fresh-is-19
     description: A fresh install runs PostgreSQL 19 (an upgrade pinned to an older major keeps that major).

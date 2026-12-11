@@ -24,8 +24,8 @@ steps:
           semverCompare(context.fromVersion, '3.0.0') >= 0 && semverCompare(context.fromVersion, '4.0.0') < 0
         text: >-
           New installs of this version run PostgreSQL 19. This release keeps the major its data
-          was created with, so the image below stays on it. Moving the data to 19 is a dump and
-          restore into a new release; see Upgrading from 3.x in the README.
+          was created with, so the image below stays on it. To move the data to 19, turn on the
+          in-place upgrade below; see Upgrading from 3.x in the README.
       - path: image
         type: string
         format: image
@@ -35,6 +35,24 @@ steps:
           New installs run `postgres:19`; `postgres:18` and `postgres:17` also work. The data
           directory is specific to a major version: on an existing volume, an image of another
           major does not start, and the server logs the image to set instead.
+      - path: majorUpgrade.enabled
+        type: boolean
+        label: Upgrade the data to PostgreSQL 19 in place
+        when: context.mode == 'upgrade'
+        docs: "#upgrading-from-3x"
+        description: >-
+          Runs the pgautoupgrade image, which converts an older data directory to PostgreSQL 19 and then
+          serves it. The server is down while the data is converted.
+        help: >-
+          Take a backup first. When the logs show "Upgrade to PostgreSQL 19 complete", upgrade again with
+          this off and the image above on postgres:19.
+      - path: majorUpgrade.image
+        type: string
+        format: image
+        label: In-place upgrade image
+        required: true
+        when: context.mode == 'upgrade' && self.majorUpgrade.enabled
+        help: The server runs this image instead of the Postgres image while the in-place upgrade is on.
       - path: resources
         type: resources
         label: Resources
@@ -44,20 +62,26 @@ steps:
         cpu: { min: 25m }
         memory: { min: 32Mi }
     rules:
+      - rule: "!self.majorUpgrade.enabled || self.majorUpgrade.image != ''"
+        mirrors: pg.validateMajorUpgrade
+        paths: [majorUpgrade.image]
+        message: Name the image that converts the data, e.g. pgautoupgrade/pgautoupgrade:19.0-trixie.
       - rule: >-
-          oldSelf == null || !has(oldSelf.image) || imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
+          oldSelf == null || !has(oldSelf.image) || self.majorUpgrade.enabled ||
+          (has(oldSelf.majorUpgrade) && oldSelf.majorUpgrade.enabled) ||
+          imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) == imageMajor(oldSelf.image)
         severity: warning
         paths: [image]
         messageExpression: >-
           'This release\'s data directory is PostgreSQL ' + string(imageMajor(oldSelf.image)) +
           '; a PostgreSQL ' + string(imageMajor(self.image)) + ' image refuses to start on it. Keep the image at ' +
-          oldSelf.image + ', or move to PostgreSQL ' + string(imageMajor(self.image)) +
-          ' with a dump and restore into a new release (README, Upgrading from 3.x).'
+          oldSelf.image + ', or move the data to PostgreSQL ' + string(imageMajor(self.image)) +
+          ' with the in-place upgrade (README, Upgrading from 3.x).'
         message: >-
           The data directory belongs to the installed Postgres major version; an image of a
-          different major refuses to start on it. Keep the installed image, or move with a dump
-          and restore into a new release (README, Upgrading from 3.x).
+          different major refuses to start on it. Keep the installed image, or move the data with
+          the in-place upgrade (README, Upgrading from 3.x).
 
   - id: credentials
     title: Credentials

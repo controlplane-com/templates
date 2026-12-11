@@ -6,7 +6,7 @@ This app deploys [Aegra](https://github.com/aegra/aegra), an open-source agent s
 
 - **Aegra** (`RELEASE_NAME-aegra`): standard workload serving the API on port 2026, 1 replica by default. Replicas share PostgreSQL and Redis, so they are interchangeable; a run on a lost replica is picked up by another.
 - **PostgreSQL (single instance, default)**: the `postgres` template running a pgvector image (PostgreSQL 19 with pgvector 0.8.7). Holds threads, runs, checkpoints and the store. It refuses to start on a data directory from another PostgreSQL major version and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
-- **PostgreSQL (HA, optional)**: the `postgres-highly-available` template instead (PostgreSQL 18 for a new cluster): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint.
+- **PostgreSQL (HA, optional)**: the `postgres-highly-available` template instead (PostgreSQL 18 for a new cluster): 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint that Aegra connects through. The members and etcd accept connections only from the release's own workloads.
 - **Redis**: the `redis` template as one node, the job queue and run event streams. Runs are recovered from PostgreSQL if it restarts.
 - **Identity + policy**: `reveal` on exactly the secrets you name (database credentials, and the optional agent, Langfuse and Redis secrets). The template creates no secrets.
 
@@ -183,7 +183,7 @@ postgres:                       # every knob of the postgres template
     capacity: 10                # GiB (minimum 10)
   backup:                       # scheduled backups to object storage (postgres template)
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0   # also backs up a server pinned to -pg18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0   # also backs up a server pinned to -pg18
     schedule: "0 2 * * *"       # daily at 2am UTC
     resources:
       cpu: 100m
@@ -233,7 +233,7 @@ postgresHA:                     # every knob of the postgres-highly-available te
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+On the single-instance database with S3 or MinIO, `postgres.backup.retention` can delete old verified backups on a schedule, with its own credential: see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres template. Otherwise the backup job only uploads and never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -304,6 +304,14 @@ Aegra has no UI of its own. To chat with an agent in a browser, open the hosted 
 
 With the SDK, pass the same key: `get_client(url=PUBLIC_URL, api_key=KEY)` sends it as `X-Api-Key`.
 
+## Upgrading from 3.x
+
+4.0.0 moves the bundled PostgreSQL to template version 4.1.0 → 4.2.0 (single instance) and 3.2.0 → 4.0.0 (highly available), and the bundled Redis from 3.9.2 to 4.0.0. Keep the same values file and secrets; Aegra, its data and its endpoints are unchanged.
+
+- **Highly available database:** the members restart one after another, so writes pause briefly while the leader changes. Afterwards the members and etcd accept connections only from this release's own database workloads: Aegra and anything else on the HAProxy endpoint (`RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432`) are unaffected, but a client that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…`) or to etcd directly stops working, so move it to the HAProxy endpoint first. Changes through Patroni's REST API on port 8008 now need user `patroni` and the `password` of your database credentials secret ([postgres-highly-available README](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md)). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+- **Single-instance backups** (`postgres.backup`): each backup is now verified and recorded with a manifest by backup image 19.2.0, and old ones can be deleted with `postgres.backup.retention` ([Backup retention](#backup-retention)). Backups keep working with your current bucket permissions; to stop the backup job from deleting, follow [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres template.
+- **Redis:** this chart keeps Redis off public access, which Redis 4.0.0 refuses without a password, so nothing changes.
+
 ## Upgrading from 2.x
 
 3.0.0 moves the default image from Aegra 0.11.0 to 0.13.3 and refuses `publicAccess.enabled: true` unless `auth.handlerConfigured` is also true. A release with public access off upgrades with the same values.
@@ -368,7 +376,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 5. Uninstall the old release.
 
-**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with, on the new `patroni-postgres:0.9` image; new HA releases start on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release there is a new release of this version with `postgresHA.enabled: true`, `postgres.enabled: false` and the same secrets; this chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so the commands apply as written. Stop both releases' `-aegra` workloads while the copy runs.
+**Highly available database (`postgresHA.enabled: true`):** a plain upgrade works, and the cluster stays on PostgreSQL 17, the major it was created with, on the new `patroni-postgres:0.9` image; new HA releases start on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template. The second release there is a new release of this version with `postgresHA.enabled: true`, `postgres.enabled: false` and the same secrets; this chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so the commands apply as written. Stop both releases' `-aegra` workloads while the copy runs.
 
 ## Important Notes
 

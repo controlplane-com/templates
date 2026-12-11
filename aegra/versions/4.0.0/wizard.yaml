@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # The Database step comes first for its prerequisite secret; the server settings (the parent's Database
@@ -39,7 +39,7 @@ imports:
           Aegra connects to its database like any other workload: keep Same GVC, or add the Aegra workload under
           Allowed workloads.
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -57,13 +57,16 @@ imports:
       - config.credentialsSecretName
       # Aegra connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Aegra's tested paths (yamlOnly below).
+      - adopt
     override:
       internal_access.type:
         description: >-
-          Aegra connects through the HAProxy endpoint like any other workload: keep Same GVC, or add the Aegra
-          workload under Allowed workloads.
+          Who can connect to the HAProxy endpoint. Aegra connects through it like any other workload: keep Same GVC,
+          or add the Aegra workload under Allowed workloads. The database members and etcd admit only this
+          release's own database workloads.
   - template: redis
-    version: 3.9.2
+    version: 4.0.0
     title: Redis
     after: dbserver
     steps:
@@ -672,6 +675,10 @@ yamlOnly:
     reason: Aegra connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Aegra connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Aegra starts on an empty database or its own release's data; adopting an existing PostgreSQL data volume is
+      not supported here.
   - path: redis.redis.auth.password.enabled
     reason: The chart refuses a plaintext Redis password (it would land in the release); use Require a Redis password with a secret.
   - path: redis.redis.publicAccess

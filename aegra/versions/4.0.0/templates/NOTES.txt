@@ -30,4 +30,6 @@ README, "Upgrading from 1.x" (dump and restore).
 
 Highly available database: a new cluster starts on PostgreSQL 18; a cluster created by a 1.x
 release keeps PostgreSQL 17 on this upgrade. To move it to 18: README, "Upgrading from 1.x".
+From 4.0.0 the database members and etcd accept connections only from this release's own workloads:
+connect through {{ include "aegra.db.host" . }}:5432, never a member (README, "Upgrading from 3.x").
 {{- end }}

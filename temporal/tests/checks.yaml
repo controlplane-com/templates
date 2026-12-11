@@ -250,3 +250,91 @@ checks:
     expect:
       stdout: "password authentication failed"
       notStdout: "^EXIT=0$"
+
+  # ─── 4.0.0: postgres-highly-available 4.0.0 (#5592 §3) ───────────────────────────────────────────────────
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-app answers this member, and so does the Patroni member name it probes. Through 3.1.0 (postgres-highly-available 3.2.0) the
+      call without credentials returned 200.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        # Positive control for database-internals-closed-to-app: the etcd address that check probes answers a
+        # database member (an allowed workload).
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for the member name database-internals-closed-to-app probes: a member (an allowed
+        # workload) gets an answer to a Postgres SSLRequest there, so a wrong name cannot pass as BLOCKED.
+        import socket
+        try:
+            with socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5) as c:
+                c.settimeout(5)
+                c.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+                member = "REACHED" if c.recv(1) in (b"S", b"N") else "SILENT"
+        except Exception:
+            member = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+
+  - id: database-internals-closed-to-app
+    description: >-
+      From the admin sidecar of {release}-temporal (in the release, but not a database workload), the Temporal
+      cluster reports SERVING and a Postgres SSLRequest to the HAProxy endpoint the server and the schema setup
+      use is answered, while the same request to a Patroni member and an HTTP GET to etcd get nothing. Through
+      3.1.0 both answered. The positive controls are the app and proxy probes here and the etcd answer in
+      patroni-rest-write-needs-auth (cli-history-and-visibility proves the database path itself). The sidecar
+      has busybox sh, nc and wget, no bash or curl.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-temporal"
+      container: admin
+      shell: sh
+      script: |
+        ssl() {
+          r=$( (printf '\000\000\000\010\004\322\026\057'; sleep 3) | timeout 8 nc "$1" 5432 2>/dev/null | head -c1)
+          case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
+        }
+        temporal operator cluster health 2>&1 | grep -q SERVING && a=OK || a=FAIL
+        wget -q -T 5 -O - http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version 2>/dev/null | grep -q etcdserver && e=REACHED || e=BLOCKED
+        echo "APP=$a PROXY=$(ssl {release}-postgres-ha-proxy.{gvc}.cpln.local) PATRONI=$(ssl replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local) ETCD=$e"
+    expect:
+      stdout: "^APP=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

@@ -384,3 +384,103 @@ checks:
       stdout: "(?s)^OWNER 200 SuperAdmin$.*^SEEDED 401$"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 4.0.0: postgres-highly-available 4.0.0 (#5592 §3) ──
+  # app-healthy, schema-loaded and write-read-via-proxy above re-prove that Chatwoot and the proxy path work on
+  # 4.0.0 (fresh, and after the 3.0.0 upgrade).
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-chatwoot answers this member, and so does the member address it probes (its positive controls). Through 3.0.0
+      (postgres-highly-available 3.2.0) the call without credentials returned 200.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for the member probe of database-internals-closed-to-*: the same address and
+        # SSLRequest answer a database member (an allowed workload).
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: database-internals-closed-to-chatwoot
+    description: >-
+      From the Chatwoot web container (in the release, not a database workload), a Postgres SSLRequest to a
+      Patroni member's 5432 gets no answer and GET :2379/version on etcd gets no etcd answer, while the same
+      SSLRequest through HAProxy is answered and Chatwoot's own /api reports its database ok (the controls: the
+      probe, DNS and the path Chatwoot uses all work). Through 3.0.0 the member and etcd both answered.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        ruby -rsocket -rnet/http -e '
+        def ssl(h)
+          s = Socket.tcp(h, 5432, connect_timeout: 5)
+          s.write([0, 0, 0, 8, 4, 210, 22, 47].pack("C*"))
+          r = IO.select([s], nil, nil, 5) ? s.read(1) : nil
+          s.close
+          (r == "S" || r == "N") ? "REACHED" : "BLOCKED"
+        rescue StandardError
+          "BLOCKED"
+        end
+        def get(h, port, path)
+          c = Net::HTTP.new(h, port); c.open_timeout = 5; c.read_timeout = 10
+          c.get(path).body.to_s
+        rescue StandardError
+          ""
+        end
+        app = get("127.0.0.1", 3000, "/api") =~ /"data_services"\s*:\s*"ok"/ ? "OK" : "FAIL"
+        etcd = get(ARGV[2], 2379, "/version").include?("etcdserver") ? "REACHED" : "BLOCKED"
+        puts "APP=" + app + " PROXY=" + ssl(ARGV[0]) + " PATRONI=" + ssl(ARGV[1]) + " ETCD=" + etcd
+        ' {release}-postgres-ha-proxy.{gvc}.cpln.local replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local \
+          replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local 2>&1
+    expect:
+      stdout: "^APP=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

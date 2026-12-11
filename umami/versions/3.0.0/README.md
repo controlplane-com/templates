@@ -1,5 +1,8 @@
 # Umami
 
+> **Upgrading from 2.x:** in HA mode the database members and etcd stop accepting connections from outside the
+> release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x:** a single-instance database (the default) needs `postgres.image: postgres:18` in your
 > values; the HA database upgrades in place and keeps PostgreSQL 17 — see [Upgrading from 1.x](#upgrading-from-1x).
 > **From 1.4.0:** Umami 3.4.1 fixes Critical vulnerabilities and migrates the database on first
@@ -12,7 +15,7 @@ This app deploys [Umami](https://umami.is/) — a privacy-first, cookieless web 
 
 - **Umami**: Stateless `standard` workload on port 3000 — dashboard and tracking/collect endpoint share the same port. `replicas: 1` by default (proven single-instance shape); `≥2` forms an always-on scaled tier for zero-downtime rolling restarts. All state lives in PostgreSQL, so replicas are independent (no clustering).
 - **PostgreSQL (single-instance, default)**: The `postgres` template (PostgreSQL 19) — the backing store for all users, websites, sessions, and events. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
-- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead — 3 Patroni replicas with automatic failover and an HAProxy leader endpoint, for a durable production store. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
+- **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead — 3 Patroni replicas with automatic failover and an HAProxy leader endpoint that Umami connects through, for a durable production store. The members and etcd accept connections only from the release's own database workloads. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled PostgreSQL initializes from it and Umami connects with it, in either store mode.
 - **Identity and policy**: A least-privilege policy granting the workload `reveal` on exactly the secrets you create — the app secret, the active database's credentials secret and, when set, the two-factor key.
 
@@ -165,7 +168,7 @@ Backups are off by default and need no cloud account. To turn them on, set `<sto
 
 ### AWS S3
 
-Create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket (replace `my-backup-bucket`). The backup identity carries no other AWS policy, so the backup job has exactly these permissions:
+Create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket (replace `my-backup-bucket`). The backup identity carries no other AWS policy. For the single-instance store the backup job only writes and reads back what it uploaded, so it needs just `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on `arn:aws:s3:::my-backup-bucket/umami/backups/*`, with no delete (the [postgres README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#aws-s3) has the JSON). The HA store's backup job needs these permissions:
 
 ```json
 {
@@ -184,11 +187,11 @@ Then set `provider: aws` and `aws.{bucket,region,cloudAccountName,policyName}`.
 
 ### Google Cloud Storage
 
-Create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
+Create the bucket and a cloud account, grant its service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the template binds the identity to exactly that bucket: Storage Object Creator and Viewer for the single-instance store, `roles/storage.objectAdmin` for HA), then set `provider: gcp` and `gcp.{bucket,cloudAccountName}`.
 
 ### MinIO / S3-compatible
 
-No cloud account needed, but the keys are a prerequisite secret. Create a `dictionary` secret with the endpoint's credentials, then set `provider: minio`, `minio.{endpoint,bucket}` and `minio.credentialsSecretName` to its name:
+No cloud account needed, but the keys are a prerequisite secret. Create a `dictionary` secret with the endpoint's credentials (for the single-instance store, a user that can write and read under the prefix but not list or delete), then set `provider: minio`, `minio.{endpoint,bucket}` and `minio.credentialsSecretName` to its name:
 
 ```bash
 cpln secret create-dictionary --name my-umami-minio-credentials \
@@ -200,7 +203,7 @@ The backing template's README has the full per-provider walkthrough.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+The backup job only uploads; it never deletes old backups. For the single-instance store with AWS S3 or MinIO, `postgres.backup.retention` can run a separate cleanup job with its own delete-only credential that removes old verified backups (see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres README). Otherwise, to keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -249,40 +252,49 @@ Umami keeps serving on the database connections it already has open, so with one
 
 ## Rotating the database password in HA mode
 
-The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
+The HA database (`postgresHA`) needs its own order. The replication role `repl` shares the password, and a member that restarts with the old password can be promoted to leader, which splits the cluster. Move the leader to member `-0` first, so it restarts last, after every other member already has the new password. `pgx` runs a command in one member, and `pctl` runs `patronictl` there, which reads the REST API credentials from the member's own configuration (`LOCATION` is your GVC's location, `DB_USERNAME` the secret's `username`):
 
 ```bash
 pgx() { cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --location LOCATION \
   --container patroni-postgres --replica "RELEASE_NAME-postgres-ha-$1" -- "${@:2}"; }
-# 1. Find the leader ("role": "leader"); the other two must be "streaming" on the same "timeline"
-pgx 0 curl -s localhost:8008/cluster
+pctl() { pgx "$1" patronictl -c /tmp/patroni_config.yml "${@:2}"; }
+# 1. Find the Leader; the other two must be "streaming" on the same TL (timeline)
+pctl 0 list
 # 2. If the leader is not RELEASE_NAME-postgres-ha-0, move it there (N = current leader), then repeat step 1
-pgx 0 curl -s -XPOST -d '{"leader":"RELEASE_NAME-postgres-ha-N","candidate":"RELEASE_NAME-postgres-ha-0"}' localhost:8008/switchover
+pctl 0 switchover --leader RELEASE_NAME-postgres-ha-N --candidate RELEASE_NAME-postgres-ha-0 --force
 # 3-5. Back to back: change BOTH roles on -0, put the same password in the secret, restart the members
 pgx 0 psql -h 127.0.0.1 -d postgres -c "ALTER ROLE DB_USERNAME PASSWORD 'NEW_PASSWORD'; ALTER ROLE repl PASSWORD 'NEW_PASSWORD';"
 cpln secret edit SECRET_NAME
 cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 # 6. After ~5-7 minutes, confirm one leader and two "streaming" replicas on one timeline (repeat step 1)
 # 7. Optional: remove the install-time password Patroni keeps in its cluster config
-pgx 0 curl -s -XPATCH -d '{"postgresql":{"authentication":null}}' localhost:8008/config
+pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
 Then force-redeploy `RELEASE_NAME-umami`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
-pgx N curl -s -XPOST -d '{"force": true}' localhost:8008/reinitialize
+pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
+
+## Upgrading from 2.x
+
+3.0.0 moves the bundled databases to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. Umami itself, its values and its data are unchanged.
+
+**HA mode (`postgresHA.enabled: true`)** upgrades in place: same data, credentials and endpoint, and the members restart one after another, so writes pause briefly while the leader changes. The members and etcd then accept connections only from this release's own database workloads, so anything else that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…:5432`) or to etcd directly stops working: point it at `RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432` before you upgrade. Umami already connects through that endpoint. Changes through Patroni's REST API on port 8008 now need user `patroni` and the database `password`: use `patronictl`, as in [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+
+**Single-instance mode (the default)** with backups on: backups keep working with the credential you have. The backup job no longer needs delete or list, so you can tighten it: on AWS, replace the policy named in `postgres.backup.aws.policyName` with the write-and-read policy in [AWS S3](#aws-s3); on MinIO, put a write-and-read user's keys in a NEW secret and set `postgres.backup.minio.credentialsSecretName` to it; on GCS nothing (the chart now grants Storage Object Creator and Viewer instead of Storage Object Admin). If your values set `postgres.backup.image`, use `postgres-backup:19.2.0` or later, which verifies each upload.
 
 ## Upgrading from 1.x
 
-**Highly available database (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template. New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
+**Highly available database (`postgresHA.enabled: true`)** moves to the `postgres-highly-available` 3.0.0 template (4.0.0 from this version; also read [Upgrading from 2.x](#upgrading-from-2x)). New clusters run PostgreSQL 18; an existing cluster keeps PostgreSQL 17 in place, because the new image (`controlplanecorporation/patroni-postgres:0.9`) bundles PostgreSQL 14 to 18 and each member runs the version of its data directory. The upgrade needs no pin. What changes:
 
 - The database members restart one after another onto the new image (and the latest 17 minor release), so writes pause briefly while the leader changes.
 - If your values set `postgresHA.image`, use the `0.9` tag (`0.8` also keeps a 17 cluster running); tags `0.1` to `0.7` are refused at render.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters, and the backup job gets 512Mi of memory.
 - The backup identity no longer carries `cpln-connector` or `aws::ReadOnlyAccess`. With AWS backups, **update your IAM policy to the action list in [AWS S3](#aws-s3) before upgrading.**
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Umami release (same prerequisite secrets) in place of the second database release, and the old Umami stopped during the copy.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new Umami release (same prerequisite secrets) in place of the second database release, and the old Umami stopped during the copy.
 
 **Single-instance database (`postgres.enabled: true`, the default)** now installs PostgreSQL 19, while a 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran). A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Umami cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
@@ -347,6 +359,7 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 
 ## Important Notes
 
+- **In HA mode, connect only through `RELEASE_NAME-postgres-ha-proxy`** — the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading a 1.x release with the single-instance database needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
 - **First run — secure the admin account, then publish.** The bootstrap admin is a hardcoded `admin` / `umami`, seeded by the first database migration, and there is no environment variable to override it, so the install starts private:

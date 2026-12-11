@@ -59,7 +59,7 @@ postgres:
   # Pass-through to the postgres template's native backup — see README "Storage setup".
   backup:
     enabled: false
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.1.0 # PostgreSQL 19 client; also backs up a server pinned to 17 or 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:19.2.0 # PostgreSQL 19 client, verifies each upload; also backs up a server pinned to 17 or 18
     schedule: "0 2 * * *"  # daily at 2am UTC
     resources:
       cpu: 100m
@@ -82,10 +82,29 @@ postgres:
       # only when backup is enabled with provider: minio. See README "Storage setup".
       credentialsSecretName: my-umami-minio-credentials
       prefix: umami/backups
+    # Optional cleanup job with its own credential that deletes old verified backups (aws or minio
+    # only); starts in dry run. See the postgres README, "Backup retention".
+    retention:
+      enabled: false
+      dryRun: true           # true = only log what would be deleted
+      schedule: "0 8 * * *"  # daily at 8am UTC, some hours after the backup
+      keepDaily: 7
+      keepWeekly: 4
+      maxAgeHours: 36        # delete nothing (and fail) if the newest verified backup is older than this
+      resources:
+        cpu: 100m
+        memory: 128Mi
+      aws:
+        policyName: my-umami-backup-cleanup-policy   # list + read + delete, no write; not the backup's policy
+      minio:
+        # REQUIRED prerequisite dictionary secret (accessKey, secretKey) of a list/read/delete user,
+        # only when retention is on with provider: minio. Not the backup's keys.
+        credentialsSecretName: my-umami-minio-cleanup-credentials
 
 # ─── Backing Store: Highly Available PostgreSQL (durable HA path) ──────────────
 # Enable this and disable postgres for a Patroni-managed 3-replica store with
-# automatic failover and an HAProxy leader endpoint. New clusters run PostgreSQL 18; a cluster created by a
+# automatic failover and an HAProxy leader endpoint Umami connects through (the members and etcd admit
+# only this release's own database workloads). New clusters run PostgreSQL 18; a cluster created by a
 # 1.x release stays on 17 (README, "Upgrading from 1.x").
 postgresHA:
   enabled: false

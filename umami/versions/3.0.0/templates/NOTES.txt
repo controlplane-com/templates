@@ -4,6 +4,11 @@ Umami {{ .Chart.Version }} is deploying as {{ include "umami.name" . }} in GVC {
   Database: {{ include "umami.db.host" . }}:5432
 {{- if .Values.postgresHA.enabled }}
 
+UPGRADING FROM 2.x? The database (postgres-highly-available 4.0.0) now accepts connections to its
+members and etcd only from this release's own database workloads: connect through
+{{ include "umami.db.host" . }}:5432. Patroni REST changes need user `patroni` and the
+database password: README, "Upgrading from 2.x".
+
 UPGRADING A 1.x RELEASE? New highly available clusters run PostgreSQL 18; an existing cluster
 keeps PostgreSQL 17 in place (the image bundles both), so no pin is needed. The database members
 restart one after another. With AWS backups, the backup identity no longer carries

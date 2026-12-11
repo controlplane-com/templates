@@ -257,3 +257,106 @@ checks:
       notStdout: '^BAD .*access_token'
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 3.0.0: the hostname is pinned (ticket 5630) ──
+  - id: issuer-ignores-forwarded-headers
+    description: >-
+      The master realm's issuer is the Keycloak workload's canonical endpoint whatever X-Forwarded-Host,
+      -Port and -Proto a client sends, in the discovery document and in a token Keycloak issues. 2.1.0
+      took the host from the request, so the forged requests here returned an https://evil.example issuer
+      (the must-fail case, measured on the 2.1.0 baseline). PLAIN is the control: it proves the expected
+      URL, derived from this container's own CPLN_GLOBAL_ENDPOINT with the workload-name prefix rewritten
+      to Keycloak's, is the one Keycloak serves.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        K=http://{release}-keycloak.{gvc}.cpln.local:8080/realms/master
+        SELF="${CPLN_GLOBAL_ENDPOINT%/}"
+        BASE=$(echo "$SELF" | sed 's#^https://{release}-postgres-ha-#https://{release}-keycloak-#')
+        [ "$BASE" != "$SELF" ] || { echo "CANNOT DERIVE from $SELF"; exit 1; }
+        WANT="$BASE/realms/master"
+        iss() { curl -s -m 20 "$@" "$K/.well-known/openid-configuration" \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin).get("issuer",""))' 2>/dev/null; }
+        PLAIN=$(iss)
+        HOST=$(iss -H 'X-Forwarded-Host: evil.example')
+        ALL=$(iss -H 'X-Forwarded-Host: evil.example:1234' -H 'X-Forwarded-Port: 1234' -H 'X-Forwarded-Proto: http')
+        TOKEN=$(curl -s -m 20 -X POST "$K/protocol/openid-connect/token" -H 'X-Forwarded-Host: evil.example' \
+          -d grant_type=password -d client_id=admin-cli \
+          --data-urlencode 'username={admin_user}' --data-urlencode 'password={admin_password}' \
+          | python3 -c '
+        import base64, json, sys
+        t = json.load(sys.stdin).get("access_token", "")
+        p = t.split(".")[1] if t.count(".") == 2 else ""
+        print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))).get("iss", "") if p else "")
+        ' 2>/dev/null)
+        echo "WANT $WANT"
+        for n in PLAIN HOST ALL TOKEN; do
+          v="${!n}"
+          if [ -n "$v" ] && [ "$v" = "$WANT" ]; then echo "$n PINNED"; else echo "$n WRONG ${v:-none}"; fi
+        done
+    expect:
+      stdout: "(?s)^WANT https://\\S+/realms/master$.*^PLAIN PINNED$.*^HOST PINNED$.*^ALL PINNED$.*^TOKEN PINNED$"
+      notStdout: "evil|WRONG"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: backchannel-stays-internal
+    description: >-
+      A caller on the internal address still gets internal backchannel endpoints (token, JWKS) next to the
+      public issuer, so in-GVC services keep exchanging codes and fetching keys without leaving the GVC
+      (KC_HOSTNAME_BACKCHANNEL_DYNAMIC). The issuer line is the control: it must not be the internal address.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s -m 20 http://{release}-keycloak.{gvc}.cpln.local:8080/realms/master/.well-known/openid-configuration \
+          | python3 -c '
+        import json, sys
+        from urllib.parse import urlsplit
+        d = json.load(sys.stdin)
+        internal = "{release}-keycloak.{gvc}.cpln.local"
+        for k in ("issuer", "token_endpoint", "jwks_uri"):
+            v = d.get(k, "")
+            print("%s %s %s" % (k.upper(), "INTERNAL" if urlsplit(v).hostname == internal else "EXTERNAL", v))
+        '
+    expect:
+      stdout: "(?s)^ISSUER EXTERNAL https://.*^TOKEN_ENDPOINT INTERNAL .*^JWKS_URI INTERNAL "
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: single-custom-hostname-pinned
+    description: >-
+      With hostname set (the [single] variant sets https://sso.example.com), the issuer is exactly that URL,
+      with and without forged X-Forwarded-Host/-Port/-Proto headers. Run from the postgres container over
+      bash's /dev/tcp (the image has no curl). PLAIN is the control.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "\\[single\\]"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        get() {
+          exec 3<>/dev/tcp/{release}-keycloak.{gvc}.cpln.local/8080 || { echo "CONNECT FAILED"; return; }
+          printf 'GET /realms/master/.well-known/openid-configuration HTTP/1.1\r\nHost: {release}-keycloak.{gvc}.cpln.local:8080\r\n%bConnection: close\r\n\r\n' "$1" >&3
+          timeout 20 cat <&3 | tr -d '\r\n' | grep -o '"issuer":"[^"]*"' | head -n 1
+          exec 3<&-
+        }
+        echo "PLAIN $(get '')"
+        echo "HOST $(get 'X-Forwarded-Host: evil.example\r\n')"
+        echo "ALL $(get 'X-Forwarded-Host: evil.example:1234\r\nX-Forwarded-Port: 1234\r\nX-Forwarded-Proto: http\r\n')"
+    expect:
+      stdout: '(?s)^PLAIN "issuer":"https://sso\.example\.com/realms/master"$.*^HOST "issuer":"https://sso\.example\.com/realms/master"$.*^ALL "issuer":"https://sso\.example\.com/realms/master"$'
+      notStdout: "evil"
+    retries: 8
+    retryDelaySeconds: 15

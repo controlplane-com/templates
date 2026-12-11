@@ -252,6 +252,10 @@ sx 0 redis-cli -p 26379 --no-auth-warning -a NEW_SENTINEL_PASSWORD SENTINEL CKQU
 
 If both `fromSecret.name` values point at one secret, edit that one secret in step 3, each password under its own key.
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled Redis from template version 3.9.2 to 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password; this template never turns it on and keeps both passwords on, so only a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` with that tier's password turned off is refused at render. Public access to the API (`api.public`) is not affected.
+
 ## Upgrading to 2.0.0
 
 **Private installs (the default):** nothing changes. Keep the same values; the API, Worker and Redis render exactly as in 1.5.0.

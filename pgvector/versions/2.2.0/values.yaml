@@ -102,5 +102,5 @@ majorUpgrade:
 upgradeHint:
   imageKey: image
   consoleField: "Upgrade > Server > pgvector image"
-  moveHow: dump and restore into a new release
+  moveHow: turn on majorUpgrade.enabled, or dump and restore into a new release
   readme: 'README, "Upgrading from 1.x"'

@@ -730,4 +730,4 @@ migrations:
     valueExpr: self.image
     note: >-
       The data directory keeps the PostgreSQL major it was created with, so the installed image is kept.
-      To move to PostgreSQL 19, dump and restore into a new release (README, Upgrading from 3.x).
+      To move the data to PostgreSQL 19, turn on the in-place upgrade under Server (README, Upgrading from 3.x).

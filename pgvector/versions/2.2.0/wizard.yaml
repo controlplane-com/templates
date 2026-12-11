@@ -732,5 +732,5 @@ migrations:
       'pgvector/pgvector:0.8.7-pg' + self.image.split('-pg')[1] : self.image
     note: >-
       The data directory of this release keeps the PostgreSQL major it was created with, so the installed
-      image is kept (moved to pgvector 0.8.7 if it was older). To move to PostgreSQL 19, dump and restore into
-      a new release (README, Upgrading from 1.x).
+      image is kept (moved to pgvector 0.8.7 if it was older). To move the data to PostgreSQL 19, turn on the
+      in-place upgrade under Server (README, Upgrading from 1.x).

@@ -6,6 +6,12 @@ PostgreSQL ({{ .Values.image }}) is deploying as {{ include "postgres.name" . }}
 {{- end }}
   Credentials: the dictionary secret {{ .Values.config.credentialsSecretName }}
 
+{{- if .Values.majorUpgrade.enabled }}
+IN-PLACE MAJOR UPGRADE IS ON: the server runs {{ .Values.majorUpgrade.image }}, which converts an older
+data directory to PostgreSQL 19 and then serves it. When the logs show "Upgrade to PostgreSQL 19 complete":
+  cpln logs '{gvc="{{ .Values.global.cpln.gvc }}", workload="{{ include "postgres.name" . }}"} |= "Upgrade to PostgreSQL"' --since 30m
+upgrade again with majorUpgrade.enabled=false and no image pin (README, "Upgrading from 3.x").
+{{- else }}
 UPGRADING A 3.x RELEASE? This chart defaults to PostgreSQL 19, and a 3.x data directory is
 PostgreSQL 18 (or the major of the image it ran). A PostgreSQL 19 server REFUSES to start on it,
 and your data stays untouched.
@@ -20,4 +26,5 @@ and your data stays untouched.
   This release runs {{ .Values.image }}. If the server stays not ready and the logs say
   "REFUSING TO START", set the image the logs name and keep it in your values.
 {{- end }}
-  To move existing data to PostgreSQL 19: README, "Upgrading from 3.x" (dump and restore).
+  To move existing data to PostgreSQL 19: --set majorUpgrade.enabled=true (README, "Upgrading from 3.x").
+{{- end }}

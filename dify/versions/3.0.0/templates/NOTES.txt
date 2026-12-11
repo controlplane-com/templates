@@ -23,4 +23,6 @@ PostgreSQL 19: README, "Upgrading from 1.x". A new install needs nothing: it sta
 
 Highly available database: a new cluster runs PostgreSQL 18; a cluster created by a 1.x release keeps
 PostgreSQL 17 on upgrade. To move it to 18: README, "Upgrading from 1.x".
+From 3.0.0 the database members and etcd accept connections only from this release's own workloads:
+connect through {{ include "dify.db.host" . }}:5432, never a member (README, "Upgrading from 2.x").
 {{- end }}

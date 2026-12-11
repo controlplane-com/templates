@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     when: self.postgres.enabled
     title: Single-instance PostgreSQL
     # Right after the Database server step, which holds this database's image and compute; the database type
@@ -35,7 +35,7 @@ imports:
       - image
       - resources
   - template: postgres-highly-available
-    version: 3.2.0
+    version: 4.0.0
     alias: postgresHA
     when: self.postgresHA.enabled
     title: Highly available PostgreSQL
@@ -53,13 +53,17 @@ imports:
       - config.credentialsSecretName
       # Dify connects to the HAProxy leader endpoint directly (yamlOnly below).
       - pgbouncer
+      # Adopting a bare PostgreSQL data volume is not part of Dify's tested paths (yamlOnly below).
+      - adopt
     override:
       internal_access.type:
         description: >-
-          Keep Same GVC: Dify's tiers connect like any other workload. The database password is the guard against
-          code run in the sandbox; narrowing this to Dify's own workloads is a planned follow-up.
+          Who can connect to the HAProxy endpoint. Keep Same GVC: Dify's tiers connect through it like any other
+          workload. The database password is the guard against code run in the sandbox; narrowing this to Dify's
+          own workloads is a planned follow-up. The database members and etcd admit only this release's own
+          database workloads.
   - template: redis
-    version: 3.9.2
+    version: 4.0.0
     when: self.redis.enabled
     title: Redis
     # After the database steps. Only the resources step stays: the password secret is on the Credentials step,
@@ -798,6 +802,10 @@ yamlOnly:
     reason: Dify connects to <release>-postgres directly, so a PgBouncer in front of it would sit unused.
   - path: postgresHA.pgbouncer
     reason: Dify connects to the HAProxy leader endpoint directly, so a PgBouncer in front of it would sit unused.
+  - path: postgresHA.adopt
+    reason: >-
+      Dify starts on an empty database or its own release's data; adopting an existing PostgreSQL data volume
+      is not supported here.
   - path: redis.redis.auth.password.enabled
     reason: The chart refuses a plaintext Redis password (it would land in the release); the Redis password secret is used.
   - path: redis.redis.publicAccess

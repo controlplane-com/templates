@@ -12,7 +12,7 @@ This app deploys [Dify](https://dify.ai), an open-source builder for LLM applica
 - **Code sandbox** (`RELEASE_NAME-dify-sandbox`): runs the Python and JavaScript of Code and Template nodes. Omitted when `codeExecution.endpoint` points at your own executor.
 - **SSRF proxy** (`RELEASE_NAME-dify-ssrf-proxy`): squid on port 3128. HTTP Request nodes, tools and Python HTTP calls in Code nodes go through it, and it refuses private, link-local and in-GVC addresses.
 - **File storage** (`RELEASE_NAME-dify-storage`): a shared volume that the API and worker mount at `/app/api/storage`.
-- **PostgreSQL**: the `postgres` template with the pgvector image (default; PostgreSQL 19 with pgvector 0.8.7), or `postgres-highly-available` (PostgreSQL 18 for a new cluster: 3 Patroni replicas, etcd and an HAProxy leader endpoint). It holds apps, users, conversations and knowledge-base vectors. The single instance refuses to start on a data directory from another PostgreSQL major version and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
+- **PostgreSQL**: the `postgres` template with the pgvector image (default; PostgreSQL 19 with pgvector 0.8.7), or `postgres-highly-available` (PostgreSQL 18 for a new cluster: 3 Patroni replicas, etcd and an HAProxy leader endpoint that Dify connects through; the members and etcd accept connections only from the release's own workloads). It holds apps, users, conversations and knowledge-base vectors. The single instance refuses to start on a data directory from another PostgreSQL major version and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis**: the `redis` template as one node, password required. It holds the cache, the task queue and plugin state.
 - **Firewall**: each Dify tier accepts connections only from the tiers that call it; the sandbox cannot reach the API, web or plugin daemon.
 - **Identities + policies**: `reveal` on exactly the secrets you name; the sandbox can read only its own key. The template creates no credentials; the bundled Redis keeps its config in its own secret (`RELEASE_NAME-redis-config`).
@@ -126,7 +126,7 @@ The full backup keys and their defaults are in `values.yaml`.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+On the single-instance database with S3 or MinIO, `postgres.backup.retention` can delete old verified backups on a schedule, with its own credential: see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention) in the postgres template. Otherwise the backup job only uploads and never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 In `wal-g` mode (`postgresHA.backup.mode: wal-g`), a restore needs the newest full base backup plus the WAL files written after it, all under the same prefix and never rewritten. Older base backups and the WAL before them are not needed, so the same rule is safe as long as the window is longer than two base-backup intervals (`postgresHA.backup.walg.intervalSeconds`). If base backups stop while WAL archiving continues, the rule eventually expires the last base backup, so check that new `basebackups_005/` entries keep appearing.
 
@@ -162,6 +162,14 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 ```
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
+
+## Upgrading from 2.x
+
+3.0.0 moves the bundled PostgreSQL to template version 4.1.0 → 4.2.0 (single instance) and 3.2.0 → 4.0.0 (highly available), and the bundled Redis from 3.9.2 to 4.0.0. Keep the same values file and secrets; Dify, its data and its endpoints are unchanged.
+
+- **Highly available database (`postgresHA`):** the members restart one after another, so writes pause briefly while the leader changes. Afterwards the members and etcd accept connections only from this release's own database workloads. Dify's tiers and anything else on the HAProxy endpoint (`RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local:5432`) are unaffected, but a client that connected to a member (`replica-N.RELEASE_NAME-postgres-ha…`) or to etcd directly stops working, so move it to the HAProxy endpoint first. Changes through Patroni's REST API on port 8008 now need user `patroni` and the `password` of your database credentials secret ([postgres-highly-available README](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md)). A firewall change takes from about 30 seconds to 10 minutes to apply everywhere.
+- **Single-instance backups** (`postgres.backup`): backup image 19.2.0 verifies each backup and records it with a manifest, and `postgres.backup.retention` can delete old ones ([Backup retention](#backup-retention)). Backups keep working with your current bucket permissions; to stop the backup job from deleting, follow [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) in the postgres template.
+- **Redis:** Dify requires a Redis password and keeps Redis off public access, so nothing that Redis 4.0.0 refuses applies.
 
 ## Upgrading from 2.0.0
 
@@ -260,7 +268,7 @@ If an upgrade ran without the pin, run the same upgrade again with `--set postgr
 
 6. Uninstall the old release.
 
-**Highly available mode (`postgresHA`).** The upgrade is in place: an existing cluster keeps the PostgreSQL major it was created with (17 for a 1.x release) on the new `patroni-postgres:0.9` image, and only a new cluster starts on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/3.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template, with a new Dify 2.0.0 release (`postgresHA.enabled: true`, the same secrets) as the second release. This chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so those commands apply as written, and `pg_dumpall` copies both of Dify's databases. Copy the file storage and plugins as in step 2, and stop both releases' Dify workloads as in step 3 while the copy runs.
+**Highly available mode (`postgresHA`).** The upgrade is in place: an existing cluster keeps the PostgreSQL major it was created with (17 for a 1.x release) on the new `patroni-postgres:0.9` image, and only a new cluster starts on PostgreSQL 18. To move an existing cluster to 18, follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the postgres-highly-available template, with a new Dify 2.0.0 release (`postgresHA.enabled: true`, the same secrets) as the second release. This chart names its database workloads `RELEASE_NAME-postgres-ha` and `RELEASE_NAME-postgres-ha-proxy`, so those commands apply as written, and `pg_dumpall` copies both of Dify's databases. Copy the file storage and plugins as in step 2, and stop both releases' Dify workloads as in step 3 while the copy runs.
 
 ## Connecting
 

@@ -130,6 +130,10 @@ cpln port-forward {release}-guacamole 8080:8080 --gvc {gvc}
 
 **To put the UI on the internet**, install privately, port-forward, confirm you can log in, then upgrade the release with `publicAccess.enabled=true`. The canonical `*.cpln.app` hostname then appears under `status.canonicalEndpoint` (`cpln workload get {release}-guacamole --gvc {gvc} -o yaml`). Allow up to a few minutes for the firewall change to take effect before deciding it did not work.
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace its credential as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) (AWS: the IAM policy's JSON; MinIO: a new writer user and secret; Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
+
 ## Upgrading from 1.x
 
 New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `{release}-postgres` then stays not ready, Guacamole stays not ready without its database, and the logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
@@ -186,11 +190,11 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy: write + read, no delete
       prefix: postgres/backups
 ```
 
-For the bucket, [cloud account](https://docs.controlplane.com/guides/create-cloud-account) and IAM policy setup — including the exact policy JSON per provider — follow the Backup Prerequisites section of the [`postgres` template docs](https://docs.controlplane.com/template-catalog/templates/postgres#backup-prerequisites).
+For the bucket, [cloud account](https://docs.controlplane.com/guides/create-cloud-account) and IAM policy setup — including the exact policy JSON per provider — follow the Backup Prerequisites section of the [`postgres` template docs](https://docs.controlplane.com/template-catalog/templates/postgres#backup-prerequisites). Each upload is verified and gets a `<backup>.sql.gz.manifest.json` next to it; restore only from a dump that has one. To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket.
 
 ## Important Notes
 

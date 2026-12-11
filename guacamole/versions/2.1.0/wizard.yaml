@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: postgres
-    version: 4.1.0
+    version: 4.2.0
     title: Bundled PostgreSQL
     # Right after the parent's Database server step, which binds the image and compute of the same database.
     after: database-server

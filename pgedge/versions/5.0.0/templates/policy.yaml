@@ -1,0 +1,69 @@
+{{- $gvc := .Values.global.cpln.gvc }}
+{{- $node := printf "//gvc/%s/identity/%s" $gvc (include "pgedge.identity.name" .) }}
+{{- $pgb := printf "//gvc/%s/identity/%s" $gvc (include "pgedge.identity.pgbouncer.name" .) }}
+{{- $proxy := printf "//gvc/%s/identity/%s" $gvc (include "pgedge.identity.proxy.name" .) }}
+{{- $backup := printf "//gvc/%s/identity/%s" $gvc (include "pgedge.identity.backup.name" .) }}
+{{- /* The application credentials: every tier needs the username or password. */}}
+kind: policy
+name: {{ include "pgedge.policy.app.name" . }}
+description: pgEdge application credentials
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    {{- /* sorted, as the API stores them, so rendered == stored */}}
+    principalLinks:
+      - {{ $pgb }}
+      {{- if .Values.backup.enabled }}
+      - {{ $backup }}
+      {{- end }}
+      - {{ $node }}
+      - {{ $proxy }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.postgres.credentialsSecretName }}
+---
+{{- /* The admin (superuser) password: the nodes and the backup job only. */}}
+kind: policy
+name: {{ include "pgedge.policy.admin.name" . }}
+description: pgEdge admin credentials
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      {{- if .Values.backup.enabled }}
+      - {{ $backup }}
+      {{- end }}
+      - {{ $node }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.postgres.adminCredentialsSecretName }}
+---
+kind: policy
+name: {{ include "pgedge.policy.name" . }}
+description: pgEdge node startup files
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - {{ $node }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "pgedge.secretStartup.name" . }}
+{{- if .Values.backup.enabled }}
+---
+kind: policy
+name: {{ include "pgedge.policy.backup.name" . }}
+description: pgEdge backup configuration
+tags: {{- include "pgedge.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - {{ $backup }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "pgedge.secretConfig.name" . }}
+{{- end }}

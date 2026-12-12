@@ -613,3 +613,23 @@ checks:
       stdout: "(?s)^SERVER_VERSION_NUM=18[0-9]{4}$.*^FLOW_TABLE=1$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: sandbox-off-by-default
+    description: >-
+      With executionSandbox off (the default), no sandbox backend is configured and the Python Interpreter
+      runs in-process, as before 2.3.0; the bundled plugin is not written.
+    since: 2.3.0
+    exec:
+      workload: "{release}-langflow"
+      container: langflow
+      script: |
+        python3 - <<'PY'
+        import os
+        from lfx.utils.sandbox import is_sandbox_enabled
+        state = 'on' if is_sandbox_enabled() else 'off'
+        plugin = 'present' if os.path.exists('/tmp/lf-sandbox-plugin') else 'absent'
+        print('SANDBOX_%s_PLUGIN_%s' % (state.upper(), plugin.upper()))
+        PY
+    expect:
+      stdout: "^SANDBOX_OFF_PLUGIN_ABSENT$"
+

@@ -1,0 +1,69 @@
+# mattermost 2.0.0 — the production shape at the smallest size that runs: the single Mattermost replica
+# (Team Edition has no clustering) in one location, on the bundled single-instance PostgreSQL 19, with
+# uploaded files on the snapshotted volume, SMTP on and the public endpoint on. The first administrator and the
+# database credentials are prerequisite secrets CI creates.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: hex
+  pgpw: hex
+
+secrets:
+  admin:
+    type: dictionary
+    entries:
+      username: sysadmin
+      email: admin@example.com
+      password: "{gen.adminpw}"
+  db:
+    type: dictionary
+    entries:
+      username: mattermost
+      password: "{gen.pgpw}"
+      database: mattermost
+
+vars:
+  admin_user: sysadmin
+  admin_email: admin@example.com
+  email_from: no-reply@e2e.example.com
+  admin_password: "{gen.adminpw}"
+  mm_version: "12.1.1"           # the version the client config reports; bump with the image tag
+  pg_user: mattermost
+  pg_password: "{gen.pgpw}"
+  pg_db: mattermost
+
+values:
+  location: aws-us-east-1
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+  # SMTP on: the email-delivered check starts a throwaway SMTP listener on the replica's loopback (it shares
+  # Mattermost's network namespace), so no relay or extra workload is needed.
+  email:
+    enabled: true
+    fromAddress: no-reply@e2e.example.com
+    host: 127.0.0.1
+    port: 2525
+    security: none
+
+# The highly available database (postgres-highly-available 4.0.0): a fresh HA install, where every
+# Mattermost check runs against the HAProxy leader endpoint and ha-wiring proves the tables are there;
+# ha-patroni-rest-auth and ha-db-internals-closed prove the 4.0.0 lockdown (REST API login; members and etcd
+# closed to Mattermost).
+variants:
+  - name: ha
+    values:
+      postgres:
+        enabled: false
+      postgresHA:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 1200
+
+# 1.0.0 is the previous release: a plain upgrade keeps the posts, files and the single-instance database.
+upgradeFrom:
+  - version: 1.0.0

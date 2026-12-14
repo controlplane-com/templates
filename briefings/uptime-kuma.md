@@ -2,7 +2,7 @@
 
 ## What it is
 - Self-hosted uptime monitor with public status pages; 88.6k GitHub stars. MIT license (fully free, no keys or registration).
-- Template ships v2.5.8 (`louislam/uptime-kuma:2.5.8`, default Debian variant), single instance, data in SQLite (a single-file database stored on the workload's own disk).
+- Template ships v2.5.13 (`louislam/uptime-kuma:2.5.13`, default Debian variant, from 1.5.0), single instance, data in SQLite (a single-file database stored on the workload's own disk).
 
 ## Common use cases
 - Outside-in checks (from the internet inward) of your own apps and APIs — complements the platform's built-in inside-out metrics.
@@ -38,5 +38,6 @@
 - **No rollback across 2.5.x migrations:** 2.5.0/2.5.1 add SQLite migrations (`stat_daily` up/down widened to INTEGER, `status_page.analytics_type` enum to string and recreated on SQLite, new NTP/SFTP monitor columns). Going back to 2.4.0 on a migrated volume is unsupported; restore the pre-upgrade snapshot instead.
 
 ## Version history
+- **1.5.0 (2026-12-14, work item 5872):** image 2.5.8 → 2.5.13: GHSA-437w-j82f-9vjh (admin-only RCE via an upstream package regression, 2.5.11), sandboxing of a dangerous library (2.5.12), Node.js 22.23.5 (2.5.10), Chromium/dependency updates; no SQLite migration between the two tags (no migration files changed upstream). The pinned-image guard keeps its 2.5.8 floor (whether to raise it to 2.5.11 is a maintainer call) and now suggests 2.5.13. Drift fix: livenessProbe declares `successThreshold: 1` (stored by the API, omitted through 1.4.0). Live round in `test-gvc`: 1.4.0 installed, a marker row written, upgrade to 1.5.0 running 2.5.13 ~2 min 20 s after the command, the 1.4.0 row read back, setup still skipped and `/metrics` still refusing; drift-diff clean ✓ after the fix; no-op upgrades `Unchanged`. New E2E check `runs-uptime-kuma-2-5-13`. Local E2E 19/19.
 - **1.4.0 (2026-11-25, work item 5219):** the volumeset takes a snapshot daily at 03:00 UTC (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Through 1.3.0 it rendered `retentionDuration: 7d` with no schedule, so the platform never took one. A schedule more frequent than hourly fails at render (`uptime-kuma.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply. E2E tests onboarded (`app-serving` incl. `/metrics` refusing a missing/wrong API key, `sqlite-write-read`, `data-survives-upgrade`; upgrade from 1.3.0).
 - **1.3.0 (2026-10-27):** image 2.4.0 → 2.5.8 (work item 5376). Upstream 2.5.x: new NTP and SFTP monitor types, SQLite schema migrations on first start, Node 22.23.4, and 2.5.8 drops TLS/STARTTLS from the TCP Port monitor (such monitors become plain TCP checks). Fixes GHSA-v2p3-6f5h-6hhf (admin-only RCE, 2.5.8), GHSA-wf2j-5mc7-5c4w (DoS) and the jsonata CVE (2.5.4). Trivy Critical/High: 2.4.0 = 103/1184, 2.5.8 = 12/223 (the remaining Criticals are Debian base packages and the Go stdlib in the bundled healthcheck binary). The `-slim` variant scans fewer (drops embedded MariaDB and Chromium, so no local Real Browser monitor) but is not the default. Adds the pinned-image guard. No chart changes beyond the image.

@@ -9,7 +9,7 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
 ## Architecture
 
 - **ToolJet server** — a `standard` HTTP workload (`RELEASE_NAME-tooljet`, port 3000) serving the UI + API, private until you turn on `publicAccess`; scale with `tooljet.replicas`. Runs DB migrations automatically on boot. PostgREST (ToolJet Database API) and a fallback Redis run inside the container — no extra workloads.
-- **PostgreSQL** (`postgres` subchart 4.1.0, PostgreSQL 19) — one instance, three databases, all auto-created on first boot: `tooljet` (apps, users, encrypted datasource creds), `tooljet_db` (the ToolJet Database, with one schema and one login role per workspace) and `sample_db` (ToolJet's sample data source). A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
+- **PostgreSQL** (`postgres` subchart 4.2.0, PostgreSQL 19) — one instance, three databases, all auto-created on first boot: `tooljet` (apps, users, encrypted datasource creds), `tooljet_db` (the ToolJet Database, with one schema and one login role per workspace) and `sample_db` (ToolJet's sample data source). A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **Redis + Sentinel** (`redis` subchart, optional) — shared job queue + multiplayer coordination; required when `tooljet.replicas >= 2`. Pinned to one data node + one sentinel.
 - **Keys secret** (dictionary) — *not created by this template*; you create it before install. Holds ToolJet's root-of-trust keys.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. Postgres initializes from it and ToolJet connects with it.
@@ -206,6 +206,13 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 
 ToolJet is briefly unavailable while it restarts (with `tooljet.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
 
+## Upgrading from 3.0.0
+
+3.1.0 moves the bundled PostgreSQL to template version 4.2.0 and the optional bundled Redis to 4.0.0. Keep the same values file and secrets; nothing else changes on upgrade.
+
+- **Database backups are verified** (see [Backing up the bundled database](#backing-up-the-bundled-database)). If backups are on, you can also take the delete permission away from the backup credential, as in "Upgrading to 4.2.0" in the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md); the backups keep working with the credential you have.
+- **The bundled Redis refuses public access without a password.** This template never turns it on; a values file that turns on public access for a Redis tier (`redis.redis.publicAccess` or `redis.sentinel.publicAccess`) without that tier's password is refused at render.
+
 ## Upgrading from 2.0.0
 
 **Self sign-up is now off.** 2.0.0 let anyone who reached ToolJet create an account in your workspace, even with sign-up turned off in ToolJet's settings. 3.0.0 accepts invited users only (`tooljet.allowSignups: false`). Accounts created before the upgrade stay: review them under Workspace settings → Users and archive any you did not invite.
@@ -225,7 +232,7 @@ The Console upgrade wizard keeps the installed setting for you. If a release tur
 
 ## Upgrading from 1.x
 
-New installs of this version run the bundled PostgreSQL on 19. A 1.x release's data directory was created by PostgreSQL 16, and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, ToolJet waits for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+New installs of this version run the bundled PostgreSQL on 19. A 1.x release's data directory was created by PostgreSQL 16, and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, ToolJet waits for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -239,37 +246,7 @@ cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set post
 
 **Rename the Redis and Sentinel limits:** since 2.0.0 the bundled Redis is template version 3.9.2, which names the limits `maxCpu`/`maxMemory`. A values file that still sets `redis.redis.resources.cpu`/`memory` or `redis.sentinel.resources.cpu`/`memory` is refused at render, before anything changes; rename them. The Console upgrade wizard renames them for you. Redis stays on `redis:7.4`.
 
-**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
-(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
-and credentials. The database is down while its data is converted, and the app reconnects when it is back.
-
-1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
-2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:16` pin from your values file:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=true
-   ```
-
-3. Wait until the logs show the conversion finished:
-
-   ```bash
-   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
-   ```
-
-4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=false
-   ```
-
-If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
-PostgreSQL 16 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
-[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
-`postgres.image=postgres:16` in place of the keys shown there.
-
-**Or move to PostgreSQL 19 side by side** (ToolJet gets a new endpoint and cannot write while the copy runs). Everything ToolJet keeps is in PostgreSQL: the app database, the ToolJet Database (`tooljet_db`, with a schema and a login role per workspace whose passwords ToolJet stores encrypted with `LOCKBOX_MASTER_KEY`) and `sample_db`. `pg_dumpall` copies all three databases and every role with its password, so the workspaces' roles keep working:
+**Move to PostgreSQL 19, side by side** (ToolJet gets a new endpoint and cannot write while the copy runs). Everything ToolJet keeps is in PostgreSQL: the app database, the ToolJet Database (`tooljet_db`, with a schema and a login role per workspace whose passwords ToolJet stores encrypted with `LOCKBOX_MASTER_KEY`) and `sample_db`. `pg_dumpall` copies all three databases and every role with its password, so the workspaces' roles keep working:
 
 1. Install this version as a **new release** in the same GVC with the **same** `secrets.name` (its `LOCKBOX_MASTER_KEY` decrypts the stored datasource credentials and workspace role passwords) and the **same** `postgres.config.credentialsSecretName`. Keep its public access off (the default) until step 5: until the copy brings in your existing Super Admin, anyone who reaches it could claim it. Wait until `NEW_RELEASE-tooljet` is ready; do not complete its setup.
 2. Let running workflows finish (jobs still queued in the old release's Redis are not copied), then stop ToolJet in both releases (the databases keep running):
@@ -346,7 +323,7 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy for the backup job: write + read, no delete
       prefix: postgres/backups
 ```
 
@@ -357,9 +334,11 @@ policy automatically.
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
 provider — follow the Backup Prerequisites section of the [`postgres` template docs](https://docs.controlplane.com/template-catalog/templates/postgres#backup-prerequisites).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Only a dump with a manifest is a backup.** Each run checks the upload (size, checksum, gzip
+stream, a complete dump) and only then writes `<backup>.sql.gz.manifest.json` next to it. Restore
+from a dump that has one; a dump without one is a failed run (or was taken before 3.1.0).
+
+To delete old backups, use the postgres template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket; see [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention).
 
 ## Important Notes
 

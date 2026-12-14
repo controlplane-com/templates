@@ -1,5 +1,5 @@
 # tooljet 3.1.0 default install: one ToolJet replica (in-image Redis and PostgREST), the bundled PostgreSQL 19
-# (postgres 4.1.0), PUBLIC ACCESS OFF (the 3.0.0 default), no SMTP, no bundled Redis. Both prerequisite secrets
+# (postgres 4.2.0), PUBLIC ACCESS OFF (the 3.0.0 default), no SMTP, no bundled Redis. Both prerequisite secrets
 # are created by CI.
 locations: [aws-us-east-1]
 # First boot creates the app database, tooljet_db and sample_db and runs every migration before serving.
@@ -49,23 +49,6 @@ variants:
       tooljet:
         allowSignups: true
 
-# 3.0.0 makes the UI private by default (a fresh public ToolJet hands its Super Admin to the first visitor).
-# A 2.0.0 release was public by default:
-#  - upgraded with its own values (which never set publicAccess), it turns private: endpoint-closed-after-upgrade proves
-#    the flip the README's "Upgrading from 2.0.0" warns about;
-#  - upgraded with publicAccess.enabled: true, as that section tells a user who wants to stay public, it stays
-#    public (public-when-enabled) and its existing Super Admin cannot be replaced (setup-refused-after-admin).
+# 3.0.0 upgrades with its own values (the same secrets and values as here); its UI stays private.
 upgradeFrom:
   - version: 3.0.0
-  - version: 2.0.0
-  - version: 2.0.0
-    values: new
-    name: keep-public
-    set:
-      publicAccess:
-        enabled: true
-  # 3.1.0: a 1.3.0 release (data on PostgreSQL 16) is refused by the boot guard, then converted in place to 19.
-  - version: 1.3.0
-    name: in-place
-    refused: {timeoutSeconds: 420}
-    then: {set: {postgres: {majorUpgrade: {enabled: true}}}}

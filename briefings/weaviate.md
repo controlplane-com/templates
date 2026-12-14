@@ -2,7 +2,7 @@
 
 ## What it is
 - Weaviate, the open-source (BSD-3) AI-native vector database: stores objects alongside their vector embeddings and serves hybrid (vector + keyword) search over them. Free to self-host, no registration, no key.
-- Template ships `semitechnologies/weaviate:1.38.0` (appVersion `1.38.0`) as a 3-replica raft cluster, one persistent volume per replica.
+- Template ships `semitechnologies/weaviate:1.38.25` (appVersion `1.38.25`, from 1.3.0; 1.2.0 shipped 1.38.0) as a 3-replica raft cluster, one persistent volume per replica.
 - Optional AI modules let Weaviate call a provider (OpenAI, Anthropic, Cohere, HuggingFace) to embed on insert and query, instead of the caller supplying vectors.
 
 ## Common use cases
@@ -22,8 +22,12 @@
 
 - **No public endpoint, unconditionally.** `inboundAllowCIDR` is hardcoded empty — not gated on a knob — because Weaviate holds the user's embeddings and its only auth is a single bearer key. Reachability is `internalAccess.type` only (default `same-gvc`).
 
-## Key knobs (shipped 1.2.0 defaults)
-`replicas` (3) | `image` (`semitechnologies/weaviate:1.38.0`) | `apiKeySecretName` (`my-weaviate-api-key`, **must exist before install**) | `apiUser` (`admin@example.com`) | `queryDefaultsLimit` (25) | `defaultVectorizerModule` (`none`) | `modules.enabled` (`[]`) | `modules.{openai,anthropic,cohere,huggingface}.apiKeySecretName` (`""` = off) | `cpu`/`memory` (2 / 4Gi) | `volumes.data.initialCapacity` (20) | `volumes.data.snapshots.schedule` (`"0 3 * * *"`, `""` = off; more often than hourly fails at render, mirrored in the wizard) / `.retentionDuration` (7d) | `multiZone.enabled` (false) | `internalAccess.type` (`same-gvc`) | `backup.enabled` (false)
+## Key knobs (shipped 1.3.0 defaults)
+`replicas` (3) | `image` (`semitechnologies/weaviate:1.38.25`) | `apiKeySecretName` (`my-weaviate-api-key`, **must exist before install**) | `apiUser` (`admin@example.com`) | `queryDefaultsLimit` (25) | `defaultVectorizerModule` (`none`) | `modules.enabled` (`[]`) | `modules.{openai,anthropic,cohere,huggingface}.apiKeySecretName` (`""` = off) | `cpu`/`memory` (2 / 4Gi) | `volumes.data.initialCapacity` (20) | `volumes.data.snapshots.schedule` (`"0 3 * * *"`, `""` = off; more often than hourly fails at render, mirrored in the wizard) / `.retentionDuration` (7d) | `multiZone.enabled` (false) | `internalAccess.type` (`same-gvc`) | `backup.enabled` (false)
+
+## What 1.3.0 changed
+- Image 1.38.0 → 1.38.25 (work item 5872), the newest 1.38 patch on 2026-12-14. Every 1.38.x release lists "Breaking Changes: none"; the patches carry Go-dependency CVE fixes, SSRF validation of module base-URL headers, and Raft/reindex/backup fixes. Stayed on 1.38: 1.39-1.41 are new minors with their own migration notes, not needed for the listing. No chart change beyond the image. New E2E check `runs-weaviate-1-38-25` (every node reports 1.38.25 in `/v1/nodes`). Live round 2026-12-14 in `test-gvc` (3 nodes, 1 CPU / 2Gi): 1.2.0 installed and written to, `helm upgrade` to 1.3.0 rolled the nodes one at a time (2 → 1 → 0) over ~9.5 min, the cluster stayed at ≥2 of 3 HEALTHY throughout and ended 3/3 on 1.38.25 with the 1.2.0 object readable and the wrong key still refused; drift-diff clean ✓; both no-op upgrades all `Unchanged`. Local E2E 22/22.
+- Wizard lint shows 4 `PREREQUISITES_SPLIT` warnings (also on 1.2.0): the optional provider-key refs use `mustExist: error` with no `when`, which the newer lint counts as always-required. Not changed in an image bump.
 
 ## What 1.2.0 changed
 - The volume set gets a whole `snapshots` block for the first time (work item 5219): `createFinalSnapshot: true`, `volumes.data.snapshots.schedule` (daily 03:00 UTC) and `retentionDuration` (7d). Through 1.1.1 no snapshot was ever taken, not even on uninstall. The workload spec is unchanged.

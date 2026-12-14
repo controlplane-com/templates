@@ -126,30 +126,17 @@ For the cron job to have access to a S3 bucket, ensure the following prerequisit
 
 2. If you do not have a Cloud Account set up, refer to the docs to [Create a Cloud Account](https://docs.controlplane.com/guides/create-cloud-account). Update the value `cloudAccountName`.
 
-3. Create a new AWS IAM policy with the following JSON (replace `YOUR_BUCKET_NAME`)
+3. Create the backup IAM policy with the following JSON (replace `BUCKET_NAME`, and `PREFIX` with your `postgres.backup.aws.prefix`, e.g. `postgres/backups`). The job can write and read back its uploads to verify them, and cannot delete:
 
 ```JSON
 {
     "Version": "2012-10-17",
     "Statement": [
         {
+            "Sid": "WriteAndVerifyPostgresBackups",
             "Effect": "Allow",
-            "Action": [
-                "s3:GetObject",
-                "s3:PutObject",
-                "s3:DeleteObject",
-                "s3:ListBucket",
-                "s3:GetObjectVersion",
-                "s3:DeleteObjectVersion",
-                "s3:GetBucketLocation",
-                "s3:AbortMultipartUpload",
-                "s3:ListBucketMultipartUploads",
-                "s3:ListMultipartUploadParts"
-            ],
-            "Resource": [
-                "arn:aws:s3:::YOUR_BUCKET_NAME",
-                "arn:aws:s3:::YOUR_BUCKET_NAME/*"
-            ]
+            "Action": ["s3:PutObject", "s3:GetObject", "s3:AbortMultipartUpload"],
+            "Resource": "arn:aws:s3:::BUCKET_NAME/PREFIX/*"
         }
     ]
 }
@@ -167,11 +154,11 @@ For the cron job to have access to a GCS bucket, ensure the following prerequisi
 
 2. If you do not have a Cloud Account set up, refer to the docs to [Create a Cloud Account](https://docs.controlplane.com/guides/create-cloud-account). Update the value `cloudAccountName`.
 
-**Important**: You must add the `Storage Admin` role to the created GCP service account.
+**Important**: You must add the `Storage Admin` role to the created GCP service account. The chart then gives the backup job only Storage Object Creator and Storage Object Viewer on the bucket, so it cannot delete backups.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+Old backups are removed either by the postgres template's **retention cleanup** (`postgres.backup.retention`, AWS S3 and MinIO, with its own credential; see its [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)) or by a **lifecycle rule** on the bucket (any provider). Use one, not both. For a lifecycle rule, expire objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `postgres/backups/`; change it if you changed `postgres.backup.<provider>.prefix`.
 
@@ -201,7 +188,7 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ### Restoring Backup
 
-Run the following command from a client with access to the bucket and to the database (the internal hostname resolves only inside the GVC). `USERNAME` and `PASSWORD` are the `username` and `password` keys of your database credentials secret (`cpln secret reveal my-fusionauth-db-credentials -o yaml`).
+Run the following command from a client with access to the bucket and to the database (the internal hostname resolves only inside the GVC). Pick a backup with a `.manifest.json` next to it: the job writes one only after checking the upload. `USERNAME` and `PASSWORD` are the `username` and `password` keys of your database credentials secret (`cpln secret reveal my-fusionauth-db-credentials -o yaml`).
 S3
 ```SH
 export PGPASSWORD="PASSWORD"
@@ -232,6 +219,10 @@ gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 unset PGPASSWORD
 ```
 
+## Upgrading from 4.0.0
+
+4.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace the IAM policy's JSON with the one in [AWS S3](#aws-s3) step 3 (for MinIO, a new writer user and secret as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential); Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
+
 ## Upgrading from 3.0.0
 
 4.0.0 requires the admin secret. Create it (all three keys, see [Prerequisites](#prerequisites)) and set `admin.secretName` before you upgrade; without it the new version waits for the secret and the previous one keeps serving.
@@ -246,7 +237,7 @@ unset PGPASSWORD
 
 A 2.x release upgraded to 4.0.0 needs the admin secret too, and everything in [Upgrading from 3.0.0](#upgrading-from-3-0-0) applies to it. The rest of this section covers the database.
 
-New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+New installs run PostgreSQL 19. A 2.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, FusionAuth's startup script keeps waiting for its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -258,37 +249,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
-**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
-(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
-and credentials. The database is down while its data is converted, and the app reconnects when it is back.
-
-1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
-2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=true
-   ```
-
-3. Wait until the logs show the conversion finished:
-
-   ```bash
-   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
-   ```
-
-4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=false
-   ```
-
-If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
-PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
-[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
-`postgres.image=postgres:18` in place of the keys shown there.
-
-**Or move to PostgreSQL 19 side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
+**Move to PostgreSQL 19, side by side** (FusionAuth gets a new endpoint and is down during the copy). FusionAuth keeps everything in its one database: users, applications, tenants and their issuer, signing keys, refresh tokens, themes and settings. There is no volume on the application tier, so the copy carries all of it:
 
 1. Install this version as a NEW release in the same GVC with the **same** `postgres.config.credentialsSecretName` (the copied database role keeps the old password) and, if you set it, the same `image` as the old release. It needs its own admin secret (it can be the same one): Kickstart creates an administrator and API key in the new database, and the copy in step 3 replaces them with the old release's.
 2. Once `NEW_RELEASE-fusionauth` is ready, stop both FusionAuth workloads, so nothing writes to either database (the databases keep running):
@@ -355,4 +316,4 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - [FusionAuth Kickstart](https://fusionauth.io/docs/get-started/download-and-install/development/kickstart)
 - [FusionAuth API keys](https://fusionauth.io/docs/apis/authentication#managing-api-keys)
 - [FusionAuth configuration reference](https://fusionauth.io/docs/reference/configuration)
-- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md)
+- [`postgres` template README (backups, restore)](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md)

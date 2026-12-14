@@ -248,6 +248,10 @@ Redis keeps no password on disk: it takes the password from the secret each time
 
 Docmost cannot reach Redis between the two redeploys, so expect a short interruption and rotate in a quiet window.
 
+## Upgrading from 3.0.0
+
+3.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace its credential as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) (AWS: the IAM policy's JSON; MinIO: a new writer user and secret; Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
+
 ## Upgrading from 2.0.0
 
 Up to 2.0.0, the first person to open a new install created the workspace and became its owner, and the endpoint is public by default. 3.0.0 creates the workspace and its owner from a secret before Docmost serves any traffic.
@@ -259,7 +263,7 @@ Up to 2.0.0, the first person to open a new install created the workspace and be
 
 ## Upgrading from 1.x
 
-New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart converts data only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Docmost cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
+New installs run PostgreSQL 19. A 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran), and a data directory only opens with its own major. The chart never converts data in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Docmost cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run.
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -273,37 +277,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
-**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
-(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
-and credentials. The database is down while its data is converted, and the app reconnects when it is back.
-
-1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
-2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=true
-   ```
-
-3. Wait until the logs show the conversion finished:
-
-   ```bash
-   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
-   ```
-
-4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=false
-   ```
-
-If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
-PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
-[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
-`postgres.image=postgres:18` in place of the keys shown there.
-
-**Or move to PostgreSQL 19 side by side** (Docmost gets a new endpoint; editing pauses during the copy):
+**Move to PostgreSQL 19, side by side** (Docmost gets a new endpoint; editing pauses during the copy):
 
 1. Install this version as a NEW release in the same GVC with the **same** `secrets.name` (its `APP_SECRET` signs sessions and share and invite links, so they keep working), the same `postgres.config.credentialsSecretName` (the copied database role keeps its password) and the same `storage` settings. With `storage.type: s3`, both releases read the same bucket and the copied database points at it. The new Docmost migrates an empty database; do not set up a workspace there.
 2. With `storage.type: local` only, copy the attachments through your machine while the old Docmost still runs (do this in a quiet window: a file uploaded after this step is not copied):
@@ -395,19 +369,19 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy: write + read, no delete
       prefix: postgres/backups
 ```
 
-Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. Its default image (`postgres-backup:19.1.0`) also backs up a server pinned to PostgreSQL 18. The
+Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzipped dump. Its default image (`postgres-backup:19.2.0`) also backs up a server pinned to PostgreSQL 18. The
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.1.0/README.md).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md). To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket (its Backup retention section).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Restore only from a verified backup:** the job checks each upload and then writes
+`<backup>.sql.gz.manifest.json` next to it. A dump without a manifest is a failed run, or predates
+verified backups.
 
 ## Important Notes
 

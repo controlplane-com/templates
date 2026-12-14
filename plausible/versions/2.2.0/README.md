@@ -135,25 +135,24 @@ Every knob of the `postgres` template is available under `postgres`. ClickHouse 
 
 Backups are off by default and need no cloud account. They cover PostgreSQL (accounts, sites, goals), not the analytics events in ClickHouse.
 
-**AWS S3**: create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy scoped to the bucket, then set `postgres.backup.aws.{bucket,region,cloudAccountName,policyName}`:
+**AWS S3**: create the bucket, a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account), and an IAM policy that can write and read (to verify each upload) under the backup prefix but not delete, then set `postgres.backup.aws.{bucket,region,cloudAccountName,policyName}` (replace the bucket name and the default prefix `plausible/backups` in the JSON with yours):
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
-    { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::my-backup-bucket" },
-    { "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject","s3:DeleteObject"], "Resource": "arn:aws:s3:::my-backup-bucket/*" }
+    { "Effect": "Allow", "Action": ["s3:PutObject","s3:GetObject","s3:AbortMultipartUpload"], "Resource": "arn:aws:s3:::my-backup-bucket/plausible/backups/*" }
   ]
 }
 ```
 
-**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectAdmin` on exactly that bucket), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
+**Google Cloud Storage**: grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket (the bundled PostgreSQL binds its identity to `roles/storage.objectCreator` and `roles/storage.objectViewer` on exactly that bucket, so it cannot delete backups), then set `provider: gcp` and `postgres.backup.gcp.{bucket,cloudAccountName}`.
 
-**MinIO or S3-compatible**: create a dictionary secret with `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
+**MinIO or S3-compatible**: create a user with the AWS policy above (not the root keys, which can delete every backup) and a dictionary secret with its `accessKey` and `secretKey`, then set `provider: minio` and `postgres.backup.minio.{endpoint,bucket,credentialsSecretName}`.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+Old backups are removed either by the postgres template's **retention cleanup** (`postgres.backup.retention`, AWS S3 and MinIO, with its own credential; see its [Backup retention](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#backup-retention)) or by a **lifecycle rule** on the bucket (any provider). Use one, not both. For a lifecycle rule, expire objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `plausible/backups/`; change it if you changed `postgres.backup.<provider>.prefix`.
 
@@ -179,7 +178,7 @@ EOF
 gcloud storage buckets update gs://BUCKET_NAME --lifecycle-file=lifecycle.json
 ```
 
-**MinIO** (adds a rule alongside existing ones; the access key needs `s3:PutLifecycleConfiguration`, which the built-in `readwrite` policy grants):
+**MinIO** (adds a rule alongside existing ones; run it as the MinIO root user, not the backup user):
 
 ```bash
 mc ilm rule add --expire-days 30 --noncurrent-expire-days 1 --prefix "plausible/backups/" ALIAS/BUCKET_NAME
@@ -187,6 +186,10 @@ mc ilm rule ls ALIAS/BUCKET_NAME
 ```
 
 Lifecycle rules run in the background; objects are removed within about a day of reaching the age. The `Noncurrent` parts matter only on a versioned bucket, where expiry otherwise just adds a delete marker.
+
+## Upgrading from 2.1.0
+
+2.2.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload (a `<backup>.sql.gz.manifest.json` next to each dump) and needs only write and read: to take delete away from it, replace the AWS policy's JSON with the one in [Storage setup](#storage-setup-backups-only), or on MinIO create a user with it and switch `postgres.backup.minio.credentialsSecretName` to a NEW secret holding its keys. Google Cloud Storage: nothing to do. If you set `postgres.backup.image` yourself, use 19.2.0 or later.
 
 ## Upgrading from 2.0.0
 
@@ -220,37 +223,7 @@ reuse the installed values). The Console upgrade wizard keeps the installed imag
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
 
-**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
-(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
-and credentials. The database is down while its data is converted, and the app reconnects when it is back.
-
-1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
-2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=true
-   ```
-
-3. Wait until the logs show the conversion finished:
-
-   ```bash
-   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
-   ```
-
-4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=false
-   ```
-
-If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
-PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
-[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
-`postgres.image=postgres:18` in place of the keys shown there.
-
-**Or move the PostgreSQL data to 19 side by side** (accounts, sites and goals only):
+**Move the PostgreSQL data to 19, side by side** (accounts, sites and goals only):
 
 1. Install this version as a NEW release in the same GVC with the **same three secrets**. The dump carries
    the old role's password hash, and the signing key keeps sessions and two-factor logins valid.

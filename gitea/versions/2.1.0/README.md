@@ -154,9 +154,13 @@ The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 d
 | Admin login | `adminUsername` / `adminPassword` | From your `gitea.auth.secretName` secret — `cpln secret reveal my-gitea-auth -o yaml`. |
 | Database credentials | `username` / `password` / `database` | From your `postgres.config.credentialsSecretName` secret. |
 
+## Upgrading from 2.0.0
+
+2.1.0 moves the bundled PostgreSQL to template version 4.2.0 (from 4.1.0). Keep the same values file and secrets. With backups on, the backup job now verifies each upload and needs only write and read: to take delete away from it, replace its credential as in the postgres template's [Upgrading to 4.2.0](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md#upgrading-to-420-tighten-the-backup-credential) (AWS: the IAM policy's JSON; MinIO: a new writer user and secret; Google Cloud Storage: nothing to do). If you set `postgres.backup.image` yourself, use 19.2.0 or later.
+
 ## Upgrading from 1.x
 
-The bundled database now installs PostgreSQL 19, while a 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran). A data directory only opens with its own major, and the chart converts it only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Gitea cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
+The bundled database now installs PostgreSQL 19, while a 1.x release's data directory was created by PostgreSQL 18 (or the major of the `postgres.image` it ran). A data directory only opens with its own major, and the chart never converts it in place: before PostgreSQL starts, a guard compares the two majors, and on a mismatch it does not start the server and changes nothing on the volume. `RELEASE_NAME-postgres` then stays not ready, Gitea cannot reach its database, and the database logs repeat `[pg-guard] REFUSING TO START` with the exact `--set postgres.image=...` to run:
 
 ```bash
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --since 15m
@@ -167,36 +171,6 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 ```bash
 cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml --set postgres.image=postgres:18
 ```
-
-**Move to PostgreSQL 19 in place (recommended):** the chart converts the existing data with `pg_upgrade`
-(the [pgautoupgrade](https://github.com/pgautoupgrade/docker-pgautoupgrade) image), keeping the same release, endpoint
-and credentials. The database is down while its data is converted, and the app reconnects when it is back.
-
-1. Take a backup first, or a snapshot of the `RELEASE_NAME-pg-vs` volume set.
-2. Upgrade with the in-place upgrade on, and remove any `postgres.image: postgres:18` pin from your values file:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=true
-   ```
-
-3. Wait until the logs show the conversion finished:
-
-   ```bash
-   cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "Upgrade to PostgreSQL"' --since 30m
-   ```
-
-4. Upgrade again with it off. The database restarts once more, on the `postgres:19` image:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
-     --set postgres.majorUpgrade.enabled=false
-   ```
-
-If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
-PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" under
-[Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
-`postgres.image=postgres:18` in place of the keys shown there.
 
 **Move to PostgreSQL 19, side by side.** Gitea keeps its state in two places, and both move: the database (users, organizations, issues, pull requests, access tokens) and the volume at `/var/lib/gitea` (the Git repositories, LFS objects, attachments, packages, the OAuth2 signing key and, with `ssh.enabled`, the SSH host keys). The new release gets a new endpoint, and pushes pause during the copy.
 
@@ -290,7 +264,7 @@ postgres:
       bucket: my-postgres-bucket
       region: us-east-1
       cloudAccountName: my-s3-cloud-account
-      policyName: my-postgres-backup-policy   # bucket-scoped IAM policy
+      policyName: my-postgres-backup-policy   # IAM policy: write + read, no delete
       prefix: postgres/backups
 ```
 
@@ -298,11 +272,11 @@ Enabling it adds one `cron` workload that runs `pg_dumpall` and uploads a gzippe
 bundled database's identity picks up the bucket-scoped policy automatically.
 
 For the bucket, cloud account and IAM policy setup — including the exact policy JSON per
-provider — follow the Storage setup section of the [`postgres` template README](../../../postgres).
+provider — follow the Storage setup section of the [`postgres` template README](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md). To delete old backups, use that template's retention cleanup (`postgres.backup.retention`, AWS S3 and MinIO) or a lifecycle rule on the bucket (its Backup retention section).
 
-**A zero-length backup object is a failed run, not a backup.** If the dump cannot reach the
-database, the upload still writes a ~20-byte empty gzip under a normal timestamped filename.
-Check the object size before restoring from one.
+**Restore only from a verified backup:** the job checks each upload and then writes
+`<backup>.sql.gz.manifest.json` next to it. A dump without a manifest is a failed run, or predates
+verified backups.
 
 ## Important Notes
 

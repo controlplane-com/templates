@@ -1,5 +1,5 @@
 # plausible 2.2.0 at its default shape: one Plausible replica, the bundled single-instance PostgreSQL 19 and a
-# single-node ClickHouse keeping its data on its volume (clickhouse 3.1.0 `provider: local`, so no bucket),
+# single-node ClickHouse keeping its data on its volume (clickhouse 3.2.0 `provider: local`, so no bucket),
 # in one location, at the chart's default sizes. The three required secrets are prerequisites CI creates.
 # Public access stays off, as the chart defaults it: until the first account exists, anyone who can reach
 # the dashboard could register as its owner. The checks seed that account themselves, from inside the GVC.
@@ -49,8 +49,7 @@ values:
     database:
       credentialsSecretName: "{secrets.ch.name}"
 
-# 2.0.0 is the previous version (same values shape). The upgrade moves postgres 4.0.1 → 4.1.0 and clickhouse 3.1.0 → 3.2.0
-# (daily volume snapshots on; no cpln-connector on backup identities).
+# 2.1.0 is the previous version (same values shape). The upgrade moves postgres 4.1.0 → 4.2.0 (verified backups,
+# optional retention cleanup); backups are off here, postgres 4.2.0's own suite proves them.
 upgradeFrom:
   - version: 2.1.0
-  - version: 2.0.0

@@ -42,10 +42,8 @@ values:
   redis:
     credentialsSecretName: "{secrets.redis.name}"
 
-# 3.0.0 adds a required secret, so the upgrade switches to this baseline's values (2.0.0's own values have no
-# admin.secretName). The 2.0.0 release already has a workspace (page-write-read set it up as the first
-# visitor), so the upgrade must keep it and leave the admin secret unused.
+# 3.1.0 moves the bundled postgres template to 4.2.0 (verified backups, optional retention cleanup) and
+# keeps the values shape, so a 3.0.0 release upgrades with its own values and keeps its pages. Backups are
+# off here: postgres 4.2.0's own suite proves them.
 upgradeFrom:
   - version: 3.0.0
-  - version: 2.0.0
-    values: new

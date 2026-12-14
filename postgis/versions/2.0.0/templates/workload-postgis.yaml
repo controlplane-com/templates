@@ -1,0 +1,101 @@
+{{- include "postgis.validate" . -}}
+kind: workload
+name: {{ include "postgis.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "postgis.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  identityLink: //identity/{{ include "postgis.identity.name" . }}
+  containers:
+    - name: postgis
+      env:
+        - name: PGDATA
+          value: "/var/lib/postgresql/data/pg_data"
+        - name: POSTGRES_DB
+          value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.database'
+        - name: POSTGRES_PASSWORD
+          value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.password'
+        - name: POSTGRES_USER
+          value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.username'
+      {{- /* majorUpgrade swaps in the pgautoupgrade image only while it is on;
+      turning it off returns to `image`. */}}
+      image: {{ ternary .Values.majorUpgrade.image .Values.image .Values.majorUpgrade.enabled }}
+      {{- /* The major-version guard (_script-guard.tpl) runs first and execs
+      the image's own entrypoint, so on the pass path PostgreSQL is started
+      exactly as the image would start it. */}}
+      command: /bin/bash
+      args:
+        - '-c'
+        - {{ include "postgis.guardScript" . | include "postgis.inlineScript" }}
+      inheritEnv: false
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      ports:
+        - number: 5432
+          protocol: tcp
+      volumes:
+        - path: /var/lib/postgresql/data
+          uri: 'cpln://volumeset/{{ include "postgis.volume.name" . }}'
+      readinessProbe:
+        exec:
+          command:
+            - sh
+            - '-c'
+            {{- /*
+            -h 127.0.0.1 forces a TCP check: during first boot the entrypoint
+            runs a temporary server on the unix socket only while it creates the
+            PostGIS extensions, and only the real server listens on TCP. A
+            readiness probe implies a startup kill after about
+            initialDelaySeconds + 30 x periodSeconds (15 + 300 = 315 s).
+            While the major-version guard holds, the probe prints the first
+            lines of its message and fails, so the replica never reads ready.
+            */}}
+            {{- if .Values.majorUpgrade.enabled }}
+            {{- /* While pgautoupgrade's lock file exists an upgrade is running
+            (no TCP listener yet). Reporting ready keeps the platform's startup
+            kill from interrupting it at 315 s; upstream's own healthcheck does
+            the same. */}}
+            - 'if [ -f /tmp/pg-major-guard ]; then head -n 3 /tmp/pg-major-guard; exit 1; fi; if [ -f "$PGDATA/upgrade_in_progress.lock" ]; then echo "upgrade in progress"; exit 0; fi; pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}'
+            {{- else }}
+            - 'if [ -f /tmp/pg-major-guard ]; then head -n 3 /tmp/pg-major-guard; exit 1; fi; pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}'
+            {{- end }}
+        failureThreshold: 18
+        initialDelaySeconds: 15
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 3
+  defaultOptions:
+    autoscaling:
+      metric: disabled
+      minScale: 1
+      maxScale: 1
+    {{- /* The API backfills these on a partial autoscaling block; declared so
+    the stored spec matches the rendered one (Console Drift tab). */}}
+      maxConcurrency: 0
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    timeoutSeconds: 5
+  firewallConfig:
+    {{- /* Every field is declared, empty lists included: the API backfills them,
+    so omitting one makes a default install drift from the moment it is created. */}}
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if and .Values.internalAccess.workloads (has .Values.internalAccess.type (list "same-gvc" "workload-list")) }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []
+      {{- end }}

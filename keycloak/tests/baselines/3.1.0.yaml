@@ -35,7 +35,7 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
-# Single-instance PostgreSQL (the opt-in mode, PostgreSQL 19): one more fresh install. It also sets
+# Single-instance PostgreSQL (the opt-in mode, PostgreSQL 19; postgres 4.2.0 since 3.1.0): one more fresh install. It also sets
 # hostname (3.0.0), so the custom-issuer path is proven without a third install; sso.example.com never
 # has to resolve, since the check reads the issuer from the internal address.
 variants:
@@ -50,10 +50,8 @@ variants:
           credentialsSecretName: "{secrets.db.name}"
     timeoutSeconds: 900
 
-# 2.1.0 is the previous version (same values shape). Its baseline runs the HA database, so this upgrade
-# moves postgres-highly-available 3.2.0 → 4.0.0 (Patroni REST auth, members and etcd closed to the
-# release's own workloads) and turns on the pinned hostname with no value set: the issuer becomes the
-# canonical endpoint, and realm-survives-upgrade proves the 2.1.0 data carried over.
+# 3.0.0 is the previous version (same values). The HA database is unchanged (postgres-highly-available 4.0.0);
+# only the single-instance subchart moves (postgres 4.1.0 → 4.2.0), so this upgrade is a no-op for the HA
+# baseline apart from the chart version. realm-survives-upgrade proves the 3.0.0 data carried over.
 upgradeFrom:
   - version: 3.0.0
-  - version: 2.1.0

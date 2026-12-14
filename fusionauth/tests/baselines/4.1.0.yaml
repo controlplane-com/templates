@@ -1,4 +1,4 @@
-# fusionauth 4.1.0 — the default install: bundled single-instance PostgreSQL 19 (postgres 4.1.0), public endpoint,
+# fusionauth 4.1.0 — the default install: bundled single-instance PostgreSQL 19 (postgres 4.2.0), public endpoint,
 # with the prerequisite database secret and the admin secret (email, password, apiKey) created by CI. FusionAuth
 # Kickstart creates the administrator and the API key from the admin secret before the workload is ready, so
 # the endpoint stays at the default (open) from the first second.
@@ -35,11 +35,9 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
-# 3.0.0 is the previous version. Its values have no admin secret, so the upgrade switches to this baseline's
-# values, as a user following "Upgrading from 3.0.0" would. The 3.0.0 checks finished its setup wizard, so
-# Kickstart is skipped and the administrator and API key carry over.
+# 4.0.0 is the previous version: 4.1.0 only moves the bundled postgres template to 4.2.0 (verified backups,
+# optional retention cleanup) and keeps the values shape, so the release upgrades with its own values and keeps
+# its administrator and users. Backups are off here: postgres 4.2.0's own suite proves them.
 upgradeFrom:
   - version: 4.0.0
-  - version: 3.0.0
-    values: new
     timeoutSeconds: 1200

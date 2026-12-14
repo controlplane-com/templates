@@ -290,7 +290,7 @@ checks:
         from apps.issue_events.models import Issue
         org = Organization.objects.filter(slug="e2e-org").first() or Organization.objects.create(name="e2e-org", slug="e2e-org")
         proj = Project.objects.filter(organization=org, slug="e2e-proj").first() or Project.objects.create(organization=org, name="e2e-proj", slug="e2e-proj")
-        key = ProjectKey.objects.filter(project=proj).first() or ProjectKey.objects.create(project=proj, organization=org)
+        key = ProjectKey.objects.filter(project=proj).first() or ProjectKey.objects.create(project=proj)
         marker = "e2e-event-%d" % time.time()
         req = urllib.request.Request(
             "http://127.0.0.1:8000/api/%d/store/" % proj.id,

@@ -1,0 +1,23 @@
+# meilisearch 1.1.0 — the default install: one stateful replica on a 20 GiB volume with daily platform
+# snapshots, the master key in the prerequisite opaque secret, public access off.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  masterkey: hex
+
+secrets:
+  masterkey:
+    type: opaque
+    payload: "{gen.masterkey}"
+
+vars:
+  master_key: "{gen.masterkey}"
+
+values:
+  auth:
+    secretName: "{secrets.masterkey.name}"
+
+# 1.0.0 is the previous version: its own values (no upgrade flag) must still bring the index up on 1.60.1.
+upgradeFrom:
+  - version: 1.0.0

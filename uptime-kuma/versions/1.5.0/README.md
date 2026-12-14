@@ -9,13 +9,17 @@
 > upgrade whose values omit `publicAccess` makes the dashboard and status pages private. Pass
 > `--set publicAccess.enabled=true` to keep them public.
 
-> **Upgrading from 1.2.0 or earlier:** the image moves to Uptime Kuma 2.5.8, which migrates the
+> **Upgrading from 1.2.0 or earlier:** the image moves to Uptime Kuma 2.5.13, which migrates the
 > SQLite database on its first start. Rolling back to the previous image afterwards is not
 > supported, so snapshot the volume set before upgrading
 > (`cpln volumeset snapshot create RELEASE_NAME-uptime-kuma-data --gvc GVC_NAME --snapshot-name NAME`) and wait until
 > `cpln volumeset snapshot get RELEASE_NAME-uptime-kuma-data --gvc GVC_NAME --snapshot-name NAME` shows `Completed`. TCP Port monitors that checked TLS or
 > STARTTLS become plain TCP checks. Values that pin an `image` older than 2.5.8 are refused at
-> render; set `image: louislam/uptime-kuma:2.5.8` or remove `image` from your values.
+> render; set `image: louislam/uptime-kuma:2.5.13` or remove `image` from your values.
+
+> **Upgrading from 1.4.0:** the image moves from Uptime Kuma 2.5.8 to 2.5.13 (security fixes, no
+> database migration). If your values pin `image`, set it to `louislam/uptime-kuma:2.5.13`, or the
+> upgrade keeps running 2.5.8.
 
 
 This app deploys [Uptime Kuma](https://github.com/louislam/uptime-kuma), a self-hosted uptime monitoring tool — HTTP(s)/TCP/DNS checks, alerts through 90+ notification providers, and public status pages. A single stateful workload with its SQLite database on a persistent volume. It installs private; once you have claimed the admin account, public access serves the dashboard and status pages on the canonical `*.cpln.app` endpoint.
@@ -35,7 +39,7 @@ None for a default install.
 ### Uptime Kuma
 
 ```yaml
-image: louislam/uptime-kuma:2.5.8
+image: louislam/uptime-kuma:2.5.13
 
 resources:
   maxCpu: 500m

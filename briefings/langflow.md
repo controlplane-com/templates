@@ -14,8 +14,8 @@
 |---|---|
 | `{release}-langflow` (standard, 1-4 replicas, :7860, default 1) | Editor, API and MCP in one process |
 | `{release}-langflow-data` (shared volumeset, every replica mounts it) | `/app/langflow`: uploads, knowledge bases, the secret-key file |
-| `postgres` 4.0.2 (default, `postgres:19`, boot guard naming `postgres.image`) or `postgresHA` 3.0.0 (patroni-postgres 0.9: new clusters PostgreSQL 18, 1.x clusters stay on 17) | Users, flows, messages, encrypted variables |
-| `redis` 3.9.0, `mode: dev` (optional; required above 1 replica) | Shared build-job queue (DB 1) and login rate limits (DB 2) |
+| `postgres` 4.2.0 (default, `postgres:19`, boot guard naming `postgres.image`) or `postgresHA` 4.0.0 (patroni-postgres 0.9: new clusters PostgreSQL 18, 1.x clusters stay on 17; Langflow connects through `{release}-postgres-ha-proxy`, the members and etcd admit only the release's database workloads) | Users, flows, messages, encrypted variables |
+| `redis` 4.0.0, `mode: dev` (optional; required above 1 replica) | Shared build-job queue (DB 1) and login rate limits (DB 2) |
 | identity + policy | `reveal` on exactly the named secrets; the chart creates no secrets |
 | MCP server row `cpln` (optional, in PostgreSQL) | The Control Plane MCP server, registered for the superuser at boot when `cplnMcp.keySecretName` is set |
 
@@ -53,3 +53,5 @@
 2.0.0: single-instance PostgreSQL 19 (postgres 4.0.2, backup image 19.1.0), HA on postgres-highly-available 3.0.0 (new clusters 18, logical backup image 18.2.0), NOTES.txt upgrade warning, wizard image carry-over + cross-major warning, README "Upgrading from 1.x" (its data-volume copy moved to checksummed 8 MB pieces with `tar --no-overwrite-dir` in place 2026-11-30, since `cpln workload exec` silently truncates long stdout; proven live with 36 MB, md5-identical). No identity attaches `cpln-connector`. CI: `fresh-is-19`, refused-then-pinned upgrade from 1.0.0 (`guard-holds`, `pinned-stays-18`, `flow-persists`), and an `ha` variant (fresh HA install, `ha-is-18`).
 
 - **etcd volume snapshots (2.2.0, work item 5219):** postgres-highly-available 3.1.0 → 3.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.
+
+- **3.0.0 (2026-12-11, dependency sweep): postgres 4.1.0 → 4.2.0, postgres-highly-available 3.2.0 → 4.0.0, redis 3.9.2 → 4.0.0.** Built from 2.2.0 (not 2.3.0, the sandbox PR #824, still open). MAJOR because the HA database's members and etcd now admit only the release's own database workloads (a client on `replica-N` or etcd stops working) and Patroni REST changes need user `patroni` + the DB password. Langflow already used the HAProxy endpoint; no connection-path change. Single-instance backup image 19.1.0 → 19.2.0 (verified backups with a manifest); `postgres.backup.retention` passes through. Redis 4.0.0's public-access refusal cannot trigger (the chart refuses Redis public access). Wizard: imports bumped, `postgresHA.adopt` excluded (yamlOnly). NOTES.txt HA line; README "Upgrading from 2.x". CI: `[ha]` variant checks `ha-patroni-rest-needs-credentials` and `ha-database-internals-closed` (since 3.0.0); baseline 3.0.0 upgrades from 2.2.0.

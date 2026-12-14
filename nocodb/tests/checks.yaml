@@ -7,9 +7,9 @@
 # 127.0.0.1, so they hold in either database mode. NocoDB keeps its users and bases in PostgreSQL, so a
 # sign-in and a base read back only pass when the server and its database both work. The HA checks run in
 # a Patroni member (curl, psql, python3) and are scoped to the scenarios that run the HA database: the [ha]
-# variant and the upgrade from 1.4.1, whose baseline is HA. Upgrades from 2.x start on the single-instance
-# default and run the single-instance checks. The single-instance checks run in the postgres
-# container and are scoped to the default fresh install and upgrades from 2.x.
+# variant and the upgrade from 1.4.1, whose baseline is HA. Upgrades from 2.x and 3.x start on the
+# single-instance default and run the single-instance checks. The single-instance checks run in the postgres
+# container and are scoped to the default fresh install and upgrades from 2.x and 3.x.
 # (Inside scripts, write $VAR rather than the braced form, and keep a space inside any other braces: the
 # runner fills every {name} placeholder and fails on an unknown one.)
 checks:
@@ -227,7 +227,7 @@ checks:
   - id: single-fresh-is-19
     description: A fresh single-instance install runs PostgreSQL 19 (the postgres 4.0.2 subchart).
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade [23]\\."   # single-instance: fresh installs and upgrades from the 2.x/3.x single-instance baselines
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -242,7 +242,7 @@ checks:
       On its own PostgreSQL 19 data the major-version guard hands over to the server: no guard file, and
       postgres is PID 1.
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade [23]\\."   # single-instance: fresh installs and upgrades from the 2.x/3.x single-instance baselines
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -258,7 +258,7 @@ checks:
       The base admin-signin-and-base created through NocoDB is a row in NocoDB's metadata in the PostgreSQL 19
       server, so the app runs on the new major (not only the database).
     since: 2.0.0
-    scenarios: "^install (?!.*\\[ha\\])|^upgrade 2\\."   # single-instance: fresh installs and upgrades from 2.x's single-instance baseline
+    scenarios: "^install (?!.*\\[ha\\])|^upgrade [23]\\."   # single-instance: fresh installs and upgrades from the 2.x/3.x single-instance baselines
     exec:
       workload: "{release}-postgres"
       container: postgresql
@@ -270,3 +270,113 @@ checks:
       stdout: "(?s)^SERVER_VERSION_NUM=19[0-9]{4}$.*^BASE_ROWS=[1-9][0-9]*$"
     retries: 4
     retryDelaySeconds: 15
+
+  # ─── 4.0.0: postgres-highly-available 4.0.0 (#5592 §3) ──────────────────────────────────────────────────────
+  # admin-signin-and-base and data-survives-upgrade re-prove that NocoDB still reaches its HA database through
+  # HAProxy on the [ha] variant.
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-nocodb answers this member, and the member hostname that check probes answers from inside the release. Through 3.0.0 (postgres-highly-available 3.2.0)
+      the call without credentials returned 200.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        # Positive control for database-internals-closed-to-nocodb: the etcd address that check probes
+        # answers a database member (an allowed workload).
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for the closed check's PATRONI=BLOCKED: the same member hostname answers a
+        # PostgreSQL SSLRequest (one byte, S or N) from inside the release.
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5)
+            s.settimeout(5)
+            s.sendall(bytes([0, 0, 0, 8, 4, 210, 22, 47]))
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "SILENT"
+            s.close()
+        except Exception:
+            member = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: database-internals-closed-to-nocodb
+    description: >-
+      From the NocoDB workload (in the release, but not a database workload), a Postgres SSLRequest to a
+      Patroni member's 5432 gets no answer and GET :2379/version on etcd gets no etcd answer, while the same
+      SSLRequest through HAProxy, NocoDB's database endpoint, is answered (the control: the probe, the network
+      path and DNS work; patroni-rest-write-needs-auth is the control for the etcd address). Through 3.0.0 the
+      member and etcd answered any workload in the GVC.
+    issue: "#5592"
+    since: 4.0.0
+    scenarios: "\\[ha\\]"
+    exec:
+      workload: "{release}-nocodb"
+      container: nocodb
+      script: |
+        cat > /tmp/e2e-probe.js <<'JS'
+        const net = require("net"), http = require("http");
+        const ssl = (host) => new Promise((done) => {
+          const s = net.connect(5432, host);
+          let over = false;
+          const end = (v) => { if (!over) { over = true; s.destroy(); done(v); } };
+          s.setTimeout(8000, () => end("BLOCKED"));
+          s.on("connect", () => s.write(Buffer.from([0, 0, 0, 8, 4, 0xd2, 0x16, 0x2f])));
+          s.on("data", (d) => end(d[0] === 0x53 || d[0] === 0x4e ? "REACHED" : "BLOCKED"));
+          s.on("error", () => end("BLOCKED"));
+          s.on("close", () => end("BLOCKED"));
+        });
+        const etcd = (host) => new Promise((done) => {
+          const req = http.get({ host: host, port: 2379, path: "/version", timeout: 8000 }, (res) => {
+            let b = "";
+            res.on("data", (c) => (b += c));
+            res.on("end", () => done(b.includes("etcdserver") ? "REACHED" : "BLOCKED"));
+          });
+          req.on("timeout", () => { req.destroy(); done("BLOCKED"); });
+          req.on("error", () => done("BLOCKED"));
+        });
+        (async () => {
+          const [proxy, member, e] = await Promise.all([ssl(process.argv[2]), ssl(process.argv[3]), etcd(process.argv[4])]);
+          console.log("PROXY=" + proxy + " PATRONI=" + member + " ETCD=" + e);
+        })();
+        JS
+        node /tmp/e2e-probe.js {release}-postgres-ha-proxy.{gvc}.cpln.local \
+          replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local \
+          replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local
+    expect:
+      stdout: "^PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere.
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

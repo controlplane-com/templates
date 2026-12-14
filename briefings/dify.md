@@ -20,8 +20,8 @@
 | `-dify-sandbox` (own identity) | runs Code/Template node code; omitted when `codeExecution.endpoint` is set |
 | `-dify-ssrf-proxy` (squid :3128) | user-driven HTTP goes through it; denies private, link-local, 240.0.0.0/4 (`*.cpln.local`) and `.internal`/`localhost` |
 | `-dify-storage` (shared volumeset) | uploads AND the keys that decrypt saved provider credentials (api + worker mount it) |
-| `postgres` 4.0.2 (`pgvector/pgvector:0.8.7-pg19`, PostgreSQL 19) or `postgresHA` 3.0.0 (`patroni-postgres:0.9`, pgvector 0.8.7; new clusters PostgreSQL 18, a 1.x cluster keeps 17) | apps, users, vectors |
-| `redis` 3.9.0, `mode: dev`, password required | cache, Celery broker (DB 1), plugin state |
+| `postgres` 4.2.0 (`pgvector/pgvector:0.8.7-pg19`, PostgreSQL 19) or `postgresHA` 4.0.0 (`patroni-postgres:0.9`, pgvector 0.8.7; new clusters PostgreSQL 18, a 1.x cluster keeps 17; Dify connects through `{release}-postgres-ha-proxy`, the members and etcd admit only the release's database workloads) | apps, users, vectors |
+| `redis` 4.0.0, `mode: dev`, password required | cache, Celery broker (DB 1), plugin state |
 | identities + policies | main: `reveal` on the 4 named secrets; sandbox: its key only. The chart creates no secrets |
 
 - Defaults: 1 replica per tier, single PostgreSQL, public URL, sign-up and extra workspaces off (`ALLOW_REGISTER`/`ALLOW_CREATE_WORKSPACE=false`, reserved). Every page needs a login; `/install` is guarded by `initPassword`.
@@ -59,3 +59,5 @@
 - **2.1.0 (2026-12-02): postgres 4.0.2 → 4.1.0, postgres-highly-available 3.0.0 → 3.1.0, redis 3.9.0 → 3.9.2.** Database volumes now take daily snapshots (03:00 UTC, kept 7d; `""` turns them off — work item 5219); the Redis backup identity no longer carries `cpln-connector` (work item 5619). Baseline `tests/baselines/2.1.0.yaml` upgrades from 2.0.0.
 
 - **etcd volume snapshots (2.2.0, work item 5219):** postgres-highly-available 3.1.0 → 3.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.
+
+- **3.0.0 (2026-12-11, dependency sweep): postgres 4.1.0 → 4.2.0, postgres-highly-available 3.2.0 → 4.0.0, redis 3.9.2 → 4.0.0.** MAJOR because the HA database's members and etcd now admit only the release's own database workloads (a client on `replica-N` or etcd stops working) and Patroni REST changes need user `patroni` + the DB password. Every Dify tier already used the HAProxy endpoint; no connection-path change. For the sandbox this narrows what user code can reach in HA mode (members, etcd and Patroni writes are closed; the HAProxy endpoint is still guarded only by the password). Single-instance backup image 19.1.0 → 19.2.0 (verified backups with a manifest); `postgres.backup.retention` passes through. Redis 4.0.0's public-access refusal cannot trigger (the chart refuses Redis public access and requires a secret password). Wizard: imports bumped, `postgresHA.adopt` excluded (yamlOnly). README "Upgrading from 2.x". CI: `[ha]` variant checks `ha-patroni-rest-needs-credentials` and `ha-database-internals-closed` (since 3.0.0); baseline 3.0.0 upgrades from 2.2.0.

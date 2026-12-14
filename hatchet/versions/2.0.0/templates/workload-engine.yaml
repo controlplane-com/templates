@@ -1,0 +1,94 @@
+{{- include "hatchet.validate" . }}
+kind: workload
+name: {{ include "hatchet.engine.name" . }}
+description: Hatchet engine — gRPC for workers on 7070; the bootstrap sidecar migrates and holds the admin CLI
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "hatchet.tags" . | nindent 4 }}
+spec:
+  # Stateless: every task, run and queue message lives in PostgreSQL, and replicas coordinate
+  # only through it. `standard` keeps maxUnavailableReplicas, which `stateful` drops.
+  type: standard
+  identityLink: //identity/{{ include "hatchet.identity.name" . }}
+  containers:
+    - name: engine
+      image: {{ include "hatchet.image" (dict "root" . "name" "hatchet-engine") }}
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "hatchet.inlineScript" (include "hatchet.script.engine" .) | nindent 10 }}
+      inheritEnv: false
+      minCpu: {{ .Values.engine.resources.minCpu | quote }}
+      minMemory: {{ .Values.engine.resources.minMemory | quote }}
+      cpu: {{ .Values.engine.resources.maxCpu | quote }}
+      memory: {{ .Values.engine.resources.maxMemory | quote }}
+      env:
+        {{- include "hatchet.env.server" (dict "root" . "pool" (include "hatchet.dbPools.engine" .) "internalGrpc" "127.0.0.1:7070") | nindent 8 }}
+        - name: SERVER_GRPC_PORT
+          value: "7070"
+        - name: SERVER_GRPC_BIND_ADDRESS
+          value: 0.0.0.0
+        - name: SERVER_HEALTHCHECK_PORT
+          value: "8733"
+      # gRPC first: the canonical endpoint routes to the first port of the first container.
+      ports:
+        - number: 7070
+          protocol: grpc
+        - number: 8733
+          protocol: http
+      # The startup window (~15 + 30 x 20 = 615 s) outlasts the start script's 560 s wait for the
+      # bootstrap sidecar, so its FATAL line is always printed.
+      readinessProbe:
+        httpGet:
+          path: /ready
+          port: 8733
+          scheme: HTTP
+        initialDelaySeconds: 15
+        periodSeconds: 20
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+      livenessProbe:
+        httpGet:
+          path: /live
+          port: 8733
+          scheme: HTTP
+        initialDelaySeconds: 120
+        periodSeconds: 30
+        failureThreshold: 5
+        successThreshold: 1
+        timeoutSeconds: 5
+      volumes:
+        - path: /hatchet-gate
+          recoveryPolicy: retain
+          uri: scratch://hatchet-gate
+    - name: bootstrap
+      image: {{ include "hatchet.image" (dict "root" . "name" "hatchet-lite") }}
+      # Migrations under a database lock, the first-boot admin seed, then the in-cluster
+      # hatchet-admin CLI (`cpln workload exec ... --container bootstrap -- hatchet-admin ...`).
+      # No probes: it never serves traffic.
+      command: /bin/bash
+      args:
+        - "-c"
+        - {{- include "hatchet.inlineScript" (include "hatchet.script.bootstrap" .) | nindent 10 }}
+      inheritEnv: false
+      minCpu: 50m
+      minMemory: 64Mi
+      cpu: 250m
+      memory: 256Mi
+      env:
+        {{- include "hatchet.env.server" (dict "root" . "pool" "2" "internalGrpc" (printf "%s:7070" (include "hatchet.engine.fqdn" .))) | nindent 8 }}
+        - name: ADMIN_EMAIL
+          value: 'cpln://secret/{{ .Values.admin.secretName }}.email'
+        - name: ADMIN_PASSWORD
+          value: 'cpln://secret/{{ .Values.admin.secretName }}.password'
+      volumes:
+        - path: /hatchet-gate
+          recoveryPolicy: retain
+          uri: scratch://hatchet-gate
+  {{- include "hatchet.defaultOptions" (dict "replicas" (int .Values.engine.replicas) "timeout" 3600) | nindent 2 }}
+  firewallConfig:
+    external:
+      {{- include "hatchet.firewall.external" (dict "enabled" .Values.engine.publicAccess.enabled "cidrs" .Values.engine.publicAccess.allowedCIDRs) | nindent 6 }}
+    internal:
+      {{- include "hatchet.firewall.internal" . | nindent 6 }}
+  {{- include "hatchet.rolloutOptions" . | nindent 2 }}

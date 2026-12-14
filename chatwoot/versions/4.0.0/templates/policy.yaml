@@ -1,0 +1,30 @@
+---
+kind: policy
+name: {{ include "chatwoot.policy.name" . }}
+description: Chatwoot secret access (web and Redis)
+tags: {{- include "chatwoot.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "chatwoot.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "chatwoot.secret.webStart.name" . }}
+  # Prerequisite secrets the user creates — granted by name, nothing broader.
+  {{- include "chatwoot.policy.commonTargets" . | nindent 2 }}
+---
+kind: policy
+name: {{ include "chatwoot.worker.policy.name" . }}
+description: Chatwoot worker secret access (includes the first super admin's secret)
+tags: {{- include "chatwoot.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "chatwoot.worker.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "chatwoot.secret.workerStart.name" . }}
+  - //secret/{{ .Values.admin.secretName }}
+  {{- include "chatwoot.policy.commonTargets" . | nindent 2 }}

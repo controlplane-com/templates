@@ -1,0 +1,4 @@
+kind: identity
+name: {{ include "hatchet.identity.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "hatchet.tags" . | nindent 4 }}

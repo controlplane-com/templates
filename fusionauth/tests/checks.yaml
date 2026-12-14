@@ -117,6 +117,7 @@ checks:
         J=$(mktemp)
         code() { awk 'NR==1 {print $2}'; }
         # The hosted login page: post its form (hidden OAuth fields plus the login), then open the admin UI.
+        # FusionAuth 1.72's theme renders `<form  action=` (two spaces), hence ` *`.
         login() {
           rm -f "$J"
           P=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/")
@@ -125,17 +126,19 @@ checks:
             n=$(printf '%s' "$inp" | sed -n 's/.*name="\([^"]*\)".*/\1/p')
             v=$(printf '%s' "$inp" | sed -n 's/.*value="\([^"]*\)".*/\1/p')
             case "$n" in ''|loginId|password) ;; *) args+=(--data-urlencode "$n=$v") ;; esac
-          done < <(printf '%s' "$P" | sed -n '/<form action="\/oauth2\/authorize"/,/<\/form>/p' | grep -o '<input[^>]*>')
+          done < <(printf '%s' "$P" | sed -n '/<form  *action="\/oauth2\/authorize"/,/<\/form>/p' | grep -o '<input[^>]*>')
           curl -s -m 30 -L -c "$J" -b "$J" -o /dev/null "${args[@]}" \
             --data-urlencode 'loginId={admin_email}' --data-urlencode "password=$1" "$U/oauth2/authorize"
-          curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/" | sed -n 's/.*<title>\([^|<]*\).*/\1/p' | head -1 | tr -d ' '
+          # FusionAuth 1.72 answers a navigation without a same-origin Referer with an "Upgrade request" page
+          # (a script that re-requests the page, so its SameSite=Strict session cookie is sent): send the Referer.
+          curl -s -m 20 -L -c "$J" -b "$J" -e "$U/admin/" "$U/admin/" | sed -n 's/.*<title>\([^|<]*\).*/\1/p' | head -1 | tr -d ' '
         }
         echo "BAD_LOGIN $(login wrong-password-e2e)"
         echo "LOGIN $(login '{admin_password}')"
         # The API key: created once in the admin UI (its form carries a CSRF token), reused afterwards. From
         # 4.0.0 Kickstart created it from the admin secret, so it already answers 200.
         if [ "$(curl -s -m 15 -D - -o /dev/null -H 'Authorization: {api_key}' "$U/api/key" | code)" != 200 ]; then
-          T=$(curl -s -m 20 -L -c "$J" -b "$J" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
+          T=$(curl -s -m 20 -L -c "$J" -b "$J" -e "$U/admin/" "$U/admin/api-key/add" | sed -n 's/.*name="csrfToken" value="\([^"]*\)".*/\1/p' | head -1)
           echo "KEY_CREATE $(curl -s -m 20 -c "$J" -b "$J" -D - -o /dev/null -H "Origin: $U" -H "Referer: $U/admin/api-key/add" \
             --data-urlencode "csrfToken=$T" --data-urlencode 'apiKey.name=e2e' --data-urlencode 'apiKey.key={api_key}' \
             --data-urlencode 'apiKey.retrievable=true' "$U/admin/api-key/add" | code)"

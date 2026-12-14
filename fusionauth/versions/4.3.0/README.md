@@ -229,6 +229,7 @@ unset PGPASSWORD
 
 - The first start of 1.72.0 applies FusionAuth's database migrations; your administrator, applications, users and API keys stay. An older FusionAuth cannot run on the migrated database, so take a backup first ([Backing Up Postgres](#backing-up-postgres)).
 - FusionAuth 1.61 to 1.72 change behaviour your integrations may rely on: tenant-scoped API keys lose installation-wide and webhook endpoints (1.65, 1.66), JWT populate lambdas can no longer set `act` (1.70), authorized redirect URLs may not contain a fragment and the Device Authorization Grant applies the application's client authentication policy (1.71), and refresh tokens with neither a tenant nor an application are deleted (1.72). Check the [release notes](https://fusionauth.io/docs/release-notes) before you upgrade.
+- FusionAuth 1.70 raised its default database pool from 20 to 40 connections per replica. The chart keeps 20 (`DATABASE_MAXIMUM_POOL_SIZE`), so three replicas stay within the bundled PostgreSQL's 100 connections.
 
 ## Upgrading from 4.0.0
 

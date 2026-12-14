@@ -30,6 +30,13 @@ spec:
         - name: DATABASE_URL
           value: jdbc:postgresql://{{ include "fusionauth.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432/$(POSTGRES_DB_NAME)
         {{- /*
+          FusionAuth 1.70 raised its default pool from 20 to 40 connections per replica. At the
+          3 replicas autoscaling reaches, 40 would ask for 120, above the bundled PostgreSQL's
+          max_connections of 100, so keep the 20 earlier versions of this chart ran with (60 at 3).
+        */}}
+        - name: DATABASE_MAXIMUM_POOL_SIZE
+          value: "20"
+        {{- /*
           Kickstart (first boot only, on an empty database): the file from the chart's kickstart secret
           reads the first administrator and API key from these env vars, so no credential is rendered.
         */}}

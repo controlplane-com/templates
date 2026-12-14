@@ -1,5 +1,12 @@
 # Meilisearch
 
+> **Upgrading from 1.0.0:** the image moves from Meilisearch 1.52.0 to 1.60.1, and the database on the
+> volume is migrated in place on the first start, with no setting to change: `server.upgradeDb` is gone and
+> the migration flag is always on (an existing `server.upgradeDb` in your values is ignored). Take a volume
+> snapshot before upgrading (`cpln volumeset snapshot create RELEASE_NAME-meilisearch-data --gvc GVC_NAME
+> --snapshot-name NAME`): the migration is not atomic, and 1.52.0 cannot open the migrated database. If your
+> values pin `image`, set it to `getmeili/meilisearch:v1.60.1`, or the upgrade keeps running 1.52.0.
+
 Meilisearch is an open-source (MIT) search engine for instant, typo-tolerant, faceted search — the self-hosted alternative to Algolia, driven entirely by a REST API. This template deploys a single Meilisearch server with persistent index storage, mandatory master-key authentication, optional scheduled snapshots, and platform volume backups.
 
 ## Architecture
@@ -29,7 +36,7 @@ No database, cache, or object store is involved, and the template creates no sec
 ### Image
 
 ```yaml
-image: getmeili/meilisearch:v1.52.0
+image: getmeili/meilisearch:v1.60.1
 ```
 
 ### Resources
@@ -71,7 +78,6 @@ server:
   logLevel: INFO             # ERROR | WARN | INFO | DEBUG | TRACE
   maxPayloadSize: "100 MB"   # largest accepted request body; a bigger import is rejected with HTTP 413
   telemetry: false           # true = send anonymous usage data upstream
-  upgradeDb: false           # true for ONE deploy when moving to a newer image tag, then set back to false
 ```
 
 ### Metrics
@@ -143,7 +149,7 @@ curl -H "Authorization: Bearer <master-key>" http://{release}-meilisearch.{gvc}.
 - **The master-key secret must exist before you install.** If it does not, the deployment waits with no logs; the reason is under `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-meilisearch --gvc GVC_NAME -o yaml`. Once you create the secret it recovers on its own within about 10 minutes, or at once with `cpln workload force-redeployment RELEASE_NAME-meilisearch --gvc GVC_NAME`.
 - **`server.env: production` does not serve the search-preview UI.** `GET /` returns `{"status":"Meilisearch is running"}` — that is a healthy instance, not a failed one. Set `server.env: development` if you want the browser search playground at `/`; the master key still protects every route either way.
 - **Rotating the master key changes every API key.** Meilisearch derives all four keys from it, so a rotation silently breaks every deployed client. Treat it as write-once, or plan to redistribute all keys.
-- **Raising the image tag on a populated volume fails by design** — Meilisearch refuses to open a database written by an older version. Set `server.upgradeDb: true` for exactly one deploy, and **once the workload is ready again on the new tag, set it back to `false` and redeploy** so a migration flag is not left permanently on. The upgrade is **not atomic**: confirm a recent backup exists first.
+- **A newer image migrates the database in place on its first start.** The template always starts Meilisearch with `MEILI_UPGRADE_DB=true`, so raising `image` (or upgrading the template) runs a dumpless upgrade, listed as an `upgradeDatabase` task under `GET /tasks`. The migration is **not atomic** and there is no way back to the older image afterwards, so take a volume snapshot first (`cpln volumeset snapshot create RELEASE_NAME-meilisearch-data --gvc GVC_NAME --snapshot-name NAME`). An image older than the data cannot open it at all.
 - **Size indexing with `resources.maxMemory`, not with a Meilisearch setting.** The indexing budget is derived from it (`tuning.indexingMemoryPercent`, default 50%) and there is no absolute override, so the two cannot drift apart — Meilisearch left to itself over-budgets from detected RAM and gets OOM-killed while indexing.
 - **Single replica, by design and by edition.** Replication and sharding are Meilisearch Enterprise features and are not compiled into the Community image this template ships, so there is no `replicas` knob and no failover. A rolling restart or upgrade takes the search endpoint down for about **87 seconds** (measured: 68 consecutive failed requests out of 349 at 1 req/s across a `helm upgrade`) — and the failures start **~51 s after the upgrade command returns**, so the CLI looks finished well before the outage begins. An abrupt replica loss recovers faster, in about **20 seconds**, with data intact. Have your application fall back to a database query when search is unavailable.
 - **Install into a single-location GVC.** A workload runs in every location its GVC has, and each location gets its own volume — two locations means two independent indexes diverging silently behind one endpoint.

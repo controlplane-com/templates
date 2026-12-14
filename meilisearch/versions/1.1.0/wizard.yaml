@@ -84,17 +84,8 @@ steps:
             label: Meilisearch image
             required: true
             description: >-
-              A newer tag cannot open a database written by an older one until it is migrated: turn on
-              Upgrade the database for the deploy that raises the tag, after a backup.
-            docs: "#upgrading-meilisearch"
-          - path: server.upgradeDb
-            type: boolean
-            label: Upgrade the database
-            when: context.mode == 'upgrade' || self.server.upgradeDb
-            description: >-
-              Migrates the database on start, for the one deploy that raises the image tag. The migration is
-              not atomic: confirm a recent backup first, and turn this off again once the workload is ready on
-              the new tag.
+              A newer tag migrates the database in place on its first start, and there is no way back to the
+              older tag afterwards: take a backup before raising it. A tag older than the data cannot open it.
             docs: "#upgrading-meilisearch"
           - path: resources
             type: resources
@@ -131,27 +122,6 @@ steps:
             text: >-
               Meilisearch may use this share of the maximum memory while indexing (`MEILI_MAX_INDEXING_MEMORY`).
         rules:
-          - when: oldSelf != null && self.image.split(':')[size(self.image.split(':')) - 1] != oldSelf.image.split(':')[size(oldSelf.image.split(':')) - 1]
-            rule: self.server.upgradeDb
-            severity: warning
-            paths: [server.upgradeDb]
-            message: >-
-              The image tag changes, and the new Meilisearch refuses to open the database written by the
-              running one: the new replica restarts in a loop and search goes down. Turn on Upgrade the
-              database for this deploy, after confirming a recent backup.
-          - when: >-
-              oldSelf != null && oldSelf.server.upgradeDb && self.image == oldSelf.image
-            rule: "!self.server.upgradeDb"
-            severity: info
-            paths: [server.upgradeDb]
-            message: >-
-              The database was migrated by the previous deploy. Once the workload is ready on this image,
-              turn Upgrade the database off so the migration flag is not left on.
-          - when: oldSelf == null
-            rule: "!self.server.upgradeDb"
-            severity: info
-            paths: [server.upgradeDb]
-            message: A new release starts with an empty database, so there is nothing to upgrade; leave it off.
           - rule: self.tuning.indexingMemoryPercent >= 20 && self.tuning.indexingMemoryPercent <= 80
             mirrors: meilisearch.validate
             paths: [tuning.indexingMemoryPercent]
@@ -413,3 +383,11 @@ steps:
         paths: [internalAccess.type]
         message: >-
           With None and no public endpoint, nothing can reach Meilisearch except cpln port-forward.
+
+migrations:
+  - fromVersions: "<1.1.0"
+    from: server.upgradeDb
+    note: >-
+      The database is now migrated automatically when the image tag is raised, so there is no setting. Take a
+      volume snapshot before this upgrade: the migration is not atomic and the older image cannot open the
+      migrated database.

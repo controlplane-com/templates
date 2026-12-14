@@ -52,10 +52,12 @@ spec:
         - name: MEILI_EXPERIMENTAL_ENABLE_METRICS
           value: "true"
         {{- end }}
-        {{- if .Values.server.upgradeDb }}
+        # Always on: a newer image migrates a database written by an older one in
+        # place on its first start (a "dumpless upgrade", run as an upgradeDatabase
+        # task); without it Meilisearch refuses to open the volume and crash-loops.
+        # On a database already at the running version it does nothing.
         - name: MEILI_UPGRADE_DB
           value: "true"
-        {{- end }}
         {{- if .Values.snapshots.enabled }}
         - name: MEILI_SCHEDULE_SNAPSHOT
           value: {{ .Values.snapshots.intervalSeconds | quote }}

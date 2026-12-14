@@ -1,5 +1,5 @@
 # ─── Image ────────────────────────────────────────────────────────────────────
-image: getmeili/meilisearch:v1.52.0
+image: getmeili/meilisearch:v1.60.1
 
 # ─── Resources ────────────────────────────────────────────────────────────────
 # Searches are served from a memory-mapped index, so steady-state RAM is modest;
@@ -32,7 +32,6 @@ server:
   logLevel: INFO             # ERROR | WARN | INFO | DEBUG | TRACE
   maxPayloadSize: "100 MB"   # largest accepted request body; a bigger import is rejected with HTTP 413
   telemetry: false           # true = send anonymous usage data upstream
-  upgradeDb: false           # true for ONE deploy when moving to a newer image tag, then set back to false
 
 # ─── Metrics (experimental upstream) ──────────────────────────────────────────
 metrics:

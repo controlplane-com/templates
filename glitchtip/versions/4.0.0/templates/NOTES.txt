@@ -1,4 +1,4 @@
-GlitchTip is deploying as {{ include "glitchtip.name" . }} and {{ include "glitchtip.worker.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+GlitchTip is deploying as {{ include "glitchtip.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
 {{- if .Values.postgresHA.enabled }}
 
   Database: highly available PostgreSQL (postgres-highly-available 4.0.0, {{ .Values.postgresHA.image }}),

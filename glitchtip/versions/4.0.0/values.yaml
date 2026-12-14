@@ -1,23 +1,14 @@
-image: glitchtip/glitchtip:6.2.2
+image: glitchtip/glitchtip:7.0.1
 
-replicas: 1 # web tier — stateless; set 2+ for high availability (state lives in PostgreSQL/Redis)
+replicas: 1 # stateless; set 2+ for high availability (state lives in PostgreSQL/Redis)
 
-resources: # web workload
+resources: # per replica: each one serves HTTP and runs the task worker and scheduler
   minCpu: 250m
   minMemory: 512Mi
   maxCpu: 1000m
   maxMemory: 1Gi
 
-# ─── Background Worker ────────────────────────────────────────────────────────
-# Processes events, alerts, emails, and scheduled jobs; also runs database
-# migrations and admin bootstrap at boot. Single replica (scheduler singleton).
-worker:
-  resources:
-    minCpu: 250m
-    minMemory: 512Mi
-    maxCpu: 1000m
-    maxMemory: 1Gi
-  concurrency: 20 # async tasks processed in parallel (VTASKS_CONCURRENCY)
+concurrency: 20 # async tasks each replica processes in parallel (VTASKS_CONCURRENCY)
 
 # ─── Authentication ───────────────────────────────────────────────────────────
 auth:

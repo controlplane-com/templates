@@ -1,5 +1,9 @@
 # GlitchTip
 
+> **Upgrading from 3.x:** GlitchTip 7 runs as one process: the worker workload is removed and every replica
+> also runs the task worker, and the database is migrated on first start (no rollback) — see
+> [Upgrading from 3.x](#upgrading-from-3x).
+>
 > **Upgrading from 2.x:** the highly available database's members and etcd stop accepting connections from outside
 > the release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
 >
@@ -7,19 +11,18 @@
 > database needs `postgres.image: postgres:18` in your values — see [Upgrading from 1.x](#upgrading-from-1x).
 > From 1.3.x, also create the database and Redis secrets first — see [Upgrading from 1.3.1](#upgrading-from-131).
 
-This app deploys [GlitchTip](https://glitchtip.com/) — Sentry-API-compatible error tracking, fully MIT-licensed with nothing feature-gated. Apps report crashes with standard Sentry SDKs pointed at a GlitchTip DSN; a stateless web tier serves the UI and event ingest, a background worker processes events and alerts, and all state lives in PostgreSQL and Redis.
+This app deploys [GlitchTip](https://glitchtip.com/) — Sentry-API-compatible error tracking, fully MIT-licensed with nothing feature-gated. Apps report crashes with standard Sentry SDKs pointed at a GlitchTip DSN; one stateless workload serves the UI and event ingest and processes events and alerts in the same process, and all state lives in PostgreSQL and Redis.
 
 ## Architecture
 
-- **GlitchTip web**: Standard workload (default 1 replica, `replicas` knob for more) serving the UI, API, and SDK event ingest on port 8000.
-- **GlitchTip worker**: Single-replica standard workload running the vtasks worker + scheduler; runs database migrations and superuser bootstrap at boot.
+- **GlitchTip**: Standard workload (default 1 replica, `replicas` knob for more). Each replica serves the UI, API, and SDK event ingest on port 8000 and runs the task worker and scheduler in the same process; at start it applies database migrations (one replica at a time, under a database lock) and creates the superuser.
 - **PostgreSQL (HA, default)** (subchart): the `postgres-highly-available` template (PostgreSQL 18 for new clusters) — 3× Patroni Postgres, 3× etcd, and an HAProxy leader endpoint GlitchTip connects through; the members and etcd accept connections only from the release's own database workloads. Holds all issue/event data.
 - **PostgreSQL (dev/lightweight, optional)** (subchart): the single-instance `postgres` template (PostgreSQL 19) instead. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched.
 - **Redis + Sentinel (default, optional)** (subchart): the `redis` template — task queue, cache, and sessions; disable to run those on PostgreSQL instead.
 - **Auth secret** (dictionary): *not created by this template*; you create it before install and reference it by name. Holds the Django signing key and the initial superuser login.
 - **Database credentials secret** (dictionary): *not created by this template*; you create it before install. The database initializes from it and GlitchTip connects with it, in either database mode.
 - **Redis password secret** (dictionary, when Redis is enabled): *not created by this template*; you create it before install. Redis, Sentinel and GlitchTip all read it.
-- **Secrets, identity, and policy**: two start scripts, and a least-privilege policy granting the shared identity `reveal` on exactly the secrets used — nothing broader.
+- **Secrets, identity, and policy**: a start script, and a least-privilege policy granting the identity `reveal` on exactly the secrets used — nothing broader.
 
 ## Prerequisites
 
@@ -61,7 +64,7 @@ cpln secret create-dictionary --name my-glitchtip-redis \
 
 Set `redis.redis.auth.fromSecret.name` to that name. To change the password later, see [Rotating the Redis password](#rotating-the-redis-password).
 
-**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments <release>-glitchtip --gvc <gvc> -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then run `cpln workload force-redeployment <release>-glitchtip --gvc <gvc>`. The worker workload wedges the same way and needs the same treatment, and a missing Redis secret also wedges `<release>-redis` and `<release>-sentinel`.
+**If any of these secrets does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments <release>-glitchtip --gvc <gvc> -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret, then run `cpln workload force-redeployment <release>-glitchtip --gvc <gvc>`. A missing Redis secret also wedges `<release>-redis` and `<release>-sentinel`.
 
 Also:
 
@@ -73,23 +76,17 @@ Also:
 ### GlitchTip
 
 ```yaml
-image: glitchtip/glitchtip:6.2.2
+image: glitchtip/glitchtip:7.0.1
 
-replicas: 1 # web tier — stateless; set 2+ for high availability (state lives in PostgreSQL/Redis)
+replicas: 1 # stateless; set 2+ for high availability (state lives in PostgreSQL/Redis)
 
-resources: # web workload
+resources: # per replica: each one serves HTTP and runs the task worker and scheduler
   minCpu: 250m
   minMemory: 512Mi
   maxCpu: 1000m
   maxMemory: 1Gi
 
-worker:
-  resources:
-    minCpu: 250m
-    minMemory: 512Mi
-    maxCpu: 1000m
-    maxMemory: 1Gi
-  concurrency: 20 # async tasks processed in parallel (VTASKS_CONCURRENCY)
+concurrency: 20 # async tasks each replica processes in parallel (VTASKS_CONCURRENCY)
 
 auth:
   secretName: my-glitchtip-auth # PREREQUISITE dictionary secret — must exist BEFORE install
@@ -179,6 +176,14 @@ postgres: # dev/lightweight: single-instance PostgreSQL
 | Postgres (internal, HA mode) | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432`, credentials from your `postgresHA.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 | Postgres (internal, single mode) | `{release}-postgres.{gvc}.cpln.local:5432`, credentials from your `postgres.config.credentialsSecretName` secret |
 
+## Upgrading from 3.x
+
+4.0.0 moves GlitchTip from 6.2.2 to **7.0.1**. Keep the same values file and secrets.
+
+- **One workload instead of two.** GlitchTip 7 runs as a single process that serves HTTP and processes the task queue, so the upgrade removes `RELEASE_NAME-glitchtip-worker` and every `RELEASE_NAME-glitchtip` replica runs the worker and scheduler too. `worker.resources` is no longer read: size `resources` for both (its defaults are unchanged). `worker.concurrency` is now `concurrency`; rename it if you set it.
+- **The database is migrated on first start**, and GlitchTip 6 cannot run on the migrated database, so this upgrade cannot be rolled back. Take a database backup first.
+- GlitchTip 7 changes behaviour you may notice: organization slugs that are all digits get a `-N` suffix (old links do not redirect), deleting an organization needs the owner role, project alerts, settings and client keys need admin, and a request without the needed role gets 403 instead of 404. See the [GlitchTip changelog](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/master/CHANGELOG).
+
 ## Upgrading from 2.x
 
 3.0.0 moves the highly available database to `postgres-highly-available` 4.0.0 and the single-instance one to `postgres` 4.2.0, and the bundled Redis to `redis` 4.0.0, in place: same data, credentials and endpoints. No new secret or value is needed.
@@ -209,7 +214,7 @@ The upgrade restarts the database and Redis workloads one replica at a time.
 - The default logical backup image moves to `postgres-backup:18.2.0`, which backs up 17 and 18 clusters, and the backup job gets 512Mi of memory.
 - The backup identity no longer carries `aws::ReadOnlyAccess`. With AWS backups, **update your IAM policy to the action list in [AWS S3](#aws-s3) before upgrading.**
 
-To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new GlitchTip release (same prerequisite secrets) in place of the second database release, and the old release's `-glitchtip` and `-glitchtip-worker` workloads stopped during the copy.
+To move an existing HA cluster to PostgreSQL 18, copy it into a new release: follow [Upgrading an existing cluster to PostgreSQL 18](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#upgrading-an-existing-cluster-to-postgresql-18) in the `postgres-highly-available` README, with a new GlitchTip release (same prerequisite secrets) in place of the second database release, and the old release's `-glitchtip` and `-glitchtip-worker` workloads stopped during the copy (the new release has only `-glitchtip`).
 
 **Single-instance mode** (`postgres.enabled: true`) now installs PostgreSQL 19, while a 1.x release's database is PostgreSQL 18. A data directory only opens with its own major, and the chart converts it only when you turn on the in-place upgrade below: before PostgreSQL starts, a guard compares the two, and on a mismatch it does not start the server and changes nothing on the volume. `cpln workload get-deployments RELEASE_NAME-postgres --gvc GVC_NAME` then stays not ready, and the logs repeat `[pg-guard] REFUSING TO START` every 30 seconds:
 
@@ -257,7 +262,7 @@ PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" 
 
 1. Stop the old GlitchTip, so nothing writes to its database: `cpln workload stop OLD_RELEASE-glitchtip --gvc GVC_NAME` and `cpln workload stop OLD_RELEASE-glitchtip-worker --gvc GVC_NAME`.
 2. Install this version as a NEW release in single-instance mode with the **same prerequisite secrets**. The same auth secret keeps sessions and tokens valid, and the copied database role keeps the old password.
-3. Once `NEW_RELEASE-glitchtip` is ready, stop both of its workloads (`cpln workload stop NEW_RELEASE-glitchtip --gvc GVC_NAME` and `cpln workload stop NEW_RELEASE-glitchtip-worker --gvc GVC_NAME`), then replace its empty database with a copy of the old one, from inside the new PostgreSQL container:
+3. Once `NEW_RELEASE-glitchtip` is ready, stop it (`cpln workload stop NEW_RELEASE-glitchtip --gvc GVC_NAME`), then replace its empty database with a copy of the old one, from inside the new PostgreSQL container:
 
    ```bash
    cpln workload exec NEW_RELEASE-postgres --gvc GVC_NAME --container postgresql -- bash -c \
@@ -268,7 +273,7 @@ PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" 
         psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q'
    ```
 
-4. Start the new worker, then the web tier (`cpln workload start NEW_RELEASE-glitchtip-worker --gvc GVC_NAME`, then `cpln workload start NEW_RELEASE-glitchtip --gvc GVC_NAME`), log in, and check your projects and issues.
+4. Start the new GlitchTip (`cpln workload start NEW_RELEASE-glitchtip --gvc GVC_NAME`), which migrates the copied database to GlitchTip 7 at start, log in, and check your projects and issues.
 5. Point your apps at the new DSNs (project → Settings → DSN), or set `domain` to the URL they already use. Then uninstall the old release (this deletes its volumes).
 
 ## Upgrading from 1.4.0 or earlier
@@ -322,7 +327,7 @@ Two changes, both clean breaks with no compatibility fallbacks — carrying an o
 | `django.secretKey` | `secretKey` in the prerequisite auth secret |
 | `admin.email` / `admin.password` | `adminEmail` / `adminPassword` in the same secret |
 | `resources.cpu` / `resources.memory` | `resources.maxCpu` / `resources.maxMemory` |
-| `worker.resources.cpu` / `.memory` | `worker.resources.maxCpu` / `.maxMemory` |
+| `worker.resources.cpu` / `.memory` | none: 4.0.0 removed the worker; see [Upgrading from 3.x](#upgrading-from-3x) |
 
 **Put your EXISTING `secretKey` into the secret — do not generate a new one.** It signs live sessions and tokens; a new value logs every user out and invalidates password-reset links in flight.
 
@@ -429,7 +434,7 @@ cpln workload force-redeployment RELEASE_NAME-postgres-ha --gvc GVC_NAME
 pctl 0 edit-config --force -s postgresql.authentication=null
 ```
 
-Then force-redeploy `RELEASE_NAME-glitchtip-worker` and `RELEASE_NAME-glitchtip`, which keep the old password until they restart. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
+Then force-redeploy `RELEASE_NAME-glitchtip`, which keeps the old password until it restarts. The database itself drops connections for roughly 10–60 s at each switchover, but the app cannot open new connections from the `ALTER ROLE` until its own redeploy finishes (several minutes in all), so rotate in a quiet window. If a member stays `starting`, or `running` without `streaming` for several minutes, re-copy it from the leader. This copies the whole database, so it costs network traffic in proportion to its size:
 
 ```bash
 pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
@@ -454,8 +459,7 @@ cpln secret edit SECRET_NAME
 cpln secret reveal SECRET_NAME -o yaml
 # 4. Restart GlitchTip, which keeps the old password until it restarts
 cpln workload force-redeployment RELEASE_NAME-glitchtip --gvc GVC_NAME
-cpln workload force-redeployment RELEASE_NAME-glitchtip-worker --gvc GVC_NAME
-# 5. Once get-deployments shows a higher version, alone and ready, for both: retire the old password on EVERY Redis node
+# 5. Once get-deployments shows a higher version, alone and ready: retire the old password on EVERY Redis node
 rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSWORD"
 ```
 
@@ -467,14 +471,13 @@ GlitchTip is briefly unavailable while it restarts. Redis and Sentinel need no r
 - **Patroni REST API changes need the database credentials secret's password** (user `patroni`). Inside a member, `patronictl -c /tmp/patroni_config.yml` reads it from the configuration; with `curl`, pass it on stdin (`curl -K -`), never on the command line.
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).
-- **The default HA stack takes several minutes to converge on first install**, and the worker crash-loops with `Connection reset by peer` until Patroni elects a database leader. This is expected and self-correcting: wait for `cpln workload get-deployments RELEASE_NAME-glitchtip-worker --gvc GVC_NAME` to report ready before treating it as a failed install, and read the worker logs if it does not.
+- **The default HA stack takes several minutes to converge on first install**, and GlitchTip restarts with `Connection reset by peer` until Patroni elects a database leader. This is expected and self-correcting: wait for `cpln workload get-deployments RELEASE_NAME-glitchtip --gvc GVC_NAME` to report ready before treating it as a failed install, and read its logs if it does not.
 - **Create the prerequisite secrets before installing** (auth, database credentials and, with Redis enabled, the Redis password). A missing prerequisite secret leaves the workloads waiting on something that does not exist, with zero log lines — see Prerequisites for how to diagnose it.
 - **Never rotate `secretKey` on a live install unless you intend to** — it logs every user out and invalidates password-reset links in flight. Nothing is corrupted, but everyone has to sign in again.
 - **Changing the Redis password takes more than a secret edit** — the Sentinels keep the old one; follow [Rotating the Redis password](#rotating-the-redis-password).
-- **Changing the database password is a database change first.** Editing the secret alone does nothing to the database, and a running workload keeps the values it started with. Run `ALTER ROLE <username> PASSWORD '...'` in PostgreSQL, then `cpln secret edit SECRET_NAME`, then right away force-redeploy `RELEASE_NAME-glitchtip` and `RELEASE_NAME-glitchtip-worker` (in HA mode follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode) instead). Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
+- **Changing the database password is a database change first.** Editing the secret alone does nothing to the database, and a running workload keeps the values it started with. Run `ALTER ROLE <username> PASSWORD '...'` in PostgreSQL, then `cpln secret edit SECRET_NAME`, then right away force-redeploy `RELEASE_NAME-glitchtip` (in HA mode follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode) instead). Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
 - **With registration closed (default), invites only work for accounts that already exist** — create teammate accounts first at `/admin/` (Django admin, superuser login), then invite them to the organization. Invite and alert emails require `email.secretName`.
-- **Do not scale the worker** — it is a fixed singleton (scheduler + boot-time migrations). Web `replicas` is the scaling knob; a worker outage pauses processing but ingest keeps accepting and catches up.
-- **First boot: the web tier stays not-ready until the worker finishes migrations** (several minutes in HA mode) — check worker logs first if it seems stuck.
+- **A replica is not ready until it has applied the database migrations** (several minutes on a first install in HA mode, and on an upgrade with a large database) — check its logs first if it seems stuck.
 - **The first `helm upgrade` after an install re-applies the bundled database and Redis**, so expect GlitchTip to be briefly unreachable while they restart; later upgrades do not do this.
 - **DSNs embed the endpoint URL** — if you add a custom domain later, set `domain`, upgrade, and update the DSNs in your apps.
 - **Source-map/artifact uploads are ephemeral** (local disk) — lost on restart and not shared across web replicas; error ingest itself is unaffected.

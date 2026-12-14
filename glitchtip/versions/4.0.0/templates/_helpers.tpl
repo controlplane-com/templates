@@ -8,13 +8,6 @@ GlitchTip Web Workload Name
 {{- end }}
 
 {{/*
-GlitchTip Worker Workload Name
-*/}}
-{{- define "glitchtip.worker.name" -}}
-{{- printf "%s-glitchtip-worker" .Release.Name }}
-{{- end }}
-
-{{/*
 Web Start Script Secret Name
 */}}
 {{- define "glitchtip.secretWebStart.name" -}}
@@ -22,14 +15,7 @@ Web Start Script Secret Name
 {{- end }}
 
 {{/*
-Worker Start Script Secret Name
-*/}}
-{{- define "glitchtip.secretWorkerStart.name" -}}
-{{- printf "%s-glitchtip-worker-start" .Release.Name }}
-{{- end }}
-
-{{/*
-GlitchTip Identity Name (shared by web and worker — identical secret needs)
+GlitchTip Identity Name
 */}}
 {{- define "glitchtip.identity.name" -}}
 {{- printf "%s-glitchtip-identity" .Release.Name }}
@@ -112,9 +98,9 @@ start scripts. 1.3.x and earlier had the subchart create
 {{/* Shared Environment */}}
 
 {{/*
-Environment variables common to the web and worker workloads. GlitchTip is
-configured entirely via env vars (no config file). VALKEY_URL and
-GLITCHTIP_DOMAIN are finalized in the start scripts: the sentinel URL embeds
+Environment variables of the GlitchTip workload. GlitchTip is configured
+entirely via env vars (no config file). VALKEY_URL and GLITCHTIP_DOMAIN are
+finalized in the start script: the sentinel URL embeds
 the percent-encoded master password, and the domain derives from
 CPLN_GLOBAL_ENDPOINT at runtime.
 */}}
@@ -188,12 +174,6 @@ NO compatibility fallbacks — the version bump IS the migration path.
 {{- if dig "memory" "" .Values.resources -}}
 {{- fail "glitchtip: resources.memory was renamed to resources.maxMemory in 1.1.0 (the block exposes both a reservation and a limit) — see the README." -}}
 {{- end -}}
-{{- if dig "cpu" "" .Values.worker.resources -}}
-{{- fail "glitchtip: worker.resources.cpu was renamed to worker.resources.maxCpu in 1.1.0 — see the README." -}}
-{{- end -}}
-{{- if dig "memory" "" .Values.worker.resources -}}
-{{- fail "glitchtip: worker.resources.memory was renamed to worker.resources.maxMemory in 1.1.0 — see the README." -}}
-{{- end -}}
 {{- end }}
 
 {{/*
@@ -238,8 +218,8 @@ so only a value other than that default counts as "set".
 {{- if lt (int .Values.replicas) 1 -}}
 {{- fail (printf "glitchtip: replicas must be at least 1, got '%v'" .Values.replicas) -}}
 {{- end -}}
-{{- if lt (int .Values.worker.concurrency) 1 -}}
-{{- fail (printf "glitchtip: worker.concurrency must be at least 1, got '%v'" .Values.worker.concurrency) -}}
+{{- if lt (int .Values.concurrency) 1 -}}
+{{- fail (printf "glitchtip: concurrency must be at least 1, got '%v'" .Values.concurrency) -}}
 {{- end -}}
 {{- if not (has .Values.internalAccess.type (list "none" "same-gvc" "same-org" "workload-list")) -}}
 {{- fail (printf "glitchtip: internalAccess.type must be 'none', 'same-gvc', 'same-org', or 'workload-list', got '%s'" .Values.internalAccess.type) -}}

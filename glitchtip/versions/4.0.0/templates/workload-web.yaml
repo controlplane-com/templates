@@ -1,7 +1,7 @@
 {{- include "glitchtip.validate" . }}
 kind: workload
 name: {{ include "glitchtip.name" . }}
-description: GlitchTip web — UI, API, and SDK event ingest (DSN)
+description: GlitchTip — UI, API, SDK event ingest (DSN), task worker and scheduler in one process
 gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "glitchtip.tags" . | nindent 4 }}
 spec:
@@ -23,6 +23,14 @@ spec:
       memory: {{ .Values.resources.maxMemory | quote }}
       env:
         {{- include "glitchtip.env.common" . | trim | nindent 8 }}
+        # ── Task worker (embedded in every replica since GlitchTip 7) ──
+        - name: VTASKS_CONCURRENCY
+          value: {{ .Values.concurrency | quote }}
+        # ── Superuser bootstrap (read by `createsuperuser --noinput` in the start script) ──
+        - name: DJANGO_SUPERUSER_EMAIL
+          value: 'cpln://secret/{{ .Values.auth.secretName }}.adminEmail'
+        - name: DJANGO_SUPERUSER_PASSWORD
+          value: 'cpln://secret/{{ .Values.auth.secretName }}.adminPassword'
       ports:
         - number: 8000
           protocol: http
@@ -30,10 +38,12 @@ spec:
         - path: /cpln/start.sh
           recoveryPolicy: retain
           uri: cpln://secret/{{ include "glitchtip.secretWebStart.name" . }}.payload
-      # /_health/ is the image's own healthcheck target. On first boot the web
-      # tier is not-ready until the worker finishes database migrations —
-      # failureThreshold 20 × 15s ≈ 300s budgets for that (plus HA database
-      # startup); 20 is the platform's hard cap for failureThreshold.
+      # /_health/ is the image's own healthcheck target. The start script migrates
+      # the database before the server listens, so a replica is not ready until
+      # its schema is in place. Startup window (the platform's implied startup
+      # probe) = 5 + 30 x 15 = 455 s, which covers HA database startup plus the
+      # migrations; init_database gives up after 900 s waiting for another
+      # replica's lock, and the container then restarts.
       readinessProbe:
         httpGet:
           path: /_health/

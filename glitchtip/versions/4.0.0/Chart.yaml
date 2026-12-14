@@ -1,9 +1,9 @@
 apiVersion: v2
 name: glitchtip
-description: GlitchTip Sentry-compatible error tracking with a background worker, backed by PostgreSQL and Redis
+description: GlitchTip Sentry-compatible error tracking, backed by PostgreSQL and Redis
 type: application
-version: 3.1.0
-appVersion: "6.2.2"
+version: 4.0.0
+appVersion: "7.0.1"
 
 dependencies:
   - name: cpln-common

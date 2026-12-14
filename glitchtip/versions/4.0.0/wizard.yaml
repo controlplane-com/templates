@@ -3,7 +3,7 @@ apiVersion: template-wizard.controlplane.com/v1
 kind: TemplateWizard
 title: GlitchTip
 
-# GlitchTip's web tier and worker are stateless, but both bundled databases and the Redis + Sentinel tier are
+# The GlitchTip workload is stateless, but both bundled databases and the Redis + Sentinel tier are
 # single-location stateful workloads with no location handling: postgres and postgres-highly-available bring
 # this limit with their imports, and redis 4.0.0 (not imported, so its keys are parent fields
 # below) needs the same.
@@ -34,8 +34,8 @@ imports:
     override:
       internalAccess.type:
         description: >-
-          GlitchTip connects to its database like any other workload: keep Same GVC, or add the GlitchTip web
-          and worker workloads under Allowed workloads.
+          GlitchTip connects to its database like any other workload: keep Same GVC, or add the GlitchTip
+          workload under Allowed workloads.
 
   - template: postgres-highly-available
     version: 4.0.0
@@ -69,63 +69,61 @@ imports:
         description: >-
           Who can connect to the HAProxy endpoint; the database members and etcd admit only this release's own
           database workloads. GlitchTip connects through it like any other workload: keep Same GVC, or add the
-          GlitchTip web and worker workloads under Allowed workloads.
+          GlitchTip workload under Allowed workloads.
 
 steps:
   - id: glitchtip
     title: GlitchTip
-    description: The GlitchTip image, the web tier and the background worker, and the prerequisite auth secret.
+    description: The GlitchTip image, its replicas and compute, and the prerequisite auth secret.
     sections:
-      - title: Web tier
-        docs: "#glitchtip-web-and-worker"
+      - title: Server
+        docs: "#glitchtip"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '4.0.0') < 0
+            text: >-
+              This upgrade moves GlitchTip to 7.0.1, which runs as one process: the separate worker workload is
+              removed, and every replica also processes events, alerts, emails and scheduled jobs. Worker
+              resources are no longer read, so size Resources for both. GlitchTip migrates the database on
+              first start, and rolling back afterwards is not supported, so back up the database first.
           - path: image
             type: string
             format: image
             label: GlitchTip image
             required: true
-            description: Used by both the web tier and the worker.
           - path: replicas
             type: integer
-            label: Web replicas
+            label: Replicas
             required: true
             min: 1
             suggestions: [1, 2, 3]
-            description: The web tier is stateless; every replica serves the UI, the API and SDK event ingest.
+            description: >-
+              Every replica serves the UI, the API and SDK event ingest, and processes the task queue; 2 or more
+              keep GlitchTip up through restarts.
           - path: resources
             type: resources
-            label: Web resources
+            label: Resources
             required: true
-            description: Per web replica.
+            description: Per replica.
             cpu: { min: 25m }
             memory: { min: 32Mi }
-        rules:
-          - rule: >-
-              !has(self.resources.cpu) && !has(self.resources.memory) &&
-              !has(self.worker.resources.cpu) && !has(self.worker.resources.memory)
-            mirrors: glitchtip.validateRemovedKeys
-            paths: [resources]
-            message: >-
-              resources.cpu/memory and worker.resources.cpu/memory were renamed to maxCpu and maxMemory in 1.1.0.
-              Remove the old keys from the values.
-      - title: Background worker
-        description: >-
-          One replica that processes events, alerts, emails and scheduled jobs, and runs database migrations at
-          boot. It is a fixed singleton.
-        fields:
-          - path: worker.resources
-            type: resources
-            label: Worker resources
-            required: true
-            cpu: { min: 25m }
-            memory: { min: 32Mi }
-          - path: worker.concurrency
+          - path: concurrency
             type: integer
             label: Concurrent tasks
             required: true
             min: 1
             suggestions: [10, 20, 40]
-            description: Async tasks the worker processes in parallel.
+            description: Async tasks each replica processes in parallel.
+        rules:
+          - rule: "!has(self.resources.cpu) && !has(self.resources.memory)"
+            mirrors: glitchtip.validateRemovedKeys
+            paths: [resources]
+            message: >-
+              resources.cpu and resources.memory were renamed to maxCpu and maxMemory in 1.1.0. Remove the old keys
+              from the values.
       - title: Auth and sign-up
         docs: "#authentication-and-registration"
         fields:
@@ -245,7 +243,7 @@ steps:
     rules:
       - rule: >-
           self.internalAccess.type in ['none', 'same-gvc', 'same-org', 'workload-list'] && self.replicas >= 1 &&
-          self.worker.concurrency >= 1
+          self.concurrency >= 1
         mirrors: glitchtip.validate
         paths: [internalAccess.type]
         message: Choose who can connect internally.
@@ -615,14 +613,12 @@ rules:
     message: '"None" also blocks GlitchTip, which connects to its database like any other workload.'
   - when: self.postgres.enabled && self.postgres.internalAccess.type == 'workload-list' && context.gvc != null
     rule: >-
-      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-glitchtip') in self.postgres.internalAccess.workloads &&
-      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-glitchtip-worker') in self.postgres.internalAccess.workloads
+      ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-glitchtip') in self.postgres.internalAccess.workloads
     severity: warning
     paths: [postgres.internalAccess.workloads]
     messageExpression: >-
-      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-glitchtip and //gvc/' + context.gvc +
-      '/workload/' + context.releaseName + '-glitchtip-worker, or GlitchTip cannot reach its database.'
-    message: Add the GlitchTip web and worker workloads to the list, or GlitchTip cannot reach its database.
+      'Add //gvc/' + context.gvc + '/workload/' + context.releaseName + '-glitchtip, or GlitchTip cannot reach its database.'
+    message: Add the GlitchTip workload to the list, or GlitchTip cannot reach its database.
 
 yamlOnly:
   - path: postgres.pgbouncer
@@ -690,12 +686,14 @@ migrations:
   - fromVersions: "<1.1.0"
     from: resources.memory
     to: resources.maxMemory
-  - fromVersions: "<1.1.0"
-    from: worker.resources.cpu
-    to: worker.resources.maxCpu
-  - fromVersions: "<1.1.0"
-    from: worker.resources.memory
-    to: worker.resources.maxMemory
+  - fromVersions: "<4.0.0"
+    from: worker.resources
+    note: >-
+      GlitchTip 7 has no separate worker: every replica runs the task worker. Size Resources under GlitchTip for
+      serving and task processing together.
+  - fromVersions: "<4.0.0"
+    from: worker.concurrency
+    to: concurrency
   - fromVersions: "<1.1.0"
     from: django.secretKey
     note: >-

@@ -101,8 +101,11 @@ postgres:
   # PostgreSQL 19 for new installs. A release installed with an earlier version of this chart
   # has PostgreSQL 18 data: keep image: postgres:18 in your values (README, "Upgrading from 1.x").
   image: postgres:19
+  majorUpgrade:   # in-place PostgreSQL 18 → 19: true for one upgrade, then back to false (README, "Upgrading from 1.x")
+    enabled: false
   upgradeHint: # how the PostgreSQL boot guard names the fix in its log; leave as is
     imageKey: postgres.image
+    moveHow: turn on postgres.majorUpgrade.enabled, or copy into a new release
     consoleField: "Upgrade > Database server > Postgres image"
     readme: 'README, "Upgrading from 1.x"'
   config:

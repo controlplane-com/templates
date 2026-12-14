@@ -121,3 +121,4 @@ All three are render-validated as required, and the placeholder defaults keep th
 - README HA rotation uses `patronictl -c /tmp/patroni_config.yml`; "Upgrading from 2.x" added. Wizard: postgres import 4.2.0; HA step upgrade note (< 3.0.0). pg-ha keys are parent fields (no pg-ha import), so `adopt` is simply not exposed.
 - **E2E (`since: 3.0.0`, `[ha]`):** `patroni-rest-write-needs-auth`, `database-internals-closed-to-app` (polaris container: proxy answers SSLRequest, member + etcd do not). `upgradeFrom: 2.2.0` (single); the HA 2.2.0 → 3.0.0 upgrade is a live row.
 
+- **3.1.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.

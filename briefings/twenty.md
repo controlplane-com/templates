@@ -108,3 +108,4 @@ Prerequisite secrets (create BEFORE install; the shipped README's exact forms, t
 - README HA rotation uses `patronictl -c /tmp/patroni_config.yml`; "Upgrading from 3.x" added. Wizard imports postgres 4.2.0 / pg-ha 4.0.0, `postgresHA.adopt` excluded + yamlOnly, HA-step upgrade note (< 4.0.0).
 - **E2E (`since: 4.0.0`, HA baseline):** `patroni-rest-write-needs-auth` and `database-internals-closed-to-twenty` (twenty container, node: proxy answers SSLRequest, member + etcd do not). The baseline is HA, so `upgradeFrom: 3.0.0` proves the HA upgrade in CI (CRM data survives through HAProxy).
 
+- **4.1.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.

@@ -92,6 +92,8 @@ internalAccess:
 # See "Backing up the bundled database" in the README.
 postgres:
   image: postgres:19 # new installs; a release upgraded from 2.x keeps postgres:18, its data's major (README, "Upgrading from 2.x")
+  majorUpgrade:   # in-place PostgreSQL 18 → 19: true for one upgrade, then back to false (README, "Upgrading from 2.x")
+    enabled: false
   resources:
     minCpu: 250m
     maxCpu: 1
@@ -112,7 +114,7 @@ postgres:
   upgradeHint:
     imageKey: postgres.image
     consoleField: "Upgrade > Database server > Postgres image"
-    moveHow: copy into a new release
+    moveHow: turn on postgres.majorUpgrade.enabled, or copy into a new release
     readme: 'README, "Upgrading from 2.x"'
 
 # ─── Redis ────────────────────────────────────────────────────────────────────

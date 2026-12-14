@@ -46,6 +46,8 @@ internalAccess:
 postgres:
   enabled: true
   image: postgres:19 # new installs; a release upgraded from 1.x keeps postgres:18, its data's major (README, "Upgrading from 1.x")
+  majorUpgrade:   # in-place PostgreSQL 18 → 19: true for one upgrade, then back to false (README, "Upgrading from 1.x")
+    enabled: false
   config:
     # REQUIRED PREREQUISITE SECRET (single-instance mode) — CREATE IT BEFORE YOU
     # INSTALL. If it does not exist the deployment WEDGES silently and looks like
@@ -65,6 +67,7 @@ postgres:
   # README section. Leave as is.
   upgradeHint:
     imageKey: postgres.image
+    moveHow: turn on postgres.majorUpgrade.enabled, or copy into a new release
     consoleField: "Upgrade > Database server > Postgres image"
     readme: 'README, "Upgrading from 1.x"'
   # Scheduled DB backups to object storage (off by default) — pass-through to the

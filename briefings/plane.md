@@ -80,3 +80,4 @@
 - Wizard: imports postgres 4.2.0 / pg-ha 4.0.0, `postgresHA.adopt` excluded + yamlOnly, upgrade note (< 3.0.0, HA).
 - **E2E (`since: 3.0.0`, `[ha]`):** `patroni-rest-write-needs-auth`, `database-internals-closed-to-plane` (api container: proxy answers SSLRequest, member + etcd do not). The `[ha]` variant now sets `internal_access` to a workload-list of the three Plane workloads only, so every app check proves the shorter list works. `upgradeFrom: 2.2.0` (single); the HA 2.2.0 → 3.0.0 upgrade is a live row.
 
+- **3.1.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on. A 1.x release is on PostgreSQL 16: the same switch converts 16 → 19.

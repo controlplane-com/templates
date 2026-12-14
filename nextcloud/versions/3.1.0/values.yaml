@@ -67,6 +67,8 @@ internalAccess:
 postgres:
   enabled: true
   image: postgres:18                # Nextcloud 34 suggests PostgreSQL 14-18; 19 runs but its admin overview warns (README, "Upgrading from 1.x")
+  majorUpgrade:   # in-place PostgreSQL 18 → 19: true for one upgrade, then back to false (README, "Upgrading from 1.x")
+    enabled: false
   config:
     # REQUIRED — MUST EXIST BEFORE INSTALL, or the deployment WEDGES silently. A `dictionary` with the
     # keys username, password, database (see README Prerequisites).
@@ -82,6 +84,7 @@ postgres:
   # README section. Leave as is.
   upgradeHint:
     imageKey: postgres.image
+    moveHow: turn on postgres.majorUpgrade.enabled, or copy into a new release
     consoleField: "Upgrade > Advanced > Database server > Postgres image"
     readme: 'README, "Upgrading from 1.x"'
 

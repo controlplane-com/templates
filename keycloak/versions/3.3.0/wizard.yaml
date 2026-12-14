@@ -92,7 +92,7 @@ steps:
                 mirrors: keycloak.validateImage
                 message: >-
                   Keycloak before 26.7.2 is open to an unauthenticated account takeover (CVE-2026-18963). Use
-                  quay.io/keycloak/keycloak:26.8.1.
+                  quay.io/keycloak/keycloak:26.8.2.
           - path: replicas
             type: integer
             label: Replicas

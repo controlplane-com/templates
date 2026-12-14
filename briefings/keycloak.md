@@ -27,7 +27,7 @@
 ## Key knobs
 | Knob | Default | Note |
 |---|---|---|
-| `image` | `quay.io/keycloak/keycloak:26.8.1` | `keycloak.validateImage` refuses official tags < 26.7.2 (CVE-2026-18963) |
+| `image` | `quay.io/keycloak/keycloak:26.8.2` (3.3.0; 26.8.1 through 3.2.0) | `keycloak.validateImage` refuses official tags < 26.7.2 (CVE-2026-18963) |
 | `replicas` | `2` | 2+ = Infinispan cluster, zero-downtime restarts; 1 = clustering disabled |
 | `resources` | 1000m/500m cpu · 2Gi/1Gi mem | JVM heap = 70% of the limit; **do not go below 1.5Gi** |
 | `admin.secretName` | `my-keycloak-admin` | Prerequisite dictionary secret |
@@ -76,3 +76,4 @@
 - **MINOR:** only the single-instance subchart moves, postgres 4.1.0 → 4.2.0 (verified backups with a manifest, optional `postgres.backup.retention` cleanup with its own credential, narrower backup credential); the parent's `postgres.backup.image` default moves to `postgres-backup:19.2.0` (19.1.0 writes no manifest). HA (pg-ha 4.0.0) unchanged; nothing an existing values file sets is refused. README "Upgrading from 3.0.0" says what changed and links postgres's credential-tightening steps.
 - **E2E:** baseline 3.1.0 (upgrade from 3.0.0). Adds the pg-ha 4.0.0 lockdown checks 3.0.0 never had, `since: 3.0.0`: `patroni-rest-write-needs-auth` and `database-internals-closed-to-app` (from the Keycloak container, bash /dev/tcp: `/health/ready` UP on :9000 + proxy reached, member and etcd blocked). The single-instance upgrade path (4.1.0 → 4.2.0) is not expressible in the harness (the starting install uses the HA baseline); postgres's own checks cover 4.2.0.
 - **3.2.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.
+- **3.3.0** (2026-12, work item 5872, stacked on 3.2.0): Keycloak 26.8.1 → **26.8.2**, a patch release with ~30 security fixes (among them CVE-2026-112208, account takeover in organization identity-first login, reproduced on 26.8.1). No values change. The image floor stays 26.7.2 (a stored 26.8.1 still renders; the wizard moves releases on the old default to 26.8.2). New check `server-version` (`since: 3.3.0`) reads the last `migration_model.version` through HAProxy and expects 26.8.2. Not run live (risk-based: patch release; CI e2e proves it).

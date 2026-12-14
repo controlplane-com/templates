@@ -161,7 +161,7 @@ cannot read as a version (latest, digests, other registries) are left to the use
 {{- if hasPrefix $prefix $image -}}
 {{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
 {{- if and $ver (semverCompare "<26.7.2" $ver) -}}
-{{- fail (printf "keycloak: image %s is open to CVE-2026-18963 (unauthenticated account takeover, fixed in Keycloak 26.7.2). Set image to quay.io/keycloak/keycloak:26.8.1, or remove `image` from your values to use the chart default." $image) -}}
+{{- fail (printf "keycloak: image %s is open to CVE-2026-18963 (unauthenticated account takeover, fixed in Keycloak 26.7.2). Set image to quay.io/keycloak/keycloak:26.8.2, or remove `image` from your values to use the chart default." $image) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

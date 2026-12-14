@@ -2,8 +2,8 @@ apiVersion: v2
 name: langfuse
 description: Langfuse LLM observability platform with Postgres, Redis, and ClickHouse
 type: application
-version: 3.2.0
-appVersion: "4.70.1"
+version: 3.3.0
+appVersion: "4.98.0"
 
 annotations:
   created: "2026-05-29"

@@ -26,7 +26,7 @@ langfuse:
   publicUrl: ""
 
   web:
-    image: langfuse/langfuse:4.70.1 # 4.70.1 or newer: the chart refuses older tags (Critical CVEs)
+    image: langfuse/langfuse:4.98.0 # 4.70.1 or newer: the chart refuses older tags (Critical CVEs)
     minReplicas: 2 # Keep at 2+ for zero-downtime rolling deploys
     maxReplicas: 5
     resources:
@@ -36,7 +36,7 @@ langfuse:
       maxMemory: 2Gi
 
   worker:
-    image: langfuse/langfuse-worker:4.70.1 # 4.70.1 or newer, same as the web image
+    image: langfuse/langfuse-worker:4.98.0 # 4.70.1 or newer, same as the web image
     replicas: 1
     resources:
       minCpu: 250m

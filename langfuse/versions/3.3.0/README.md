@@ -168,7 +168,7 @@ objectStore:
 langfuse:
   publicUrl: "" # custom domain, with scheme; empty = derived from the platform endpoint
   web:
-    image: langfuse/langfuse:4.70.1 # 4.70.1 or newer: the chart refuses older tags (Critical CVEs)
+    image: langfuse/langfuse:4.98.0 # 4.70.1 or newer: the chart refuses older tags (Critical CVEs)
     minReplicas: 2 # Keep at 2+ for zero-downtime rolling deploys
     maxReplicas: 5
     resources:
@@ -177,7 +177,7 @@ langfuse:
       minMemory: 1Gi
       maxMemory: 2Gi
   worker:
-    image: langfuse/langfuse-worker:4.70.1 # 4.70.1 or newer, same as the web image
+    image: langfuse/langfuse-worker:4.98.0 # 4.70.1 or newer, same as the web image
     replicas: 1
     resources:
       minCpu: 250m
@@ -281,6 +281,10 @@ curl -X POST https://YOUR_LANGFUSE_ENDPOINT/api/public/otel/v1/traces \
 ```
 
 Or use a [Langfuse SDK](https://langfuse.com/docs/observability/sdk/overview): Python SDK v4 or newer, or JS/TS SDK v5 or newer.
+
+## Upgrading from 3.2.0
+
+3.3.0 moves Langfuse (web and worker) from 4.70.1 to **4.98.0**. No values change: upgrade with the values you already use; if your values set `langfuse.web.image` or `langfuse.worker.image`, change them to the 4.98.0 tags or remove them. The web workload applies the new PostgreSQL and ClickHouse migrations at start, so rolling back to 3.2.0 afterwards is not supported: back up the bundled database first if you need a way back.
 
 ## Upgrading from 3.0.0
 

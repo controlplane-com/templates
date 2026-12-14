@@ -47,6 +47,15 @@ steps:
       - title: Server
         docs: "#image-and-resources"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') < 0
+            text: >-
+              This upgrade moves Gitea to 28.4.0, which migrates the database on first start. Rolling back to the
+              previous version afterwards is not supported, so back up the database first. Gitea 28 also deletes
+              completed Actions runs older than 400 days at its nightly cleanup.
           - path: image
             type: string
             format: image

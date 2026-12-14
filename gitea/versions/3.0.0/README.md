@@ -1,5 +1,8 @@
 # Gitea
 
+> **Upgrading from 2.x:** Gitea moves to 28.4.0 and migrates its database on first start, so the upgrade cannot
+> be rolled back: back up the database first — see [Upgrading from 2.x](#upgrading-from-2x).
+>
 > **Upgrading from 1.x:** the bundled database now defaults to PostgreSQL 19, and a 1.x release's database is
 > PostgreSQL 18. Upgrade with `postgres.image: postgres:18` in your values, or the database refuses to start (its
 > data untouched) — see [Upgrading from 1.x](#upgrading-from-1x).
@@ -62,7 +65,7 @@ Then set `gitea.auth.secretName` to that name. Read it back later with `cpln sec
 ### Image and resources
 
 ```yaml
-image: gitea/gitea:1.27.1-rootless  # rootless variant: UID 1000, built-in SSH on 2222
+image: gitea/gitea:28.4.0-rootless  # rootless variant: UID 1000, built-in SSH on 2222
 resources:
   minCpu: 250m
   minMemory: 512Mi
@@ -153,6 +156,13 @@ The database volume is snapshotted daily at 03:00 UTC and each snapshot kept 7 d
 | Internal (in-GVC) | `RELEASE_NAME-gitea.GVC_NAME.cpln.local:3000` | Reachable from other workloads per `internalAccess.type`. |
 | Admin login | `adminUsername` / `adminPassword` | From your `gitea.auth.secretName` secret — `cpln secret reveal my-gitea-auth -o yaml`. |
 | Database credentials | `username` / `password` / `database` | From your `postgres.config.credentialsSecretName` secret. |
+
+## Upgrading from 2.x
+
+3.0.0 moves Gitea from 1.27.1 to **28.4.0**. Gitea 28 is the release after 1.27 (upstream dropped the leading `1.`), and it carries security fixes (stricter checks on pushed Git objects, team and repository authorization, feeds and SSH key handling). No values change: upgrade with the values you already use; if your values set `image`, change it to `gitea/gitea:28.4.0-rootless` or remove it.
+
+- Gitea migrates its database on first start, and an older Gitea cannot run on the migrated database, so this upgrade cannot be rolled back to 2.x. Take a database backup first ([Backing up the bundled database](#backing-up-the-bundled-database)).
+- Gitea 28 deletes completed Gitea Actions runs older than 400 days (its new `RUN_RETENTION_DAYS` default) at its nightly cleanup, together with their jobs and logs. This chart keeps that default.
 
 ## Upgrading from 2.0.0
 

@@ -335,8 +335,8 @@ checks:
   - id: upgraded-in-place
     description: >-
       A 1.0.0 release (pgvector on PostgreSQL 18), refused by the guard and then upgraded with
-      postgres.majorUpgrade.enabled, runs PostgreSQL 19 on a converted data directory with pgvector 0.8.7
-      still installed in the database and no upgrade leftovers.
+      postgres.majorUpgrade.enabled, runs PostgreSQL 19 on a converted data directory, offers pgvector 0.8.7,
+      and has no upgrade leftovers.
     since: 3.1.0
     scenarios: "\\[in-place\\]"
     exec:
@@ -347,8 +347,10 @@ checks:
         export PGPASSWORD="$POSTGRES_PASSWORD"
         H=$(hostname -i | awk '{print $1}')
         echo "DATA=$(cat "$PGDATA/PG_VERSION")"
-        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c 'show server_version_num')"
-        echo "VECTOR=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c "select extversion from pg_extension where extname = 'vector'")"
+        # stderr dropped: the collation-version warning the upgrade image prints on every connection.
+        echo "SERVER_VERSION_NUM=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c 'show server_version_num' 2>/dev/null)"
+        # Aegra creates the extension only for a semantic store, so check the server offers pgvector 0.8.7.
+        echo "VECTOR=$(psql -h "$H" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA -c "select default_version from pg_available_extensions where name = 'vector'" 2>/dev/null)"
         ls -d "$PGDATA"/old "$PGDATA"/new "$PGDATA"/upgrade_in_progress.lock 2>/dev/null || echo NO_LEFTOVERS
     expect:
       stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^VECTOR=0\\.8\\.7$.*^NO_LEFTOVERS$"

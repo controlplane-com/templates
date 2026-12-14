@@ -34,7 +34,7 @@ checks:
       to the server log).
     issue: "#5618"
     since: 3.0.0
-    scenarios: "^install "
+    scenarios: "^install |\\[before, on "
     exec:
       workload: "{release}-infisical"
       container: infisical

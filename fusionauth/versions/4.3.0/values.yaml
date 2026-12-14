@@ -1,4 +1,4 @@
-image: controlplanecorporation/fusionauth:0.2
+image: fusionauth/fusionauth-app:1.72.0 # the official FusionAuth image
 
 # The first administrator and a first API key, created at first boot by FusionAuth Kickstart before the
 # endpoint serves anything, so the setup wizard is never offered.

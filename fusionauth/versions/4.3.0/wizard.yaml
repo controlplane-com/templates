@@ -131,11 +131,33 @@ steps:
     title: FusionAuth
     description: The FusionAuth image and the compute of each replica.
     fields:
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '4.3.0') < 0
+        text: >-
+          This upgrade moves to the official FusionAuth image, 1.72.0, which fixes critical account-takeover
+          vulnerabilities and migrates the database on first start. Rolling back to the previous version
+          afterwards is not supported, so back up the database first.
       - path: image
         type: string
         format: image
         label: FusionAuth image
         required: true
+        description: >-
+          The official image, fusionauth/fusionauth-app. Images older than FusionAuth 1.69.4, and every
+          controlplanecorporation/fusionauth tag, are refused.
+        rules:
+          - rule: >-
+              !(self.image.startsWith('docker.io/') ? self.image.substring(10) : self.image).startsWith('controlplanecorporation/fusionauth:') &&
+              (!(self.image.startsWith('docker.io/') ? self.image.substring(10) : self.image).startsWith('fusionauth/fusionauth-app:') ||
+              !(self.image.startsWith('docker.io/') ? self.image.substring(10) : self.image).substring(size('fusionauth/fusionauth-app:')).matches('^[0-9]+[.][0-9]+[.][0-9]+') ||
+              semverCompare((self.image.startsWith('docker.io/') ? self.image.substring(10) : self.image).substring(size('fusionauth/fusionauth-app:')).split('-')[0], '1.69.4') >= 0)
+            mirrors: fusionauth.validateImage
+            message: >-
+              This image is open to account takeover (fixed in FusionAuth 1.69.2 and 1.69.4). Use
+              fusionauth/fusionauth-app:1.72.0.
       - path: resources
         type: resources
         label: Resources

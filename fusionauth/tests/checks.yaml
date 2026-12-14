@@ -3,7 +3,7 @@
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
 # admin_password, api_key).
 #
-# The FusionAuth image has bash, curl and psql (no python or jq). The app checks run in the FusionAuth
+# The FusionAuth image has bash and curl (no psql, python or jq). The app checks run in the FusionAuth
 # container against 127.0.0.1:9011, so every request of one check reaches the same replica. From 4.0.0,
 # FusionAuth Kickstart creates the administrator and the API key from the admin secret at first boot. Before
 # 4.0.0 a fresh FusionAuth has no administrator and no API key: setup-wizard-pre-4 (until 3.0.0) finishes the
@@ -167,6 +167,22 @@ checks:
     expect:
       stdout: '^SURVIVED "email":"e2e-user-[0-9-]+@example\.com"$'
     retries: 4
+    retryDelaySeconds: 15
+
+  - id: server-version
+    description: >-
+      FusionAuth reports 1.72.0, the official image 4.3.0 pins (critical account-takeover fixes from 1.69.2 and
+      1.69.4). Through 4.2.0 it reports 1.60.2, so this fails on the previous version.
+    since: 4.3.0
+    exec:
+      workload: "{release}-fusionauth"
+      container: fusionauth
+      shell: bash
+      script: |
+        curl -s -m 20 -H 'Authorization: {api_key}' http://127.0.0.1:9011/api/system/version | grep -o '"version":"[^"]*"' | sed 's/^/APP /'
+    expect:
+      stdout: '^APP "version":"1\.72\.0"$'
+    retries: 6
     retryDelaySeconds: 15
 
   - id: user-in-postgres

@@ -1,5 +1,6 @@
 {{- include "fusionauth.validateRemovedKeys" . }}
 {{- include "fusionauth.validateAdmin" . }}
+{{- include "fusionauth.validateImage" . }}
 kind: workload
 name: {{ include "fusionauth.name" . }}
 description: FusionAuth

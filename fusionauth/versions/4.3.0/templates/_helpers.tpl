@@ -89,6 +89,28 @@ administrator and serves its setup wizard to whoever reaches it first.
 {{- end }}
 
 
+{{/*
+Refuse a FusionAuth image open to the account-takeover vulnerabilities fixed in FusionAuth 1.69.2 and 1.69.4
+(4.3.0). Through 4.2.0 the chart ran controlplanecorporation/fusionauth (every tag is FusionAuth 1.60.2 or
+older), and the Console wizard stores `image` in the release values, so an upgrade that reuses them would keep
+it. Refused: any controlplanecorporation/fusionauth tag, and an official fusionauth/fusionauth-app tag older
+than 1.69.4. Tags this cannot read as a version (latest, digests) and other registries are left to the user.
+*/}}
+{{- define "fusionauth.validateImage" -}}
+{{- $image := trimPrefix "docker.io/" (.Values.image | default "" | toString) -}}
+{{- if hasPrefix "controlplanecorporation/fusionauth:" $image -}}
+  {{- fail (printf "fusionauth: image %s is FusionAuth 1.60.2 or older, which is open to account takeover (fixed in FusionAuth 1.69.2 and 1.69.4). Set image to fusionauth/fusionauth-app:1.72.0, or remove `image` from your values to use the chart default. See \"Upgrading from 4.2.0\" in the README." $image) -}}
+{{- end -}}
+{{- $prefix := "fusionauth/fusionauth-app:" -}}
+{{- if hasPrefix $prefix $image -}}
+{{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
+{{- if and $ver (semverCompare "<1.69.4" $ver) -}}
+  {{- fail (printf "fusionauth: image %s is open to account takeover (fixed in FusionAuth 1.69.2 and 1.69.4). Set image to fusionauth/fusionauth-app:1.72.0, or remove `image` from your values to use the chart default." $image) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+
 {{/* Labeling */}}
 
 {{/*

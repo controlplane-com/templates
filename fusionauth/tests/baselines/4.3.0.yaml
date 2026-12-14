@@ -1,0 +1,45 @@
+# fusionauth 4.3.0 — the default install: bundled single-instance PostgreSQL 19 (postgres 4.2.0), public endpoint,
+# with the prerequisite database secret and the admin secret (email, password, apiKey) created by CI. FusionAuth
+# Kickstart creates the administrator and the API key from the admin secret before the workload is ready, so
+# the endpoint stays at the default (open) from the first second.
+locations: [aws-us-east-1]
+timeoutSeconds: 900                 # on upgrade, the new admin and Kickstart secrets' reveal grant can stall ~10 min
+
+generated:
+  adminpw: hex
+  apikey: hex
+
+secrets:
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: fusionauth, database: fusionauth}
+  admin:
+    type: dictionary
+    # The same administrator and API key the earlier baselines' checks create through the setup wizard and the
+    # admin UI, so the checks read every version alike. (Secret entries are filled before vars.)
+    entries:
+      email: e2e-admin@example.com
+      password: "Aa1-{gen.adminpw}"
+      apiKey: "e2e-key-{gen.apikey}"
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "Aa1-{gen.adminpw}"
+  api_key: "e2e-key-{gen.apikey}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 4.2.0 is the previous version: 4.3.0 moves from the Control Plane image (FusionAuth 1.60.2) to the official
+# fusionauth/fusionauth-app:1.72.0, which migrates the database on first start (silent mode), and keeps the values
+# shape, so the release upgrades with its own values and keeps its administrator, API key and users
+# (data-survives-upgrade). 4.1.0 is the shipped version most releases run until 4.2.0 merges.
+upgradeFrom:
+  - version: 4.2.0
+  - version: 4.1.0
+    timeoutSeconds: 1200

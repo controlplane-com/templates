@@ -1,5 +1,9 @@
 # FusionAuth
 
+> **Upgrading from 4.2.0:** 4.3.0 runs the official FusionAuth image, 1.72.0, which fixes critical
+> account-takeover vulnerabilities and migrates the database on first start — see
+> [Upgrading from 4.2.0](#upgrading-from-420).
+>
 > **Upgrading from 3.0.0:** 4.0.0 needs a second prerequisite secret, the admin secret. Create it before you
 > upgrade — see [Upgrading from 3.0.0](#upgrading-from-300).
 >
@@ -56,7 +60,7 @@ Set `postgres.config.credentialsSecretName` to that name. Secret names are org-w
 ## Configuration
 
 ```yaml
-image: controlplanecorporation/fusionauth:0.2
+image: fusionauth/fusionauth-app:1.72.0 # the official FusionAuth image
 admin:
   secretName: my-fusionauth-admin # PREREQUISITE dictionary secret (email, password, apiKey) — must exist BEFORE install
 resources:
@@ -218,6 +222,13 @@ gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 
 unset PGPASSWORD
 ```
+
+## Upgrading from 4.2.0
+
+4.3.0 moves from the Control Plane-built image (`controlplanecorporation/fusionauth:0.2`, FusionAuth 1.60.2) to the official `fusionauth/fusionauth-app:1.72.0`, which fixes critical account-takeover vulnerabilities (FusionAuth 1.69.2 and 1.69.4). No values change: upgrade with the values you already use. If your values set `image`, change it to `fusionauth/fusionauth-app:1.72.0` or remove it; the chart refuses every `controlplanecorporation/fusionauth` tag and official tags older than 1.69.4.
+
+- The first start of 1.72.0 applies FusionAuth's database migrations; your administrator, applications, users and API keys stay. An older FusionAuth cannot run on the migrated database, so take a backup first ([Backing Up Postgres](#backing-up-postgres)).
+- FusionAuth 1.61 to 1.72 change behaviour your integrations may rely on: tenant-scoped API keys lose installation-wide and webhook endpoints (1.65, 1.66), JWT populate lambdas can no longer set `act` (1.70), authorized redirect URLs may not contain a fragment and the Device Authorization Grant applies the application's client authentication policy (1.71), and refresh tokens with neither a tenant nor an application are deleted (1.72). Check the [release notes](https://fusionauth.io/docs/release-notes) before you upgrade.
 
 ## Upgrading from 4.0.0
 

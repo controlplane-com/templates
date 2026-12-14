@@ -1,7 +1,7 @@
 # ─── Cluster ──────────────────────────────────────────────────────────────────
 replicas: 3
 
-image: semitechnologies/weaviate:1.38.0
+image: semitechnologies/weaviate:1.38.25
 
 # ─── Authentication ───────────────────────────────────────────────────────────
 # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.

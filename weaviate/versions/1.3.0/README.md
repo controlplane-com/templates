@@ -39,7 +39,7 @@ Weaviate is an AI-native vector database for semantic, hybrid and generative sea
 ```yaml
 replicas: 3
 
-image: semitechnologies/weaviate:1.38.0
+image: semitechnologies/weaviate:1.38.25
 ```
 
 ### Authentication
@@ -250,6 +250,7 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 - **Upgrading from 1.1.1 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumes.data.snapshots.schedule: ""` to keep scheduled ones off.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 - **Every replica now rejoins the cluster after a restart.** In 1.1.1 and earlier, replica 0 started a cluster of its own whenever it restarted after the others (a rolling upgrade, a reschedule), leaving it split from replicas 1 and 2 and the data on them unreadable through it. Each replica now joins through all of its peers. Upgrade to this version before restarting a 1.1.1 cluster.
+- **Upgrading from 1.2.0 moves Weaviate from 1.38.0 to 1.38.25** (patch releases with security and bug fixes, no breaking changes); the nodes restart one at a time on their existing data. If your values pin `image`, set it to `semitechnologies/weaviate:1.38.25`, or the upgrade keeps running 1.38.0.
 
 ## Links
 

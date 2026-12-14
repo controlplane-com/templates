@@ -84,6 +84,7 @@ spec:
         httpGet:
           path: /alive
           port: 80
+          scheme: HTTP
         initialDelaySeconds: 5
         periodSeconds: 5
         failureThreshold: 12
@@ -93,9 +94,11 @@ spec:
         httpGet:
           path: /alive
           port: 80
+          scheme: HTTP
         initialDelaySeconds: 30
         periodSeconds: 30
         failureThreshold: 5
+        successThreshold: 1
         timeoutSeconds: 5
   # Exactly one replica, always: upstream officially does not support
   # active-active (no cross-instance websocket propagation, attachments need

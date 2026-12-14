@@ -1,0 +1,14 @@
+{{- if and .Values.api.enabled .Values.api.public.enabled }}
+kind: policy
+name: {{ include "task-runner-gateway.policy.name" . }}
+description: Task Runner public gateway policy - reveals the enqueue key secret only
+tags: {{- include "cpln-task-runner.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "task-runner-gateway.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.api.public.enqueueKeySecretName }}
+{{- end }}

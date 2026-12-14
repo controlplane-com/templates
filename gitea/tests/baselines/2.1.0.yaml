@@ -1,0 +1,46 @@
+# gitea 2.1.0 default install: one Gitea replica on its repository volume, public HTTPS endpoint, Git over
+# SSH off, and the bundled single-instance PostgreSQL 19 (the postgres 4.2.0 subchart). The auth secret and the database credentials are prerequisite secrets CI creates. The
+# repository volume runs at its 10 GiB minimum (the chart defaults 20 GiB).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  # jwtSecret: 32 random bytes as base64url (the fernet generator adds an `=` pad, which Gitea does not
+  # accept; it then signs OAuth2 tokens with a key of its own, which no check here uses).
+  jwt: fernet
+
+secrets:
+  auth:
+    type: dictionary
+    keys: [adminPassword, secretKey, internalToken]
+    entries:
+      adminUsername: gitea_admin
+      adminEmail: admin@example.com
+      jwtSecret: "{gen.jwt}"
+  db:
+    type: dictionary
+    keys: [password]
+    entries: {username: gitea, database: gitea}
+
+vars:
+  admin_user: gitea_admin
+  admin_password: "{secrets.auth.adminPassword}"
+  pg_user: gitea
+  pg_password: "{secrets.db.password}"
+  pg_db: gitea
+
+values:
+  gitea:
+    auth:
+      secretName: "{secrets.auth.name}"
+  volumeset:
+    capacity: 10
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# 2.1.0 moves the bundled postgres template to 4.2.0 (verified backups, optional retention cleanup) and keeps
+# the values shape and PostgreSQL 19, so a 2.0.0 release upgrades with its own values and the repository
+# pushed on 2.0.0 survives. Backups are off here: postgres 4.2.0's own suite proves them.
+upgradeFrom:
+  - version: 2.0.0

@@ -254,7 +254,8 @@ checks:
       README's "Upgrading from 2.0.0" warns: the app still answers on loopback, the canonical endpoint exists but
       no longer serves ToolJet. Its endpoint answered before the upgrade, so a non-200 here proves it closed.
     since: 3.0.0
-    scenarios: "^upgrade (?!.*\\[keep-public\\])"
+    # Only a 2.0.0 release was public before the upgrade.
+    scenarios: "^upgrade 2\\.0\\.0 (?!.*\\[keep-public\\])"
     exec:
       workload: "{release}-tooljet"
       container: tooljet

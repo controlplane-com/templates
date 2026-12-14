@@ -19,7 +19,7 @@ Chart 2.0.0 (2026-11-23): document search's bundled pgvector moves to PostgreSQL
 | `{release}-mongo` (`mongodb` 1.4.2, always) | chats, users, presets, settings |
 | `{release}-meilisearch` (`meilisearch` 1.0.0, default on) | conversation search index |
 | `{release}-librechat-rag` + `{release}-pgvector` (`pgvector` 2.0.1 on PostgreSQL 19, opt-in `rag.enabled`) | file search: embeddings + vector store; rag-api internal only |
-| `{release}-redis` (`redis` 3.9.1, `mode: dev`, opt-in) | shared cache, sessions, resumable streams; required for 2+ replicas |
+| `{release}-redis` (`redis` 4.0.0 since 2.2.0, `mode: dev`, opt-in) | shared cache, sessions, resumable streams; required for 2+ replicas |
 | identities + policies | `reveal` on exactly the named secrets; the chart creates no secrets of its own |
 
 - The start script (inline in `args`) writes `/tmp/librechat.yaml` from values (`CONFIG_PATH`), links `/app/uploads` and `/app/client/public/images` into the shared volume, waits up to 180 s for MongoDB, creates the admin with `config/create-user.js` when the user collection is empty, then `npm run backend`.
@@ -45,3 +45,4 @@ Chart 2.0.0 (2026-11-23): document search's bundled pgvector moves to PostgreSQL
 - **Status:** live-tested 2026-11-10 in test-gvc-3 (test-report-librechat.md): admin bootstrap, registration, providers, custom endpoints, RAG, shared-volume uploads, port-forward sign-in, Redis resume, availability, validation and uninstall pass. Open: none (subcharts drift-free: redis 3.9.1, mongodb 1.4.2, pgvector 1.0.2). 2.0.0 is not yet tested live.
 - **MCP (maintainer-tested 2026-11-11):** `config.mcpServers` with the Control Plane MCP server (streamable-http, `requiresOAuth: true`) connects per user via OAuth against auth.cpln.io. `toolsets=full` (~95 tools) can exceed the context budget; maintainer ruled: don't restrict the toolset, document raising Max Context Tokens. README section added; docs must carry it.
 - **2.1.0 (2026-12-02): mongodb 1.4.2 → 1.5.0, pgvector 2.0.1 → 2.1.0, redis 3.9.1 → 3.9.2.** MongoDB and pgvector volumes now take daily snapshots (work item 5219); the MongoDB and Redis backup identities no longer carry `cpln-connector` (work item 5619). Baseline upgrades from 2.0.0.
+- **2.2.0 (2026-12-11, dependency sweep, minor): redis 3.9.2 → 4.0.0.** Redis 4.0.0 refuses public access without a password; LibreChat already refuses Redis public access, so no values file is affected. Render identical to 2.1.0 apart from chart-version labels (also with `redis.enabled`). Baseline upgrades from 2.1.0; it does not enable Redis, so CI does not exercise the bundled Redis.

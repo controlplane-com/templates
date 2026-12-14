@@ -1,0 +1,69 @@
+# cpln-task-runner 2.0.0 — the default install: API, Worker, and the bundled Redis (3 nodes) with Sentinel (3),
+# both persistent, API private. The prerequisite secrets are generated per run; the enqueue key is used only by
+# the public variant, which adds the authenticating gateway workload.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  redispw: hex
+  sentinelpw: hex
+  adminkey: hex
+  enqueuekey: hex
+
+secrets:
+  redis:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+  sentinel:
+    type: dictionary
+    entries:
+      password: "{gen.sentinelpw}"
+  admin:
+    type: opaque
+    payload: "{gen.adminkey}"
+  enqueue:
+    type: opaque
+    payload: "{gen.enqueuekey}"
+
+vars:
+  redis_password: "{gen.redispw}"
+  admin_key: "{gen.adminkey}"
+  enqueue_key: "{gen.enqueuekey}"
+
+values:
+  api:
+    admin:
+      apiKeySecretName: "{secrets.admin.name}"
+  redis:
+    redis:
+      auth:
+        fromSecret:
+          name: "{secrets.redis.name}"
+    sentinel:
+      auth:
+        fromSecret:
+          name: "{secrets.sentinel.name}"
+
+# Public access: the gateway workload on the public endpoint, requiring the enqueue key.
+variants:
+  - name: public
+    values:
+      api:
+        public:
+          enabled: true
+          enqueueKeySecretName: "{secrets.enqueue.name}"
+
+# 1.5.0 is the previous version (same values shape). Plain: a private install upgrades with nothing to change.
+# [public]: the upgrade turns public access on, which adds the gateway, its identity and policy, and a reveal on a
+# secret the release never read before.
+upgradeFrom:
+  - version: 1.5.0
+  - version: 1.5.0
+    values: new                       # creates the enqueue key secret the 1.5.0 baseline lacks
+    name: public
+    set:
+      api:
+        public:
+          enabled: true
+          enqueueKeySecretName: "{secrets.enqueue.name}"

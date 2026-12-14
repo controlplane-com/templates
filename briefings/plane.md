@@ -13,8 +13,8 @@
 | `{r}-plane-worker` (standard) | Celery workers: notifications, activity, imports, exports, invites |
 | `{r}-plane-beat` (standard, always 1) | Celery scheduler AND the migration runner (`python manage.py migrate` on every start) |
 | `{r}-plane-redis` / `-mq` / `-minio` (stateful + volumeset) | Valkey 8.1.11, RabbitMQ 4.3.7, Silo (`pgsty/silo`, the MinIO fork; absent with `storage.type: s3`) |
-| `{r}-postgres` (postgres 4.1.0 subchart, default) | All Plane data, `postgres:19` (boot guard refuses another major's data); optional `postgres.backup` (pg_dumpall cron) |
-| `{r}-postgres-ha*` (postgres-highly-available 3.1.0, alias `postgresHA`, opt-in) | Instead of `{r}-postgres`: 3 Patroni (PG 18, `patroni-postgres:0.9`) + 3 etcd + HAProxy `{r}-postgres-ha-proxy` (Plane's DB host in HA mode); optional logical or WAL-G backups |
+| `{r}-postgres` (postgres 4.2.0 subchart, default) | All Plane data, `postgres:19` (boot guard refuses another major's data); optional `postgres.backup` (pg_dumpall cron) |
+| `{r}-postgres-ha*` (postgres-highly-available 4.0.0, alias `postgresHA`, opt-in) | Instead of `{r}-postgres`: 3 Patroni (PG 18, `patroni-postgres:0.9`) + 3 etcd + HAProxy `{r}-postgres-ha-proxy` (Plane's DB host in HA mode; members + etcd admit only the release's own database workloads); optional logical or WAL-G backups |
 | identity + 2 policies | `reveal` on exactly the secrets read (3 chart config files + the prerequisites); `view` on the install GVC; AWS keyless S3 = `cloudAccountLink` + `policyRefs [storage.s3.policyName]` only (`cpln-connector` dropped in 2.0.0) |
 
 - The six HTTP services share one workload because Plane's frontends are built with relative URLs: `/api`, `/live`, `/spaces`, `/god-mode` must answer on one origin.
@@ -72,3 +72,11 @@
 - **Volume snapshots (2.1.0, work item 5219):** the bundled object store volume (`{r}-minio` volume set, ext4; uploads/attachments) gets `storage.minio.volumeset.snapshots.schedule` (default `0 3 * * *`, `""` = off) + `retentionDuration` 7d and `createFinalSnapshot: true`; through 2.0.0 it rendered no `snapshots` block. Guard `plane.validateSnapshots` (at most hourly, minio mode only) is mirrored by a wizard rule on the Bundled object store step. Subcharts move to postgres 4.1.0 / postgres-highly-available 3.1.0, which snapshot the database volumes daily by default. Redis and RabbitMQ volumes get none (cache/queue volumes stay unsnapshotted, ruling 2026-11-25).
 
 - **etcd volume snapshots (2.2.0, work item 5219):** postgres-highly-available 3.1.0 → 3.2.0, whose etcd volumes now snapshot daily at 03:00 UTC with 7d retention, like the database volumes already did. Turn off with `postgresHA.etcd.volumeset.snapshots.schedule: ""`; README Important Notes carries the upgrade note.
+
+## 3.0.0 — postgres-highly-available 4.0.0, postgres 4.2.0 (dependency sweep 2026-12-11)
+- **MAJOR because of the HA database:** pg-ha 4.0.0 closes the Patroni members and etcd to everything outside the release's database workloads and puts basic auth (user `patroni`, the DB password) on Patroni REST writes. Plane already used `{r}-postgres-ha-proxy`; an external client on `replica-N` or etcd breaks. In-place upgrade, members restart one by one. Single-instance (default) changes nothing user-visible.
+- **`postgresHA.internal_access` workload-list:** now governs only HAProxy (pg-ha adds PgBouncer + logical backup itself; members/etcd are fixed). The list needs only `-plane`, `-plane-worker`, `-plane-beat`; 2.x told users to add `-postgres-ha`, `-postgres-ha-proxy`, `-postgres-ha-backup` (now unneeded, harmless). Wizard warning rule dropped the `-postgres-ha` requirement; README Access + "Upgrading from 2.x" say so.
+- **postgres 4.2.0:** verified backups, optional `postgres.backup.retention` (AWS/MinIO; declared in values with `my-plane-backup-cleanup-policy` / `my-plane-backup-minio-cleanup-credentials`), backup credential write + read only; `postgres.backup.image` default → `postgres-backup:19.2.0`. Catalog lists the two retention prerequisites.
+- Wizard: imports postgres 4.2.0 / pg-ha 4.0.0, `postgresHA.adopt` excluded + yamlOnly, upgrade note (< 3.0.0, HA).
+- **E2E (`since: 3.0.0`, `[ha]`):** `patroni-rest-write-needs-auth`, `database-internals-closed-to-plane` (api container: proxy answers SSLRequest, member + etcd do not). The `[ha]` variant now sets `internal_access` to a workload-list of the three Plane workloads only, so every app check proves the shorter list works. `upgradeFrom: 2.2.0` (single); the HA 2.2.0 → 3.0.0 upgrade is a live row.
+

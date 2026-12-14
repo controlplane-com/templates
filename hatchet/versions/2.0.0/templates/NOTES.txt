@@ -1,0 +1,24 @@
+Hatchet {{ .Chart.AppVersion }} is deploying in GVC {{ .Values.global.cpln.gvc }}.
+
+  Engine (gRPC for workers): {{ include "hatchet.engine.name" . }}, internal address {{ include "hatchet.engine.fqdn" . }}:7070
+  Dashboard and REST API:    {{ include "hatchet.dashboard.name" . }}
+{{- if .Values.exampleWorker.enabled }}
+  Example worker:            {{ include "hatchet.exampleWorker.name" . }}
+{{- end }}
+
+  Status: cpln workload get-deployments {{ include "hatchet.engine.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  Bootstrap log (migrations, first-boot admin):
+    cpln logs '{gvc="{{ .Values.global.cpln.gvc }}", workload="{{ include "hatchet.engine.name" . }}", container="bootstrap"}' --since 15m
+{{- if .Values.dashboard.publicAccess.enabled }}
+
+  Dashboard URL: status.canonicalEndpoint of
+    cpln workload get {{ include "hatchet.dashboard.name" . }} --gvc {{ .Values.global.cpln.gvc }} -o yaml
+  Log in with the email and password from the secret {{ .Values.admin.secretName }}.
+{{- end }}
+
+  Create an API token for your workers (or use Settings > API Tokens in the dashboard):
+    cpln workload exec {{ include "hatchet.engine.name" . }} --gvc {{ .Values.global.cpln.gvc }} --container bootstrap -- \
+      hatchet-admin token create --tenant-id {{ include "hatchet.tenantId" . }} --name my-worker --expiresIn 8760h
+
+If nothing starts and the logs are empty, a prerequisite secret is missing: read
+status.versions[].message in the get-deployments output above (README, Prerequisites).

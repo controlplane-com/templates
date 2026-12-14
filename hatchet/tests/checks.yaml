@@ -128,3 +128,92 @@ checks:
       stdout: '(?s)^WANT=(\S+)$.*^\1$'
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 2.0.0: postgres-highly-available 4.0.0 (#5592 §3) ──
+  # The checks above re-prove that Hatchet works through the proxy on 2.0.0 (fresh, and after the 1.0.0 upgrade).
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-hatchet answers this member, and so does the member address it probes (its positive controls). Through 1.0.0
+      (postgres-highly-available 3.2.0) the call without credentials returned 200.
+    issue: "#5592"
+    since: 2.0.0
+    scenarios: "^(?!.*\\[single-postgres\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for the member probe of database-internals-closed-to-*: the same address and
+        # SSLRequest answer a database member (an allowed workload).
+        import socket
+        try:
+            s = socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5)
+            s.settimeout(5)
+            s.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+            member = "REACHED" if s.recv(1) in (b"S", b"N") else "BLOCKED"
+            s.close()
+        except Exception:
+            member = "BLOCKED"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: database-internals-closed-to-hatchet
+    description: >-
+      From the engine's bootstrap container (in the release, not a database workload), a Postgres SSLRequest to a
+      Patroni member's 5432 gets no answer and GET :2379/version on etcd gets no etcd answer, while the same
+      SSLRequest through HAProxy is answered and a query on Hatchet's own DATABASE_URL (the proxy) reads its
+      tenant (the controls: the probe, DNS and Hatchet's own path all work). Through 1.0.0 the member and etcd
+      both answered.
+    issue: "#5592"
+    since: 2.0.0
+    scenarios: "^(?!.*\\[single-postgres\\])"
+    exec:
+      workload: "{release}-hatchet-engine"
+      container: bootstrap
+      shell: bash
+      script: |
+        . /tmp/hatchet.env
+        ssl() {
+          local r=""
+          r=$(timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/5432" && printf "\x00\x00\x00\x08\x04\xd2\x16\x2f" >&3 && IFS= read -r -t 5 -n 1 r <&3 && printf %s "$r"' "$1" 2>/dev/null) || true
+          case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
+        }
+        n=$(psql "$DATABASE_URL" -XAtc "SELECT count(*) FROM \"Tenant\" WHERE id = '{tenant_id}'" 2>/dev/null)
+        [ "$n" = 1 ] && a=OK || a="FAIL($n)"
+        curl -s -m 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version | grep -q etcdserver && e=REACHED || e=BLOCKED
+        echo "APPDB=$a PROXY=$(ssl {release}-postgres-ha-proxy.{gvc}.cpln.local) PATRONI=$(ssl replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local) ETCD=$e"
+    expect:
+      stdout: "^APPDB=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

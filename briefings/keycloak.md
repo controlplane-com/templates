@@ -18,7 +18,7 @@
 | user's `admin.secretName` secret (dictionary, **prerequisite**) | Bootstrap admin `username` + `password`; first boot only |
 | user's DB credentials secret (dictionary, **prerequisite** since 1.5.0) | `username`/`password`/`database`, named by `postgresHA.config.credentialsSecretName` (HA) or `postgres.config.credentialsSecretName` (single). The active subchart initializes from it; `KC_DB_URL` is assembled at start from `$(POSTGRES_DB_NAME)`, so the database name must be URL-safe |
 | identity + policy | `reveal` on exactly three secrets: admin, startup, DB credentials. No `cpln-connector` anywhere (keycloak's identity never had it; both subcharts' backup identities dropped it) |
-| `postgresHA` subchart (default) — postgres-highly-available **4.0.0** since 3.0.0 | 3 Patroni + 3 etcd + HAProxy on `patroni-postgres:0.9`. New clusters PostgreSQL 18; a 1.x cluster keeps 17 in place (the image bundles 14-18). Members + etcd admit only the release's own workloads; Patroni REST changes need the DB password |
+| `postgresHA` subchart (default) — postgres-highly-available **4.0.0** since 3.0.0 | 3 Patroni + 3 etcd + HAProxy on `patroni-postgres:0.9`. New clusters PostgreSQL 18; a 1.x cluster keeps 17 in place (the image bundles 14-18). Members + etcd admit only the database's own workloads (Keycloak itself goes through HAProxy); Patroni REST changes need the DB password |
 | `postgres` subchart (opt-in) — postgres **4.0.2** since 2.0.0 | One PostgreSQL 19 instance with a major-version boot guard |
 
 - Exactly one store enabled (XOR at render). **No volumeset** — realms, users and sessions all live in Postgres.
@@ -71,3 +71,7 @@
   reset links stay pinned. Reflected to the requester only, so no stored/emailed poisoning; dropping the flag would
   send in-GVC callers to the public URL. Internal backchannel URL is `http://REL-keycloak.GVC.cpln.local/...` (no
   `:8080`). Probes declare `scheme: HTTP` and liveness `successThreshold: 1` (stored defaults, drift-diff).
+
+## 3.1.0 (2026-12-11, dependency sweep): postgres 4.2.0
+- **MINOR:** only the single-instance subchart moves, postgres 4.1.0 → 4.2.0 (verified backups with a manifest, optional `postgres.backup.retention` cleanup with its own credential, narrower backup credential); the parent's `postgres.backup.image` default moves to `postgres-backup:19.2.0` (19.1.0 writes no manifest). HA (pg-ha 4.0.0) unchanged; nothing an existing values file sets is refused. README "Upgrading from 3.0.0" says what changed and links postgres's credential-tightening steps.
+- **E2E:** baseline 3.1.0 (upgrade from 3.0.0). Adds the pg-ha 4.0.0 lockdown checks 3.0.0 never had, `since: 3.0.0`: `patroni-rest-write-needs-auth` and `database-internals-closed-to-app` (from the Keycloak container, bash /dev/tcp: `/health/ready` UP on :9000 + proxy reached, member and etcd blocked). The single-instance upgrade path (4.1.0 → 4.2.0) is not expressible in the harness (the starting install uses the HA baseline); postgres's own checks cover 4.2.0.

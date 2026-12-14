@@ -1,4 +1,4 @@
-image: ghcr.io/umami-software/umami:3.4.1
+image: ghcr.io/umami-software/umami:3.5.1
 
 # Replica count for the stateless Umami app tier.
 # 1 = proven single-instance shape. 2+ = always-on scaled tier for

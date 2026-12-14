@@ -103,7 +103,7 @@ digests and non-version tags pass.
 {{- if hasPrefix $prefix $image -}}
 {{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
 {{- if and $ver (semverCompare "<3.4.1" $ver) -}}
-{{- fail (printf "umami: image %s is Umami %s, whose bundled Next.js has Critical vulnerabilities (among them a remote code execution in next/og) fixed in Umami 3.4.1. Set image to ghcr.io/umami-software/umami:3.4.1, or remove `image` from your values to use the chart default." $image $ver) -}}
+{{- fail (printf "umami: image %s is Umami %s, whose bundled Next.js has Critical vulnerabilities (among them a remote code execution in next/og) fixed in Umami 3.4.1. Set image to ghcr.io/umami-software/umami:3.5.1, or remove `image` from your values to use the chart default." $image $ver) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

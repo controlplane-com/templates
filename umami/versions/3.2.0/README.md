@@ -59,7 +59,7 @@ Optional, only if you turn on backups: a cloud account + bucket (AWS/GCP), or â€
 ### Application
 
 ```yaml
-image: ghcr.io/umami-software/umami:3.4.1   # versions before 3.4.1 are refused (Critical CVEs)
+image: ghcr.io/umami-software/umami:3.5.1   # versions before 3.4.1 are refused (Critical CVEs)
 
 replicas: 1            # 1 = proven single-instance; 2+ = always-on, zero-downtime restarts
 
@@ -276,6 +276,10 @@ Then force-redeploy `RELEASE_NAME-umami`, which keeps the old password until it 
 ```bash
 pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
+
+## Upgrading from 3.1.0
+
+3.2.0 moves Umami from 3.4.1 to **3.5.1**, which carries upstream security fixes (Next.js 16.4.6, a Node 22.23.5 base, and tighter permission checks on shares, saved reports and API keys) and adds browser error tracking. No values change: upgrade with the values you already use; if your values set `image`, change it to `ghcr.io/umami-software/umami:3.5.1` or remove it. Umami migrates its database on first start (the error-tracking tables), so rolling back to 3.1.0 afterwards is not supported: take a backup first if you need a way back.
 
 ## Upgrading from 2.x
 

@@ -358,3 +358,22 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  - id: error-tracking-migrated
+    description: >-
+      Umami 3.5.1 ran its first-start migration on the single-instance database: 27_add_error_tracking is
+      recorded as finished. Umami 3.4.1 has no such migration, so this fails on 3.1.0.
+    since: 3.2.0
+    scenarios: "^(?!.*\\[ha\\])"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        H=$(hostname -i | awk '{print $1}')
+        PGPASSWORD='{pg_password}' psql -h "$H" -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'MIGRATED ' || migration_name from _prisma_migrations where migration_name = '27_add_error_tracking' and finished_at is not null" 2>&1
+    expect:
+      stdout: "^MIGRATED 27_add_error_tracking$"
+    retries: 8
+    retryDelaySeconds: 15

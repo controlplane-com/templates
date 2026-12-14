@@ -85,6 +85,15 @@ steps:
             text: >-
               This upgrade moves Umami to 3.4.1, which migrates the database on first start. Rolling back to the
               previous version afterwards is not supported, so take a backup first if you need a way back.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.5.0') >= 0 && semverCompare(context.fromVersion, '3.2.0') < 0
+            text: >-
+              This upgrade moves Umami to 3.5.1, which adds the error-tracking tables to the database on first
+              start. Rolling back to the previous version afterwards is not supported, so take a backup first if
+              you need a way back.
           - path: image
             type: string
             format: image
@@ -119,7 +128,7 @@ steps:
             paths: [image]
             message: >-
               Umami before 3.4.1 bundles a Next.js with Critical vulnerabilities, among them a remote code
-              execution. Use ghcr.io/umami-software/umami:3.4.1.
+              execution. Use ghcr.io/umami-software/umami:3.5.1.
           - rule: "!has(self.resources.cpu) && !has(self.resources.memory)"
             mirrors: umami.validate
             paths: [resources]

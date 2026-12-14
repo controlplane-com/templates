@@ -1,4 +1,4 @@
-image: vaultwarden/server:1.36.0
+image: vaultwarden/server:1.37.5
 
 resources:
   maxCpu: 500m
@@ -37,7 +37,7 @@ invitations:
 # invited. Create this opaque secret (encoding: plain) BEFORE install, holding the
 # argon2 hash of an admin token you choose (see the README); a missing secret
 # makes the deployment wait silently. Generate the hash with:
-#   docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash
+#   docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash
 # Set "" to disable /admin, which is only accepted with signups.allowed=true or a
 # non-empty signups.domainsWhitelist.
 admin:

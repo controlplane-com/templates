@@ -23,6 +23,14 @@ steps:
               Vaultwarden runs as exactly one replica, so an upgrade that changes the workload restarts it
               and the vault is unavailable for about a minute. Bitwarden apps keep a local copy of the vault,
               so users can still read their items meanwhile.
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '2.1.0') < 0
+            text: >-
+              This upgrade moves Vaultwarden to 1.37.5, which migrates the SQLite database on its first start;
+              the previous image cannot open the migrated database, so take a snapshot of the volume set first.
           - path: image
             type: string
             format: image
@@ -410,7 +418,7 @@ steps:
               An opaque secret (encoding plain) holding the argon2 hash of the token you choose, stored as-is
               (no doubled `$` signs). You sign in to /admin with the token itself, not the hash.
             help: >-
-              Generate the hash with `docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash`; it
+              Generate the hash with `docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash`; it
               prints `ADMIN_TOKEN='$argon2id$...'`: store only the part between the quotes. Vaultwarden reads it when the replica starts, so after
               you change the secret run `cpln workload force-redeployment RELEASE_NAME-vaultwarden --gvc GVC_NAME`;
               until then the old token keeps working. See
@@ -424,7 +432,7 @@ steps:
               create:
                 encoding: plain
                 suggestName: "context.releaseName + '-vaultwarden-admin-token'"
-                hint: "Generate the content with: docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash (store the $argon2id string between the quotes, as-is)"
+                hint: "Generate the content with: docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash (store the $argon2id string between the quotes, as-is)"
           - type: note
             when: self.admin.tokenSecretName != ''
             text: >-

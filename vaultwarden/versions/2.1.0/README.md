@@ -19,6 +19,12 @@
 > upgrade. From 1.0.0, also rename `resources.cpu`/`resources.memory` to `resources.maxCpu`/`resources.maxMemory`.
 
 
+> **Upgrading from 2.0.0:** the image moves from Vaultwarden 1.36.0 to 1.37.5, which Bitwarden clients
+> 2026.7.0 and later need and which fixes several security advisories. It migrates the SQLite database on
+> its first start, and the previous image cannot open the migrated database, so snapshot the volume set
+> first (`cpln volumeset snapshot create RELEASE_NAME-vaultwarden-data --gvc GVC_NAME --snapshot-name NAME`).
+> If your values pin `image`, set it to `vaultwarden/server:1.37.5`, or the upgrade keeps running 1.36.0.
+
 This app deploys [Vaultwarden](https://github.com/dani-garcia/vaultwarden), a lightweight self-hosted password manager compatible with all official Bitwarden clients (browser, desktop, mobile). A single stateful workload with its SQLite database on a persistent volume, served over HTTPS on the canonical `*.cpln.app` endpoint.
 
 ## Architecture
@@ -33,7 +39,7 @@ This app deploys [Vaultwarden](https://github.com/dani-garcia/vaultwarden), a li
 - **Admin token secret** (required on a default install): an **opaque** secret holding the argon2 hash of an admin token you choose. Registration is closed by default, so the first account is invited from the `/admin` panel this token opens. Create it BEFORE install; a missing secret makes the deployment wait silently. Generate the hash (it prompts for the token twice; use at least 8 characters, ideally a long random string such as `openssl rand -base64 48`):
 
   ```bash
-  docker run --rm -it vaultwarden/server:1.36.0 /vaultwarden hash
+  docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash
   ```
 
   It prints `ADMIN_TOKEN='$argon2id$v=19$m=65540,t=3,p=4$...'`. Store only the part between the single quotes, as-is (no `$$` doubling: that is docker-compose escaping and breaks login here):
@@ -50,7 +56,7 @@ This app deploys [Vaultwarden](https://github.com/dani-garcia/vaultwarden), a li
 ### Vaultwarden
 
 ```yaml
-image: vaultwarden/server:1.36.0
+image: vaultwarden/server:1.37.5
 
 resources:
   maxCpu: 500m

@@ -3,4 +3,9 @@
 locations: [aws-us-east-1]
 timeoutSeconds: 600
 
+# 1.x has no admin panel; the var only satisfies the placeholder in account-survives-upgrade, whose 1.x
+# branch registers through open registration instead.
+vars:
+  admin_token: "unused-on-1.x"
+
 values: {}

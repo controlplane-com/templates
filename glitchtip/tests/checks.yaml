@@ -28,7 +28,7 @@ checks:
 
   - id: superuser-seeded
     description: >-
-      The worker's first boot migrated the schema and created the superuser from the auth secret's adminEmail.
+      The first boot migrated the schema and created the superuser from the auth secret's adminEmail.
     scenarios: "^(?!.*\\[single\\])"
     exec:
       workload: "{release}-postgres-ha"
@@ -218,7 +218,7 @@ checks:
 
   - id: single-superuser-seeded
     description: >-
-      In single-instance mode the worker migrated GlitchTip's schema into PostgreSQL 19 and created the
+      In single-instance mode GlitchTip migrated its schema into PostgreSQL 19 and created the
       superuser from the auth secret's adminEmail; a wrong database password is refused (the control).
     since: 2.0.0
     scenarios: "\\[single\\]"
@@ -271,6 +271,57 @@ checks:
   # ── 3.0.0: postgres-highly-available 4.0.0 (#5592 §3) ──
   # app-healthy, superuser-seeded and write-read-via-proxy above re-prove that GlitchTip and the proxy path
   # work on 3.0.0 (fresh, and after the 2.2.0 upgrade).
+  - id: event-ingested-and-processed
+    description: >-
+      An event posted to a project's store endpoint with its DSN key is accepted, and becomes an issue within a
+      minute: GlitchTip 7 processes the task queue inside the GlitchTip workload, with no worker workload. A wrong
+      key is refused (the control); an event left unprocessed prints NOT_PROCESSED.
+    since: 4.0.0
+    exec:
+      workload: "{release}-glitchtip"
+      container: glitchtip
+      shell: sh
+      script: |
+        cd /code
+        ./manage.py shell 2>&1 <<'PY'
+        import json, time, uuid, datetime, urllib.request, urllib.error
+        from apps.organizations_ext.models import Organization
+        from apps.projects.models import Project, ProjectKey
+        from apps.issue_events.models import Issue
+        org = Organization.objects.filter(slug="e2e-org").first() or Organization.objects.create(name="e2e-org", slug="e2e-org")
+        proj = Project.objects.filter(organization=org, slug="e2e-proj").first() or Project.objects.create(organization=org, name="e2e-proj", slug="e2e-proj")
+        key = ProjectKey.objects.filter(project=proj).first() or ProjectKey.objects.create(project=proj)
+        marker = "e2e-event-%d" % time.time()
+        req = urllib.request.Request(
+            "http://127.0.0.1:8000/api/%d/store/" % proj.id,
+            data=json.dumps({"event_id": uuid.uuid4().hex, "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(), "message": marker, "level": "error", "platform": "python"}).encode(),
+            headers={"Content-Type": "application/json",
+                     "X-Sentry-Auth": "Sentry sentry_version=7, sentry_key=%s, sentry_client=e2e/1.0" % key.public_key.hex},
+        )
+        try:
+            print("INGEST", urllib.request.urlopen(req, timeout=10).status)
+        except urllib.error.HTTPError as e:
+            print("INGEST", e.code, e.read()[:300])
+        bad = urllib.request.Request(req.full_url, data=req.data, headers={"Content-Type": "application/json",
+            "X-Sentry-Auth": "Sentry sentry_version=7, sentry_key=%s, sentry_client=e2e/1.0" % ("0" * 32)})
+        try:
+            print("BADKEY", urllib.request.urlopen(bad, timeout=10).status)
+        except urllib.error.HTTPError as e:
+            print("BADKEY", e.code)
+        for _ in range(30):
+            if Issue.objects.filter(project=proj, title__contains=marker).exists():
+                print("PROCESSED", marker)
+                break
+            time.sleep(2)
+        else:
+            print("NOT_PROCESSED", marker)
+        PY
+    expect:
+      stdout: "(?s)^INGEST 200$.*^BADKEY 40[13]$.*^PROCESSED e2e-event-"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180
+
   - id: patroni-rest-write-needs-auth
     description: >-
       Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user

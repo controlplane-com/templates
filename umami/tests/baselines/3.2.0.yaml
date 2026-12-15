@@ -1,0 +1,53 @@
+# umami 3.2.0 — the default install: one Umami replica on the bundled single-instance PostgreSQL, which 2.0.0
+# moves to PostgreSQL 19 (the postgres 4.2.0 subchart from 3.0.0), one location, at the chart's default sizes. The app
+# secret and database credentials are prerequisite secrets CI creates. Public access stays off, as the chart
+# defaults it: Umami seeds a hardcoded admin/umami login.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  appsecret: hex
+  pgpw: hex
+
+secrets:
+  app:
+    type: opaque
+    payload: "{gen.appsecret}"
+  db:
+    type: dictionary
+    entries:
+      username: umami
+      password: "{gen.pgpw}"
+      database: umami
+
+vars:
+  pg_user: umami
+  pg_password: "{gen.pgpw}"
+  pg_db: umami
+
+values:
+  app:
+    appSecretName: "{secrets.app.name}"
+  postgres:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# The highly available database (postgres-highly-available 4.0.0): a fresh HA install, whose new cluster runs
+# PostgreSQL 18 behind the HAProxy leader endpoint.
+variants:
+  - name: ha
+    values:
+      postgres:
+        enabled: false
+      postgresHA:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 1200
+
+# 3.1.0 is the previous version (same values; Umami 3.4.1 → 3.5.1, whose first start adds the error-tracking
+# tables). 3.0.0 is the shipped version most releases run until 3.1.0 merges. The HA path is the [ha] variant's
+# fresh install.
+upgradeFrom:
+  - version: 3.1.0
+  - version: 3.0.0

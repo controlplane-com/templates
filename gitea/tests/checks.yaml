@@ -71,6 +71,22 @@ checks:
     retries: 4
     retryDelaySeconds: 15
 
+  - id: server-version
+    description: >-
+      Gitea's API reports 28.4.0, the version 3.0.0 pins (security fixes). Through 2.2.0 it reports 1.27.1, so
+      this fails on the previous version.
+    since: 3.0.0
+    exec:
+      workload: "{release}-gitea"
+      container: gitea
+      shell: sh
+      script: |
+        curl -s -m 20 http://127.0.0.1:3000/api/v1/version | sed 's/^.*"version":"\([^"]*\)".*$/VERSION \1/'
+    expect:
+      stdout: "^VERSION 28\\.4\\.0$"
+    retries: 8
+    retryDelaySeconds: 15
+
   # ── Bundled PostgreSQL 19 (the postgres 4.1.0 subchart, from 2.0.0) ──
   - id: fresh-is-19
     description: A fresh install runs PostgreSQL 19 (the postgres 4.1.0 subchart).

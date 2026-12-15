@@ -229,7 +229,7 @@ For the bucket, [cloud account](https://docs.controlplane.com/guides/create-clou
 ## Important Notes
 
 - **An upgrade does not drop the endpoint, but it does drop sessions.** The gateway itself stays reachable during a rolling upgrade. Existing logins do not survive it: auth tokens are rejected afterwards and users must sign in again, and any open remote session ends. Reconnecting re-establishes it.
-- **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See **Upgrading from 1.x**.
+- **Upgrading a 1.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is done in place with `postgres.majorUpgrade.enabled`, or by a copy into a new release. See **Upgrading from 1.x**.
 - **Create both secrets before installing.** A missing one wedges the deployment *silently*: `cpln logs` returns zero lines because no container ever starts. The only diagnostic is `status.versions[].message` from `cpln workload get-deployments {release}-guacamole --gvc {gvc} -o yaml`. It recovers on its own within about ten minutes of creating the secret, or immediately with a forced redeployment.
 - **The admin password is applied on FIRST BOOT ONLY.** It seeds the database once, so rotating the secret afterwards does not change your login. Change the password in the Guacamole UI instead.
 - **`guacadmin`/`guacadmin` is never valid here** — the stock account is renamed and re-hashed before Tomcat binds a port.

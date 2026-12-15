@@ -362,7 +362,7 @@ and credentials. The database is down while its data is converted, and the app r
    ```bash
    cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
      --set postgres.majorUpgrade.enabled=true \
-  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+     --set postgres.image=pgvector/pgvector:0.8.7-pg19
    ```
 
 3. Wait until the logs show the conversion finished:
@@ -376,7 +376,7 @@ and credentials. The database is down while its data is converted, and the app r
    ```bash
    cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml \
      --set postgres.majorUpgrade.enabled=false \
-  --set postgres.image=pgvector/pgvector:0.8.7-pg19
+     --set postgres.image=pgvector/pgvector:0.8.7-pg19
    ```
 
 If the logs repeat `[pg-upgrade] HOLDING` instead, the conversion stopped before it finished and the original
@@ -384,7 +384,7 @@ PostgreSQL 18 files are in `PGDATA/old`: follow "If the upgrade is interrupted" 
 [Upgrading from 3.x](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.3.0/README.md#upgrading-from-3x) in the postgres README, with `postgres.majorUpgrade.enabled=false` and
 `postgres.image=pgvector/pgvector:0.8.7-pg18` in place of the keys shown there.
 
-**Move to PostgreSQL 19** (dump and restore into a new release in the same GVC; runs pause during the copy):
+**Or move to PostgreSQL 19 side by side** (dump and restore into a new release in the same GVC; runs pause during the copy):
 
 1. Install this version as a **new release** with the **same** database credentials secret (and the same agent, Langfuse and Redis secrets). Wait until `NEW_RELEASE-aegra` is ready: it creates an empty schema.
 2. Stop Aegra on both releases (the databases keep running):

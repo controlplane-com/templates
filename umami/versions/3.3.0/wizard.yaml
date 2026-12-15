@@ -187,7 +187,9 @@ steps:
           - path: admin.secretName
             type: ref
             label: Admin secret
-            when: context.mode == 'install'
+            when: >-
+              context.mode == 'install' || (context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.3.0') < 0)
             required: true
             description: A dictionary secret with `username` and `password` (8 or more characters), the admin login.
             help: >-
@@ -208,16 +210,11 @@ steps:
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '3.3.0') < 0
-            textExpression: >-
-              'If the admin still signs in with admin / umami, this upgrade replaces that login from the dictionary
-              secret ' + self.admin.secretName + ' (keys username and password): create it before you upgrade, or
-              Umami stays unavailable until it exists. To use another secret, set admin.secretName in YAML. If you
-              already changed the admin password, nothing is read or changed.'
             text: >-
-              If the admin still signs in with admin / umami, this upgrade replaces that login from the dictionary
-              secret named by admin.secretName (keys username and password): create it before you upgrade, or Umami
-              stays unavailable until it exists. If you already changed the admin password, nothing is read or
-              changed.
+              If the admin still signs in with admin / umami, this upgrade replaces that login from the admin secret
+              below (keys username and password): create it before you upgrade, or Umami stays unavailable until it
+              exists. If you already changed the admin password, nothing is read or changed, but the field is still
+              required.
           - type: note
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&

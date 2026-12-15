@@ -76,6 +76,14 @@ secrets:                            # prerequisite secrets CI creates → {secre
     type: opaque
     payload: |                      # templated; may use any value above
       password: "{secrets.creds.password}"
+  tls:
+    type: tls                       # a throwaway CA and a server cert/key it signed (openssl, 30 days)
+    hosts:                          # the cert's SANs, templated; an IP address becomes an IP SAN
+      - "{release}-pgdog.{gvc}.cpln.local"
+      - 127.0.0.1
+                                    # {secrets.tls.ca} = the CA's PEM, for a client's sslrootcert /
+                                    # verify-full; {secrets.tls.cert} = the server cert's PEM; the key
+                                    # goes only into the secret
 
 vars:                               # names the checks use, so one check reads every version's layout
   admin_password: "{secrets.creds.password}"
@@ -92,6 +100,10 @@ upgradeFrom:                        # each version needs its own baseline
     knownIssue:                     # optional: everything after the starting install warns
       note: "2.x volumesets were renamed in 3.0.0; the upgrade deletes them"
 ```
+
+A `tls` secret's PEMs span several lines, so write them to a file with a quoted heredoc in a check
+(`cat > /tmp/ca.pem <<'EOF'` … `{secrets.tls.ca}` … `EOF`). Each scenario creates its own secrets, so
+`{release}` in `hosts` is that scenario's release.
 
 ### Variants
 

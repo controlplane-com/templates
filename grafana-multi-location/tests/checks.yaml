@@ -2,8 +2,9 @@
 # every version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}
 # {locations.N}, and the baseline vars (admin_password, pg_user, pg_password, pg_db).
 #
-# The Grafana image has no shell tools worth relying on, so every check runs in a Patroni member of the bundled
-# postgres-multi-location cluster (bash, curl, python3, psql) and calls Grafana over its service DNS.
+# Most checks run in a Patroni member of the bundled postgres-multi-location cluster (bash, curl, python3, psql)
+# and call Grafana over its service DNS; grafana-reaches-only-the-proxy runs in the grafana container (bash and
+# curl ship in 13.1.3), because it must prove what a non-database workload can reach.
 checks:
   - id: grafana-database-ok
     description: >-
@@ -61,21 +62,119 @@ checks:
         import json, sys
         for m in json.load(sys.stdin)["members"]: print(m["host"])
         ')
-        found=0; total=0
+        found=0; total=0; miss=""
         for h in $hosts; do
-          total=$((total + 1))
+          total=$((total + 1)); ok=0
           for i in $(seq 1 20); do
-            if { psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>/dev/null
-                 psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select name from resource where name = '$M'" 2>/dev/null
-               } | grep -qx "$M"; then
-              found=$((found + 1)); break
+            out=$({ psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select uid from dashboard where uid = '$M'" 2>&1
+                    psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select name from resource where name = '$M'" 2>&1; }) || true
+            if printf '%s\n' "$out" | grep -qx "$M"; then
+              found=$((found + 1)); ok=1; break
             fi
             sleep 3
           done
+          # On a miss, say which member and what it last answered (an error, or no row), so a failure can be told
+          # apart: unreachable member vs replication behind.
+          [ "$ok" = 1 ] || miss="$miss MISS $h: $(printf '%s' "${out:-no row}" | tr '\n' ' ' | cut -c1-90);"
         done
+        if [ -n "$miss" ]; then
+          echo "$miss"
+          # Member roles, states and lag as Patroni sees them, for the same failure.
+          curl -s localhost:8008/cluster | python3 -c '
+        import json, sys
+        print(" ".join("%s=%s/%s/lag:%s" % (m["name"], m["role"], m["state"], m.get("lag", "-")) for m in json.load(sys.stdin)["members"]))
+        ' || true
+        fi
         echo "FOUND $found OF $total"
     expect:
       stdout: '(?s)"status":"success".*^FOUND 3 OF 3$'
     retries: 6
     retryDelaySeconds: 15
     timeoutSeconds: 300
+
+  # ── 3.0.0: postgres-multi-location 3.0.0 locks the database's internals (#5592 §3) ──────────────────────
+  - id: grafana-reaches-only-the-proxy
+    description: >-
+      From a Grafana container, the database's proxy answers (HAProxy /healthz 200, the endpoint Grafana
+      uses), while a PostgreSQL member's Patroni REST API and etcd give no answer: the members admit only
+      the database's own workloads and etcd only the members. patroni-rest-needs-auth proves the same etcd
+      address answers a member, so an etcd that is merely down cannot pass as blocked.
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-grafana"
+      container: grafana
+      shell: bash
+      script: |
+        echo "PROXY=$(curl -s -o /dev/null -w '%{''http_code}' --max-time 10 http://{release}-postgres-proxy.{gvc}.cpln.local:8404/healthz)"
+        curl -s --max-time 5 http://replica-0.{release}-postgres.{locations.0}.{gvc}.cpln.local:8008/patroni \
+          | grep -q '"role"' && echo MEMBER_OPEN || echo MEMBER_BLOCKED
+        curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version \
+          | grep -q '"etcdserver"' && echo ETCD_OPEN || echo ETCD_BLOCKED
+    expect:
+      stdout: "(?s)^PROXY=200$.*^MEMBER_BLOCKED$.*^ETCD_BLOCKED$"
+      notStdout: "MEMBER_OPEN|ETCD_OPEN"
+    # Firewall changes reach every location within minutes of the upgrade (up to ~10 min measured), so allow 10.
+    retries: 40
+    retryDelaySeconds: 15
+
+  - id: patroni-rest-needs-auth
+    description: >-
+      The Patroni REST API refuses a change without credentials (401) or with a wrong password (401) and
+      accepts it with user patroni and the credentials secret's password (a no-op PATCH /config rewriting
+      the current loop_wait, 200). The same member reaches etcd (positive control for
+      grafana-reaches-only-the-proxy), and so does the member address that check probes on 8008.
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        LW=$(curl -s localhost:8008/config | python3 -c 'import json, sys; print(json.load(sys.stdin)["loop_wait"])')
+        BODY="{\"loop_wait\":${LW:-missing}}"
+        code() { curl -s -o /dev/null -w '%{''http_code}' "$@" -XPATCH -H 'Content-Type: application/json' -d "$BODY" localhost:8008/config; }
+        echo "NOAUTH=$(code)"
+        echo "WRONG=$(code -u patroni:wrong-password)"
+        echo "AUTH=$(code -u 'patroni:{pg_password}')"
+        curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version \
+          | grep -q '"etcdserver"' && echo ETCD_ANSWERS || echo ETCD_SILENT
+        curl -s --max-time 5 http://replica-0.{release}-postgres.{locations.0}.{gvc}.cpln.local:8008/patroni \
+          | grep -q '"role"' && echo MEMBER_ANSWERS || echo MEMBER_SILENT
+    expect:
+      stdout: "(?s)^NOAUTH=401$.*^WRONG=401$.*^AUTH=200$.*^ETCD_ANSWERS$.*^MEMBER_ANSWERS$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: dcs-has-no-password
+    description: >-
+      The cluster-wide Patroni config in etcd (readable without credentials through GET /config) holds no
+      password. After the upgrade from 2.2.0, whose database wrote postgresql.authentication there, this
+      proves the members deleted it.
+    issue: "#5592"
+    since: 3.0.0
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s localhost:8008/config | python3 -c '
+        import json, sys
+        cfg = json.load(sys.stdin)
+        def keys(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from keys(v)
+        print("CONFIG_READ loop_wait=%s" % cfg["loop_wait"])
+        print("PASSWORD_IN_DCS" if {"password", "authentication"} & set(keys(cfg)) else "NO_PASSWORD")
+        '
+    expect:
+      stdout: "(?s)^CONFIG_READ loop_wait=[0-9]+$.*^NO_PASSWORD$"
+      notStdout: "PASSWORD_IN_DCS"
+    # The members clean an upgraded cluster's config in the background, seconds after their REST API is up.
+    retries: 8
+    retryDelaySeconds: 15

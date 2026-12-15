@@ -257,3 +257,193 @@ checks:
       notStdout: '^BAD .*access_token'
     retries: 8
     retryDelaySeconds: 15
+
+  # ── 3.0.0: the hostname is pinned (ticket 5630) ──
+  - id: issuer-ignores-forwarded-headers
+    description: >-
+      The master realm's issuer is the Keycloak workload's canonical endpoint whatever X-Forwarded-Host,
+      -Port and -Proto a client sends, in the discovery document and in a token Keycloak issues. 2.1.0
+      took the host from the request, so the forged requests here returned an https://evil.example issuer
+      (the must-fail case, measured on the 2.1.0 baseline). PLAIN is the control: it proves the expected
+      URL, derived from this container's own CPLN_GLOBAL_ENDPOINT with the workload-name prefix rewritten
+      to Keycloak's, is the one Keycloak serves.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        K=http://{release}-keycloak.{gvc}.cpln.local:8080/realms/master
+        SELF="${CPLN_GLOBAL_ENDPOINT%/}"
+        BASE=$(echo "$SELF" | sed 's#^https://{release}-postgres-ha-#https://{release}-keycloak-#')
+        [ "$BASE" != "$SELF" ] || { echo "CANNOT DERIVE from $SELF"; exit 1; }
+        WANT="$BASE/realms/master"
+        iss() { curl -s -m 20 "$@" "$K/.well-known/openid-configuration" \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin).get("issuer",""))' 2>/dev/null; }
+        PLAIN=$(iss)
+        HOST=$(iss -H 'X-Forwarded-Host: evil.example')
+        ALL=$(iss -H 'X-Forwarded-Host: evil.example:1234' -H 'X-Forwarded-Port: 1234' -H 'X-Forwarded-Proto: http')
+        TOKEN=$(curl -s -m 20 -X POST "$K/protocol/openid-connect/token" -H 'X-Forwarded-Host: evil.example' \
+          -d grant_type=password -d client_id=admin-cli \
+          --data-urlencode 'username={admin_user}' --data-urlencode 'password={admin_password}' \
+          | python3 -c '
+        import base64, json, sys
+        t = json.load(sys.stdin).get("access_token", "")
+        p = t.split(".")[1] if t.count(".") == 2 else ""
+        print(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))).get("iss", "") if p else "")
+        ' 2>/dev/null)
+        echo "WANT $WANT"
+        for n in PLAIN HOST ALL TOKEN; do
+          v="${!n}"
+          if [ -n "$v" ] && [ "$v" = "$WANT" ]; then echo "$n PINNED"; else echo "$n WRONG ${v:-none}"; fi
+        done
+    expect:
+      stdout: "(?s)^WANT https://\\S+/realms/master$.*^PLAIN PINNED$.*^HOST PINNED$.*^ALL PINNED$.*^TOKEN PINNED$"
+      notStdout: "evil|WRONG"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: backchannel-stays-internal
+    description: >-
+      A caller on the internal address still gets internal backchannel endpoints (token, JWKS) next to the
+      public issuer, so in-GVC services keep exchanging codes and fetching keys without leaving the GVC
+      (KC_HOSTNAME_BACKCHANNEL_DYNAMIC). The issuer line is the control: it must not be the internal address.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        curl -s -m 20 http://{release}-keycloak.{gvc}.cpln.local:8080/realms/master/.well-known/openid-configuration \
+          | python3 -c '
+        import json, sys
+        from urllib.parse import urlsplit
+        d = json.load(sys.stdin)
+        internal = "{release}-keycloak.{gvc}.cpln.local"
+        for k in ("issuer", "token_endpoint", "jwks_uri"):
+            v = d.get(k, "")
+            print("%s %s %s" % (k.upper(), "INTERNAL" if urlsplit(v).hostname == internal else "EXTERNAL", v))
+        '
+    expect:
+      stdout: "(?s)^ISSUER EXTERNAL https://.*^TOKEN_ENDPOINT INTERNAL .*^JWKS_URI INTERNAL "
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: single-custom-hostname-pinned
+    description: >-
+      With hostname set (the [single] variant sets https://sso.example.com), the issuer is exactly that URL,
+      with and without forged X-Forwarded-Host/-Port/-Proto headers. Run from the postgres container over
+      bash's /dev/tcp (the image has no curl). PLAIN is the control.
+    issue: "#5630"
+    since: 3.0.0
+    scenarios: "\\[single\\]"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      shell: bash
+      script: |
+        get() {
+          exec 3<>/dev/tcp/{release}-keycloak.{gvc}.cpln.local/8080 || { echo "CONNECT FAILED"; return; }
+          printf 'GET /realms/master/.well-known/openid-configuration HTTP/1.1\r\nHost: {release}-keycloak.{gvc}.cpln.local:8080\r\n%bConnection: close\r\n\r\n' "$1" >&3
+          timeout 20 cat <&3 | tr -d '\r\n' | grep -o '"issuer":"[^"]*"' | head -n 1
+          exec 3<&-
+        }
+        echo "PLAIN $(get '')"
+        echo "HOST $(get 'X-Forwarded-Host: evil.example\r\n')"
+        echo "ALL $(get 'X-Forwarded-Host: evil.example:1234\r\nX-Forwarded-Port: 1234\r\nX-Forwarded-Proto: http\r\n')"
+    expect:
+      stdout: '(?s)^PLAIN "issuer":"https://sso\.example\.com/realms/master"$.*^HOST "issuer":"https://sso\.example\.com/realms/master"$.*^ALL "issuer":"https://sso\.example\.com/realms/master"$'
+      notStdout: "evil"
+    retries: 8
+    retryDelaySeconds: 15
+
+  # ─── 3.0.0: postgres-highly-available 4.0.0 (#5592 §3), first proven in 3.1.0 ───────────────────────────────────────────────────
+  - id: patroni-rest-write-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with user
+      patroni and the credentials secret's password (200); the etcd address probed by
+      database-internals-closed-to-app answers this member, and so does the Patroni member name it probes. Through 2.1.0 (postgres-highly-available 3.2.0) the
+      call without credentials returned 200.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        # Positive control for database-internals-closed-to-app: the etcd address that check probes answers a
+        # database member (an allowed workload).
+        try:
+            body = urllib.request.urlopen("http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version",
+                                          timeout=5).read().decode()
+            etcd = "ANSWERS" if "etcdserver" in body else "SILENT"
+        except Exception:
+            etcd = "SILENT"
+        # Positive control for the member name database-internals-closed-to-app probes: a member (an allowed
+        # workload) gets an answer to a Postgres SSLRequest there, so a wrong name cannot pass as BLOCKED.
+        import socket
+        try:
+            with socket.create_connection(("replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local", 5432), timeout=5) as c:
+                c.settimeout(5)
+                c.sendall(b"\x00\x00\x00\x08\x04\xd2\x16\x2f")
+                member = "REACHED" if c.recv(1) in (b"S", b"N") else "SILENT"
+        except Exception:
+            member = "SILENT"
+        print("NOCRED=%s CRED=%s ETCD=%s MEMBER=%s" % (patch(False), patch(True), etcd, member))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200 ETCD=ANSWERS MEMBER=REACHED$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: database-internals-closed-to-app
+    description: >-
+      From the Keycloak container ({release}-keycloak: in the release, but not a database workload), Keycloak reports
+      ready (its readiness includes the database) and a Postgres SSLRequest to the HAProxy endpoint it uses is answered, while the same
+      request to a Patroni member and an HTTP GET to etcd get nothing. Through 2.1.0 both answered. The positive
+      controls are the app and proxy probes here and the etcd answer in patroni-rest-write-needs-auth.
+    issue: "#5592"
+    since: 3.0.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-keycloak"
+      container: keycloak
+      shell: bash
+      script: |
+        ssl() {
+          local r=""
+          r=$(timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/5432" && printf "\x00\x00\x00\x08\x04\xd2\x16\x2f" >&3 && IFS= read -r -t 5 -n 1 r <&3 && printf %s "$r"' "$1" 2>/dev/null) || true
+          case "$r" in S|N) echo REACHED ;; *) echo BLOCKED ;; esac
+        }
+        get() { timeout 10 bash -c "exec 3<>/dev/tcp/$1/$2 && printf 'GET $3 HTTP/1.0\r\nHost: $1\r\n\r\n' >&3 && cat <&3" 2>/dev/null; }
+        get 127.0.0.1 9000 /health/ready | grep -qE '"status" *: *"UP"' && a=OK || a=FAIL
+        get replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local 2379 /version | grep -q etcdserver && e=REACHED || e=BLOCKED
+        echo "APP=$a PROXY=$(ssl {release}-postgres-ha-proxy.{gvc}.cpln.local) PATRONI=$(ssl replica-0.{release}-postgres-ha.{locations.0}.{gvc}.cpln.local) ETCD=$e"
+    expect:
+      stdout: "^APP=OK PROXY=REACHED PATRONI=BLOCKED ETCD=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180

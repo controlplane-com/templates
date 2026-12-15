@@ -20,15 +20,15 @@ not swept into catalog-wide edits.
 | domain | optional, for public listener access |
 
 Does not create a GVC. Key defaults: `apache/kafka:3.9.1`, `kafka.replicas: 3` (**never 2**), 10 GB log
-volumes autoscaling to 1000 GB, `terminationGracePeriodSeconds: 600`, SASL and cluster secrets as
-non-working `your-…` placeholders.
+volumes autoscaling to 1000 GB, `terminationGracePeriodSeconds: 600`, inline SASL and cluster passwords defaulting
+to published `your-…` examples that a new cluster refuses to start on (5.0.0).
 
 ## Troubleshooting traps
 
 - **multiZone is one-way (measured on pgedge 2026-11-11):** true → false strands replicas whose volumes are in another zone (unschedulable, rollout stalls); false → true is safe. `cpln helm upgrade` has no `--reuse-values`, so an upgrade that omits it turns it off. Recovery: upgrade with true + force-redeployment. README Important Notes says so (in-place, 2026-11-11).
-- **Inline SASL and cluster passwords are still supported and still the values default** (4.4.0 kept them
-  byte-identical on purpose: production releases upgrade without a change). The KRaft cluster id stays a plain
-  value; it is an identifier, not a credential.
+- **Inline SASL and cluster passwords are still supported and still the values default** (same keys and defaults
+  since 4.4.0; 5.0.0 only refuses the published examples). The KRaft cluster id stays a plain value; it is an
+  identifier, not a credential.
 - **`replace_placeholder` uses `sed` with an unescaped replacement**: an inline password with `|`, `&` or `\`
   corrupts the config silently. The credentials-secret path routes only `${env:…}` strings through it.
 - **Floating images**: `kafbat/kafka-ui`, `jmx-exporter` (untagged). `cp-kafka-rest` is pinned to `8.4.1` since 4.6.0
@@ -55,8 +55,35 @@ non-working `your-…` placeholders.
   admin password in clear. Bumping it to 4.4.0 would let it drop that scaffolding and turn the health sidecar
   and exporter back on; not done (separate change, its own test round).
 - **Uninstalling deletes the volumesets**, and with them every topic's log.
-- Known, not fixed: `appVersion: "3.9"` vs image `3.9.1` (display only); a connector with neither `listener` nor `bootstrap.servers` fails to render (`kafka.bootstrapAddress`
+- Known, not fixed: a connector with neither `listener` nor `bootstrap.servers` fails to render (`kafka.bootstrapAddress`
   is missing).
+
+## Example passwords refused (5.0.0, #5630)
+
+The 4.x `your-…` defaults were working credentials (the README called them "non-working placeholders"), so a
+default install ran SASL listeners anyone in reach could log into as superuser `admin`. Maintainer decision
+2026-12-08: keep every key and default (ruling 2026-10-21), refuse only the published examples.
+- **One list:** `kafka.examplePasswords` in `_helpers.tpl` (every password the chart, its comments or README ever
+  published: `your-…`, `your-password`, `tgtgtg`, `HfcgCHp32e`, `ayd8iJwqXe`, `fkor3Dro52oodA`, `password213/214`,
+  `adminPassword`, and the README's `THE_*` password placeholders). The wizard copies it twice (tw has no `let`; each rule binds it with `[[…]].all(ex, …)`).
+- **`cpln helm upgrade` renders with `helm template` and no `--is-upgrade`** (read in cpln CLI 3.11.0,
+  `helm/functions.js` `runHelmTemplate`), so `.Release.IsUpgrade` is always false there; the chart cannot tell an
+  install from an upgrade at render. Hence the split:
+  - render, always: public listener (inline), REST `password_properties`, REST `jaas_conf` in secret mode;
+  - render on IsUpgrade (plain helm only): every other inline example;
+  - broker start script: example (inline flag rendered from values, or the secret's `KCRED_` env) + no
+    `meta.properties` in any log dir → `REFUSING TO START` exit 1 (also an added replica or a replaced/empty
+    volume set); with data → `WARNING` and start (public listener: `WARNING: PUBLIC LISTENER`). An upgrade
+    never takes a running cluster down.
+- **Wizard:** install error when the user picks inline with examples; always error for public/REST; upgrade
+  keeping internal examples is a WARNING (an error would fail on the chart defaults, `DEFAULT_RULE_FAILED`).
+- **REST `jaas_conf` derivation (inline mode):** `"your-admin-password"` in it becomes the first SASL admin's
+  password. Secret mode needs `jaas_conf_secret`.
+- **Open (Q2):** a release on the examples may carry them into the credentials secret (README shows it); the start
+  check then warns rather than refuses because the cluster holds data. Rotation is a separate operation.
+- Tests: 5.0.0 baseline (secret mode), `upgradeFrom` 4.6.0 and 4.1.0 `[inline]`; checks
+  `example-passwords-refused` (examples get `Authentication failed`) and `example-passwords-start-check` (the
+  broker's own script on a scratch dir: real → starts, example new → refuses, example with data → warns).
 
 ## Credentials from secrets (4.4.0)
 

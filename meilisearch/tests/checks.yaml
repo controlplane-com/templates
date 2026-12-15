@@ -1,0 +1,106 @@
+# Feature checks for the meilisearch template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Placeholders: {release} {gvc} {org} {version} {installed_version}, and
+# the baseline var master_key.
+#
+# Every check runs in the Meilisearch container (the Alpine image carries curl) against the REST API on
+# 127.0.0.1:7700, so it needs no internal firewall opening. Status lines come from `curl -i` (the runner's
+# placeholder syntax rules out curl's -w format), and shell variables are written $VAR, never with
+# braces: the runner reads every {word} as a placeholder. Documents go to an index of their own, e2e.
+checks:
+  - id: master-key-enforced
+    description: >-
+      /health answers without a key, and the API refuses a request with no key (401) or a wrong key (403)
+      while the master key is accepted on the same route.
+    exec:
+      workload: "{release}-meilisearch"
+      container: meilisearch
+      script: |
+        B=http://127.0.0.1:7700
+        printf 'HEALTH %s\n' "$(curl -s -m 10 $B/health)"
+        printf 'NOKEY %s\n' "$(curl -s -i -m 10 $B/indexes | head -1)"
+        printf 'BADKEY %s\n' "$(curl -s -i -m 10 -H 'Authorization: Bearer not-the-master-key' $B/indexes | head -1)"
+        printf 'MASTER %s\n' "$(curl -s -i -m 10 -H 'Authorization: Bearer {master_key}' $B/indexes | head -1)"
+    expect:
+      stdout: '(?s)^HEALTH \{"status":"available"\}$.*^NOKEY HTTP/\S+ 401\b.*^BADKEY HTTP/\S+ 403\b.*^MASTER HTTP/\S+ 200\b'
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: index-and-search
+    description: >-
+      A document tagged with this version is indexed on the volume and found by a misspelt search
+      ("wondr"), which only a working, typo-tolerant index returns.
+    exec:
+      workload: "{release}-meilisearch"
+      container: meilisearch
+      script: |
+        B=http://127.0.0.1:7700
+        K='Authorization: Bearer {master_key}'
+        ID="v$(echo '{version}' | tr . _)"
+        R=$(curl -s -m 15 -H "$K" -H 'Content-Type: application/json' -X POST "$B/indexes/e2e/documents?primaryKey=id" \
+          --data "[{\"id\":\"$ID\",\"tag\":\"{version}\",\"title\":\"Wonder Woman $ID\"}]")
+        TID=$(printf '%s' "$R" | grep -o '"taskUid":[0-9]*' | cut -d: -f2)
+        S=unknown
+        for i in $(seq 1 30); do
+          S=$(curl -s -m 10 -H "$K" "$B/tasks/$TID" | grep -o '"status":"[a-z]*"' | cut -d'"' -f4)
+          [ "$S" = succeeded ] || [ "$S" = failed ] && break
+          sleep 2
+        done
+        echo "TASK $S"
+        curl -s -m 10 -H "$K" -H 'Content-Type: application/json' -X POST $B/indexes/e2e/search \
+          --data "{\"q\":\"wondr $ID\"}" | grep -q "\"tag\":\"{version}\"" && echo "FOUND {version}" || echo NOT_FOUND
+    expect:
+      stdout: '(?s)^TASK succeeded$.*^FOUND \d'
+    retries: 4
+    retryDelaySeconds: 15
+    timeoutSeconds: 120
+
+  - id: data-survives-upgrade
+    description: >-
+      The document the version this scenario installed first wrote is still found by search. On a fresh
+      install that is the same version; after an upgrade it proves the index on the volume set carried over
+      (and, across a Meilisearch version, was migrated rather than refused). Never writes.
+    exec:
+      workload: "{release}-meilisearch"
+      container: meilisearch
+      script: |
+        ID="v$(echo '{installed_version}' | tr . _)"
+        curl -s -m 10 -H 'Authorization: Bearer {master_key}' -H 'Content-Type: application/json' -X POST \
+          http://127.0.0.1:7700/indexes/e2e/search --data "{\"q\":\"wondr $ID\"}" \
+          | grep -q "\"tag\":\"{installed_version}\"" && echo PERSISTED || echo "MISSING (no document tagged {installed_version})"
+    expect:
+      stdout: "^PERSISTED$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: runs-meilisearch-1-60-1
+    description: The server reports Meilisearch 1.60.1 (the 1.1.0 image), so it fails on the 1.52.0 image of 1.0.0.
+    issue: "#5872"
+    since: 1.1.0
+    exec:
+      workload: "{release}-meilisearch"
+      container: meilisearch
+      script: |
+        curl -s -m 10 -H 'Authorization: Bearer {master_key}' http://127.0.0.1:7700/version | grep -o '"pkgVersion":"[^"]*"'
+    expect:
+      stdout: '^"pkgVersion":"1\.60\.1"$'
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: database-upgraded-in-place
+    description: >-
+      After a helm upgrade from 1.0.0 the 1.52.0 database was migrated in place (MEILI_UPGRADE_DB is always
+      on from 1.1.0): an upgradeDatabase task from v1.52.0 succeeded. 1.0.0 left the flag off, so the new
+      image refused the volume and never became ready.
+    issue: "#5872"
+    since: 1.1.0
+    scenarios: "^upgrade 1\\.0\\.0 "
+    exec:
+      workload: "{release}-meilisearch"
+      container: meilisearch
+      script: |
+        curl -s -m 10 -H 'Authorization: Bearer {master_key}' 'http://127.0.0.1:7700/tasks?types=upgradeDatabase' \
+          | grep -o '"status":"[a-z]*","type":"upgradeDatabase"[^}]*"upgradeFrom":"v[0-9.]*"'
+    expect:
+      stdout: '"status":"succeeded","type":"upgradeDatabase".*"upgradeFrom":"v1\.52\.0"'
+    retries: 6
+    retryDelaySeconds: 15

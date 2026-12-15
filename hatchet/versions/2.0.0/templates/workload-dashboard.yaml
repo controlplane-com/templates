@@ -1,0 +1,59 @@
+kind: workload
+name: {{ include "hatchet.dashboard.name" . }}
+description: Hatchet dashboard and REST API on 80 (login required, signup off)
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "hatchet.tags" . | nindent 4 }}
+spec:
+  type: standard
+  identityLink: //identity/{{ include "hatchet.identity.name" . }}
+  containers:
+    - name: dashboard
+      image: {{ include "hatchet.image" (dict "root" . "name" "hatchet-dashboard") }}
+      # Waits for the engine (which proves the migrations ran), derives its URLs, then runs the
+      # image's entrypoint: hatchet-api on 8080 and the static UI with an /api proxy on 80.
+      command: /bin/sh
+      args:
+        - "-c"
+        - {{- include "hatchet.inlineScript" (include "hatchet.script.dashboard" .) | nindent 10 }}
+      inheritEnv: false
+      minCpu: {{ .Values.dashboard.resources.minCpu | quote }}
+      minMemory: {{ .Values.dashboard.resources.minMemory | quote }}
+      cpu: {{ .Values.dashboard.resources.maxCpu | quote }}
+      memory: {{ .Values.dashboard.resources.maxMemory | quote }}
+      env:
+        {{- include "hatchet.env.server" (dict "root" . "pool" (include "hatchet.dbPools.api" .) "internalGrpc" (printf "%s:7070" (include "hatchet.engine.fqdn" .))) | nindent 8 }}
+        - name: SERVER_PORT
+          value: "8080"
+        - name: HATCHET_ENGINE_READY_URL
+          value: http://{{ include "hatchet.engine.fqdn" . }}:8733/ready
+      ports:
+        - number: 80
+          protocol: http
+      # Through the static server's /api proxy, so ready means both processes answer.
+      readinessProbe:
+        httpGet:
+          path: /api/ready
+          port: 80
+          scheme: HTTP
+        initialDelaySeconds: 15
+        periodSeconds: 20
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+      livenessProbe:
+        httpGet:
+          path: /api/live
+          port: 80
+          scheme: HTTP
+        initialDelaySeconds: 120
+        periodSeconds: 30
+        failureThreshold: 5
+        successThreshold: 1
+        timeoutSeconds: 5
+  {{- include "hatchet.defaultOptions" (dict "replicas" (int .Values.dashboard.replicas) "timeout" 60) | nindent 2 }}
+  firewallConfig:
+    external:
+      {{- include "hatchet.firewall.external" (dict "enabled" .Values.dashboard.publicAccess.enabled "cidrs" .Values.dashboard.publicAccess.allowedCIDRs) | nindent 6 }}
+    internal:
+      {{- include "hatchet.firewall.internal" . | nindent 6 }}
+  {{- include "hatchet.rolloutOptions" . | nindent 2 }}

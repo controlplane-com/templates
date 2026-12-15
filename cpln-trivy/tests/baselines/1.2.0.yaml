@@ -1,0 +1,36 @@
+# cpln-trivy 1.2.0 — the default install (S3 report storage, web-server 1-3 replicas, daemon on a cron
+# schedule) with both prerequisite secrets created by CI. CI has no AWS cloud account, bucket or IAM policy,
+# and cannot create service accounts, so those values name ones that do not exist: the web-server starts and
+# answers, but every S3 read or write fails, and no check scans an image. The schedule runs once a year so
+# the daemon never scans the CI org's registry during a run (the daemon is a cron workload, which the runner
+# does not wait on).
+# Upgrade source for 1.3.0; tests/ was onboarded at 1.3.0.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  posttoken: hex
+  fakesakey: hex
+
+secrets:
+  posttoken:
+    type: opaque
+    payload: "{gen.posttoken}"
+  trivyauth:
+    type: opaque
+    payload: "{gen.fakesakey}"
+
+values:
+  storage:
+    type: s3
+    s3:
+      cloudAccountName: e2e-cpln-trivy-no-cloudaccount
+      bucket: e2e-cpln-trivy-no-bucket
+      region: us-east-1
+      policyName: e2e-cpln-trivy-no-policy
+  postToken:
+    secretName: "{secrets.posttoken.name}"
+  trivyAuth:
+    secretName: "{secrets.trivyauth.name}"
+  serviceAccountName: e2e-cpln-trivy-no-serviceaccount
+  schedule: "0 3 1 1 *"

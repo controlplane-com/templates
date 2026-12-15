@@ -2,7 +2,7 @@
 
 ## What it is
 - Weaviate, the open-source (BSD-3) AI-native vector database: stores objects alongside their vector embeddings and serves hybrid (vector + keyword) search over them. Free to self-host, no registration, no key.
-- Template ships `semitechnologies/weaviate:1.38.0` (appVersion `1.38.0`) as a 3-replica raft cluster, one persistent volume per replica.
+- Template ships `semitechnologies/weaviate:1.38.25` (appVersion `1.38.25`, from 1.3.0; 1.2.0 shipped 1.38.0) as a 3-replica raft cluster, one persistent volume per replica.
 - Optional AI modules let Weaviate call a provider (OpenAI, Anthropic, Cohere, HuggingFace) to embed on insert and query, instead of the caller supplying vectors.
 
 ## Common use cases
@@ -22,8 +22,12 @@
 
 - **No public endpoint, unconditionally.** `inboundAllowCIDR` is hardcoded empty — not gated on a knob — because Weaviate holds the user's embeddings and its only auth is a single bearer key. Reachability is `internalAccess.type` only (default `same-gvc`).
 
-## Key knobs (shipped 1.2.0 defaults)
-`replicas` (3) | `image` (`semitechnologies/weaviate:1.38.0`) | `apiKeySecretName` (`my-weaviate-api-key`, **must exist before install**) | `apiUser` (`admin@example.com`) | `queryDefaultsLimit` (25) | `defaultVectorizerModule` (`none`) | `modules.enabled` (`[]`) | `modules.{openai,anthropic,cohere,huggingface}.apiKeySecretName` (`""` = off) | `cpu`/`memory` (2 / 4Gi) | `volumes.data.initialCapacity` (20) | `volumes.data.snapshots.schedule` (`"0 3 * * *"`, `""` = off; more often than hourly fails at render, mirrored in the wizard) / `.retentionDuration` (7d) | `multiZone.enabled` (false) | `internalAccess.type` (`same-gvc`) | `backup.enabled` (false)
+## Key knobs (shipped 1.3.0 defaults)
+`replicas` (3) | `image` (`semitechnologies/weaviate:1.38.25`) | `apiKeySecretName` (`my-weaviate-api-key`, **must exist before install**) | `apiUser` (`admin@example.com`) | `queryDefaultsLimit` (25) | `defaultVectorizerModule` (`none`) | `modules.enabled` (`[]`) | `modules.{openai,anthropic,cohere,huggingface}.apiKeySecretName` (`""` = off) | `cpu`/`memory` (2 / 4Gi) | `volumes.data.initialCapacity` (20) | `volumes.data.snapshots.schedule` (`"0 3 * * *"`, `""` = off; more often than hourly fails at render, mirrored in the wizard) / `.retentionDuration` (7d) | `multiZone.enabled` (false) | `internalAccess.type` (`same-gvc`) | `backup.enabled` (false)
+
+## What 1.3.0 changed
+- Image 1.38.0 → 1.38.25 (work item 5872), the newest 1.38 patch on 2026-12-14. Every 1.38.x release lists "Breaking Changes: none"; the patches carry Go-dependency CVE fixes, SSRF validation of module base-URL headers, and Raft/reindex/backup fixes. Stayed on 1.38: 1.39-1.41 are new minors with their own migration notes, not needed for the listing. No chart change beyond the image. New E2E check `runs-weaviate-1-38-25` (every node reports 1.38.25 in `/v1/nodes`). Live round 2026-12-14 in `test-gvc` (3 nodes, 1 CPU / 2Gi): 1.2.0 installed and written to, `helm upgrade` to 1.3.0 rolled the nodes one at a time (2 → 1 → 0) over ~9.5 min, the cluster stayed at ≥2 of 3 HEALTHY throughout and ended 3/3 on 1.38.25 with the 1.2.0 object readable and the wrong key still refused; drift-diff clean ✓; both no-op upgrades all `Unchanged`. Local E2E 22/22.
+- Wizard lint shows 4 `PREREQUISITES_SPLIT` warnings (also on 1.2.0): the optional provider-key refs use `mustExist: error` with no `when`, which the newer lint counts as always-required. Not changed in an image bump.
 
 ## What 1.2.0 changed
 - The volume set gets a whole `snapshots` block for the first time (work item 5219): `createFinalSnapshot: true`, `volumes.data.snapshots.schedule` (daily 03:00 UTC) and `retentionDuration` (7d). Through 1.1.1 no snapshot was ever taken, not even on uninstall. The workload spec is unchanged.
@@ -34,7 +38,7 @@
 - **Security history — 1.0.1 and earlier are dangerous.** They shipped `apiKey: 21203583df…` as a values default: one live 64-hex credential, published in our public repo, shared by every install that did not override it. It is the *only* auth Weaviate has, so it grants read and write on every collection. Tier 2 of the 2026-08-14 catalog secrets audit. Anyone on ≤1.0.1 should treat their key as compromised and rotate it, not merely upgrade.
 - **The API key is a REQUIRED prerequisite secret with a placeholder default**, so a bare render passes but installing without creating the secret **wedges** the deployment waiting on a nonexistent secret — and it looks broken rather than misconfigured. This has embarrassed us in a live demo before. Recovery: once the secret exists the deployment heals on its own in roughly 5-10 minutes (measured catalog-wide, CLAUDE.md), or at once with `cpln workload force-redeployment`; the reason while wedged is under `get-deployments` → `status.versions[].message`.
 - **Provider keys were also values, and are now OPTIONAL prerequisite secrets.** Empty means genuinely off — no env var, no `reveal` grant, no dangling policy target (verified on a bare render). Anyone enabling a vectorizer module on ≤1.0.1 put their own OpenAI/Anthropic **billing** key into the Helm release in plaintext.
-- **Naming a provider secret does NOT enable the module.** `modules.enabled` is a separate list and must name the module too. This is the most likely "I configured it and nothing happened" report.
+- **Naming a provider secret is what makes the module live (and billable).** Weaviate loads the API-based modules regardless of `modules.enabled`; the key is the only gate. Supply a key only for a provider you intend to use.
 - **`apiUser` is deliberately not a secret.** It is the admin-list identity, not a credential; it lands in a chart dictionary secret purely so the workload can reference it as an env var.
 - **Memory is the sizing constraint, not CPU.** HNSW indexes are RAM-resident; the values comment carries the rule of thumb (`vectors × dimensions × 4 bytes × 1.5`). Under-provisioning shows up as OOM, not as slow queries.
 - **Resource block is limit-only, so bare `cpu`/`memory` is correct** per the 2026-08-05 naming ruling — do not "fix" these to `maxCpu`/`maxMemory`.

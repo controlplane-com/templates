@@ -118,3 +118,15 @@ prerequisites:
     required: false
     when: backup enabled with provider minio
     description: Access keys for the MinIO or S3-compatible backup endpoint.
+  - kind: other
+    valuesPath: postgres.backup.retention.aws.policyName
+    required: false
+    when: postgres.backup.retention.enabled with postgres.backup.provider aws
+    description: A second AWS IAM policy that lets the single-instance metastore's retention cleanup list, read and delete under the backup prefix, with no write.
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKey, secretKey]
+    valuesPath: postgres.backup.retention.minio.credentialsSecretName
+    required: false
+    when: postgres.backup.retention.enabled with postgres.backup.provider minio
+    description: Keys of a MinIO user that can list, read and delete under the backup prefix, for the single-instance metastore's retention cleanup; not the backup job's keys.

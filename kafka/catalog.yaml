@@ -93,7 +93,7 @@ prerequisites:
     secretType: opaque
     valuesPath: kafka_rest_proxy.jaas_conf_secret
     required: false
-    when: kafka_rest_proxy.jaas_conf_secret is set (recommended while the REST Proxy is on)
+    when: kafka.credentialsSecretName is set and the REST Proxy is on (required then); otherwise optional
     description: The REST Proxy's whole JAAS file, whose KafkaClient login holds a Kafka password; example in the README.
   - kind: secret
     secretType: opaque

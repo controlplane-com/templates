@@ -5,8 +5,10 @@
 # Status lines come from `curl -i` (the runner's placeholder syntax rules out curl's -w format).
 # Every check runs in the Vaultwarden container itself (the image carries curl) against port 80 on
 # localhost, so it needs no internal firewall opening. The registration body is the one the Bitwarden
-# clients send to the legacy endpoint (/identity/accounts/register); the server only stores the key and
-# hashes the master-password hash, so dummy values register a real (unusable) account.
+# clients send (to the legacy /identity/accounts/register on 1.x and 2.0.0; to register/finish with an
+# email-verification token from 2.0.0, the only route from Vaultwarden 1.37 / template 2.1.0); the server
+# only stores the key and hashes the master-password hash, so dummy values register a real (unusable)
+# account. Shell variables are written $VAR, never with braces: the runner reads every {word} as a placeholder.
 checks:
   - id: app-alive
     description: Vaultwarden answers /alive with the current server time (its database is open).
@@ -22,10 +24,12 @@ checks:
 
   - id: registration-closed
     description: >-
-      A stranger cannot claim an account on a default install: registering an address nobody invited is
-      refused (security ticket 5618; 1.x accepted it).
+      A stranger cannot claim an account on a default install: registering an address nobody invited on the
+      legacy endpoint is refused (security ticket 5618; 1.x accepted it). Vaultwarden 1.37 removed that
+      endpoint, so from 2.1.0 legacy-register-gone covers it.
     issue: "#5618"
     since: 2.0.0
+    until: 2.0.0
     exec:
       workload: "{release}-vaultwarden"
       container: vaultwarden
@@ -40,13 +44,38 @@ checks:
     retries: 8                      # an exec right after the upgrade can land while the replica restarts
     retryDelaySeconds: 20
 
+  - id: legacy-register-gone
+    description: >-
+      Vaultwarden 1.37 (template 2.1.0) removed the legacy POST /identity/accounts/register, which registered
+      without an email-verification token. A stranger's attempt there now gets 404, and register/finish
+      without a token is refused, so the only way in is a token from send-verification-email, which a
+      stranger cannot get (verification-email-refused). Fails on 2.0.0, where the legacy route answers 400.
+    issue: "#5872"
+    since: 2.1.0
+    exec:
+      workload: "{release}-vaultwarden"
+      container: vaultwarden
+      script: |
+        E="e2e-stranger3-$(date +%s)@example.com"
+        BODY="{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}"
+        echo LEGACY
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "$BODY" http://localhost:80/identity/accounts/register 2>&1 | head -1
+        echo FINISH
+        curl -s -i -m 15 -H 'Content-Type: application/json' -d "$BODY" http://localhost:80/identity/accounts/register/finish 2>&1
+    expect:
+      stdout: '(?s)^LEGACY$\s*HTTP/\S+ 404\b.*^FINISH$\s*HTTP/\S+ 400\b.*Registration is missing required parameters'
+      notStdout: '"object"\s*:\s*"register'
+    retries: 8                      # an exec right after the upgrade can land while the replica restarts
+    retryDelaySeconds: 20
+
   - id: admin-invite-registers
     description: >-
       The first-user path works without SMTP, with ONE /admin login per run (the admin login is rate-limited
       to a burst of 3): the admin invites an address; send-verification-email (the web vault's path) then
-      returns 200 with a registration token for it, and the address registers while registration is closed.
-      The control for registration-closed and verification-email-refused. A retry reuses the saved admin
-      session cookie instead of logging in again, and invites a fresh address.
+      returns 200 with a registration token for it, and register/finish with that token registers the address
+      while registration is closed. The control for registration-closed, legacy-register-gone and
+      verification-email-refused. A retry reuses the saved admin session cookie instead of logging in again,
+      and invites a fresh address.
     issue: "#5618"
     since: 2.0.0
     exec:
@@ -71,14 +100,16 @@ checks:
         # an expired session (or a failed login) is dropped, so only then does a retry log in again
         echo "$I" | head -1 | grep -q ' 200' || rm -f "$J"
         echo; echo VERIFY
-        curl -s -i -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$E\",\"name\":\"e2e\"}" \
-          $B/identity/accounts/register/send-verification-email 2>&1
+        V=$(curl -s -i -m 15 -H 'Content-Type: application/json' -H 'Accept: application/json' \
+          -d "{\"email\":\"$E\",\"name\":\"e2e\"}" $B/identity/accounts/register/send-verification-email 2>&1)
+        echo "$V"
+        T=$(echo "$V" | grep -o '"eyJ[A-Za-z0-9._-]*"' | tr -d '"')
         echo; echo REGISTER
         curl -s -i -m 15 -H 'Content-Type: application/json' \
-          -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
-          $B/identity/accounts/register 2>&1
+          -d "{\"email\":\"$E\",\"emailVerificationToken\":\"$T\",\"kdf\":0,\"kdfIterations\":600000,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+          $B/identity/accounts/register/finish 2>&1
     expect:
-      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\..*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register"'
+      stdout: '(?s)^ADMIN_LOGIN_OK$.*^INVITE$\s*HTTP/\S+ 200\b.*^VERIFY$\s*HTTP/\S+ 200\b.*"eyJ[A-Za-z0-9_-]+\..*^REGISTER$\s*HTTP/\S+ 200\b.*"object"\s*:\s*"register(Finish)?"'
       notStdout: 'Registration not allowed'
     retries: 8                      # an exec right after the upgrade can land while the replica restarts
     retryDelaySeconds: 20
@@ -104,9 +135,12 @@ checks:
 
   - id: account-survives-upgrade
     description: >-
-      An account registered on the installed version (registration was open on 1.x) still exists after the
-      upgrade: prelogin returns the account's own KDF iterations (654321), not the server default (600000)
-      that an unknown address gets. Runs only in upgrade scenarios, where the starting version registers it.
+      An account registered on the installed version still exists after the upgrade: prelogin returns the
+      account's own KDF iterations (654321), not the default an unknown address gets (600000 on Vaultwarden
+      1.36, 5000 from 1.37).
+      Runs only in upgrade scenarios, where the starting version registers it: on 1.x through open
+      registration, from 2.0.0 (registration closed) through an /admin invite and register/finish, reusing
+      the admin session admin-invite-registers saved.
     issue: "#5618"
     scenarios: "^upgrade "
     exec:
@@ -116,12 +150,27 @@ checks:
         B=http://localhost:80
         E="e2e-keep-{installed_version}@example.com"
         pre() { curl -s -m 15 -H 'Content-Type: application/json' -d "{\"email\":\"$1\"}" $B/identity/accounts/prelogin; }
-        if [ "{version}" = "{installed_version}" ]; then
-          curl -s -m 15 -H 'Content-Type: application/json' \
-            -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":654321,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
-            $B/identity/accounts/register >/dev/null 2>&1
+        if [ "{version}" = "{installed_version}" ] && ! pre "$E" | grep -q '"kdfIterations":654321'; then
+          case "{installed_version}" in
+            1.*)
+              curl -s -m 15 -H 'Content-Type: application/json' \
+                -d "{\"email\":\"$E\",\"name\":\"e2e\",\"kdf\":0,\"kdfIterations\":654321,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+                $B/identity/accounts/register >/dev/null 2>&1 ;;
+            *)
+              J=/tmp/e2e-vw-admin-cookie
+              [ -s "$J" ] || curl -s -m 15 -D - -o /dev/null --data-urlencode 'token={admin_token}' $B/admin \
+                | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(VW_ADMIN=[^;]*\).*/\1/p' > "$J"
+              curl -s -m 15 -o /dev/null -H "Cookie: $(cat "$J")" -H 'Content-Type: application/json' \
+                -d "{\"email\":\"$E\"}" $B/admin/invite
+              T=$(curl -s -m 15 -H 'Content-Type: application/json' -H 'Accept: application/json' \
+                -d "{\"email\":\"$E\",\"name\":\"e2e\"}" $B/identity/accounts/register/send-verification-email \
+                | grep -o 'eyJ[A-Za-z0-9._-]*')
+              curl -s -m 15 -o /dev/null -H 'Content-Type: application/json' \
+                -d "{\"email\":\"$E\",\"emailVerificationToken\":\"$T\",\"kdf\":0,\"kdfIterations\":654321,\"key\":\"2.e2e|e2e|e2e\",\"masterPasswordHash\":\"ZTJlLWR1bW15LWhhc2g=\"}" \
+                $B/identity/accounts/register/finish ;;
+          esac
         fi
         echo "ACCOUNT $(pre "$E")"
         echo "CONTROL $(pre "e2e-never-registered@example.com")"
     expect:
-      stdout: '(?s)^ACCOUNT .*"kdfIterations"\s*:\s*654321.*^CONTROL .*"kdfIterations"\s*:\s*600000'
+      stdout: '(?s)^ACCOUNT .*"kdfIterations"\s*:\s*654321.*^CONTROL .*"kdfIterations"\s*:\s*(?!654321\b)[0-9]+'

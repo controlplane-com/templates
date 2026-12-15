@@ -51,10 +51,18 @@
 - **`internal_access` is snake_case here**, unlike `internalAccess` everywhere else in the catalog. It is wrong by current convention but load-bearing for existing installs, so it stays until a version deliberately breaks it.
 - **There is an undocumented multi-location path.** `secret.yaml` branches on `.Values.global.locations` and builds a one-member-per-location cluster, requiring `replicas: 1` and ≥3 odd locations. It is not declared in `values.yaml` and not mentioned in the README; `etcd-multi-location` is the supported, tested route. Do not point users at it.
 - **`IS LEADER: true` is not proof of leadership** and writes time out rather than failing fast under quorum loss. Health-check with a linearizable read (`etcdctl get <key>`, no `--consistency=s`), and always give clients a short `--command-timeout`.
-- **No TLS, no authentication.** Anything permitted by `internal_access` has full read/write on the keyspace. Scope it with `workload-list` if the GVC holds workloads that should not have it, and allow up to ~2 minutes for a firewall change to take effect.
+- **No TLS, no authentication.** Anything permitted by `internal_access` has full read/write on the keyspace. Scope it with `workload-list` if the GVC holds workloads that should not have it, and allow 30 s to ~10 min for a firewall change to take effect. etcd RBAC (`auth enable`) is a planned later opt-in (5592 §3, decision 3a), not shipped.
 - **The README predates the 7-section convention** and is a bullet list rather than the standard structure. 1.4.2 added the compaction and quota sections in the existing style rather than rewriting it; a conversion is an open item.
 
 ## What 1.5.0 changed
 
 - Volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). 1.4.2 and earlier rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`etcd.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply.
 - E2E tests onboarded (`cluster-healthy`, `write-read`, `replicated-to-peer`, `data-survives-upgrade`; baseline 3 replicas at 500m / 512Mi; upgrade from 1.4.2).
+
+## What 1.6.0 changed
+
+- With `internal_access.type: workload-list` the chart appends its own workload (`//gvc/{gvc}/workload/{release}-etcd`) to `inboundAllowWorkload`, rendered de-duplicated and sorted, so the members keep reaching each other on 2380 (etcd-multi-location 2.0.0 pattern; 1.5.0 split the quorum when the list omitted it). Defaults unchanged (`same-gvc`). Security work 5592 §3.
+- The wizard's "add the etcd workload yourself" warning was dropped (the chart does it).
+- E2E: variant `wlist` (workload-list with an empty list) proves the members still form a quorum; check `workload-list-keeps-quorum` (`since: 1.6.0`). Upgrade from 1.5.0.
+- Parents (`postgres-highly-available` 4.0.0, `timescaledb-highly-available` 2.0.0) still pin the published 1.5.0 and pass the list, including etcd's own link, from their side.
+

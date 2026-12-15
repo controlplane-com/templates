@@ -72,3 +72,23 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: runs-weaviate-1-38-25
+    description: >-
+      Every node reports Weaviate 1.38.25 (the 1.3.0 image bump) in /v1/nodes, so it fails on the 1.38.0
+      image of 1.2.0 and on a rollout that left a node behind.
+    issue: "#5872"
+    since: 1.3.0
+    exec:
+      workload: "{weaviate_workload}"
+      replica: "{weaviate_workload}-0"
+      container: weaviate
+      script: |
+        out=$(wget -q -O - --header "Authorization: Bearer {api_key}" http://127.0.0.1:8080/v1/nodes 2>&1)
+        n=$(printf '%s' "$out" | grep -o '"version":"1\.38\.25"' | wc -l | tr -d ' ')
+        o=$(printf '%s' "$out" | grep -o '"version":"[0-9.]*"' | grep -v '1\.38\.25' | wc -l | tr -d ' ')
+        echo "AT_1_38_25 $n OTHER $o WANT {nodes}"
+    expect:
+      stdout: '^AT_1_38_25 (\d+) OTHER 0 WANT \1$'
+    retries: 8
+    retryDelaySeconds: 15

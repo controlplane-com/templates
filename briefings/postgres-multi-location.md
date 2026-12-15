@@ -55,12 +55,43 @@
 | `resources.minCpu/minMemory/maxCpu/maxMemory` | `500m` / `1Gi` / `1` / `2Gi` | Per Patroni member; ratio 2:1 |
 | `volumeset.capacity` / `.autoscaling.*` | `10` GiB / off | Data volume |
 | `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | Scheduled volume snapshots; `""` = off (2.1.0) |
-| `internalAccess.type` / `.workloads` | `same-gvc` / `[]` | Who may connect (all tiers). The list also governs **Patroni-to-Patroni replication and the proxy's health checks**, so the chart appends its own workloads — list only clients |
+| `internalAccess.type` / `.workloads` | `same-gvc` / `[]` | Who may connect to the **proxy and PgBouncer** (3.0.0). The Patroni members admit only the release's own workloads while either is on; with both off the members are the entry point and keep `internalAccess`. Under `workload-list` the chart appends its own workloads — list only clients |
 | `proxy.enabled` … `.maxReplicas` | `true` / `haproxy:2.9` / `100m`+`128Mi` / `2` / `2` | HAProxy tier **per location**; force-enabled when pgbouncer is on |
 | `pgbouncer.enabled` / `.poolMode` / `.defaultPoolSize` / `.maxClientConn` / `.maxDbConnections` | `false` / `transaction` / `25` / `1000` / `100` | Pooler tier per location, `200m`+`128Mi`, 2–4 replicas |
 | `backup.enabled` / `.mode` / `.location` | `false` / `logical` / `aws-us-east-1` | `logical` = nightly cron, `wal-g` = sidecar. `location` is **logical-only** |
 | `backup.provider` + `.aws` / `.gcp` / `.minio` | `aws` | `minio.credentialsSecretName` is a second required prerequisite secret (`accessKey`, `secretKey`) |
-| `etcd.*` | see the chart's own README | Subchart (**2.0.0**); it decides its own replica guard from `.Chart.IsRoot`, so the parent passes nothing. Setting `etcd.internalAccess.type: workload-list` needs `//gvc/{gvc}/workload/{release}-postgres` added BY HAND — etcd only appends itself |
+| `etcd.*` | see the chart's own README | Subchart `etcd-multi-location` **2.1.0**; it decides its own replica guard from `.Chart.IsRoot`. `etcd.internalAccess` is **not a setting from 3.0.0**: the chart forces `workload-list` = [etcd itself, `{release}-postgres`] (wizard `yamlOnly`) |
+
+## 3.0.0 — Patroni REST auth, closed members and etcd, no password in the DCS (2026-12-08, #5592 §3)
+
+- **Patroni REST basic auth** (`restapi.authentication` in the generated config): user `patroni`,
+  password = the credentials secret's `password` key, so no new prerequisite. Covers the unsafe
+  endpoints only; probes, HAProxy checks, `/cluster`, `/config` are GETs and unchanged. The preStop
+  switchover passes it (`curl -K -` on stdin, never argv); `patronictl -c /tmp/patroni_config.yml`
+  reads it from the config file. The env form (`PATRONI_RESTAPI_*`) is not used.
+- **Patroni firewall** = `workload-list` of `pg-ml.ownWorkloadLinks` (now emitted alphabetically) while
+  `proxy.enabled` or `pgbouncer.enabled` is on; no knob. With both off the members are the client entry
+  point and keep `internalAccess` (the old behaviour). `internalAccess` otherwise governs proxy/PgBouncer.
+- **etcd firewall** = [`{release}-etcd`, `{release}-postgres`] on the published etcd-multi-location
+  2.1.0, without a subchart bump: the parent **overrides the subchart's `etcd-ml.validateNoLegacyGvc`
+  helper** (Helm parses parent defines after subcharts', and that helper runs on line 1 of etcd's
+  workload.yaml) and sets `.Values.internalAccess` there. Its `global.gvc` refusal is not lost: the
+  parent's `pg-ml.validateNoLegacyGvc` checks the same global. Fails closed: values.yaml also says
+  `workload-list`, so a renamed helper in a future etcd bump leaves etcd admitting only itself and CI
+  breaks. **Re-check on every etcd-multi-location bump.**
+- **3b:** `bootstrap.dcs.postgresql.authentication` removed. Every member runs a background loop at
+  start (python3 urllib, up to ~10 min) that GETs `/config` and, if `postgresql.authentication` is
+  present, sends the authenticated `PATCH {"postgresql":{"authentication":null}}`. Any member may
+  (PATCH writes to the DCS whichever member serves it), so 2.x clusters are cleaned on the upgrade's
+  restart; a fresh cluster exits at the first GET.
+- **Breaking (MAJOR):** direct-to-member (`replica-N…:5432/8008`) and direct-to-etcd access from outside
+  the release stops. README "Upgrading from 2.x" + an Important Notes bullet + a wizard upgrade note.
+- **E2E:** baseline 3.0.0 (`upgradeFrom` 2.2.0); new checks `rest-api-needs-auth` (401/401/200),
+  `dcs-has-no-password` (also after the 2.2.0 upgrade), `etcd-answers-patroni` (control) and `etcd-only-from-patroni` (from the proxy
+  container: Patroni answers, etcd does not).
+- **Unverified at build** (test rows): members send their credentials on `POST /failsafe` (else
+  failsafe silently stops during an etcd outage); patronictl switchover with auth; preStop switchover
+  still hands over on a rolling restart; stored firewall order (drift).
 
 ## 2.1.0 — scheduled volume snapshots (2026-11-25, work item 5219)
 
@@ -121,9 +152,11 @@
 - **In-place path (2026-10-29, render-verified only, not run live):** `scripts/keep-gvc.py`, then 1.1.0 → 2.0.1 with
   `--gvc <old GVC>` and `global.gvc.locations` → `global.locations` (all Postgres + etcd resource names match);
   README "Upgrading in place from 1.1.0".
-- **A quirk worth knowing when reading an error:** the etcd subchart's templates render before the
+- **A quirk worth knowing when reading an error (until 2.2.0):** the etcd subchart's templates render before the
   parent's, so on a shared failure (`global.gvc` present, or a 1-location list) the message the user
-  sees says **`etcd-multi-location`**, not `postgres-multi-location`. The refusal is correct and the
+  sees says **`etcd-multi-location`**, not `postgres-multi-location`. From 3.0.0 the parent overrides
+  `etcd-ml.validateNoLegacyGvc`, so `global.gvc` is refused in the parent's own words; a 1-location
+  list still names etcd-multi-location. The refusal is correct and the
   remedy it names is correct; only the chart name is confusing. Helm offers no way to reorder this.
 
 ### The three-layer defence against a GVC/values mismatch
@@ -180,10 +213,9 @@ curl 7.81, `/usr/bin/timeout`), 2026-08-28, by running the rendered script again
 - Fixed with a single **`pg-ml.ownWorkloadLinks`** helper — the same shape as `cockroach` 2.0.0 —
   used at every call site, each member gated on the toggle that creates it (proxy, pgbouncer, backup
   cron). Hand-listing at one site is how the first cockroach fix missed its backup cron.
-- **The etcd subchart is separate**: `etcd.internalAccess` is its own knob and etcd appends only
-  itself, so a user setting it to `workload-list` must add `{release}-postgres` by hand. Both the
-  values comment and the README say so. Left as documentation rather than plumbing, because a parent
-  cannot compute a workload link into a subchart's values at render time.
+- **The etcd subchart is separate**: through 2.2.0 `etcd.internalAccess` was its own knob and etcd
+  appended only itself, so a user setting it to `workload-list` had to add `{release}-postgres` by
+  hand. 3.0.0 sets it from the parent through a helper override (see the 3.0.0 section).
 
 ### Other 2.0.0 changes
 

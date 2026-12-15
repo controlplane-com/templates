@@ -33,7 +33,7 @@
 | `proxy.enabled` | true | HAProxy leader endpoint; auto-on with pgbouncer |
 | `pgbouncer.enabled` | false | pooler in front of the proxy |
 | `backup.enabled` + `provider` | false / aws | logical cron backup to aws/gcp/minio |
-| `internal_access.type` | same-gvc | firewall scope (internal-only design) |
+| `internal_access.type` | same-gvc | HAProxy + PgBouncer firewall only from 2.0.0 (members and etcd: release-only; `etcd.internal_access` fixed by the chart) |
 
 ## Troubleshooting / considerations
 - **multiZone is one-way (measured on pgedge 2026-11-11):** true → false strands replicas whose volumes are in another zone (unschedulable, rollout stalls); false → true is safe. `cpln helm upgrade` has no `--reuse-values`, so an upgrade that omits it turns it off. Recovery: upgrade with true + force-redeployment. README Important Notes says so (in-place, 2026-11-11).
@@ -105,3 +105,12 @@
 - **1.3.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
 
 - **etcd volume snapshots (1.4.0, work item 5219):** the etcd subchart moves 1.4.2 → 1.5.0, whose volume set renders `snapshots` with a daily `0 3 * * *` schedule, 7d retention and a final snapshot (through 1.4.2 none was ever taken). Exposed as `etcd.volumeset.snapshots.schedule` (`""` = off) + `retentionDuration` in values, README and the wizard (advanced; the subchart enforces at most hourly at render).
+
+## What 2.0.0 changed (security 5592 §3, MAJOR)
+
+- **Patroni REST auth:** `restapi.authentication` = user `patroni` + the credentials secret's `password` (no new prerequisite). The preStop `POST /switchover` and the cleanup PATCH pass it on curl stdin (`-K -`), never in argv; GETs (probes, HAProxy check, `/config`) stay open. Verified from Patroni 4.1.5 source in the pinned image: `POST /failsafe` is auth-checked and Patroni sends `restapi.auth` on member-to-member calls (live row still owed).
+- **Firewalls:** with HAProxy or PgBouncer on (default) the TimescaleDB workload is `workload-list` of the release's own workloads (with both off it keeps `internal_access`, own workloads appended under `workload-list`) (`tsdb-ha.patroniAllowLinks`, toggle-gated, sorted); `internal_access` governs HAProxy/PgBouncer only, with PgBouncer and the backup appended to HAProxy's list under `workload-list` (the wizard's "add your own workloads" warning is gone). etcd (still the published 1.5.0) gets `workload-list` [etcd, TimescaleDB] through a parent override of the subchart's `etcd.validateReplicas` that fails closed (values default `workload-list` with an empty list; same design as postgres-highly-available 4.0.0, see its briefing).
+- **3b, DCS password:** `bootstrap.dcs.postgresql.authentication` removed. Every member, on every start, runs an authenticated `PATCH /config {"postgresql":{"authentication":null}}` once its API answers (idempotent: Patroni answers 200 without writing when the key is absent), so an upgraded 1.x cluster is cleaned by its first restarted member. Done from every member, not only the leader: with the preStop switchover the leader is usually a replica when it restarts, so a leader-only cleanup could never run.
+- **Breaks** direct-to-member / direct-to-etcd clients (README "Upgrading from 1.x").
+- **E2E:** `rest-api-needs-auth`, `dcs-has-no-password` (on the 1.4.0 → 2.0.0 upgrade it proves the cleanup), `patroni-refuses-other-workloads`, `etcd-refuses-other-workloads`, all `since: 2.0.0`; upgrade from 1.4.0.
+- **Probe drift fixed:** the Patroni probes declare `scheme: HTTP`, `successThreshold: 1` and the API's `initialDelaySeconds` (60 liveness / 10 readiness), as postgres-highly-available does.

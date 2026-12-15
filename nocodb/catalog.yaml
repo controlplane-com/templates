@@ -131,7 +131,7 @@ prerequisites:
       - postgresHA.backup.gcp.cloudAccountName
     required: false
     when: database backups enabled with provider aws or gcp
-    description: Control Plane cloud account for the backup bucket, plus a bucket-scoped IAM policy on AWS or Storage Object Admin on GCS.
+    description: Control Plane cloud account for the backup bucket, plus a bucket-scoped IAM policy on AWS; on GCS the chart binds the identity to that bucket.
   - kind: secret
     secretType: dictionary
     keys: [accessKey, secretKey]
@@ -139,3 +139,15 @@ prerequisites:
     required: false
     when: database backups enabled with provider minio
     description: Access keys for the MinIO or S3-compatible backup endpoint.
+  - kind: other
+    valuesPath: postgres.backup.retention.aws.policyName
+    required: false
+    when: postgres.backup.retention.enabled with postgres.backup.provider aws
+    description: A second AWS IAM policy that lets the single-instance database's retention cleanup list, read and delete under the backup prefix, with no write.
+  - kind: secret
+    secretType: dictionary
+    keys: [accessKey, secretKey]
+    valuesPath: postgres.backup.retention.minio.credentialsSecretName
+    required: false
+    when: postgres.backup.retention.enabled with postgres.backup.provider minio
+    description: Keys of a MinIO user that can list, read and delete under the backup prefix, for the single-instance database's retention cleanup; not the backup job's keys.

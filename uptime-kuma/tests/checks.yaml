@@ -52,3 +52,16 @@ checks:
         printf 'FOUND %s\n' "$(sqlite3 /app/data/kuma.db "select v from e2e_marker where version = '{installed_version}';")"
     expect:
       stdout: "^FOUND kept-[0-9][0-9.]*$"
+
+  - id: runs-uptime-kuma-2-5-13
+    description: >-
+      The container runs Uptime Kuma 2.5.13 (the 1.5.0 image bump). Reads the version the running app's
+      package.json reports, so it fails on the 2.5.8 image of 1.4.0.
+    since: 1.5.0
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        printf 'VERSION %s\n' "$(node -p "require('/app/package.json').version")"
+    expect:
+      stdout: "^VERSION 2\\.5\\.13$"

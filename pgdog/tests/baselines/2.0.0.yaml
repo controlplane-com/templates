@@ -2,8 +2,9 @@
 # nothing beside the chart, so the backend points at 127.0.0.1:5432 where nothing listens: the checks
 # prove what PgDog itself does (SCRAM authentication of pooled users and of the admin database, which
 # PgDog serves on its own) and that the private default speaks plaintext only.
-# Public access with TLS needs a `tls` secret, which the runner cannot create (it makes dictionary and
-# opaque secrets only), so that path is proven by the live test round, not here.
+# The public-tls variant turns public access on with a CI-generated `tls` secret (a throwaway CA and a
+# server certificate for the workload's internal name and 127.0.0.1): PgDog then serves TLS and refuses
+# plaintext clients. Reaching it over the public load balancer is left to the live test round.
 locations: [aws-us-east-1]
 timeoutSeconds: 600
 
@@ -18,10 +19,16 @@ secrets:
   admin:
     type: opaque
     payload: "{gen.adminpw}"
+  tls:
+    type: tls
+    hosts:
+      - "{release}-pgdog.{gvc}.cpln.local"
+      - 127.0.0.1
 
 vars:
   user_password: "{secrets.user.password}"
   admin_password: "{gen.adminpw}"
+  tls_ca: "{secrets.tls.ca}"
 
 values:
   databases:
@@ -36,6 +43,13 @@ values:
     database: admin
     user: admin
     passwordSecretName: "{secrets.admin.name}"
+
+variants:
+  - name: public-tls
+    values:
+      publicAccess:
+        enabled: true
+        tlsSecretName: "{secrets.tls.name}"
 
 upgradeFrom:
   - version: 1.1.0

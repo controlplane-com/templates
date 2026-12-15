@@ -9,14 +9,14 @@
 - Shared team inbox for support email, with assignment, labels and canned responses.
 - A support desk alongside other catalog templates — listmonk for outbound campaigns, docmost for internal knowledge, minio for attachments.
 
-## Architecture on cpln (3.0.0)
+## Architecture on cpln (4.0.0)
 | Resource | Purpose |
 |---|---|
 | `{release}-chatwoot` (stateful, :3000, `chatwoot.replicas`) | Puma — dashboard, API, widget, ActionCable `/cable`; readiness `/api` (Postgres + Redis), liveness `/health` |
 | `{release}-chatwoot-worker` (standard, fixed 1) | Sidekiq; **also runs `db:chatwoot_prepare` on every boot, then seeds the first super admin from `admin.secretName` while `users` is empty (3.0.0)**. No probes |
 | `{release}-chatwoot-redis` (stateful, fixed 1, :6379) | `redis:8`, AOF + `noeviction` + `requirepass` — queues, ActionCable pub/sub, cache, the install-onboarding flag (`alfred:CHATWOOT_INSTALLATION_ONBOARDING`) |
-| `{release}-postgres-ha` + etcd + `-postgres-ha-proxy` (postgres-highly-available **3.2.0, default**) | `patroni-postgres:0.9`: **new clusters PostgreSQL 18**, a 1.x cluster keeps 17 in place (image bundles 14-18); pgvector 0.8.7 native |
-| `{release}-postgres` (postgres **4.1.0**, opt-in) | single-instance on **`pgvector/pgvector:0.8.7-pg19`** with the major-version boot guard (`upgradeHint.pinImage: pgvector/pgvector:0.8.7-pg{major}`) |
+| `{release}-postgres-ha` + etcd + `-postgres-ha-proxy` (postgres-highly-available **4.0.0, default**) | `patroni-postgres:0.9`: **new clusters PostgreSQL 18**, a 1.x cluster keeps 17 in place (image bundles 14-18); pgvector 0.8.7 native. **Chatwoot (web + worker) reaches the database only through `{release}-postgres-ha-proxy`**; the members admit only the pgha release's own workloads (members, HAProxy, logical backup), etcd only its members + Patroni; Patroni REST writes need `patroni` + the DB secret's password (4.0.0) |
+| `{release}-postgres` (postgres **4.2.0**, opt-in) | single-instance on **`pgvector/pgvector:0.8.7-pg19`** with the major-version boot guard (`upgradeHint.pinImage: pgvector/pgvector:0.8.7-pg{major}`) |
 | Prerequisite secrets (user-created) | root keys (`secrets.name`), first super admin (`admin.secretName`: `email`, `password`; 3.0.0), DB credentials (`postgresHA`/`postgres` `.config.credentialsSecretName`), Redis password (`redis.credentialsSecretName`) |
 | Volumesets ×2, start-script secrets, 2 identities + 2 policies | Redis AOF + `/app/storage` (local mode only); `{release}-chatwoot-identity` (web + Redis) and `{release}-chatwoot-worker-identity` (3.0.0), each with `reveal` on exactly its workloads' secrets — only the worker's reaches the admin secret; keyless S3 identity carries only the user's bucket policy (**`cpln-connector` dropped in 2.0.0**) |
 
@@ -32,7 +32,13 @@
 | `postgresHA.image` | `controlplanecorporation/patroni-postgres:0.9` | tags 0.1-0.7 and empty refused (`chatwoot.validatePostgresHAImage`) |
 | `postgresHA.backup.logical.image` | `postgres-backup:18.2.0` | backs up 17 and 18; backup memory 512Mi from the pgha 3.0.0 default |
 | `postgres.image` | `pgvector/pgvector:0.8.7-pg19` | must carry pgvector (`postgres:` prefix render-rejected); a 1.x release pins `pgvector/pgvector:0.8.7-pg18` |
-| `postgres.backup.image` | `postgres-backup:19.1.0` | PG 19 client; also backs up a server pinned to 18 |
+| `postgres.backup.image` | `postgres-backup:19.2.0` | PG 19 client with verified uploads (manifest, postgres 4.2.0); also backs up a server pinned to 18 |
+
+## Upgrading 3.x → 4.0.0 (MAJOR, dependency sweep 2026-12-11)
+- **postgres-highly-available 3.2.0 → 4.0.0 (5592 §3):** in place, members restart one by one. Anything that reached a member (`replica-N…:5432`) or etcd directly is cut off; Chatwoot is unaffected (its `POSTGRES_HOST` is the proxy, and `chatwoot.validate` refuses `postgresHA.proxy.enabled: false`). README HA rotation moved from `curl :8008` to `patronictl -c /tmp/patroni_config.yml` (`pctl`). No values removed (chatwoot never set `postgresHA.internal_access` / `etcd.internal_access`).
+- **postgres 4.1.0 → 4.2.0 (single-instance):** verified backups (`postgres-backup:19.2.0`), GCS backup binding drops to objectCreator + objectViewer, optional `backup.retention` (reached through the postgres wizard import; not surfaced in values.yaml). Old credentials keep working.
+- Wizard: imports pgha 4.0.0 (`adopt` excluded + yamlOnly) and postgres 4.2.0; an upgrade-from-<4.0.0 warning on the Database step (HA only). Why MAJOR: the firewall change can break a client an existing install relies on.
+- E2E: baseline 4.0.0 (upgradeFrom 3.0.0); new `patroni-rest-write-needs-auth` (401/200 + etcd positive control) and `database-internals-closed-to-chatwoot` (from the web container: proxy answers, member and etcd do not, `/api` data_services ok).
 
 ## Seeded super admin (3.0.0, ticket 5618)
 - **What was wrong:** through 2.1.0, `db:seed` set the Redis flag `alfred:CHATWOOT_INSTALLATION_ONBOARDING` and `/installation/onboarding` on the PUBLIC endpoint handed the super admin to whoever submitted it first (and 2.x re-asserted the flag whenever `users` was empty).

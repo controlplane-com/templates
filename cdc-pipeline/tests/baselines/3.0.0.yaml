@@ -1,0 +1,55 @@
+# cdc-pipeline 3.0.0 — the default install: highly available PostgreSQL 18 (postgres-highly-available
+# 4.0.0: three Patroni members, three etcd members, two HAProxy replicas; members and etcd closed to
+# everything outside the release, Patroni REST auth), a three-broker Kafka cluster (kafka 5.0.0: JMX
+# loopback-only; passwords still the CDC_KAFKA_* references, so its example-password refusal never applies)
+# and Debezium Server, one location.
+# CI creates the single credentials secret; its name also goes into the four kafka.kafka.env references.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  pgpw: hex
+  kraftid: kraft-cluster-id
+
+secrets:
+  creds:
+    type: dictionary
+    keys: [kafkaSaslPassword, kafkaAdminPassword, kafkaInterBrokerPassword, kafkaControllerPassword]
+    entries:
+      username: cdc_user
+      password: "{gen.pgpw}"
+      database: cdcdb
+      sourcePassword: "{gen.pgpw}"
+
+vars:
+  pg_user: cdc_user
+  pg_password: "{gen.pgpw}"
+  pg_db: cdcdb
+  kafka_admin_password: "{secrets.creds.kafkaAdminPassword}"
+
+values:
+  postgres-highly-available:
+    config:
+      credentialsSecretName: "{secrets.creds.name}"
+  debezium-server:
+    credentialsSecretName: "{secrets.creds.name}"
+  kafka:
+    kafka:
+      secrets:
+        kraft_cluster_id: "{gen.kraftid}"
+      env:
+        - name: CDC_KAFKA_ADMIN_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaAdminPassword"
+        - name: CDC_KAFKA_DEBEZIUM_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaSaslPassword"
+        - name: CDC_KAFKA_INTER_BROKER_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaInterBrokerPassword"
+        - name: CDC_KAFKA_CONTROLLER_PASSWORD
+          value: "cpln://secret/{secrets.creds.name}.kafkaControllerPassword"
+
+# 2.1.0 is the previous version (same values). The upgrade moves postgres-highly-available 3.2.0 → 4.0.0
+# (members roll onto REST auth, the leader changes, Patroni and etcd firewalls narrow to the release's own
+# workloads) and kafka 4.3.0 → 5.0.0 (brokers roll onto loopback-only JMX); Debezium resumes from its
+# failover slot through HAProxy.
+upgradeFrom:
+  - version: 2.1.0

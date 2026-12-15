@@ -1,0 +1,7 @@
+{{- if and .Values.api.enabled .Values.api.public.enabled }}
+kind: identity
+name: {{ include "task-runner-gateway.identity.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+description: Identity for the Task Runner public gateway
+tags: {{- include "cpln-task-runner.tags" . | nindent 4 }}
+{{- end }}

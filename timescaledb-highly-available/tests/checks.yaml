@@ -82,3 +82,141 @@ checks:
       stdout: "^PERSISTED$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: rest-api-needs-auth
+    description: >-
+      Patroni's REST API refuses a change without credentials (401) and accepts the same no-op change with
+      user patroni and the credentials secret's password (200). Through 1.4.0 the call without credentials
+      returned 200.
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-timescaledb-ha"
+      container: patroni-timescaledb
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import base64, os, urllib.error, urllib.request
+        def patch(auth):
+            # Removing a key that is not there changes nothing: Patroni answers 200 without writing.
+            req = urllib.request.Request("http://127.0.0.1:8008/config", method="PATCH",
+                                         data=b'{"postgresql":{"authentication":null}}',
+                                         headers={"Content-Type": "application/json"})
+            if auth:
+                token = base64.b64encode(("patroni:" + os.environ["PGPASSWORD"]).encode()).decode()
+                req.add_header("Authorization", "Basic " + token)
+            try:
+                return urllib.request.urlopen(req, timeout=5).status
+            except urllib.error.HTTPError as e:
+                return e.code
+            except Exception as e:
+                return "ERR-" + type(e).__name__
+        print("NOCRED=%s CRED=%s" % (patch(False), patch(True)))
+        PY
+    expect:
+      stdout: "^NOCRED=401 CRED=200$"
+    # An exec can land on a member that is still restarting after an upgrade.
+    retries: 12
+    retryDelaySeconds: 20
+
+  - id: dcs-has-no-password
+    description: >-
+      The cluster's shared configuration (GET :8008/config, readable without credentials) holds no password
+      anywhere, and the read returned a real configuration (its ttl). On a cluster created by 1.4.0 or earlier
+      this proves the start script deleted the copy those versions wrote.
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-timescaledb-ha"
+      container: patroni-timescaledb
+      shell: bash
+      script: |
+        curl -s --max-time 5 http://127.0.0.1:8008/config | python3 -c '
+        import json, sys
+        def keys(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from keys(v)
+        c = json.load(sys.stdin)
+        print("TTL=%s PASSWORD_KEYS=%d" % (c.get("ttl"), sum(1 for k in keys(c) if "password" in str(k).lower())))
+        '
+    expect:
+      stdout: "^TTL=[0-9]+ PASSWORD_KEYS=0$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: patroni-refuses-other-workloads
+    description: >-
+      The Patroni members accept only the release's own client-side workloads: from an etcd member (in the
+      release but not a Patroni caller) GET :8008/health on a member gets no Patroni answer, while the same
+      container reaches its etcd peer (the control: the network path and DNS work).
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-etcd"
+      container: etcd
+      replica: "{release}-etcd-0"
+      shell: bash
+      script: |
+        peer=$(curl -s --max-time 5 http://replica-1.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version)
+        pat=$(curl -s --max-time 5 http://replica-0.{release}-timescaledb-ha.{locations.0}.{gvc}.cpln.local:8008/health)
+        case "$peer" in *etcdserver*) p=OK ;; *) p=FAIL ;; esac
+        case "$pat" in *'"state"'*) q=REACHED ;; *) q=BLOCKED ;; esac
+        echo "ETCD_PEER=$p PATRONI=$q"
+    expect:
+      stdout: "^ETCD_PEER=OK PATRONI=BLOCKED$"
+    # A firewall change takes from ~30 s to ~10 min to apply everywhere (upgrade scenarios).
+    retries: 20
+    retryDelaySeconds: 30
+
+  - id: etcd-refuses-other-workloads
+    description: >-
+      etcd accepts only its own members and the TimescaleDB workload: from HAProxy (in the release, not an etcd
+      client) GET :2379/version on a member gets no etcd answer, while HAProxy still reaches Patroni's REST
+      API (the control). Also proves the parent's override of the etcd 1.5.0 firewall rendered.
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-timescaledb-ha-proxy"
+      container: haproxy
+      shell: sh
+      script: |
+        perl -e '
+        use IO::Socket::INET;
+        sub get { my ($h, $port, $path) = @_;
+          my $s = IO::Socket::INET->new(PeerAddr => $h, PeerPort => $port, Proto => "tcp", Timeout => 5) or return "";
+          $s->send("GET $path HTTP/1.0\r\nHost: $h\r\n\r\n") or return "";
+          my $r = "";
+          eval { local $SIG{"ALRM"} = sub { die "timeout\n" }; alarm 5; while (my $l = <$s>) { $r .= $l } alarm 0; };
+          return $r; }
+        my ($pg, $etcd) = @ARGV;
+        my $a = get($pg, 8008, "/health");
+        my $b = get($etcd, 2379, "/version");
+        print "PATRONI=", ($a =~ /"state"/ ? "OK" : "FAIL"), " ETCD=", ($b =~ /etcdserver/ ? "REACHED" : "BLOCKED"), "\n";
+        ' replica-0.{release}-timescaledb-ha.{locations.0}.{gvc}.cpln.local replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local
+    expect:
+      stdout: "^PATRONI=OK ETCD=BLOCKED$"
+    retries: 20
+    retryDelaySeconds: 30
+
+  - id: patroni-reaches-etcd
+    description: >-
+      The positive side of the etcd firewall: from the Patroni container, GET :2379/version on an etcd member
+      answers (etcd admits this workload), so the parent's override listed the right workload.
+    issue: "#5592"
+    since: 2.0.0
+    exec:
+      workload: "{release}-timescaledb-ha"
+      container: patroni-timescaledb
+      shell: bash
+      script: |
+        out=$(curl -s --max-time 5 http://replica-0.{release}-etcd.{locations.0}.{gvc}.cpln.local:2379/version)
+        case "$out" in *etcdserver*) echo "ETCD=REACHED" ;; *) echo "ETCD=BLOCKED ($out)" ;; esac
+    expect:
+      stdout: "^ETCD=REACHED$"
+    retries: 20
+    retryDelaySeconds: 30

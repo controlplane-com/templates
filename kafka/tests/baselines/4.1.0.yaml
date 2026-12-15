@@ -35,6 +35,7 @@ secrets:
 
 vars:
   admin_password: "{gen.adminpw}"
+  user_password: "{gen.userpw}"
   rest_password: "{gen.restpw}"
   connect_rest_password: ""
   connect_env_provider: ""

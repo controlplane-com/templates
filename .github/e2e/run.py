@@ -18,6 +18,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -90,7 +91,7 @@ def in_range(version, check):
 
 
 def fill(obj, ctx):
-    """Replace {release}, {gvc}, {org}, {locations.N} and {secrets.NAME.KEY|name} placeholders in every string."""
+    """Replace {release}, {gvc}, {org}, {locations.N} and {secrets.NAME.KEY|name|ca|cert} placeholders in every string."""
     if isinstance(obj, dict):
         return {k: fill(v, ctx) for k, v in obj.items()}
     if isinstance(obj, list):
@@ -351,6 +352,40 @@ def generate_jwt_set(secret):
     return {"anon": sign("anon"), "service": sign("service_role")}
 
 
+def generate_tls(hosts):
+    """A throwaway CA and a server certificate it signed for `hosts` (DNS names or IP addresses, the
+    first is also the CN), valid 30 days. Returns PEM text: {ca, cert, key}. A client given `ca` as its
+    root can verify the server (verify-ca, and verify-full for a host in the list)."""
+    if not hosts:
+        raise ValueError("a tls secret needs at least one entry in `hosts`")
+    def is_ip(h):
+        try:
+            return bool(ipaddress.ip_address(h))
+        except ValueError:
+            return False
+    san = ",".join(("IP:" if is_ip(h) else "DNS:") + h for h in hosts)
+    cnf = ("[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = templates-ci\n"
+           "[ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\n"
+           "subjectKeyIdentifier = hash\n"
+           "[server]\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature,keyEncipherment\n"
+           f"extendedKeyUsage = serverAuth\nsubjectAltName = {san}\n"
+           "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid,issuer\n")
+    with tempfile.TemporaryDirectory() as d:
+        path = lambda n: os.path.join(d, n)
+        with open(path("openssl.cnf"), "w") as f:
+            f.write(cnf)
+        run = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True)
+        run("req", "-x509", "-config", path("openssl.cnf"), "-extensions", "ca", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", path("ca.key"), "-out", path("ca.crt"), "-days", "30", "-subj", "/CN=templates-ci-ca")
+        run("req", "-new", "-config", path("openssl.cnf"), "-newkey", "rsa:2048", "-nodes",
+            "-keyout", path("server.key"), "-out", path("server.csr"), "-subj", f"/CN={hosts[0][:64]}")
+        run("x509", "-req", "-in", path("server.csr"), "-CA", path("ca.crt"), "-CAkey", path("ca.key"),
+            "-set_serial", "0x" + pysecrets.token_hex(16), "-days", "30", "-out", path("server.crt"),
+            "-extfile", path("openssl.cnf"), "-extensions", "server")
+        read = lambda n: open(path(n)).read().strip() + "\n"
+        return {"ca": read("ca.crt"), "cert": read("server.crt"), "key": read("server.key")}
+
+
 HATCHET_ADMIN_IMAGE = "ghcr.io/hatchet-dev/hatchet/hatchet-admin:v0.120.24"
 
 
@@ -415,6 +450,12 @@ def prepare(t, base, ctx, version):
             ctx.update({f"secrets.{key}.{k}": v for k, v in values.items()})
             values.update({k: str(v) for k, v in fill(spec.get("entries") or {}, ctx).items()})
             manifest = {"kind": "secret", "name": name, "type": "dictionary", "tags": tags, "data": values}
+        elif spec["type"] == "tls":  # a CA-signed server certificate; {secrets.KEY.ca|cert} are its PEMs
+            pem = generate_tls([fill(str(h), ctx) for h in spec.get("hosts") or []])
+            # The key goes only into the secret: it is never a placeholder, so it never reaches a log.
+            ctx[f"secrets.{key}.ca"], ctx[f"secrets.{key}.cert"] = pem["ca"], pem["cert"]
+            manifest = {"kind": "secret", "name": name, "type": "tls", "tags": tags,
+                        "data": {"key": pem["key"], "cert": pem["cert"]}}
         else:
             manifest = {"kind": "secret", "name": name, "type": "opaque", "tags": tags,
                         "data": {"encoding": "plain", "payload": fill(spec["payload"], ctx)}}

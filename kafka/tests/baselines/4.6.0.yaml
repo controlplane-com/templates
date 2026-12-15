@@ -76,6 +76,7 @@ secrets:
 
 vars:
   admin_password: "{secrets.creds.client-admin-password}"
+  user_password: "{secrets.creds.client-user-password}"
   rest_password: "{gen.restpw}"
   connect_rest_password: "{gen.connectpw}"
   connect_env_provider: env

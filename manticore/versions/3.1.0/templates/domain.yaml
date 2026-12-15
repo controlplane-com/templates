@@ -1,0 +1,44 @@
+# =============================================================================
+# External Domain (Optional)
+# =============================================================================
+# One route: every path, /api/* included, goes to the Web UI. The UI's own
+# server proxies /api/* to the orchestrator API inside the GVC with the agent
+# token; the browser never calls the orchestrator API, whose firewall stays
+# closed to the internet. The UI's firewall (orchestrator.ui.publicAccess.allowedCIDRs)
+# decides who may use the domain.
+#
+# No CORS block: the UI calls /api on its own origin, so it needs no
+# cross-origin grant, and a domain CORS policy would let other sites a listed
+# user opens read the admin API's answers. No gvcLink: path routing on one
+# host needs none, and gvcLink would also serve every workload of the GVC at
+# <workload>.<domain>.
+{{- if .Values.domain.enabled }}
+kind: domain
+name: {{ .Values.domain.name }}
+description: External domain for the Manticore cluster UI
+tags: {{- include "manticore.tags" . | nindent 4 }}
+spec:
+  dnsMode: {{ .Values.domain.dnsMode }}
+  acceptAllHosts: false
+  acceptAllSubdomains: false
+  ports:
+    - number: 443
+      protocol: http2
+      routes:
+        - prefix: /
+          workloadLink: //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "manticore.UIName" . }}
+          port: 3000
+      # The TLS settings the API stores when none are sent, declared so an
+      # upgrade does not rewrite the domain every time.
+      tls:
+        cipherSuites:
+          - ECDHE-ECDSA-AES256-GCM-SHA384
+          - ECDHE-ECDSA-CHACHA20-POLY1305
+          - ECDHE-ECDSA-AES128-GCM-SHA256
+          - ECDHE-RSA-AES256-GCM-SHA384
+          - ECDHE-RSA-CHACHA20-POLY1305
+          - ECDHE-RSA-AES128-GCM-SHA256
+          - AES256-GCM-SHA384
+          - AES128-GCM-SHA256
+        minProtocolVersion: TLSV1_2
+{{- end }}

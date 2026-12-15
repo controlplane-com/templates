@@ -85,8 +85,8 @@ backup:
   activeDeadlineSeconds: 21600  # a backup or restore still running after 6 h is stopped
 
   resources:
-    cpu: 100m
-    memory: 256Mi  # the GCS upload needs more than 128Mi
+    cpu: 500m
+    memory: 512Mi  # streamed uploads buffer up to 128Mi
 
   provider: aws  # Options: aws or gcp
 

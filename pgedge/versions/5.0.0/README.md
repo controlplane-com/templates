@@ -210,7 +210,7 @@ cpln workload exec RELEASE_NAME-pgedge --gvc GVC_NAME --location LOCATION --repl
   psql -U pgedge_admin -d DATABASE -c "SELECT subscription_name, status FROM spock.sub_show_status();"
 ```
 
-Keep that search path in every superuser session in your database (the application owns `public`), and name the schema when creating an extension: `CREATE EXTENSION vector SCHEMA public;`.
+Keep that search path in every superuser session in your database (the application owns `public`): name the schema of your own objects (`SELECT count(*) FROM public.orders;`) and when creating an extension (`CREATE EXTENSION vector SCHEMA public;`).
 
 ## Resiliency
 
@@ -220,7 +220,7 @@ Your application never has to pick another node for anything inside a location: 
 |---|---|---|
 | A pgEdge node | The template (HAProxy moves to another local node, or to a remote location if every local node is down) | `replicas: 3` per location in production. New connections fail for up to about 10 seconds while HAProxy switches; when the node returns, connections still open on the fallback node are closed so the location writes to one node again |
 | A PgBouncer or HAProxy replica | The template | 2 replicas of each per location (the default) |
-| An upgrade or restart of the nodes | The template (nodes restart one at a time within a location; HAProxy carries traffic) | At least 2 nodes per location. New connections fail for a few seconds when a location's node-0 restarts; with 1 node per location, writes stop for about a minute |
+| An upgrade or restart of the nodes | The template (nodes restart one at a time within a location; HAProxy carries traffic) | At least 2 nodes per location. New connections fail for a few seconds when a location's node-0 restarts, and sessions open on a restarting node are closed (`terminating connection due to administrator command`); with 1 node per location, writes stop for about a minute |
 | A whole location | The template for the database; **your application** for its clients | At least 2 locations, and **your application running in at least 2 of them** behind a public endpoint that spans them. A workload's [canonical endpoint](https://docs.controlplane.com/reference/workload/general#canonical-endpoint-global) already sends each request to the nearest healthy location |
 
 **Retry logic your application needs.** Every row above can still fail a connection or a statement for a moment:
@@ -236,11 +236,13 @@ Spock replicates asynchronously, so writes a lost location had not yet replicate
 
 **`CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` are refused** for the application user (`pgedge: CREATE INDEX CONCURRENTLY does not replicate to the other nodes`): Spock does not replicate them, so they would change only one node. Turn off the concurrent option in migrations (Rails `algorithm: :concurrently`, Django `AddIndexConcurrently`) and use plain `CREATE INDEX`, which replicates but blocks writes to the table while it builds. For a large table, run the concurrent statement as `pgedge_admin` on every node instead (see [Connecting](#connecting)). `REINDEX CONCURRENTLY` is allowed.
 
+**Schema changes with Spock's DDL settings switched off are refused** for the application user (`pgedge: CREATE TABLE with spock.enable_ddl_replication off would change this node only`). Leave `spock.enable_ddl_replication`, `spock.include_ddl_repset` and `spock.allow_ddl_from_functions` at their defaults.
+
 ### Primary keys
 
 **Give every table a PRIMARY KEY.** A table without one is accepted, but only its `INSERT`s replicate: an `UPDATE` or `DELETE` applies only on the node that ran it, and the copies then differ for good.
 
-Use `uuid` keys rather than `serial`, `bigserial` or identity columns. Sequences do not replicate: each node has its own. A serving node keeps its sequences above the highest id it holds, so ids continue after a failover, but two nodes inserting at the same moment (two locations, or a location during the seconds a failover takes) still hand out the same id, and one of the rows is lost to the conflict:
+Use `uuid` keys rather than `serial`, `bigserial` or identity columns. Sequences do not replicate: each node has its own. A serving node keeps its sequences above the highest id it holds, so ids continue after a failover, but two nodes inserting within a few seconds of each other (two locations, or a location during a failover) can still hand out the same id: the second insert fails with a duplicate-key error, or both commit and one of the rows is lost to the conflict:
 
 ```sql
 id uuid PRIMARY KEY DEFAULT gen_random_uuid()   -- good
@@ -270,11 +272,27 @@ Built-in functions and functions from extensions are allowed there, except built
 
 ### Rotating passwords
 
-1. Change `password` in the credentials secret, the admin secret, or both: `cpln secret edit SECRET_NAME`.
-2. `cpln workload force-redeployment RELEASE_NAME-pgedge --gvc GVC_NAME`, and wait until every node is ready again. A new application password takes effect on every node when the first node restarts; a new admin password pauses replication between restarted and not-yet-restarted nodes until every node has restarted.
-3. `cpln workload force-redeployment RELEASE_NAME-pgbouncer --gvc GVC_NAME`, so the pooler logs in with the new password.
+1. Write the secret with the new `password` and its other keys unchanged, and apply it (`cpln secret edit SECRET_NAME` does the same in your editor):
+   ```bash
+   cat > rotate.yaml <<'EOF'
+   kind: secret
+   name: my-pgedge-credentials
+   type: dictionary
+   data:
+     username: myuser
+     password: NEW-STRONG-PASSWORD
+     database: mydb
+   EOF
+   cpln apply -f rotate.yaml
+   ```
+2. Redeploy the nodes and PgBouncer together:
+   ```bash
+   cpln workload force-redeployment RELEASE_NAME-pgedge --gvc GVC_NAME
+   cpln workload force-redeployment RELEASE_NAME-pgbouncer --gvc GVC_NAME
+   ```
+3. Switch your applications to the new application password once PgBouncer has restarted in every location (`cpln workload get-deployments RELEASE_NAME-pgbouncer --gvc GVC_NAME`).
 
-Give your applications the new application password at the same time. From the first node's restart until step 3 finishes, new pooled connections can fail to authenticate (`SASL authentication failed`) for a few minutes; plan the change for a quiet period. `username` and `database` cannot change: a node whose secret names a different user or database than the cluster was created with does not start, and says so in its log.
+Until PgBouncer has restarted, the old application password keeps working; while its old and new replicas overlap, logins with either password can fail for a minute or two (`SASL authentication failed`), so plan the change for a quiet period and let applications retry. A new admin password pauses replication between restarted and not-yet-restarted nodes until every node has restarted. `username` and `database` cannot change: a node whose secret names a different user or database than the cluster was created with does not start, and says so in its log.
 
 ### Scaling
 
@@ -285,6 +303,8 @@ Raise `replicas` or add a location and upgrade. The upgrade first restarts every
 ### Node outages
 
 A node that is down misses changes; each peer keeps the WAL it needs, up to `postgres.maxSlotWalKeepSize` (default `4GB`). A node that returns within that limit catches up by itself and serves again once it is in sync. A node that fell further behind is [rebuilt](#rebuilding-a-node) from a peer when it returns. A single transaction that writes more than this limit can do the same to a peer that is lagging, so load large data sets in batches. `"-1"` keeps WAL without limit, at the risk of filling the peers' volumes during a long outage.
+
+Until a starting node serves applications, it refuses their logins; its log then shows `pg_hba.conf rejects connection` lines for the application user from HAProxy's health checks, which stop once it serves.
 
 ### Rebuilding a node
 
@@ -316,8 +336,8 @@ backup:
   activeDeadlineSeconds: 21600  # a backup or restore still running after 6 h is stopped
 
   resources:
-    cpu: 100m
-    memory: 256Mi
+    cpu: 500m
+    memory: 512Mi
 
   provider: aws  # Options: aws or gcp
 
@@ -445,8 +465,8 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-pgedge-backup", container="ba
 - **Retrying a restore that failed part-way:** the nodes may each hold a different part of it, so empty the database on every node separately, with replication of the drops turned off:
   ```bash
   cpln workload exec RELEASE_NAME-pgedge --gvc GVC_NAME --location LOCATION --replica RELEASE_NAME-pgedge-N --container pgedge -- \
-    sh -c 'PGPASSWORD="$PG_PASSWORD" PGOPTIONS="-c spock.enable_ddl_replication=off" psql -h 127.0.0.1 -U "$PG_USERNAME" -d "$PG_DATABASE" \
-      -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"'
+    env PGOPTIONS='-c search_path=pg_catalog,pgedge -c spock.enable_ddl_replication=off' \
+    psql -U pgedge_admin -d DATABASE -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION USERNAME;'
   ```
   Add your other schemas to the `DROP SCHEMA` list, run it for every node in every location, then start the restore again.
 - Everything except the extensions is restored as the application user, so a restore runs no code with more rights than the application has. Its triggers are switched off for the load and restored afterwards.
@@ -459,11 +479,11 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-pgedge-backup", container="ba
 - **Applications connect as a regular user, not a superuser.** Administrative work is done as `pgedge_admin` from inside a node; see [Connecting](#connecting)
 - **Moving from 4.x or earlier, or to another PostgreSQL major, is a backup and a restore into a new release**; the data directory is never upgraded in place. See [Upgrading from 4.x](#upgrading-from-4x)
 - **Give every table a primary key**: without one, `UPDATE` and `DELETE` do not replicate. Prefer `uuid` keys. See [Primary keys](#primary-keys)
-- **`CREATE INDEX CONCURRENTLY` is refused** (it does not replicate); use plain `CREATE INDEX`. See [Schema Changes](#schema-changes-ddl)
+- **Schema changes that would not replicate are refused**: `CREATE INDEX CONCURRENTLY` (use plain `CREATE INDEX`) and any DDL with Spock's DDL settings switched off. See [Schema Changes](#schema-changes-ddl)
 - **The application's own functions are refused in constraints, index expressions, generated columns and always-on triggers**; use ordinary triggers. See [Functions in constraints, indexes and generated columns](#functions-in-constraints-indexes-and-generated-columns)
 - **Conflict resolution is last-update-wins**, and unique constraints other than the primary key are checked per node. See [Unique constraints and conflicts](#unique-constraints-and-conflicts)
 - **Never restore a single node's volume snapshot**; rebuild the node or restore a backup. See [Rebuilding a node](#rebuilding-a-node)
-- **After a password change, redeploy the nodes, then PgBouncer.** See [Rotating passwords](#rotating-passwords)
+- **After a password change, redeploy the nodes and PgBouncer together**, then switch applications. See [Rotating passwords](#rotating-passwords)
 - **The GVC must contain every location you list** (it may contain more)
 - **Use at least 3 replicas per location** in production, and at least 2 for upgrades without a write interruption: with one node per location, writes stop for about a minute while it restarts
 - **Surviving a location loss needs your application in at least 2 locations**: clients reach only their own location's PgBouncer. See [Resiliency](#resiliency)

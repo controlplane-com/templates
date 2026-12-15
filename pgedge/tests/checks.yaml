@@ -347,6 +347,25 @@ checks:
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index "$T"_p on "$T" (v)" >/dev/null 2>&1 && echo PLAIN_ACCEPTED
     expect:
       stdout: "(?s)CREATE INDEX CONCURRENTLY does not replicate.*^PLAIN_ACCEPTED$"
+  - id: refuses-unreplicated-ddl
+    description: >-
+      DDL from the application user with spock.enable_ddl_replication switched off in its session is
+      refused (it would change one node only), while the same statement with the setting left on is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="urd_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "set spock.enable_ddl_replication = off; create table "$T"_off (id int primary key)" 2>&1 | grep -m1 -o 'would change this node only'
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_on (id int primary key)" >/dev/null 2>&1 && echo ON_ACCEPTED
+    expect:
+      stdout: "(?s)^would change this node only$.*^ON_ACCEPTED$"
   - id: refuses-app-functions-in-copied-code
     description: >-
       A CHECK constraint that calls a function the application defined, or a built-in that runs SQL text,

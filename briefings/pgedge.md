@@ -73,6 +73,13 @@ serves applications only while it is in sync. 4.x and older move to 5.0.0 by bac
   holds a node whose data major differs from the image. pgEdge's own rolling path (Zodan add-node on the new
   major, retire old nodes) does not fit this chart: every node shares one `image`. A future major could add a
   per-location image override to allow it.
+- **App DDL with `spock.enable_ddl_replication`/`include_ddl_repset`/`allow_ddl_from_functions` off is refused**
+  (event trigger; CI `refuses-unreplicated-ddl`). The restore job opens an admin-only window
+  (`pgedge.unreplicated_ddl_window`, unlogged, closed on exit, lapses at the job deadline) to apply the schema per node.
+- Nodes run PostgreSQL under a bash PID 1: SIGTERM → fast shutdown (no crash recovery after a rollout); if the
+  background daemon dies, PostgreSQL is stopped and the container restarts. `/dev/shm` is a scratch volume.
+- Rotation: redeploy nodes and PgBouncer together; the old password works until PgBouncer restarts, then about a
+  minute of mixed failures while old and new PgBouncer replicas overlap (sequential redeploys gave ~10 min).
 - **No-PK tables are accepted** (AutoDDL puts them in `default_insert_only`): UPDATE/DELETE diverge silently. README only.
 - **Non-PK UNIQUE** is per node: concurrent same-value inserts on two nodes diverge (exception_log). README only.
 - **Never restore one node's snapshot;** it rebuilds over it. Bucket write access = database write access.
@@ -83,3 +90,18 @@ serves applications only while it is in sync. 4.x and older move to 5.0.0 by bac
 - Changing `replicas`/`locations` restarts every node first (topology lives in the chart secret); removed nodes are
   forgotten ~10 min after each node's own restart.
 - No PgBouncer admin console (no `admin_users`/`stats_users`) since 5.0.0.
+
+## Known minor items (future versions)
+- PgBouncer and HAProxy autoscale on `rps`, which TCP traffic may not drive; `maxReplicas` likely inert.
+- `max_connections=300` is fixed; many locations × PgBouncer replicas × `defaultPoolSize` can exceed it on the
+  node every location falls back to. No render-time check.
+- `shared_buffers`/`effective_cache_size` are not sized from the memory limit; `minMemory` 1Gi vs 4Gi limit.
+- Node startup window is ~310 s (readiness 10 + 30×10); a crash recovery longer than ~240 s can loop.
+- No `idle_in_transaction_session_timeout` / PgBouncer `idle_transaction_timeout`.
+- Restore downloads the whole archive to ephemeral `/tmp` with no space check.
+- initdb locale comes from the image; pin a builtin locale in a future major.
+- slots/wal_senders/worker_processes (40) are set at initdb only; ~40-node ceiling, no render check.
+- `spock.exception_log` is never pruned; `daemon.err` grows; wait-for-own-address loop is silent.
+- cpu:minCpu default is exactly 4:1; raising `maxCpu` alone is rejected by the API at install.
+- Backups dump from locations[0] node-0, the node serving that location.
+- HAProxy can reveal the whole app secret (needs only `username`); the app can stall a join with table locks.

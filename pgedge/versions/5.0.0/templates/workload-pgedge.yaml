@@ -68,6 +68,10 @@ spec:
         successThreshold: 1
         timeoutSeconds: 5
       volumes:
+        {{- /* /dev/shm is 64 MiB on the platform; PostgreSQL's parallel queries
+               allocate their shared memory there. A scratch volume is sized by the node. */}}
+        - path: /dev/shm
+          uri: scratch://shm
         - path: /pgvol
           recoveryPolicy: retain
           uri: cpln://volumeset/{{ include "pgedge.volume.name" . }}

@@ -458,6 +458,35 @@ BEGIN
   END IF;
 END $$;
 GRANT EXECUTE ON FUNCTION pgedge.refuse_concurrent_index() TO PUBLIC;
+-- Schema changes made with Spock's DDL settings switched off in a session would
+-- exist on one node only: the schemas diverge, and a constraint on one node can
+-- stop it applying its peers' rows. The restore job applies the schema to each
+-- node itself with replication off; it opens a window here (admin only) first.
+CREATE UNLOGGED TABLE IF NOT EXISTS pgedge.unreplicated_ddl_window (until timestamptz NOT NULL);
+REVOKE ALL ON pgedge.unreplicated_ddl_window FROM PUBLIC;
+CREATE OR REPLACE FUNCTION pgedge.unreplicated_ddl_allowed() RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM pgedge.unreplicated_ddl_window WHERE until > now())
+$$;
+REVOKE ALL ON FUNCTION pgedge.unreplicated_ddl_allowed() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pgedge.unreplicated_ddl_allowed() TO PUBLIC;
+CREATE OR REPLACE FUNCTION pgedge.refuse_unreplicated_ddl() RETURNS event_trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE s text;
+BEGIN
+  IF current_setting('is_superuser') = 'on' THEN RETURN; END IF;
+  FOREACH s IN ARRAY ARRAY['spock.enable_ddl_replication', 'spock.include_ddl_repset', 'spock.allow_ddl_from_functions'] LOOP
+    IF coalesce(current_setting(s, true), 'on') NOT IN ('on', 'true', '1', 'yes')
+       AND NOT pgedge.unreplicated_ddl_allowed() THEN
+      RAISE EXCEPTION 'pgedge: % with % off would change this node only', tg_tag, s
+        USING HINT = format('Leave %s on (RESET %s); schema changes replicate to every node (README, "Schema Changes").', s, s);
+    END IF;
+  END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION pgedge.refuse_unreplicated_ddl() TO PUBLIC;
+DROP EVENT TRIGGER IF EXISTS pgedge_refuse_unreplicated_ddl;
+CREATE EVENT TRIGGER pgedge_refuse_unreplicated_ddl ON ddl_command_start
+  EXECUTE FUNCTION pgedge.refuse_unreplicated_ddl();
 DROP EVENT TRIGGER IF EXISTS pgedge_refuse_concurrent_index;
 CREATE EVENT TRIGGER pgedge_refuse_concurrent_index ON ddl_command_start
   WHEN TAG IN ('CREATE INDEX', 'DROP INDEX')
@@ -1096,7 +1125,33 @@ SQL
     done
   done
 ) &
+DAEMON_PID=$!
 
+# --- PostgreSQL, supervised --------------------------------------------------------
+# This shell stays PID 1. A stop signal becomes a FAST shutdown (SIGINT): the
+# platform's SIGTERM would otherwise be a smart shutdown that waits for every
+# open session (a backup, a peer's join, an idle client) until the grace period
+# runs out, and the next start would begin with crash recovery. The daemon above
+# is part of the node (gate, rebuild detection, sequence alignment): if it ever
+# ends while PostgreSQL runs, PostgreSQL is stopped so the container restarts.
 echo "${PG_BIN}" > "${SERVING}"
-log "handing off to PostgreSQL"
-exec "${PG_BIN}/postgres" -D "${PGDATA}" "${SERVER_OPTS[@]}"
+log "starting PostgreSQL"
+"${PG_BIN}/postgres" -D "${PGDATA}" "${SERVER_OPTS[@]}" &
+PG_PID=$!
+STOPPING=""
+DAEMON_LOST=""
+trap 'STOPPING=1; kill -INT "${PG_PID}" 2>/dev/null || true' TERM INT
+while kill -0 "${PG_PID}" 2>/dev/null; do
+  if [ -z "${STOPPING}" ] && ! kill -0 "${DAEMON_PID}" 2>/dev/null; then
+    warn "the node's background process ended; stopping PostgreSQL so the node restarts"
+    STOPPING=1; DAEMON_LOST=1
+    kill -INT "${PG_PID}" 2>/dev/null || true
+  fi
+  sleep 2 & wait $! || true
+done
+PG_RC=0
+wait "${PG_PID}" || PG_RC=$?
+kill "${DAEMON_PID}" 2>/dev/null || true
+log "PostgreSQL stopped (exit ${PG_RC})"
+[ -z "${DAEMON_LOST}" ] || exit 1
+exit "${PG_RC}"

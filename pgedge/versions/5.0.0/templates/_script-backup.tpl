@@ -68,6 +68,11 @@ for i in "${!LOCS[@]}"; do
   done
 done
 
+# A streamed S3 upload is cut into at most 10,000 parts: 64 MiB parts allow a
+# dump of up to 640 GiB (the default 8 MiB stops near 78 GiB); 2 parts in
+# flight keep the job's memory use near 128 MiB.
+export AWS_CONFIG_FILE=/tmp/pgedge-aws-config
+printf '[default]\ns3 =\n  multipart_chunksize = 64MB\n  max_concurrent_requests = 2\n' > "${AWS_CONFIG_FILE}"
 store_put() {   # stdin -> object $1
   case "${BACKUP_PROVIDER}" in
     aws) aws s3 cp --only-show-errors - "s3://${BACKUP_BUCKET}/$1" ;;
@@ -262,6 +267,17 @@ for n in "${NODES[@]}"; do
   [ "${cnt}" = "0" ] || die "node ${n} already has ${cnt} object(s) (tables, views, sequences, functions, types or schemas) in '${PG_DATABASE}'. Restore only into an empty database: install a new release, or drop them on EVERY node first."
 done
 log "preflight OK: ${#NODES[@]} node(s) reachable, database empty on all"
+
+# The nodes refuse application DDL with replication switched off unless an
+# administrator opens a window for it; this job applies the schema per node.
+# The window closes when the job ends, and lapses by itself at its deadline.
+WINDOW_SQL="DELETE FROM pgedge.unreplicated_ddl_window;"
+close_window() { for n in "${NODES[@]}"; do q "${n}" "${WINDOW_SQL}" >/dev/null 2>&1 || true; done; }
+trap close_window EXIT
+for n in "${NODES[@]}"; do
+  q "${n}" "${WINDOW_SQL} INSERT INTO pgedge.unreplicated_ddl_window VALUES (now() + interval '{{ .Values.backup.activeDeadlineSeconds | int }} seconds');" >/dev/null \
+    || die "could not prepare ${n} for the restore"
+done
 
 # 1. Schema on EVERY node (DDL replication is off in this job's sessions):
 #    extensions as the superuser, then everything else owned by the app user.

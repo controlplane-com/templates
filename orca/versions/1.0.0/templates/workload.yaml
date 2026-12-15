@@ -1,0 +1,102 @@
+{{- include "orca.validate" . }}
+{{- include "orca.validateSandbox" . }}
+kind: workload
+name: {{ include "orca.name" . }}
+description: Remote Orca server (orca-ide serve) for coding agents
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "orca.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  identityLink: //identity/{{ include "orca.identity.name" . }}
+  containers:
+    - name: orca
+      image: {{ .Values.image | quote }}
+      command: /bin/sh
+      args:
+        - -c
+        - {{ include "orca.script.start" . | include "orca.inlineScript" | quote }}
+      inheritEnv: false
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      env:
+        - name: ORCA_CHART_VERSION
+          value: {{ .Values.orca.version | toString | quote }}
+        - name: ORCA_CHART_SHA256
+          value: {{ .Values.orca.sha256 | toString | quote }}
+        - name: ORCA_CHART_AGENTS
+          value: {{ join " " .Values.orca.agents | quote }}
+      ports:
+        # The Orca runtime: WebSocket with Orca's own end-to-end encryption, for paired clients only.
+        - number: 6768
+          protocol: http
+      volumes:
+        # HOME of the server's user: pairing identity, paired devices, agent logins, repositories,
+        # the Orca server itself and the agent CLIs.
+        - path: /home/orca
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "orca.volumeset.name" . }}
+      # Orca has no HTTP health endpoint, so both probes check the runtime port in the container. A replica
+      # that never becomes ready is restarted after about 10 + 30 x 15 = 460 s, which covers a first start
+      # that downloads the server and installs the agent CLIs.
+      readinessProbe:
+        tcpSocket:
+          port: 6768
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 3
+      livenessProbe:
+        tcpSocket:
+          port: 6768
+        initialDelaySeconds: 300
+        periodSeconds: 30
+        failureThreshold: 5
+        successThreshold: 1
+        timeoutSeconds: 5
+  # Exactly one replica, always: Orca has no clustering (local SQLite, in-process terminals and agents,
+  # one pairing identity). A second replica would be a second, unrelated server.
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 30
+  {{- /* maxUnavailableReplicas is not set: the API drops it on a stateful workload. The rest is what the API backfills. */}}
+  rolloutOptions:
+    minReadySeconds: 0
+    scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
+  firewallConfig:
+    external:
+      {{- if .Values.publicAccess.enabled }}
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      inboundAllowCIDR: []
+      {{- end }}
+      inboundBlockedCIDR: []
+      # Agents clone and push repositories, install packages and call their model APIs.
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []
+      {{- end }}

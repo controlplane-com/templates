@@ -1,0 +1,22 @@
+kind: volumeset
+name: {{ include "orca.volumeset.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+description: Orca server home (pairing identity, agent logins, repositories and worktrees)
+tags: {{- include "orca.tags" . | nindent 4 }}
+spec:
+  # Orca needs a local disk: Unix sockets and SQLite shared memory fail on network filesystems.
+  fileSystemType: ext4
+  initialCapacity: {{ .Values.volumeset.capacity }}
+  {{- if .Values.volumeset.autoscaling.enabled }}
+  autoscaling:
+    maxCapacity: {{ .Values.volumeset.autoscaling.maxCapacity }}
+    minFreePercentage: {{ .Values.volumeset.autoscaling.minFreePercentage }}
+    scalingFactor: {{ .Values.volumeset.autoscaling.scalingFactor }}
+  {{- end }}
+  performanceClass: general-purpose-ssd
+  snapshots:
+    createFinalSnapshot: true
+    retentionDuration: {{ .Values.backup.retention | quote }}
+    {{- if .Values.backup.enabled }}
+    schedule: {{ .Values.backup.schedule | quote }}
+    {{- end }}

@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../.schema/catalog.v1.schema.json
+apiVersion: catalog.controlplane.com/v1
+kind: TemplateCatalogEntry
+
+title: Orca
+category: ai
+topology: single
+
+summary: >-
+  A Remote Orca Server for the Orca agent IDE (MIT): one always-on workload that keeps your
+  projects, git worktrees, terminals, Claude Code and Codex agents and their logins on a
+  snapshotted volume, so agents keep working while your laptop sleeps. The Orca desktop and mobile
+  apps pair with it through an end-to-end encrypted link; private by default. Optionally, each Orca
+  workspace gets its own Control Plane sandbox, isolated by gVisor.
+
+keywords:
+  - agent ide
+  - coding agents
+  - claude code
+  - codex
+  - parallel agents
+  - git worktrees
+  - remote dev server
+  - ai coding
+  - orca serve
+  - orca-ide
+  - remote orca server
+  - per-workspace environment
+  - sandbox
+  - gvisor
+  - cloud dev environment
+
+useCases:
+  - Keep coding agents running in the cloud when the laptop sleeps or goes offline
+  - Steer Claude Code and Codex agents from a phone
+  - Run many agents in parallel, each in its own git worktree, on a server sized for it
+  - Give each feature branch its own isolated sandbox for an agent to work in
+  - Share one always-on agent workspace between your desktop and mobile apps
+
+alternativeTo:
+  - Conductor
+  - Cursor background agents
+  - Codex cloud
+  - Claude Code on the web
+
+pickInsteadIf:
+  - need: a personal AI assistant you chat with over Telegram, Slack or WhatsApp
+    template: openclaw
+  - need: a self-hosted agent with its own terminal backend and no desktop app
+    template: hermes-agent
+  - need: build LLM apps visually as flows instead of driving coding agents
+    template: langflow
+
+related:
+  - template: gitea
+    relation: companion
+    note: Self-hosted git server for the repositories the agents clone and push
+  - template: openclaw
+    relation: alternative
+    note: Always-on AI assistant reached from chat apps rather than an agent IDE
+
+prerequisites:
+  - kind: other
+    required: false
+    when: workspaceSandbox.enabled
+    valuesPath: workspaceSandbox.gvc
+    description: Control Plane Sandboxes enabled for the org (its sandbox GVC, on oci-us-ashburn-1); the recipe also needs bash, git, jq and the cpln CLI on your computer.

@@ -1,0 +1,26 @@
+Orca server: {{ include "orca.name" . }} in GVC {{ .Values.global.cpln.gvc }}
+
+The first start downloads the Orca server {{ .Values.orca.version }} and installs the agent CLIs (a few minutes).
+
+Pair the Orca desktop app (Settings > Remote Orca Servers > Add server) with a link from:
+{{- if .Values.publicAccess.enabled }}
+  cpln workload exec {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }} -- orca pair --address wss://CANONICAL_HOST
+  (CANONICAL_HOST: status.canonicalEndpoint of `cpln workload get {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }}`, without https://)
+{{- else }}
+  cpln port-forward {{ include "orca.name" . }} 6768:6768 --gvc {{ .Values.global.cpln.gvc }}     # keep it running
+  cpln workload exec {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }} -- orca pair --address ws://127.0.0.1:6768
+{{- end }}
+The link is a password: whoever holds it gets the server's terminals and agent logins.
+
+Sign the agents in on the server (once; the logins stay on the volume):
+  cpln workload connect {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }}
+  orca account add --agent claude
+{{- if .Values.workspaceSandbox.enabled }}
+
+Per-workspace sandboxes: worker {{ include "orca.ws.name" . }} in GVC {{ .Values.workspaceSandbox.gvc }}.
+Put the recipe from the README (files/recipe) in your repository and set scripts/orca-cpln/cpln.env to:
+  ORCA_CPLN_ORG=ORG_NAME
+  ORCA_CPLN_SANDBOX_GVC={{ .Values.workspaceSandbox.gvc }}
+  ORCA_CPLN_WORKER={{ include "orca.ws.name" . }}
+  ORCA_CPLN_MEMORY_MB=3072
+{{- end }}

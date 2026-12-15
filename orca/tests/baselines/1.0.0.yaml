@@ -1,0 +1,8 @@
+# orca 1.0.0 — the default production shape: one private server with both agent CLIs, default resources
+# and a 20 GiB volume with daily snapshots. No prerequisites. Workspace sandboxes stay off: they need
+# the org's sandbox GVC, which the runner cannot address (no placeholder, and it reads resources only
+# from the CI GVC), so the sandbox path is proven in the live test round instead.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+values: {}

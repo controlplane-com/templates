@@ -1,0 +1,55 @@
+# ─── Image ────────────────────────────────────────────────────────────────────
+# Official Node base image; the Orca server itself is installed from the official release tarball below.
+image: node:24.24.0-bookworm # full Debian variant (not -slim or -alpine): Orca and the agents need git, ssh and curl
+
+# ─── Orca server ──────────────────────────────────────────────────────────────
+orca:
+  version: "1.4.310" # Orca release to install; keep your desktop and mobile apps close to it
+  sha256: "3625836afe41d7b28acff6ef5610261963e7de4613a8aeec3dba2ed6f87668ff" # orca-server-linux-x64.tar.gz of that release (orca-server-sha256sums.txt)
+  agents: # coding-agent CLIs installed on first start (they update themselves after); allowed: claude, codex
+    - claude
+    - codex
+
+# ─── Resources ────────────────────────────────────────────────────────────────
+resources:
+  minCpu: 500m # keep maxCpu at most 4x minCpu (stateful workload)
+  minMemory: 1Gi
+  maxCpu: 2000m
+  maxMemory: 4Gi # each running agent uses about 300-600 MiB; raise it for many parallel agents
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+volumeset:
+  capacity: 20 # GiB (minimum 10): server state, agent logins, repositories and worktrees
+  autoscaling:
+    enabled: false
+    maxCapacity: 100 # GiB
+    minFreePercentage: 10
+    scalingFactor: 1.2
+
+# ─── Snapshots ────────────────────────────────────────────────────────────────
+backup:
+  enabled: true # scheduled snapshots of the home volume; they hold agent logins and pairing keys, so treat them as secrets
+  schedule: "0 3 * * *" # cron, UTC; at most hourly (a single fixed minute)
+  retention: 7d # how long each snapshot is kept
+
+# ─── Access ───────────────────────────────────────────────────────────────────
+publicAccess:
+  enabled: false # serve wss://<canonical endpoint> to the desktop and mobile apps; off = pair through cpln port-forward
+
+internalAccess:
+  type: none # none | same-gvc | same-org | workload-list
+  workloads: [] # used only with workload-list
+  # workloads:
+  #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+# ─── Per-workspace sandboxes ──────────────────────────────────────────────────
+# A worker sandbox in your org's sandbox GVC; the bundled recipe (files/recipe) opens one session per Orca workspace on it.
+workspaceSandbox:
+  enabled: false
+  gvc: "" # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name
+  identity: "" # an identity in the sandbox GVC the worker runs as; "" = one the template creates, with no access
+  maxWorkspaces: 2 # workspaces at once (1-500); each needs the recipe's memory (3072 MB) plus 256 MB of the worker
+  scaleToZeroDelay: 300 # idle seconds before the worker sleeps (30-3600); a running workspace keeps it awake
+  worker:
+    cpu: "4"
+    memory: 8Gi # orgs with a 4 GiB per-workload quota: 4Gi with maxWorkspaces: 1

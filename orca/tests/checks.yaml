@@ -1,0 +1,104 @@
+# Feature checks for the orca template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}.
+#
+# The checks run in the server container. `cpln workload exec` runs as root, so each script drops to
+# uid 1000 (the server's user) with setpriv. Pairing is proven without a desktop app: the orca-ide CLI
+# is itself a client (`environment add --pairing-code`, then `--environment`), run under a separate
+# HOME on the volume so the pairing it saves survives an upgrade. The runner reads any {word} as a
+# placeholder, so the scripts use $VAR, never brace forms, and no regex repetition counts.
+checks:
+  - id: server-up
+    description: >-
+      The installed Orca server reports the release in orca.version, and orca-ide serve runs as uid 1000.
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        v=$(orca --version 2>&1 | head -n 1)
+        uid=""
+        for d in /proc/[0-9]*; do
+          if tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'orca-ide serve'; then
+            uid=$(awk '/^Uid:/ { print $2 }' "$d/status"); break
+          fi
+        done
+        case "$v" in
+          *"$ORCA_CHART_VERSION"*) [ "$uid" = 1000 ] && echo "SERVER_OK" || echo "SERVER_BAD uid=$uid" ;;
+          *) echo "SERVER_BAD version=$v want=$ORCA_CHART_VERSION" ;;
+        esac
+    expect:
+      stdout: "^SERVER_OK$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: runtime-websocket
+    description: >-
+      The runtime port answers a WebSocket upgrade with 101 Switching Protocols, which only a live
+      WebSocket server sends (a closed port gives 000, an HTTP-only server 4xx).
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        code=$(curl -s -o /dev/null -w '%{''http_code}' --max-time 3 --http1.1 \
+          -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+          -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://127.0.0.1:6768/ || true)
+        echo "WS_CODE $code"
+    expect:
+      stdout: "^WS_CODE 101$"
+
+  - id: agents-installed
+    description: Every agent CLI in orca.agents runs for uid 1000 from the server's PATH.
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        out=""
+        for a in $ORCA_CHART_AGENTS; do
+          v=$(setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/home/orca \
+            PATH=/home/orca/.npm-global/bin:/usr/local/bin:/usr/bin:/bin "$a" --version 2>&1 | head -n 1)
+          case "$v" in *[0-9].[0-9]*) out="$out $a=ok" ;; *) out="$out $a=BAD($v)" ;; esac
+        done
+        case "$out" in *BAD*) echo "AGENTS_BAD$out" ;; *) echo "AGENTS_OK$out" ;; esac
+    expect:
+      stdout: "^AGENTS_OK"
+      notStdout: "BAD"
+
+  - id: pair-and-rpc
+    description: >-
+      orca pair mints a link, a separate orca-ide client pairs with it over the runtime port, and a routed
+      command answers from the server (its platform, linux). The client is named after this version.
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        name="e2e-$(echo '{version}' | tr . -)"
+        ch=/home/orca/.e2e-clients/$name
+        mkdir -p "$ch" && chown -R 1000:1000 /home/orca/.e2e-clients
+        client() { setpriv --reuid=1000 --regid=1000 --clear-groups env HOME="$ch" /home/orca/.orca-server/current/bin/orca-ide "$@"; }
+        if ! client environment show --environment "$name" > /dev/null 2>&1; then
+          link=$(orca pair --address ws://127.0.0.1:6768 2>&1 | grep -o 'orca://pair?code=[^[:space:]"]*' | head -n 1)
+          [ -n "$link" ] || { echo "PAIR_BAD no link"; exit 0; }
+          client environment add --name "$name" --pairing-code "$link" > /dev/null 2>&1 || { echo "PAIR_BAD add refused"; exit 0; }
+        fi
+        out=$(client host name --environment "$name" --json 2>&1)
+        case "$out" in *linux*) echo "PAIR_OK" ;; *) echo "PAIR_BAD $(echo "$out" | head -c 200)" ;; esac
+    expect:
+      stdout: "^PAIR_OK$"
+    timeoutSeconds: 180
+
+  - id: pairing-survives
+    description: >-
+      The client paired on the first-installed version still reaches the server, which proves the server
+      identity and its paired-device registry survived on the volume (a reset identity refuses it).
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        name="e2e-$(echo '{installed_version}' | tr . -)"
+        ch=/home/orca/.e2e-clients/$name
+        out=$(setpriv --reuid=1000 --regid=1000 --clear-groups env HOME="$ch" \
+          /home/orca/.orca-server/current/bin/orca-ide host name --environment "$name" --json 2>&1)
+        case "$out" in *linux*) echo "SURVIVED_OK" ;; *) echo "SURVIVED_BAD $(echo "$out" | head -c 200)" ;; esac
+    expect:
+      stdout: "^SURVIVED_OK$"
+    timeoutSeconds: 120

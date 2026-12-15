@@ -1,0 +1,349 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: Orca
+# One stateful server and one volume, with no location handling: every other location would run a
+# separate, unrelated Orca server with its own identity.
+gvc:
+  minLocations: 1
+  maxLocations: 1
+
+steps:
+  - id: server
+    title: Server
+    description: The Orca release, the coding agents installed with it, and the server's compute and storage.
+    sections:
+      - title: Orca
+        docs: "#server"
+        fields:
+          - path: orca.agents
+            type: list
+            label: Coding agents
+            unique: true
+            widget: tags
+            description: >-
+              Agent CLIs installed on the server's first start; they keep themselves up to date after. You
+              sign each one in on the server after install, with your own account.
+            item:
+              type: enum
+              options:
+                - value: claude
+                  label: Claude Code
+                - value: codex
+                  label: Codex
+          - path: orca.version
+            type: string
+            label: Orca release
+            required: true
+            advanced: true
+            pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+            patternMessage: Enter a release number such as 1.4.310, without a leading v.
+            description: Keep your desktop and mobile apps close to it; an app too far apart reports an incompatible protocol version.
+          - path: orca.sha256
+            type: string
+            label: Release checksum (SHA-256)
+            required: true
+            advanced: true
+            pattern: '^[0-9a-f]{64}$'
+            patternMessage: Enter the 64-character lowercase SHA-256.
+            description: >-
+              The `orca-server-linux-x64.tar.gz` line of the release's `orca-server-sha256sums.txt`. Change it
+              together with the release; with a wrong checksum the server does not start.
+          - path: image
+            type: string
+            format: image
+            label: Base image
+            required: true
+            advanced: true
+            description: A full Debian-based Node image (not `-slim` or `-alpine`) on amd64, with a uid 1000 user.
+            suggestions: ["node:24.24.0-bookworm"]
+        rules:
+          - rule: self.orca.version.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$')
+            mirrors: orca.validate
+            paths: [orca.version]
+            message: Enter a release number such as 1.4.310, without a leading v.
+          - rule: self.orca.sha256.matches('^[0-9a-f]{64}$')
+            mirrors: orca.validate
+            paths: [orca.sha256]
+            message: Enter the 64-character lowercase SHA-256 of orca-server-linux-x64.tar.gz for this release.
+          - rule: self.orca.agents.all(a, a in ['claude', 'codex']) && isUnique(self.orca.agents)
+            mirrors: orca.validate
+            paths: [orca.agents]
+            message: List each of claude and codex at most once.
+          - rule: oldSelf == null || self.orca.version == oldSelf.orca.version || self.orca.sha256 != oldSelf.orca.sha256
+            severity: warning
+            paths: [orca.sha256]
+            message: >-
+              The release changed but the checksum did not. Set the checksum of the new release, or the server
+              will not start.
+          - rule: oldSelf == null || self.orca.version == oldSelf.orca.version
+            severity: info
+            paths: [orca.version]
+            message: >-
+              Changing the release restarts the server, which stops every running agent and terminal; paired
+              apps reconnect when it is back. Pairings and agent logins are kept.
+      - title: Resources and storage
+        docs: "#resources-and-storage"
+        fields:
+          - path: resources
+            type: resources
+            label: Resources
+            required: true
+            maxRatio: 4
+            cpu: { min: 250m }
+            memory: { min: 512Mi }
+            description: >-
+              One stateful replica. Each running agent uses about 300-600 MiB of memory; raise the maximum for
+              many parallel agents.
+          - path: volumeset.capacity
+            type: integer
+            label: Initial capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            description: The server's home directory, with its state, agent logins, repositories and worktrees.
+            help: >-
+              The initial capacity sizes only new volumes: an existing volume keeps its size and grows only
+              through automatic growth. Uninstalling deletes the volume set with everything on it.
+            docs: "/reference/volumeset#capacity-and-billing"
+            suggestions: [10, 20, 50, 100, 250]
+          - path: backup.retention
+            type: string
+            format: retention
+            label: Snapshot retention
+            required: true
+            description: How long each snapshot is kept, the final one taken at uninstall included.
+            suggestions: [7d, 14d, 30d]
+        rules:
+          - rule: self.volumeset.capacity >= 10
+            mirrors: orca.validate
+            paths: [volumeset.capacity]
+            message: Use at least 10 GiB.
+          - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
+            paths: [volumeset.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+      - id: autoscaling
+        title: Grow the volume automatically
+        toggle: volumeset.autoscaling.enabled
+        docs: "/reference/volumeset#autoscaling"
+        fields:
+          - path: volumeset.autoscaling.maxCapacity
+            type: integer
+            label: Maximum capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [50, 100, 250, 500, 1000]
+          - path: volumeset.autoscaling.minFreePercentage
+            type: integer
+            label: Scale up below this free space
+            unit: "%"
+            min: 1
+            max: 100
+            required: true
+            suggestions: [10, 20, 30]
+          - path: volumeset.autoscaling.scalingFactor
+            type: number
+            label: Scaling factor
+            min: 1.1
+            step: 0.1
+            required: true
+            suggestions:
+              - { value: 1.1, label: "1.1×" }
+              - { value: 1.2, label: "1.2× (default)" }
+              - { value: 1.5, label: "1.5×" }
+              - { value: 2, label: "2×" }
+        rules:
+          - rule: self.volumeset.autoscaling.maxCapacity >= self.volumeset.capacity
+            mirrors: orca.validate
+            paths: [volumeset.autoscaling.maxCapacity]
+            message: The maximum capacity must be at least the initial capacity.
+      - id: backup
+        title: Scheduled snapshots
+        toggle: backup.enabled
+        description: >-
+          Platform-managed snapshots of the home volume, with no bucket needed. They hold agent logins and the
+          server's pairing keys, so treat them as secrets.
+        docs: "/reference/volumeset#snapshots"
+        fields:
+          - path: backup.schedule
+            type: string
+            format: cron
+            label: Schedule (UTC)
+            widget: cron
+            required: true
+        rules:
+          - rule: >-
+              self.backup.schedule == null || self.backup.schedule == '' ||
+              self.backup.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$')
+            mirrors: orca.validate
+            paths: [backup.schedule]
+            message: >-
+              Snapshots cannot run more often than hourly: use a single fixed minute, for example
+              "0 3 * * *" for daily at 03:00 UTC.
+
+  - id: access
+    title: Access
+    description: How the Orca desktop and mobile apps reach the server, and which workloads can connect to it.
+    sections:
+      - id: public
+        title: Public endpoint
+        toggle: publicAccess.enabled
+        docs: "#connecting"
+        description: >-
+          Serves the server on the public endpoint (`wss://`), for the desktop and mobile apps; the mobile app
+          needs it. Without it, pair the desktop app through `cpln port-forward`.
+        fields:
+          - type: note
+            severity: warning
+            text: >-
+              Orca calls Remote Servers beta. On the public endpoint, a pairing link is the only credential:
+              anyone holding one gets the server's terminals and your agent logins. Revoke a link with
+              `orca pair revoke`.
+      - title: Other workloads
+        fields:
+          - path: internalAccess.type
+            type: enum
+            label: Who can connect
+            widget: cards
+            required: true
+            description: Only paired Orca clients get past the connection; firewall changes take from about 30 seconds to 10 minutes.
+            options:
+              - value: none
+                label: Nobody
+                description: No workload can connect over the internal network.
+              - value: same-gvc
+                label: Same GVC
+                description: Any workload in this GVC.
+              - value: same-org
+                label: Same org
+                description: Any workload in this org.
+              - value: workload-list
+                label: Specific workloads
+                description: Only the workloads listed below.
+          - path: internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            required: true
+            when: self.internalAccess.type == 'workload-list'
+            widget: tags
+            item:
+              type: ref
+              ref: { kind: workload, gvc: any, format: relativeLink, mustExist: warning }
+        rules:
+          - when: self.internalAccess.type == 'workload-list'
+            rule: size(self.internalAccess.workloads) > 0
+            mirrors: orca.validate
+            paths: [internalAccess.workloads]
+            message: List at least one workload.
+
+  - id: sandboxes
+    title: Workspace sandboxes
+    description: Optional Control Plane sandboxes, one per Orca workspace, opened by a recipe on your computer.
+    rules:
+      - rule: oldSelf == null || !oldSelf.workspaceSandbox.enabled || self.workspaceSandbox.enabled
+        severity: info
+        paths: [workspaceSandbox.enabled]
+        message: >-
+          Turning this off deletes the worker and every workspace session on it, with any work not pushed
+          from them.
+    sections:
+      - id: workspace-sandbox
+        title: Per-workspace sandboxes
+        toggle: workspaceSandbox.enabled
+        docs: "#per-workspace-sandboxes"
+        description: >-
+          Creates a worker sandbox in your org's sandbox GVC. With the bundled recipe in a repository, Orca's
+          **Run on** picker opens one sandbox session per workspace, each running its own Orca server, isolated
+          by gVisor. The recipe runs on your computer under your own `cpln` login.
+        fields:
+          - type: note
+            text: >-
+              After install, set up the recipe from the README's **Per-workspace sandboxes** section. A running
+              workspace keeps the worker awake and billed; suspend or delete workspaces you are not using.
+              Workspaces always have internet access.
+          - path: workspaceSandbox.gvc
+            type: string
+            label: Sandbox GVC
+            required: true
+            pattern: '^[a-z][a-z0-9-]*$'
+            patternMessage: Use the GVC name only, lowercase letters, digits and dashes.
+            description: >-
+              Your org's sandbox GVC, where every sandbox runs, on the sandbox location (currently
+              `oci-us-ashburn-1`). `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name.
+          - path: workspaceSandbox.identity
+            type: string
+            label: Worker identity
+            pattern: '^[a-z][a-z0-9-]*[a-z0-9]$'
+            patternMessage: Use the identity's name only, lowercase letters, digits and dashes.
+            description: >-
+              An identity in the sandbox GVC for the worker to run as, to give workspaces its access. Empty, the
+              template creates an identity with no access.
+          - path: workspaceSandbox.maxWorkspaces
+            type: integer
+            label: Workspaces at once
+            required: true
+            min: 1
+            max: 500
+            suggestions: [1, 2, 4]
+            description: >-
+              A full worker refuses new workspaces. Each needs the recipe's session memory (3072 MB by default)
+              plus 256 MB of the worker's memory.
+          - path: workspaceSandbox.scaleToZeroDelay
+            type: integer
+            label: Idle time before the worker sleeps (seconds)
+            required: true
+            min: 30
+            max: 3600
+            advanced: true
+            suggestions: [300, 900, 3600]
+          - path: workspaceSandbox.worker
+            type: resources
+            label: Worker resources
+            required: true
+            advanced: true
+            description: One worker holds every workspace. Orgs with a 4 GiB per-workload quota use 4Gi with one workspace.
+            cpu: { min: 250m }
+            memory: { min: 512Mi }
+        rules:
+          - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.gvc != ''"
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.gvc]
+            message: Name your org's sandbox GVC.
+          - when: context.gvc != null
+            rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.gvc != context.gvc"
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.gvc]
+            message: Name your org's sandbox GVC, not the GVC Orca is installed in; a worker sandbox runs only in the sandbox GVC.
+          - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.identity == '' || self.workspaceSandbox.identity.matches('^[a-z][a-z0-9-]*[a-z0-9]$')"
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.identity]
+            message: Name an identity in the sandbox GVC, not a link.
+          - rule: "!self.workspaceSandbox.enabled || (self.workspaceSandbox.maxWorkspaces >= 1 && self.workspaceSandbox.maxWorkspaces <= 500)"
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.maxWorkspaces]
+            message: Use between 1 and 500 workspaces.
+          - rule: "!self.workspaceSandbox.enabled || (self.workspaceSandbox.scaleToZeroDelay >= 30 && self.workspaceSandbox.scaleToZeroDelay <= 3600)"
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.scaleToZeroDelay]
+            message: Use between 30 and 3600 seconds.
+          - rule: >-
+              !self.workspaceSandbox.enabled ||
+              (self.workspaceSandbox.maxWorkspaces * 3328 + 128) * 1048576 <= memoryBytes(self.workspaceSandbox.worker.memory)
+            mirrors: orca.validateSandbox
+            paths: [workspaceSandbox.maxWorkspaces]
+            message: >-
+              The worker's memory cannot hold this many workspaces: each takes the recipe's 3072 MB plus 256 MB,
+              and the worker keeps 128 MB. Raise the worker's memory (Advanced) or lower this.
+          - when: oldSelf != null && oldSelf.workspaceSandbox.enabled && self.workspaceSandbox.enabled
+            rule: >-
+              self.workspaceSandbox.worker.cpu == oldSelf.workspaceSandbox.worker.cpu &&
+              self.workspaceSandbox.worker.memory == oldSelf.workspaceSandbox.worker.memory &&
+              self.workspaceSandbox.maxWorkspaces == oldSelf.workspaceSandbox.maxWorkspaces
+            severity: info
+            paths: [workspaceSandbox.worker]
+            message: >-
+              Changing the worker restarts it, which ends every workspace session on it. Push work from the
+              workspaces first.

@@ -22,6 +22,15 @@ Umami Policy Name
 {{- end }}
 
 
+{{/*
+Render a shell script into container args: the platform expands $(VAR) and
+collapses $$ in args, so every $ is doubled and reaches the shell unchanged.
+*/}}
+{{- define "umami.inlineScript" -}}
+{{- . | replace "$" "$$" -}}
+{{- end }}
+
+
 {{/* Mode-aware Database Helpers */}}
 
 {{/*
@@ -83,6 +92,9 @@ value that both sides read.
 {{- end -}}
 {{- if .Values.resources.memory -}}
 {{- fail "umami: resources.memory was renamed to resources.maxMemory in 1.1.0 — the block exposes both a reservation and a limit, so the limit is named maxMemory beside minMemory" -}}
+{{- end -}}
+{{- if not (trim (toString ((.Values.admin).secretName | default ""))) -}}
+{{- fail "umami: admin.secretName must name a dictionary secret with the keys username and password (8 or more characters). Umami seeds the login admin/umami; on start the release renames it and sets this password before serving. Once the seeded login is gone the secret is never read. Create it with: cpln secret create-dictionary --name my-umami-admin --entry username=YOUR_NAME --entry password=YOUR_PASSWORD" -}}
 {{- end -}}
 {{- if not .Values.app.appSecretName -}}
 {{- fail "umami: app.appSecretName is required — the name of an opaque secret (encoding: plain) that must EXIST BEFORE INSTALL and hold the app secret. Create it with: printf '%s' \"$(openssl rand -base64 32)\" | cpln secret create-opaque --name my-umami-app-secret --encoding plain -f -" -}}

@@ -72,7 +72,9 @@ imports:
 steps:
   - id: umami
     title: Umami
-    description: The Umami image, its compute, the prerequisite app secret, the optional two-factor key, and the tracker paths.
+    description: >-
+      The Umami image, its compute, the prerequisite app and admin secrets, the optional two-factor key, and the
+      tracker paths.
     sections:
       - title: Server
         docs: "#application"
@@ -171,6 +173,62 @@ steps:
             mirrors: umami.validate
             paths: [app.appSecretName]
             message: The app secret is required.
+      - title: Admin login
+        description: >-
+          Umami seeds the login admin / umami in every new database. Before Umami serves, the release renames that
+          user and sets its password from this secret, so nobody can sign in with the published default.
+        fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'install'
+            text: >-
+              The admin secret must exist **before** you install. Until it exists, Umami stays unavailable, and its
+              logs name the secret it waits for.
+          - path: admin.secretName
+            type: ref
+            label: Admin secret
+            when: context.mode == 'install'
+            required: true
+            description: A dictionary secret with `username` and `password` (8 or more characters), the admin login.
+            help: >-
+              Read on start only while admin / umami still logs in. Change the password later in Umami (Settings,
+              Profile); editing the secret afterwards changes nothing. Usernames are stored in lowercase.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password]
+              create:
+                suggestName: "context.releaseName + '-umami-admin'"
+                hint: "Use a password of at least 8 characters, for example: openssl rand -hex 16"
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.3.0') < 0
+            textExpression: >-
+              'If the admin still signs in with admin / umami, this upgrade replaces that login from the dictionary
+              secret ' + self.admin.secretName + ' (keys username and password): create it before you upgrade, or
+              Umami stays unavailable until it exists. To use another secret, set admin.secretName in YAML. If you
+              already changed the admin password, nothing is read or changed.'
+            text: >-
+              If the admin still signs in with admin / umami, this upgrade replaces that login from the dictionary
+              secret named by admin.secretName (keys username and password): create it before you upgrade, or Umami
+              stays unavailable until it exists. If you already changed the admin password, nothing is read or
+              changed.
+          - type: note
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.3.0') >= 0
+            text: >-
+              The admin login was set on install; change its password in Umami (Settings, Profile).
+        rules:
+          - rule: self.admin.secretName.trim() != ''
+            mirrors: umami.validate
+            paths: [admin.secretName]
+            message: Name the admin secret, a dictionary secret with the keys username and password.
       - title: Two-factor authentication
         description: Lets users protect their login with an authenticator app. Optional; without the key, 2FA is unavailable.
         fields:
@@ -223,16 +281,20 @@ steps:
     fields:
       - type: note
         severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '3.3.0') < 0
         text: >-
-          Umami seeds a fixed `admin` / `umami` login. Install privately, change that password over
-          `cpln port-forward`, then turn on public access.
+          New installs are public since 3.3.0. This upgrade keeps the public access setting the release runs with;
+          turning it on publishes the dashboard (behind its login), the tracking script and the collect endpoint.
       - path: publicAccess.enabled
         type: boolean
         label: Serve on the public HTTPS endpoint
         description: >-
           The dashboard, the tracking script and the collect endpoint on the canonical endpoint. Tracking
-          collects nothing until browsers on your sites can reach it.
-        docs: "#first-run"
+          collects nothing until browsers on your sites can reach it; with it off, reach the dashboard with
+          `cpln port-forward`.
+        docs: "#connecting"
       - path: internalAccess.type
         type: enum
         label: Who can connect internally
@@ -538,6 +600,15 @@ yamlOnly:
 # keep the installed image instead. Claims the postgres import's own image migration (the import excludes
 # `image` and binds it in Database server), so the note names this chart's README section.
 migrations:
+  # 1.1.0 changed the default of publicAccess.enabled from true to false, and 3.3.0 back to true. A key that is
+  # not renamed carries only changed values, so a release on the old default would change exposure: keep what it
+  # runs.
+  - fromVersions: "<3.3.0"
+    to: publicAccess.enabled
+    valueExpr: self.publicAccess.enabled
+    note: >-
+      The release keeps its public access setting. New installs are public since 3.3.0, now that the admin login
+      comes from a secret.
   - fromVersions: ">=1.0.0 <2.0.0"
     to: postgres.image
     # has(): a values file from 1.x may leave the image out; every 1.x version defaulted it to postgres:18.

@@ -2,6 +2,8 @@ Umami {{ .Chart.Version }} is deploying as {{ include "umami.name" . }} in GVC {
 
   Status:   cpln workload get-deployments {{ include "umami.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Database: {{ include "umami.db.host" . }}:5432
+  Admin:    the username and password in secret {{ .Values.admin.secretName }} (replaces the seeded admin/umami
+            before Umami serves). Waiting? cpln logs '{gvc="{{ .Values.global.cpln.gvc }}", workload="{{ include "umami.name" . }}"} |= "admin-preseed"'
 {{- if .Values.postgresHA.enabled }}
 
 UPGRADING FROM 2.x? The database (postgres-highly-available 4.0.0) now accepts connections to its

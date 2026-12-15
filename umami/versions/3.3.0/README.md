@@ -1,5 +1,9 @@
 # Umami
 
+> **Upgrading from 3.2.0 or earlier:** new installs are public, and the seeded `admin` / `umami` login is replaced
+> from an admin secret before Umami serves; a release whose admin still uses `umami` needs that secret to start —
+> see [Upgrading from 3.2.0](#upgrading-from-320).
+>
 > **Upgrading from 2.x:** in HA mode the database members and etcd stop accepting connections from outside the
 > release, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
 >
@@ -9,7 +13,7 @@
 > start — see [Upgrading from 1.4.0](#upgrading-from-140). **From 1.3.x:** the database credentials are now a
 > secret you create before upgrading, under a **new** name — see [Upgrading from 1.3.x](#upgrading-from-13x).
 
-This app deploys [Umami](https://umami.is/) — a privacy-first, cookieless web and product analytics platform (a self-hosted Google Analytics alternative, MIT-licensed). It runs the stateless Umami v3 app tier backed by a PostgreSQL store, serving the analytics dashboard and the tracking endpoint on one port. The install is private by default; you publish it once the admin password is changed.
+This app deploys [Umami](https://umami.is/) — a privacy-first, cookieless web and product analytics platform (a self-hosted Google Analytics alternative, MIT-licensed). It runs the stateless Umami v3 app tier backed by a PostgreSQL store, serving the analytics dashboard and the tracking endpoint on one port. The admin login comes from a secret you create, so the install is public from the start.
 
 ## Architecture
 
@@ -17,11 +21,12 @@ This app deploys [Umami](https://umami.is/) — a privacy-first, cookieless web 
 - **PostgreSQL (single-instance, default)**: The `postgres` template (PostgreSQL 19) — the backing store for all users, websites, sessions, and events. A boot guard refuses to start the server on a data directory of another PostgreSQL major and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
 - **PostgreSQL (HA, optional)**: The `postgres-highly-available` template instead — 3 Patroni replicas with automatic failover and an HAProxy leader endpoint that Umami connects through, for a durable production store. The members and etcd accept connections only from the release's own database workloads. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
 - **Database credentials secret** (dictionary) — *not created by this template*; you create it before install. The bundled PostgreSQL initializes from it and Umami connects with it, in either store mode.
-- **Identity and policy**: A least-privilege policy granting the workload `reveal` on exactly the secrets you create — the app secret, the active database's credentials secret and, when set, the two-factor key.
+- **Admin login**: Umami seeds the login `admin` / `umami` in every new database. On start, a script in the Umami container renames that user and sets its password from your admin secret; the replica serves only after the seeded login is gone.
+- **Identity and policy**: A least-privilege policy granting the workload `reveal` on exactly the secrets you create — the app secret, the active database's credentials secret, the admin secret and, when set, the two-factor key.
 
 ## Prerequisites
 
-**Two secrets must exist BEFORE you install** — the deployment wedges waiting on them otherwise. They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
+**Three secrets must exist BEFORE you install** — the deployment waits on them otherwise. They hold credentials, so they are prerequisite secrets rather than values — a value would sit in plaintext in the Helm release for the life of the install.
 
 **1. Database credentials** (`dictionary`) — the bundled PostgreSQL initializes with these and Umami connects with them:
 
@@ -42,7 +47,17 @@ printf '%s' "$(openssl rand -base64 32)" | cpln secret create-opaque --name my-u
 
 Keep it for the life of the install — changing it logs every user out.
 
-**If either secret does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-umami --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own, but Umami can take up to about 12 minutes to serve again — poll rather than giving up — or skip the wait with `cpln workload force-redeployment`.
+**3. Admin login** (`admin.secretName`, dictionary) — the username and password (8 or more characters) of Umami's admin account:
+
+```bash
+cpln secret create-dictionary --name my-umami-admin \
+  --entry username=YOUR_NAME \
+  --entry password="$(openssl rand -hex 16)"
+```
+
+Read on start only while the seeded `admin` / `umami` login still works. Usernames are stored in lowercase. Change the password later in Umami (**Settings → Profile**); editing the secret afterwards changes nothing. Until the secret exists, Umami stays unavailable and its logs (`cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-umami"} |= "admin-preseed"'`) name the secret it waits for.
+
+**If the database credentials or app secret does not exist at install time the deployment wedges silently.** `cpln logs` returns zero lines — the container never starts, so there is nothing to log. The only diagnostic is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-umami --gvc GVC_NAME -o yaml` (note **`get-deployments`** — plain `cpln workload get` has no `versions` key). Create the missing secret and it recovers on its own, but Umami can take up to about 12 minutes to serve again — poll rather than giving up — or skip the wait with `cpln workload force-redeployment`.
 
 Optional, for two-factor authentication (`app.twoFactorKeySecretName`, opaque) — a 64-character hex key that encrypts users' TOTP secrets. Without it, two-factor setup in **Settings** reports that 2FA is not configured:
 
@@ -76,6 +91,9 @@ app:
   appSecretName: my-umami-app-secret
   disableTelemetry: true  # opt out of Umami's anonymous usage telemetry
   twoFactorKeySecretName: ""  # optional opaque secret holding the two-factor key; "" = 2FA unavailable
+
+admin:
+  secretName: my-umami-admin  # PREREQUISITE dictionary secret (username, password) — replaces the seeded admin/umami login
 ```
 
 ### Tracker
@@ -137,26 +155,26 @@ Postgres store (`gcp`/`minio` providers are configured the same way). See **Stor
 
 ```yaml
 publicAccess:
-  enabled: false      # true = HTTPS dashboard + tracking endpoint on the canonical *.cpln.app endpoint
+  enabled: true       # HTTPS dashboard + tracking endpoint on the canonical *.cpln.app endpoint; false = internal only
 
 internalAccess:
   type: same-gvc      # options: none, same-gvc, same-org, workload-list
   workloads: []       # only for same-gvc / workload-list
 ```
 
-`publicAccess.enabled: false` is the default because Umami seeds a hardcoded `admin` / `umami` account that no environment variable can override — a public default install would stand on the internet with published credentials. Change that password first, then turn public access on: **tracking only works while it is on**, since browsers on the sites you track must reach `/script.js` and `/api/send`. See the first-run sequence in Important Notes.
+Tracking only works with public access on, since browsers on the sites you track must reach `/script.js` and `/api/send`. With it off, reach the dashboard with `cpln port-forward`.
 
 ## Connecting
 
 | What | Value |
 |---|---|
 | Local access (public access off) | `cpln port-forward {release}-umami 3000:3000 --gvc {gvc}` then open `http://localhost:3000` |
-| Public URL | `status.canonicalEndpoint` from `cpln workload get {release}-umami --gvc {gvc} -o yaml` — only when `publicAccess.enabled: true` |
+| Public URL | `status.canonicalEndpoint` from `cpln workload get {release}-umami --gvc {gvc} -o yaml` (public access on, the default) |
 | Dashboard / login | `https://{canonical-endpoint}/login` |
 | Tracking script | `https://{canonical-endpoint}/script.js` (embed on your site) |
 | Collect endpoint | `https://{canonical-endpoint}/api/send` (where the tracker POSTs events) |
 | In-GVC (internal) | `http://{release}-umami.{gvc}.cpln.local:3000` — subject to `internalAccess.type` |
-| Default admin | `admin` / `umami` (hardcoded — change it before publishing, see below) |
+| Admin login | the `username` / `password` keys of your admin secret — `cpln secret reveal my-umami-admin -o yaml` |
 | App secret | the payload of your `app.appSecretName` secret; never stored in the Helm release |
 | Database | `{release}-postgres.{gvc}.cpln.local:5432` (single-instance) or `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432` (HA), with the `username` / `password` / `database` keys of your database credentials secret — `cpln secret reveal SECRET_NAME -o yaml` |
 
@@ -277,6 +295,15 @@ Then force-redeploy `RELEASE_NAME-umami`, which keeps the old password until it 
 pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 ```
 
+## Upgrading from 3.2.0
+
+3.3.0 replaces the seeded `admin` / `umami` login from an admin secret (`admin.secretName`, see [Prerequisites](#prerequisites)) and makes public access the default. On start, Umami tries `admin` / `umami`:
+
+- **You already changed the admin password** (or removed that user): nothing is read or changed, and the upgrade needs no admin secret.
+- **The admin still logs in with `umami`**: create the admin secret before you upgrade. The user `admin` is renamed to the secret's username and gets its password. Without the secret, the new version stays unavailable, and its logs say which secret it waits for; it starts within a minute of the secret appearing.
+
+`cpln helm upgrade` applies the chart's defaults to keys your values leave out, so a release that was private becomes public. To keep it private, set `publicAccess.enabled: false` in your values; the Console upgrade keeps the setting the release runs with.
+
 ## Upgrading from 3.1.0
 
 3.2.0 moves Umami from 3.4.1 to **3.5.1**, which carries upstream security fixes (Next.js 16.4.6, a Node 22.23.5 base, and tighter permission checks on shares, saved reports and API keys) and adds browser error tracking. No values change: upgrade with the values you already use; if your values set `image`, change it to `ghcr.io/umami-software/umami:3.5.1` or remove it. Umami migrates its database on first start (the error-tracking tables), so rolling back to 3.1.0 afterwards is not supported: take a backup first if you need a way back.
@@ -396,17 +423,12 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 - **In HA mode, connect only through `RELEASE_NAME-postgres-ha-proxy`** — the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 - **Upgrading from 2.0.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Upgrading a 1.x release with the single-instance database needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See [Upgrading from 1.x](#upgrading-from-1x).
-- **First run — secure the admin account, then publish.** The bootstrap admin is a hardcoded `admin` / `umami`, seeded by the first database migration, and there is no environment variable to override it, so the install starts private:
-  1. Install with `publicAccess.enabled: false` (the default).
-  2. Reach the dashboard privately with `cpln port-forward {release}-umami 3000:3000 --gvc {gvc}`, open `http://localhost:3000`, log in as `admin` / `umami`, and change the password in **Settings → Profile**.
-  3. Run `cpln helm upgrade` with `publicAccess.enabled: true` to publish the dashboard and the tracking endpoint.
-
-  Firewall changes take up to a couple of minutes (30–150 s) to propagate, so re-test the public URL rather than trusting the first response.
-- **Tracking does not collect anything until `publicAccess.enabled: true`** — browsers on the sites you track must reach `/script.js` and `/api/send`. Public access is a deliberate second step, not an optional one, if you are collecting analytics.
-- **Create both prerequisite secrets before installing.** A missing app secret or database credentials secret leaves the workload waiting on something that does not exist, with zero log lines — see Prerequisites for the diagnostic.
+- **Create the three prerequisite secrets before installing.** A missing app secret or database credentials secret leaves the workload waiting with zero log lines; a missing admin secret keeps Umami unavailable with a log line naming it — see Prerequisites.
+- **Upgrading a release whose admin still logs in with `admin` / `umami` needs the admin secret** — see [Upgrading from 3.2.0](#upgrading-from-320).
+- **Tracking does not collect anything with `publicAccess.enabled: false`** — browsers on the sites you track must reach `/script.js` and `/api/send`.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of Umami** (not the database) — editing the secret alone changes nothing; see [Rotating the database password](#rotating-the-database-password).
 - **Rotating the database password in HA mode needs a leader switchover first** — follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A plain redeploy can promote a member still holding the old password and split the cluster.
-- **The first `helm upgrade` after an install re-applies the bundled Postgres** — including the upgrade that turns public access on. Expect Umami to be briefly unreachable (~2 minutes) while the database restarts; later upgrades do not do this.
+- **The first `helm upgrade` after an install can re-apply the bundled Postgres** — expect Umami to be briefly unreachable (~2 minutes) while the database restarts; later upgrades do not do this.
 - **Ad blockers block the default `/script.js` and `/api/send`** — set `tracker.scriptName` / `tracker.collectEndpoint` to custom paths to reduce blocking.
 - **`replicas ≥ 2` is recommended for production** — replicas are independent and share the database and `appSecret`; rolling restarts cycle one at a time with no downtime.
 - **Uninstalling deletes all data** — `helm uninstall` removes the database volumesets with the release, so all analytics data is lost. Use `postgresHA` and/or enable the backup pass-through for durable production data.

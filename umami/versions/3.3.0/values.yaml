@@ -26,6 +26,12 @@ app:
   # Keep it stable: changing or removing it locks every enrolled user (admin included) out until the same key is back.
   twoFactorKeySecretName: ""
 
+# ─── Admin account ────────────────────────────────────────────────────────────
+admin:
+  # Dictionary secret with the keys `username` and `password` (8+ characters); create it BEFORE a fresh install.
+  # On start, Umami's seeded admin/umami login is renamed and given this password; once it is gone the secret is never read.
+  secretName: my-umami-admin
+
 # ─── Tracker ──────────────────────────────────────────────────────────────────
 tracker:
   scriptName: ""      # custom tracker script path, e.g. "s.js" (dodges ad blockers); "" = default /script.js; not "recorder.js" (Umami's session-replay script)
@@ -155,11 +161,9 @@ postgresHA:
 
 # ─── Access ────────────────────────────────────────────────────────────────────
 publicAccess:
-  # false = nothing reaches Umami from the internet. Umami seeds a hardcoded
-  # admin/umami account that cannot be overridden, so change that password over
-  # internal access first, then set this true — browsers on the sites you track
-  # must reach /script.js and /api/send for collection to work.
-  enabled: false
+  # Dashboard, /script.js and /api/send on the canonical *.cpln.app HTTPS endpoint; browsers on
+  # the sites you track must reach the last two for collection to work. false = internal only.
+  enabled: true
 
 internalAccess:
   type: same-gvc # options: none, same-gvc, same-org, workload-list

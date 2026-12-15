@@ -15,7 +15,18 @@ spec:
       minMemory: {{ .Values.resources.minMemory | quote }}
       cpu: {{ .Values.resources.maxCpu | quote }}
       memory: {{ .Values.resources.maxMemory | quote }}
+      # Starts Umami (the image's own scripts/start-docker.sh) plus a one-shot
+      # script that replaces the seeded admin/umami login from the admin secret
+      # before the replica serves (_script-start.tpl).
+      args:
+        - sh
+        - -c
+        - {{ include "umami.script.start" . | include "umami.inlineScript" | quote }}
       env:
+        # Name only: the start script reads the secret through the API, and only
+        # while the seeded admin/umami login still works.
+        - name: ADMIN_SECRET_NAME
+          value: {{ .Values.admin.secretName | quote }}
         - name: DATABASE_TYPE
           value: postgresql
         {{- /* All three come from the user's prerequisite credentials secret — the
@@ -56,13 +67,19 @@ spec:
       ports:
         - number: 3000
           protocol: http
+      # Ready only once the seeded admin/umami login is gone (the start script's
+      # marker) AND the app answers its heartbeat, so the seeded login is never
+      # reachable from outside. A replica that never becomes ready is restarted
+      # after about 30 + 30 x 15 = 480 s, which covers migrations plus a few
+      # minutes for a new policy on the admin secret to apply.
       readinessProbe:
-        httpGet:
-          path: /api/heartbeat
-          port: 3000
-          scheme: HTTP
+        exec:
+          command:
+            - sh
+            - -c
+            - test -f /tmp/umami-admin-ready && exec curl -fsS -m 4 -o /dev/null http://127.0.0.1:3000/api/heartbeat
         initialDelaySeconds: 30
-        periodSeconds: 10
+        periodSeconds: 15
         failureThreshold: 20
         successThreshold: 1
         timeoutSeconds: 5

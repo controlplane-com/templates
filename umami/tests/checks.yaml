@@ -402,8 +402,9 @@ checks:
       shell: sh
       script: |
         L() {
-          curl -s -m 20 -o /tmp/e2e-login.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/auth/login \
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
             -H 'Content-Type: application/json' -d "{\"username\":\"$1\",\"password\":\"$2\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
         }
         c=$(L '{admin_user}' '{admin_password}')
         u=$(node -e 'try { const d = require("/tmp/e2e-login.json"); console.log(d.token ? "TOKEN" : "NO_TOKEN"); } catch (e) { console.log("NO_JSON"); }')
@@ -428,17 +429,19 @@ checks:
       script: |
         P="Kp1$(printf '%s' "$APP_SECRET-e2e" | sha256sum | cut -c1-24)"
         L() {
-          curl -s -m 20 -o /tmp/e2e-login.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/auth/login \
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
             -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$1\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
         }
         if [ "$(L "$P")" = 200 ]; then
           echo "CHANGE 200 (an earlier attempt)"
         else
           L umami >/dev/null
           T=$(node -e 'try { console.log(require("/tmp/e2e-login.json").token || ""); } catch (e) {}')
-          echo "CHANGE $(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/me/password \
+          curl -s -m 20 -o /dev/null -D /tmp/e2e-change.h -X POST http://127.0.0.1:3000/api/me/password \
             -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
-            -d "{\"currentPassword\":\"umami\",\"newPassword\":\"$P\"}")"
+            -d "{\"currentPassword\":\"umami\",\"newPassword\":\"$P\"}"
+          echo "CHANGE $(awk 'NR==1 {print $2}' /tmp/e2e-change.h | tr -d '\r')"
         fi
         echo "SEEDED_LOGIN $(L umami)"
     expect:
@@ -459,8 +462,9 @@ checks:
       script: |
         P="Kp1$(printf '%s' "$APP_SECRET-e2e" | sha256sum | cut -c1-24)"
         L() {
-          curl -s -m 20 -o /tmp/e2e-login.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/auth/login \
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
             -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$1\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
         }
         echo "KEPT_LOGIN $(L "$P")"
         echo "SEEDED_LOGIN $(L umami)"

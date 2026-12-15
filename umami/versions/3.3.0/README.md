@@ -300,7 +300,7 @@ pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 3.3.0 replaces the seeded `admin` / `umami` login from an admin secret (`admin.secretName`, see [Prerequisites](#prerequisites)) and makes public access the default. On start, Umami tries `admin` / `umami`:
 
 - **You already changed the admin password** (or removed that user): nothing is read or changed, and the upgrade needs no admin secret.
-- **The admin still logs in with `umami`**: create the admin secret before you upgrade. The user `admin` is renamed to the secret's username and gets its password. Without the secret, the new version stays unavailable, and its logs say which secret it waits for; it starts within a minute of the secret appearing.
+- **The admin still logs in with `umami`**: create the admin secret before you upgrade. The user `admin` is renamed to the secret's username and gets its password. Without the secret, the new version stays unavailable, and its logs say which secret it waits for; it retries every 10 seconds and starts on its own once the secret exists.
 
 `cpln helm upgrade` applies the chart's defaults to keys your values leave out, so a release that was private becomes public. To keep it private, set `publicAccess.enabled: false` in your values; the Console upgrade keeps the setting the release runs with.
 

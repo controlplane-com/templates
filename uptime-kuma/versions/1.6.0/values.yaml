@@ -1,0 +1,31 @@
+image: louislam/uptime-kuma:2.5.13
+
+resources:
+  maxCpu: 500m
+  maxMemory: 512Mi
+  minCpu: 125m
+  minMemory: 256Mi
+
+volumeset:
+  capacity: 10 # GiB (minimum 10) — SQLite database, uploads, and generated keys
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
+
+# ─── Admin account ────────────────────────────────────────────────────────────
+admin:
+  # Dictionary secret with the keys `username` and `password`; create it BEFORE a fresh install.
+  # Read once, to create the admin account on first start; an existing admin is never changed.
+  secretName: my-uptime-kuma-admin
+
+# ─── Access ───────────────────────────────────────────────────────────────────
+publicAccess:
+  enabled: true # dashboard + public status pages on the canonical *.cpln.app HTTPS endpoint
+
+customDomain: "" # bare hostname (e.g. status.example.com) also serving the dashboard and status pages; needs publicAccess and a CNAME (see README); "" = off
+
+internalAccess: # internal firewall scope (in-GVC callers, e.g. status-page consumers)
+  type: same-gvc # options: none, same-gvc, same-org, workload-list
+  workloads: [] # used with workload-list
+  # workloads:
+  #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME

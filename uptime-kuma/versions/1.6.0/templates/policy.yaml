@@ -1,0 +1,12 @@
+kind: policy
+name: {{ include "uptime-kuma.policy.name" . }}
+description: Lets the Uptime Kuma workload read its admin secret, to create the admin account on first start
+tags: {{- include "uptime-kuma.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "uptime-kuma.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.admin.secretName }}

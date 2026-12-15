@@ -1,0 +1,30 @@
+# uptime-kuma 1.6.0 — the default install: one Uptime Kuma replica on its volume set with daily snapshots,
+# one location, public access on (the default from 1.6.0). The admin account comes from a prerequisite
+# dictionary secret CI creates; the password always passes Uptime Kuma's strength check.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: password
+
+secrets:
+  admin:
+    type: dictionary
+    entries:
+      username: e2eadmin
+      password: "{gen.adminpw}"
+
+vars:
+  admin_user: e2eadmin
+  admin_password: "{gen.adminpw}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+
+# 1.5.0 is the previous version. Upgraded with its own values, as `helm upgrade -f` would: they name no
+# admin secret, so the release points at the placeholder my-uptime-kuma-admin, which does not exist.
+# The 1.5.0 instance has an admin (claimed by the preexisting-admin-claimed check), so 1.6.0 must start
+# without ever reading the secret and keep that admin.
+upgradeFrom:
+  - version: 1.5.0

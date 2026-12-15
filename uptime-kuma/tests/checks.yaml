@@ -3,8 +3,10 @@
 # Placeholders: {release} {gvc} {org} {version} {installed_version}.
 #
 # Every check runs in the uptime-kuma container (it carries curl and sqlite3) against the app on
-# 127.0.0.1:3001 and its SQLite database on the volume set at /app/data. Uptime Kuma has no credential
-# set at install (the first visitor creates the admin account), so the checks never log in.
+# 127.0.0.1:3001 and its SQLite database on the volume set at /app/data. The account checks (1.6.0+)
+# talk to the app the way its web UI does, over socket.io (needSetup, setup, login events), with the
+# socket.io client in the image's own node_modules; /tmp/e2e-kc.js is that client:
+#   node /tmp/e2e-kc.js setup|login USER PASSWORD  ->  "NEED_SETUP <bool>" then "SETUP|LOGIN <ok> <msg>"
 checks:
   - id: app-serving
     description: >-
@@ -65,3 +67,167 @@ checks:
         printf 'VERSION %s\n' "$(node -p "require('/app/package.json').version")"
     expect:
       stdout: "^VERSION 2\\.5\\.13$"
+
+  - id: preexisting-admin-claimed
+    description: >-
+      Setup step for the upgrade from 1.5.0, run on the 1.5.0 install: creates an admin account the way the
+      1.5.0 setup page did (a random password, kept on the volume set for preexisting-admin-kept), so the
+      upgrade has an existing admin that 1.6.0 must leave alone.
+    until: 1.5.0
+    scenarios: "^upgrade "
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        cat > /tmp/e2e-kc.js <<'EOF'
+        const io = require("/app/node_modules/socket.io-client").io;
+        const a = process.argv.slice(2);
+        const done = (m) => { console.log(m); process.exit(0); };
+        const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+        s.on("connect_error", () => done("CONNECT_ERROR"));
+        s.on("connect", () => s.emit("needSetup", (need) => {
+          console.log("NEED_SETUP " + need);
+          const cb = (r) => done(a[0].toUpperCase() + " " + r.ok + " " + (r.msg || ""));
+          if (a[0] === "setup") s.emit("setup", a[1], a[2], cb);
+          else s.emit("login", { username: a[1], password: a[2], token: "" }, cb);
+        }));
+        setTimeout(() => done("TIMEOUT"), 20000);
+        EOF
+        F=/app/data/e2e-preexisting-admin
+        if [ ! -s "$F" ]; then
+          P="Pp7$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')"
+          OUT=$(node /tmp/e2e-kc.js setup e2e-preexisting "$P"); echo "$OUT"
+          case "$OUT" in *"SETUP true"*) printf 'e2e-preexisting %s\n' "$P" > "$F" ;; esac
+        else
+          echo "SETUP true (an earlier attempt)"
+        fi
+        printf 'USERS %s\n' "$(sqlite3 /app/data/kuma.db 'select group_concat(username) from user;')"
+    expect:
+      stdout: "(?s)SETUP true.*\nUSERS e2e-preexisting$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: admin-from-secret
+    description: >-
+      A fresh install created the admin account from the admin secret before serving: the secret's username
+      and password log in, and it is the only account.
+    since: 1.6.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        cat > /tmp/e2e-kc.js <<'EOF'
+        const io = require("/app/node_modules/socket.io-client").io;
+        const a = process.argv.slice(2);
+        const done = (m) => { console.log(m); process.exit(0); };
+        const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+        s.on("connect_error", () => done("CONNECT_ERROR"));
+        s.on("connect", () => s.emit("needSetup", (need) => {
+          console.log("NEED_SETUP " + need);
+          const cb = (r) => done(a[0].toUpperCase() + " " + r.ok + " " + (r.msg || ""));
+          if (a[0] === "setup") s.emit("setup", a[1], a[2], cb);
+          else s.emit("login", { username: a[1], password: a[2], token: "" }, cb);
+        }));
+        setTimeout(() => done("TIMEOUT"), 20000);
+        EOF
+        node /tmp/e2e-kc.js login '{admin_user}' '{admin_password}'
+        printf 'USERS %s\n' "$(sqlite3 /app/data/kuma.db 'select group_concat(username) from user;')"
+    expect:
+      stdout: "(?s)^NEED_SETUP false\nLOGIN true .*\nUSERS e2eadmin$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: setup-refused
+    description: >-
+      Nobody can claim the instance: the app reports no setup needed, a setup attempt with new credentials is
+      refused, and the account count does not change. On an unclaimed instance this reads NEED_SETUP true and
+      SETUP true.
+    since: 1.6.0
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        cat > /tmp/e2e-kc.js <<'EOF'
+        const io = require("/app/node_modules/socket.io-client").io;
+        const a = process.argv.slice(2);
+        const done = (m) => { console.log(m); process.exit(0); };
+        const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+        s.on("connect_error", () => done("CONNECT_ERROR"));
+        s.on("connect", () => s.emit("needSetup", (need) => {
+          console.log("NEED_SETUP " + need);
+          const cb = (r) => done(a[0].toUpperCase() + " " + r.ok + " " + (r.msg || ""));
+          if (a[0] === "setup") s.emit("setup", a[1], a[2], cb);
+          else s.emit("login", { username: a[1], password: a[2], token: "" }, cb);
+        }));
+        setTimeout(() => done("TIMEOUT"), 20000);
+        EOF
+        DB=/app/data/kuma.db
+        B=$(sqlite3 "$DB" 'select count(*) from user;')
+        node /tmp/e2e-kc.js setup e2e-stranger "Zz9$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')"
+        printf 'USERS %s -> %s\n' "$B" "$(sqlite3 "$DB" 'select count(*) from user;')"
+    expect:
+      stdout: "(?s)^NEED_SETUP false\nSETUP false Uptime Kuma has been initialized.*\nUSERS 1 -> 1$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: preexisting-admin-kept
+    description: >-
+      After the upgrade from 1.5.0 (whose values name no existing admin secret) the admin created on 1.5.0
+      still logs in with its password and is still the only account: 1.6.0 neither replaced nor added one.
+    since: 1.6.0
+    scenarios: "^upgrade "
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        cat > /tmp/e2e-kc.js <<'EOF'
+        const io = require("/app/node_modules/socket.io-client").io;
+        const a = process.argv.slice(2);
+        const done = (m) => { console.log(m); process.exit(0); };
+        const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+        s.on("connect_error", () => done("CONNECT_ERROR"));
+        s.on("connect", () => s.emit("needSetup", (need) => {
+          console.log("NEED_SETUP " + need);
+          const cb = (r) => done(a[0].toUpperCase() + " " + r.ok + " " + (r.msg || ""));
+          if (a[0] === "setup") s.emit("setup", a[1], a[2], cb);
+          else s.emit("login", { username: a[1], password: a[2], token: "" }, cb);
+        }));
+        setTimeout(() => done("TIMEOUT"), 20000);
+        EOF
+        read U P < /app/data/e2e-preexisting-admin
+        node /tmp/e2e-kc.js login "$U" "$P"
+        printf 'USERS %s\n' "$(sqlite3 /app/data/kuma.db 'select group_concat(username) from user;')"
+    expect:
+      stdout: "(?s)^NEED_SETUP false\nLOGIN true .*\nUSERS e2e-preexisting$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: wrong-password-refused
+    description: >-
+      The admin account refuses a wrong password (the login the dashboard sends).
+    since: 1.6.0
+    exec:
+      workload: "{release}-uptime-kuma"
+      container: uptime-kuma
+      script: |
+        cat > /tmp/e2e-kc.js <<'EOF'
+        const io = require("/app/node_modules/socket.io-client").io;
+        const a = process.argv.slice(2);
+        const done = (m) => { console.log(m); process.exit(0); };
+        const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+        s.on("connect_error", () => done("CONNECT_ERROR"));
+        s.on("connect", () => s.emit("needSetup", (need) => {
+          console.log("NEED_SETUP " + need);
+          const cb = (r) => done(a[0].toUpperCase() + " " + r.ok + " " + (r.msg || ""));
+          if (a[0] === "setup") s.emit("setup", a[1], a[2], cb);
+          else s.emit("login", { username: a[1], password: a[2], token: "" }, cb);
+        }));
+        setTimeout(() => done("TIMEOUT"), 20000);
+        EOF
+        U=$(sqlite3 /app/data/kuma.db 'select username from user order by id limit 1;')
+        node /tmp/e2e-kc.js login "$U" "Wrong-$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+    expect:
+      stdout: "^NEED_SETUP false\nLOGIN false authIncorrectCreds$"
+    retries: 6
+    retryDelaySeconds: 15

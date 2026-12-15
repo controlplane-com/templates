@@ -18,7 +18,8 @@ checks:
         v=$(orca --version 2>&1 | head -n 1)
         uid=""
         for d in /proc/[0-9]*; do
-          if tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'orca-ide serve'; then
+          [ "$d" = "/proc/$$" ] && continue
+          if tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'cli/index[.]js serve'; then
             uid=$(awk '/^Uid:/ { print $2 }' "$d/status"); break
           fi
         done

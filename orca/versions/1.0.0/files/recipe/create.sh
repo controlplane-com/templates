@@ -37,7 +37,9 @@ project_root="$remote_home/work/$(sanitize "$repo_name")"
 orca_version="${ORCA_CPLN_ORCA_VERSION:-${ORCA_VERSION:-}}"
 if [ -z "$orca_version" ] && [ "$(uname -s)" = Darwin ]; then
   for app in /Applications/Orca.app "$HOME/Applications/Orca.app"; do
-    orca_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+    [ -f "$app/Contents/Info.plist" ] || continue
+    orca_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null \
+      | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+$' || true)"
     [ -z "$orca_version" ] || break
   done
 fi
@@ -66,7 +68,7 @@ log "[1/5] Opening a session on $ORCA_CPLN_WORKER ($ORCA_CPLN_SANDBOX_GVC, $ORCA
 if ! created="$(printf '%s' "$body" | cpln_rest post "$(sessions_path)" --file - 2>&1)"; then
   printf '%s\n' "$created" >&2
   case "$created" in
-    *429*|*"worker is full"*) die "the worker is full: delete or suspend a workspace, or raise workspaceSandbox.maxWorkspaces (and worker.memory) in the orca release" ;;
+    *429*|*"worker is full"*) die "the worker is full (a suspended workspace still holds its slot): destroy a workspace, or raise workspaceSandbox.maxWorkspaces (and worker.memory) in the orca release" ;;
   esac
   die "could not open a session on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (org $ORCA_CPLN_ORG)"
 fi

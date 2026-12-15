@@ -6,7 +6,7 @@
 # its own `orca-ide serve`, and Orca pairs with it through the session's public preview URL.
 # Every phase keeps stdout for its one JSON result; progress and errors go to stderr.
 #
-# Needs on this computer: bash, git, jq and a current cpln CLI (one with `cpln cp --session`).
+# Needs on this computer: bash, git, jq and cpln CLI 3.20.0 or later (for `cpln cp --session`).
 
 log() { printf '[controlplane] %s\n' "$*" >&2; }
 die() { printf '[controlplane] error: %s\n' "$*" >&2; exit 1; }
@@ -196,7 +196,11 @@ payload_get() { printf '%s' "$1" | jq -r "$2 // empty" 2>/dev/null || true; }
 # Call it as `json="$(session_json S)" || rc=$?`: it never exits, so it works in a command substitution.
 session_json() {
   local out
-  if out="$(cpln_rest get "$(sessions_path)/$1" 2>&1)"; then printf '%s' "$out"; return 0; fi
+  if out="$(cpln_rest get "$(sessions_path)/$1" 2>&1)"; then
+    # A deleted or expired session is still returned for a while, with its endReason set.
+    if [ -n "$(printf '%s' "$out" | jq -r '.endReason // .status.endReason // empty' 2>/dev/null)" ]; then return 3; fi
+    printf '%s' "$out"; return 0
+  fi
   if [ "$recorded" = 1 ] && not_found "$out"; then return 3; fi
   printf '%s\n' "$out" >&2
   log "could not read session $1 on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (is the cpln CLI logged in to $ORCA_CPLN_ORG?)"
@@ -206,7 +210,14 @@ session_json() {
 # pairing_address_for <session json>: wss:// form of the session's preview URL for port 6768.
 pairing_address_for() {
   local url
-  url="$(printf '%s' "$1" | jq -r --arg p "$orca_port" '.preview.urls[$p] // ((.preview.base // "") + $p + "/")')"
+  # While the worker is asleep the stored record holds `preview` as a plain string with no URLs, so
+  # fall back to the worker endpoint: https://<worker endpoint>/_s/<session>/<port>/.
+  url="$(printf '%s' "$1" | jq -r --arg p "$orca_port" '
+    if (.preview | type) == "object" and (.preview.urls[$p] // .preview.base // "") != "" then
+      (.preview.urls[$p] // (.preview.base + $p + "/"))
+    elif (.endpoint // "") != "" and (.name // "") != "" then
+      ((.endpoint | sub("/+$"; "") | if startswith("https://") then . else "https://" + sub("^[a-z]+://"; "") end) + "/_s/" + .name + "/" + $p + "/")
+    else "" end')"
   case "$url" in https://*) printf 'wss://%s' "${url#https://}" ;; *) return 1 ;; esac
 }
 

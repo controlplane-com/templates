@@ -13,7 +13,7 @@
 
 - **A GVC with one location.** In each extra location, the GVC would run a separate, unrelated server.
 - **The Orca desktop app** ([orca.dev](https://orca.dev)), the `cpln` CLI, and an account for each agent you use (a Claude subscription or API account, a ChatGPT plan for Codex).
-- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. On your computer (macOS or Linux), the recipe needs bash, git, jq and a current `cpln` CLI.
+- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. On your computer (macOS or Linux), the recipe needs bash, git, jq and `cpln` CLI 3.20.0 or later (for `cpln cp --session`).
 
 ## Configuration
 
@@ -29,7 +29,7 @@ orca:
     - codex
 ```
 
-To change `orca.version`, also set `orca.sha256` to the `orca-server-linux-x64.tar.gz` line of that release's `orca-server-sha256sums.txt`. With a wrong checksum the server does not start, and the release already on the volume stays as it was.
+To change `orca.version`, also set `orca.sha256` to the `orca-server-linux-x64.tar.gz` line of that release's `orca-server-sha256sums.txt`. With a wrong checksum the server does not start, and the release already on the volume stays as it was. Fix the value and upgrade again; after the failed starts the restart can take several minutes.
 
 ### Resources and storage
 
@@ -140,7 +140,7 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace 
 - A running workspace keeps the worker awake and billed: suspend or delete workspaces you are not using. Sessions end `ORCA_CPLN_TIMEOUT_HOURS` after create or the last resume.
 - Under `runsc`, a workspace that exceeds its memory ends; raise `ORCA_CPLN_MEMORY_MB` (and `worker.memory`) for heavy builds.
 - Orca's Slack, GitHub and Linear bot connectors need an Orca Cloud sign-in (`orca auth login`); schedules do not.
-- **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`.
+- **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`. Once the volume set is deleted, its snapshots (the final one included) can no longer be listed or deleted; they expire after `backup.retention`.
 
 ## Links
 

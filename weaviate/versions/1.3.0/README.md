@@ -78,7 +78,7 @@ modules:
     apiKeySecretName: ""       # e.g. my-weaviate-huggingface-key
 ```
 
-A provider is off until you name its secret — and naming it is what makes that provider live and **billable**. `modules.enabled` does **not** gate this: testing showed modules load regardless of the list, and a vector-less insert generated a real embedding with it empty. Only supply a key for a provider you intend to use.
+A provider is off until you name its secret — and naming it is what makes that provider live and **billable**. `modules.enabled` does **not** gate this: Weaviate loads the API-based modules regardless of the list, so a vector-less insert generates a real embedding even with it empty. Only supply a key for a provider you intend to use.
 
 | Module | Provider | Secret knob |
 |---|---|---|
@@ -208,7 +208,7 @@ upgrading</b>; if it already matches, no action is needed. Nothing else changes.
 
 1. Create the bucket. Set `backup.gcp.bucket` to match.
 2. Create a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) for the GCP project, and set `backup.gcp.cloudAccountName`.
-3. Grant the cloud account's service account `roles/storage.objectAdmin` on that bucket. The template requests exactly that role and no more.
+3. Grant the cloud account's service account the **Storage Admin** role (`roles/storage.admin`), so Control Plane can bind the workload identity to the bucket. The template binds the identity to `roles/storage.objectAdmin` on exactly that bucket, and nothing more.
 
 ### Restoring
 
@@ -244,7 +244,7 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 - **Create the API-key secret before you install.** Without it the deployment waits on a secret that does not exist and looks broken rather than failing.
 - **Back up the API key yourself.** Rotating it means updating the secret and restarting the cluster; losing it locks you out of every collection.
 - **Use at least 3 replicas in production.** Raft needs a quorum to elect a leader and accept schema changes; a 2-node cluster cannot lose a node.
-- **Supplying a provider key is what activates it, not `modules.enabled`.** Testing showed modules load regardless of that list, so a key added "just to configure it" is a live, billable integration.
+- **Supplying a provider key is what activates it, not `modules.enabled`.** Weaviate loads the API-based modules regardless of that list, so a key added "just to configure it" is a live, billable integration.
 - **Any provider or backup setting opens outbound internet access** on the Weaviate workload. With neither, it has no egress at all.
 - **Restore is not a merge.** It refuses to overwrite a collection that already exists on the cluster.
 - **Upgrading from 1.1.1 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumes.data.snapshots.schedule: ""` to keep scheduled ones off.

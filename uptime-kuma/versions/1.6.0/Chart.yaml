@@ -2,7 +2,7 @@ apiVersion: v2
 name: uptime-kuma
 description: Uptime Kuma self-hosted uptime monitoring — HTTP/TCP/DNS checks, 90+ notification providers, and public status pages
 type: application
-version: 1.5.0
+version: 1.6.0
 appVersion: "2.5.13"
 
 dependencies:
@@ -12,5 +12,5 @@ dependencies:
 
 annotations:
   created: "2026-07-23"
-  lastModified: "2026-12-14"
+  lastModified: "2026-12-15"
   createsGvc: false

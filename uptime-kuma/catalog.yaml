@@ -9,9 +9,10 @@ topology: single
 summary: >-
   Uptime Kuma, a single-instance uptime monitor with its SQLite database on a persistent volume. It
   checks HTTP(S) endpoints, TCP ports and DNS records, alerts through 90+ notification providers and
-  serves public status pages; monitors and notifications are set up in its web UI after you claim the
-  admin account over a port-forward. Pick it for website and service uptime checks with a status
-  page; it has no clustering, so a restart briefly pauses checks.
+  serves public status pages on the *.cpln.app endpoint or your own domain. The admin account is
+  created from a secret before the dashboard opens; monitors and notifications are set up in its web
+  UI. Pick it for website and service uptime checks with a status page; it has no clustering, so a
+  restart briefly pauses checks.
 
 keywords:
   - uptime monitoring
@@ -46,4 +47,15 @@ pickInsteadIf:
   - need: dashboards and alerts on metrics
     template: grafana
 
-prerequisites: []
+prerequisites:
+  - kind: secret
+    secretType: dictionary
+    keys: [username, password]
+    valuesPath: admin.secretName
+    required: true
+    description: Admin login, used once on first start to create the account; an instance that already has an admin never reads it. Until it exists the instance stays unavailable, and its logs name the secret.
+  - kind: domain
+    valuesPath: customDomain
+    required: false
+    when: customDomain is set
+    description: Your own hostname for the dashboard and status pages, with a CNAME to the GVC's endpoint; the chart creates the Control Plane domain and the platform issues the certificate.

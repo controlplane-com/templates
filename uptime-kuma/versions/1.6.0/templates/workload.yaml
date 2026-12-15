@@ -15,7 +15,17 @@ spec:
       minMemory: {{ .Values.resources.minMemory | quote }}
       cpu: {{ .Values.resources.maxCpu | quote }}
       memory: {{ .Values.resources.maxMemory | quote }}
+      # Starts the app plus a one-shot script that creates the admin account from
+      # the admin secret when the instance has none (_script-start.tpl).
+      args:
+        - sh
+        - -c
+        - {{ include "uptime-kuma.script.start" . | include "uptime-kuma.inlineScript" | quote }}
       env:
+        # Name only: the start script reads the secret through the API, and only
+        # while the instance has no admin account.
+        - name: ADMIN_SECRET_NAME
+          value: {{ .Values.admin.secretName | quote }}
         # sqlite is upstream's default; setting it explicitly makes the first-visit
         # setup wizard skip its database-selection page (admin account only)
         - name: UPTIME_KUMA_DB_TYPE
@@ -29,16 +39,20 @@ spec:
         - path: /app/data
           recoveryPolicy: retain
           uri: cpln://volumeset/{{ include "uptime-kuma.volume.name" . }}
-      # Upstream's own healthcheck binary (extra/healthcheck) decides health
-      # against 127.0.0.1:3001. Exec it rather than re-encoding its rule in an
-      # httpGet probe, which would drift from upstream between versions.
+      # Ready only once an admin account exists (the start script's marker) AND
+      # upstream's own healthcheck binary passes against 127.0.0.1:3001, so the
+      # setup page is never reachable from outside. A replica that never becomes
+      # ready is restarted after about 10 + 30 x 15 = 460 s, which covers a boot
+      # plus a few minutes for a new policy on the admin secret to apply.
       readinessProbe:
         exec:
           command:
-            - /app/extra/healthcheck
+            - sh
+            - -c
+            - test -f /tmp/uptime-kuma-admin-ready && exec /app/extra/healthcheck
         initialDelaySeconds: 10
-        periodSeconds: 5
-        failureThreshold: 20
+        periodSeconds: 15
+        failureThreshold: 4
         successThreshold: 1
         timeoutSeconds: 5
       # Generous initialDelay: upgrade boots run DB migrations (upstream's own

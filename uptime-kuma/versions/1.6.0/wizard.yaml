@@ -9,6 +9,50 @@ gvc:
   maxLocations: 1
 
 steps:
+  - id: admin
+    title: Admin account
+    description: >-
+      The Uptime Kuma admin account. The release creates it on first start from a secret, before the dashboard
+      is reachable, so nobody else can claim the instance.
+    sections:
+      - fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'install'
+            text: >-
+              The admin secret must exist **before** you install. Until it exists, Uptime Kuma stays unavailable:
+              the dashboard and status pages do not answer, and the workload's logs say which secret it waits for.
+          - path: admin.secretName
+            type: ref
+            label: Admin secret
+            when: context.mode == 'install'
+            required: true
+            description: A dictionary secret with `username` and `password`, the admin login.
+            docs: "#prerequisites"
+            help: >-
+              Read once, on first start, to create the admin account. Change the password later in Uptime Kuma
+              (Settings, Security); editing the secret afterwards changes nothing.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password]
+              create:
+                suggestName: "context.releaseName + '-uptime-kuma-admin'"
+                hint: "Use a password of at least 8 characters that mixes letters and digits, for example: openssl rand -hex 16"
+          - type: note
+            when: context.mode == 'upgrade'
+            text: >-
+              The admin account already exists, so the upgrade keeps it and never reads an admin secret. Change
+              the password in Uptime Kuma (Settings, Security).
+        rules:
+          - rule: self.admin.secretName.trim() != ''
+            mirrors: uptime-kuma.validate
+            paths: [admin.secretName]
+            message: Name the admin secret, a dictionary secret with the keys username and password.
+
   - id: server
     title: Uptime Kuma
     description: The Uptime Kuma image, the compute of its single replica, and the volume set that holds its data.
@@ -141,41 +185,26 @@ steps:
     description: Whether the dashboard and status pages are on the internet, and which workloads can reach Uptime Kuma inside Control Plane.
     sections:
       - title: Public access
-        docs: "#first-run"
+        docs: "#connecting"
         fields:
-          - type: note
-            severity: warning
-            when: context.mode == 'install'
-            textExpression: >-
-              'Uptime Kuma has no preset admin login: whoever first opens the dashboard creates the admin account.
-              Install with public access off, run `cpln port-forward ' + context.releaseName +
-              '-uptime-kuma 3001:3001 --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') +
-              '`, open http://localhost:3001 and create the account. Then upgrade the release with public access on
-              if you need public status pages. Monitors, notifications and status pages are set up in the app
-              after you sign in.'
-            text: >-
-              Uptime Kuma has no preset admin login: whoever first opens the dashboard creates the admin account.
-              Install with public access off, run `cpln port-forward RELEASE_NAME-uptime-kuma 3001:3001 --gvc GVC_NAME`,
-              open http://localhost:3001 and create the account. Then upgrade the release with public access on
-              if you need public status pages. Monitors, notifications and status pages are set up in the app
-              after you sign in.
           - type: note
             severity: warning
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
-              semverCompare(context.fromVersion, '1.2.0') < 0
+              semverCompare(context.fromVersion, '1.6.0') < 0
             text: >-
-              Since 1.2.0 new installs start private. This upgrade keeps the public access setting the release
-              runs with, so a release that was public stays public; turning the switch off closes the dashboard
-              and the status pages to the internet. See
-              [Upgrading from 1.1.0 or earlier](/template-catalog/templates/uptime-kuma#upgrading-from-1-1-0-or-earlier).
+              New installs are public since 1.6.0. This upgrade keeps the public access setting the release runs
+              with; turning the switch on opens the dashboard (behind its login) and the status pages to the
+              internet.
           - path: publicAccess.enabled
             type: boolean
             label: Serve on the public HTTPS endpoint
             description: >-
               The dashboard and the public status pages (under /status/) on the canonical *.cpln.app endpoint.
               The dashboard is behind Uptime Kuma's own login; status pages need no login.
-            help: Turning it on or off takes 30 seconds to a few minutes to take effect.
+            help: >-
+              Turning it on or off takes 30 seconds to a few minutes to take effect. With it off, reach the
+              dashboard with `cpln port-forward`.
           - type: note
             when: self.publicAccess.enabled
             textExpression: >-
@@ -185,18 +214,40 @@ steps:
               Read the public address from status.canonicalEndpoint in
               `cpln workload get RELEASE_NAME-uptime-kuma --gvc GVC_NAME -o yaml`.
           - type: note
-            severity: warning
-            when: self.publicAccess.enabled && (oldSelf == null || !oldSelf.publicAccess.enabled)
+            when: "!self.publicAccess.enabled"
             textExpression: >-
-              'Create the admin account before the endpoint opens: until it exists, anyone who reaches the
-              endpoint can claim the instance. ' +
-              (context.mode == 'install' ?
-              'Install with this off, create the account over the port-forward above, then turn it on with an upgrade.' :
-              'If you have not created it yet, do it first over `cpln port-forward ' + context.releaseName +
-              '-uptime-kuma 3001:3001 --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') + '`.')
+              'Reach the dashboard with `cpln port-forward ' + context.releaseName + '-uptime-kuma 3001:3001 --gvc ' +
+              (context.gvc != null ? context.gvc : 'GVC_NAME') + '` and open http://localhost:3001.'
             text: >-
-              Create the admin account before the endpoint opens: until it exists, anyone who reaches the endpoint
-              can claim the instance. Create it first over `cpln port-forward RELEASE_NAME-uptime-kuma 3001:3001 --gvc GVC_NAME`.
+              Reach the dashboard with `cpln port-forward RELEASE_NAME-uptime-kuma 3001:3001 --gvc GVC_NAME` and
+              open http://localhost:3001.
+      - title: Custom domain
+        docs: "#custom-domain"
+        when: self.publicAccess.enabled
+        fields:
+          - type: note
+            text: >-
+              Optional: your own hostname for the dashboard and status pages, next to the *.cpln.app endpoint. The
+              domain must be registered with Control Plane, and the hostname needs a CNAME to the GVC's endpoint;
+              see the README. The platform issues the TLS certificate.
+          - path: customDomain
+            type: string
+            label: Custom domain
+            placeholder: status.example.com
+            description: A bare hostname, no scheme, path or port. Leave it empty to use only the *.cpln.app endpoint.
+        rules:
+          - rule: >-
+              self.customDomain == '' ||
+              self.customDomain.matches('^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]{2,63}$')
+            mirrors: uptime-kuma.validate
+            paths: [customDomain]
+            message: Use a bare lowercase hostname such as status.example.com, with no scheme, path or port.
+      - fields: []
+        rules:
+          - rule: self.customDomain == '' || self.publicAccess.enabled
+            mirrors: uptime-kuma.validate
+            paths: [publicAccess.enabled]
+            message: A custom domain routes public traffic to Uptime Kuma. Turn on the public endpoint, or clear the custom domain.
       - title: Internal access
         docs: "#access"
         fields:
@@ -248,11 +299,12 @@ steps:
 migrations:
   - { fromVersions: "<1.1.0", from: resources.cpu, to: resources.maxCpu }
   - { fromVersions: "<1.1.0", from: resources.memory, to: resources.maxMemory }
-  # 1.2.0 changed the default of publicAccess.enabled from true to false. A rename-free key carries only
-  # changed values, so a release that kept the old default would be closed to the internet: keep what it runs.
-  - fromVersions: "<1.2.0"
+  # 1.2.0 changed the default of publicAccess.enabled from true to false, and 1.6.0 back to true. A rename-free
+  # key carries only changed values, so a release that kept the old default would change exposure: keep what
+  # it runs.
+  - fromVersions: "<1.6.0"
     to: publicAccess.enabled
     valueExpr: self.publicAccess.enabled
     note: >-
-      The release keeps its public access setting. Since 1.2.0 new installs start private; turning it off closes
-      the dashboard and the status pages to the internet.
+      The release keeps its public access setting. New installs are public since 1.6.0, now that the admin
+      account comes from a secret; turning it on opens the dashboard and the status pages to the internet.

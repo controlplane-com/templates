@@ -21,6 +21,21 @@ Uptime Kuma Identity Name
 {{- printf "%s-uptime-kuma-identity" .Release.Name }}
 {{- end }}
 
+{{/*
+Uptime Kuma Policy Name (reveal on the admin secret)
+*/}}
+{{- define "uptime-kuma.policy.name" -}}
+{{- printf "%s-uptime-kuma-policy" .Release.Name }}
+{{- end }}
+
+{{/*
+Render a shell script into container args: the platform expands $(VAR) and
+collapses $$ in args, so every $ is doubled and reaches the shell unchanged.
+*/}}
+{{- define "uptime-kuma.inlineScript" -}}
+{{- . | replace "$" "$$" -}}
+{{- end }}
+
 
 {{/* Validation */}}
 
@@ -29,6 +44,17 @@ Uptime Kuma Identity Name
 {{- include "uptime-kuma.validateImage" . -}}
 {{- if not (has .Values.internalAccess.type (list "none" "same-gvc" "same-org" "workload-list")) -}}
 {{- fail (printf "uptime-kuma: internalAccess.type must be 'none', 'same-gvc', 'same-org', or 'workload-list', got '%s'" .Values.internalAccess.type) -}}
+{{- end -}}
+{{- if not (trim (toString ((.Values.admin).secretName | default ""))) -}}
+{{- fail "uptime-kuma: admin.secretName must name a dictionary secret with the keys username and password. A fresh install creates the admin account from it; an instance that already has an admin never reads it." -}}
+{{- end -}}
+{{- with .Values.customDomain -}}
+{{- if not (regexMatch "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}$" (toString .)) -}}
+{{- fail (printf "uptime-kuma: customDomain %q must be a bare lowercase hostname such as status.example.com, with no scheme, path or port" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.customDomain (not .Values.publicAccess.enabled) -}}
+{{- fail "uptime-kuma: customDomain requires publicAccess.enabled: the domain routes public traffic to Uptime Kuma" -}}
 {{- end -}}
 {{- if lt (int .Values.volumeset.capacity) 10 -}}
 {{- fail (printf "uptime-kuma: volumeset.capacity must be at least 10 (GiB, platform minimum), got '%v'" .Values.volumeset.capacity) -}}

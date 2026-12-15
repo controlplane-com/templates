@@ -262,7 +262,8 @@ steps:
         fields:
           - type: note
             text: >-
-              After install, set up the recipe from the README's **Per-workspace sandboxes** section. A running
+              After install, set up the recipe from the README's **Per-workspace sandboxes** section; it needs bash, git,
+              jq and `cpln` CLI 3.20.0 or later on your computer (macOS or Linux). A running
               workspace keeps the worker awake and billed; suspend or delete workspaces you are not using.
               Workspaces always have internet access.
           - path: workspaceSandbox.gvc

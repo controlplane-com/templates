@@ -33,6 +33,9 @@
 5. Logs the ready-to-paste `orca pair` command, then `exec` serve.
 
 **Troubleshooting / considerations**
+- **Server shell = root; the server's user is `node`.** `cpln workload connect` then `su - node` (home = the volume) for `orca account add`, git config/credential store and SSH keys; anything done as root lands in `/root` and is lost on restart.
+- Recipe lifecycle scripts act on the org/GVC/worker recorded in `userData` at create; "not found" counts as gone only there (a fallback to `cpln.env` never does). Workspace agent logins: `orca-ide account add --agent claude` in a workspace terminal *(untested)*.
+- Uninstall keeps a final snapshot for `backup.retention` holding agent logins and pairing keys.
 - **The pairing link is a password.** `orca pair devices` / `orca pair revoke <id>` (in `cpln workload connect`).
 - Private default: `cpln port-forward {rel}-orca 6768:6768` + `orca pair --address ws://127.0.0.1:6768`; mobile needs `publicAccess.enabled: true` + `wss://<canonical host>`.
 - "Incompatible protocol version" = app too far from `orca.version`: bump version + checksum, or the app.

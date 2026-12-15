@@ -8,8 +8,10 @@ payload="$(cat)"
 session="$(payload_get "$payload" '.recipeResult.userData.session')"
 project_root="$(payload_get "$payload" '.recipeResult.projectRoot')"
 [ -n "$session" ] && [ -n "$project_root" ] || die "no recipeResult.userData.session or projectRoot in the lifecycle payload"
-current="$(session_json "$session")"
-[ -n "$current" ] || die "session $session no longer exists (it expired or was deleted); delete this workspace in Orca and create a new one"
+use_recorded "$payload"
+rc=0; current="$(session_json "$session")" || rc=$?
+[ "$rc" != 3 ] || die "session $session no longer exists (it expired or was deleted); delete this workspace in Orca and create a new one"
+[ "$rc" = 0 ] || exit 1
 pairing_address="$(pairing_address_for "$current")" || die "session $session has no preview URL for port $orca_port"
 case "$ORCA_CPLN_TIMEOUT_HOURS" in ''|*[!0-9]*) die "ORCA_CPLN_TIMEOUT_HOURS must be a whole number of hours" ;; esac
 if [ "$ORCA_CPLN_TIMEOUT_HOURS" -gt 0 ] && [ "$ORCA_CPLN_TIMEOUT_HOURS" -le 168 ]; then

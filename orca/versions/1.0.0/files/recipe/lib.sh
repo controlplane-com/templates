@@ -31,20 +31,42 @@ load_settings() {
 }
 load_settings
 
-: "${ORCA_CPLN_ORG:?set ORCA_CPLN_ORG in cpln.env}"
-: "${ORCA_CPLN_SANDBOX_GVC:?set ORCA_CPLN_SANDBOX_GVC in cpln.env}"
-: "${ORCA_CPLN_WORKER:?set ORCA_CPLN_WORKER in cpln.env}"
-ORCA_CPLN_PROFILE="${ORCA_CPLN_PROFILE:-}"
+ORCA_CPLN_ORG="${ORCA_CPLN_ORG:-}"
+ORCA_CPLN_SANDBOX_GVC="${ORCA_CPLN_SANDBOX_GVC:-}"
+ORCA_CPLN_WORKER="${ORCA_CPLN_WORKER:-}"
 ORCA_CPLN_RUNTIME="${ORCA_CPLN_RUNTIME:-runsc}"
 ORCA_CPLN_IMAGE="${ORCA_CPLN_IMAGE:-node:24.24.0-bookworm-slim}"
 ORCA_CPLN_APT_PACKAGES="${ORCA_CPLN_APT_PACKAGES-git curl ca-certificates procps}"
 ORCA_CPLN_MEMORY_MB="${ORCA_CPLN_MEMORY_MB:-3072}"
 ORCA_CPLN_TIMEOUT_HOURS="${ORCA_CPLN_TIMEOUT_HOURS:-168}"
 ORCA_CPLN_ORCA_VERSION="${ORCA_CPLN_ORCA_VERSION:-}"
-ORCA_CPLN_AGENTS="${ORCA_CPLN_AGENTS-claude codex}"
 
 command -v cpln >/dev/null 2>&1 || die "the cpln CLI is not on PATH (npm install -g @controlplane/cli, then cpln login)"
 command -v jq >/dev/null 2>&1 || die "jq is not on PATH; the recipe uses it to read and write JSON"
+
+# require_target: the org, sandbox GVC and worker from cpln.env must be set.
+require_target() {
+  [ -n "$ORCA_CPLN_ORG" ] || die "set ORCA_CPLN_ORG in cpln.env"
+  [ -n "$ORCA_CPLN_SANDBOX_GVC" ] || die "set ORCA_CPLN_SANDBOX_GVC in cpln.env"
+  [ -n "$ORCA_CPLN_WORKER" ] || die "set ORCA_CPLN_WORKER in cpln.env"
+}
+
+# use_recorded <payload>: suspend, resume and destroy act on the org, GVC and worker that create recorded
+# in userData, so a later edit of cpln.env cannot point them at another worker. Only when the payload
+# has none (create never returned) do they fall back to cpln.env. recorded=1 marks the recorded path:
+# only there does "not found" mean the session is gone.
+recorded=0
+use_recorded() {
+  local org gvc worker
+  org="$(payload_get "$1" '.recipeResult.userData.org')"
+  gvc="$(payload_get "$1" '.recipeResult.userData.gvc')"
+  worker="$(payload_get "$1" '.recipeResult.userData.worker')"
+  if [ -n "$org" ] && [ -n "$gvc" ] && [ -n "$worker" ]; then
+    ORCA_CPLN_ORG="$org"; ORCA_CPLN_SANDBOX_GVC="$gvc"; ORCA_CPLN_WORKER="$worker"; recorded=1
+  else
+    require_target; recorded=0
+  fi
+}
 
 # The session's port and user: orca-ide serve listens on 6768 as the image's uid 1000 (node).
 orca_port=6768
@@ -63,14 +85,14 @@ sessions_path() {
 }
 
 # cpln_rest <verb> <path> [args...]: the API answer on stdout; non-zero with the CLI's error on stderr.
+# The CLI's default profile is used; set CPLN_PROFILE in the environment Orca starts from for another.
 cpln_rest() {
   local verb="$1" path="$2"; shift 2
-  if [ -n "$ORCA_CPLN_PROFILE" ]; then
-    cpln rest "$verb" "$path" -o json --color=false --profile "$ORCA_CPLN_PROFILE" "$@"
-  else
-    cpln rest "$verb" "$path" -o json --color=false "$@"
-  fi
+  cpln rest "$verb" "$path" -o json --color=false "$@"
 }
+
+# not_found <cli output>: the API answered that the resource does not exist.
+not_found() { case "$1" in *404*|*"not found"*|*"Not Found"*|*"NotFound"*) return 0 ;; esac; return 1; }
 
 # sanitize <text>: lowercase letters, digits and dashes.
 sanitize() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed -E 's/-+/-/g; s/^-//; s/-$//'; }
@@ -153,7 +175,7 @@ sleep 1
 remote_serve='set -eu
 out="$HOME/.orca-recipe.json"
 rm -f "$out" "$out.tmp"
-orca-ide serve --port 6768 --project-root "$PROJECT_ROOT" --pairing-address "$PAIRING_ADDRESS" --recipe-json > "$out.tmp" 2> "$HOME/.orca-serve.log" \
+orca-ide serve --bind 0.0.0.0 --port 6768 --project-root "$PROJECT_ROOT" --pairing-address "$PAIRING_ADDRESS" --recipe-json > "$out.tmp" 2> "$HOME/.orca-serve.log" \
   || { tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }
 node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1], \"utf8\")); if (!r.pairingCode) throw new Error(\"no pairingCode\")" "$out.tmp" \
   || { echo "orca serve printed no recipe JSON" >&2; tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }
@@ -169,14 +191,16 @@ emit_result() {
 # payload_get <payload> <jq path>: a string from the lifecycle payload Orca sends on stdin.
 payload_get() { printf '%s' "$1" | jq -r "$2 // empty" 2>/dev/null || true; }
 
-# session_json <session>: the session, or nothing when it does not exist; fails on any other error,
-# so an expired login is never mistaken for a deleted session.
+# session_json <session>: prints the session and returns 0; returns 3 when it is gone (recorded path
+# only); returns 1 on any other error, so an expired login or a wrong worker never reads as "gone".
+# Call it as `json="$(session_json S)" || rc=$?`: it never exits, so it works in a command substitution.
 session_json() {
   local out
   if out="$(cpln_rest get "$(sessions_path)/$1" 2>&1)"; then printf '%s' "$out"; return 0; fi
-  case "$out" in *404*|*"not found"*|*"Not Found"*|*"NotFound"*) return 0 ;; esac
+  if [ "$recorded" = 1 ] && not_found "$out"; then return 3; fi
   printf '%s\n' "$out" >&2
-  die "could not read session $1 on worker $ORCA_CPLN_WORKER (is the cpln CLI logged in to $ORCA_CPLN_ORG?)"
+  log "could not read session $1 on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (is the cpln CLI logged in to $ORCA_CPLN_ORG?)"
+  return 1
 }
 
 # pairing_address_for <session json>: wss:// form of the session's preview URL for port 6768.
@@ -186,11 +210,12 @@ pairing_address_for() {
   case "$url" in https://*) printf 'wss://%s' "${url#https://}" ;; *) return 1 ;; esac
 }
 
-# delete_session <session>: succeeds when the session is deleted or already gone; fails otherwise.
+# delete_session <session>: succeeds when the session is deleted, or already gone on the recorded path;
+# fails otherwise.
 delete_session() {
   local out
   if out="$(cpln_rest delete "$(sessions_path)/$1" 2>&1)"; then log "deleted session $1"; return 0; fi
-  case "$out" in *404*|*"not found"*|*"Not Found"*|*"NotFound"*) log "session $1 is already gone"; return 0 ;; esac
+  if [ "$recorded" = 1 ] && not_found "$out"; then log "session $1 is already gone"; return 0; fi
   printf '%s\n' "$out" >&2
   log "could not delete session $1; delete it by hand: cpln rest delete $(sessions_path)/$1"
   return 1

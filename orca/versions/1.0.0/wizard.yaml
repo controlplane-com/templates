@@ -194,7 +194,8 @@ steps:
         docs: "#connecting"
         description: >-
           Serves the server on the public endpoint (`wss://`), for the desktop and mobile apps; the mobile app
-          needs it. Without it, pair the desktop app through `cpln port-forward`.
+          needs it. Without it, pair the desktop app through `cpln port-forward`. A change takes from about 30
+          seconds to 10 minutes to reach the firewall.
         fields:
           - type: note
             severity: warning
@@ -279,8 +280,8 @@ steps:
             pattern: '^[a-z][a-z0-9-]*[a-z0-9]$'
             patternMessage: Use the identity's name only, lowercase letters, digits and dashes.
             description: >-
-              An identity in the sandbox GVC for the worker to run as, to give workspaces its access. Empty, the
-              template creates an identity with no access.
+              An existing identity in the sandbox GVC for the worker to run as. Empty, the template creates one with
+              no access. Workers bound to the same identity share sessions and scaling, so give Orca its own.
           - path: workspaceSandbox.maxWorkspaces
             type: integer
             label: Workspaces at once

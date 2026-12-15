@@ -8,7 +8,10 @@ set -euo pipefail
 payload="$(cat)"
 session="$(payload_get "$payload" '.recipeResult.userData.session')"
 [ -n "$session" ] || die "no recipeResult.userData.session in the lifecycle payload"
-[ -n "$(session_json "$session")" ] || die "session $session no longer exists (it expired or was deleted); delete this workspace in Orca"
+use_recorded "$payload"
+rc=0; session_json "$session" > /dev/null || rc=$?
+[ "$rc" != 3 ] || die "session $session no longer exists (it expired or was deleted); delete this workspace in Orca"
+[ "$rc" = 0 ] || exit 1
 run_remote "$session" "1000:1000" 25 "$remote_stop" >&2 || die "could not stop orca serve in session $session"
 log "stopped orca serve in session $session; the worker sleeps once every workspace on it is idle"
 printf '{"ok":true}\n'

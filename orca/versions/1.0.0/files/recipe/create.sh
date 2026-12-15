@@ -6,13 +6,14 @@ set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
+require_target
 command -v git >/dev/null 2>&1 || die "git is not on PATH"
-cpln cp --help 2>&1 | grep -q -e '--session' || die "this cpln CLI cannot copy files into a sandbox session; update it (npm install -g @controlplane/cli)"
+cp_help="$(cpln cp --help 2>&1 || true)"
+case "$cp_help" in *--session*) ;; *) die "this cpln CLI cannot copy files into a sandbox session; update it (npm install -g @controlplane/cli)" ;; esac
 case "$ORCA_CPLN_RUNTIME" in runsc|runc) ;; *) die "ORCA_CPLN_RUNTIME must be runsc or runc, not $ORCA_CPLN_RUNTIME" ;; esac
 case "$ORCA_CPLN_MEMORY_MB" in ''|*[!0-9]*) die "ORCA_CPLN_MEMORY_MB must be a whole number of MB" ;; esac
 case "$ORCA_CPLN_TIMEOUT_HOURS" in ''|*[!0-9]*) die "ORCA_CPLN_TIMEOUT_HOURS must be a whole number of hours (0 = no deadline)" ;; esac
 [ "$ORCA_CPLN_TIMEOUT_HOURS" -le 168 ] || die "ORCA_CPLN_TIMEOUT_HOURS may be at most 168 (7 days)"
-for a in $ORCA_CPLN_AGENTS; do case "$a" in claude|codex) ;; *) die "ORCA_CPLN_AGENTS may list only claude and codex, not $a" ;; esac; done
 
 # ─── The repository ───────────────────────────────────────────────────────────
 repo_dir="${ORCA_REPO_PATH:-$PWD}"
@@ -96,15 +97,14 @@ trap 'rm -rf "$tmp"; cleanup' EXIT
 { git -C "$repo_dir" for-each-ref --format='%(refname)' refs/heads refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/HEAD$'; echo HEAD; } \
   | git -C "$repo_dir" bundle create "$tmp/repo.bundle" --stdin 2>/dev/null || die "could not bundle $repo_dir"
 cp_args=(--session "$session" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC")
-[ -z "$ORCA_CPLN_PROFILE" ] || cp_args+=(--profile "$ORCA_CPLN_PROFILE")
 cpln cp "$tmp/repo.bundle" "$ORCA_CPLN_WORKER:orca-repo.bundle" "${cp_args[@]}" >&2 || die "could not copy the repository into session $session"
 rm -rf "$tmp"
 
-log "[4/5] Installing Orca $orca_version${ORCA_CPLN_AGENTS:+ and $ORCA_CPLN_AGENTS}, checking out into $project_root"
-install_env="$(jq -n --arg v "$orca_version" --arg sum "$orca_sha256" --arg agents "$ORCA_CPLN_AGENTS" \
+log "[4/5] Installing Orca $orca_version, Claude Code and Codex, checking out into $project_root"
+install_env="$(jq -n --arg v "$orca_version" --arg sum "$orca_sha256" \
   --arg bundle "${workspace:+$workspace/}orca-repo.bundle" --arg root "$project_root" --arg ref "$repo_ref" --arg url "$repo_url" \
   --arg gname "$(git -C "$repo_dir" config user.name 2>/dev/null || true)" --arg gmail "$(git -C "$repo_dir" config user.email 2>/dev/null || true)" \
-  '{ORCA_VERSION: $v, ORCA_SHA256: $sum, AGENTS: $agents, BUNDLE: $bundle, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
+  '{ORCA_VERSION: $v, ORCA_SHA256: $sum, BUNDLE: $bundle, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
 run_step "$session" "1000:1000" install 1200 'set -eu
 srv="$HOME/.orca-server"; tgz=/tmp/orca-recipe/orca-server.tar.gz
 base="https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION"
@@ -120,10 +120,7 @@ rm -rf "$srv"; mkdir -p "$srv" "$HOME/.local/bin"
 tar -xzf "$tgz" -C "$srv" --strip-components=1; rm -f "$tgz"
 ln -sfn "$srv/bin/orca-ide" "$HOME/.local/bin/orca-ide"
 orca-ide --version
-for a in $AGENTS; do
-  case "$a" in claude) pkg=@anthropic-ai/claude-code ;; codex) pkg=@openai/codex ;; *) continue ;; esac
-  npm install -g --no-fund --no-audit --loglevel=error "$pkg"
-done
+npm install -g --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code @openai/codex
 git init -q --initial-branch=orca-recipe-unborn "$PROJECT_ROOT"
 cd "$PROJECT_ROOT"
 git fetch -q --update-head-ok "$BUNDLE" "refs/heads/*:refs/heads/*" "refs/remotes/origin/*:refs/remotes/origin/*" "refs/tags/*:refs/tags/*"
@@ -151,5 +148,5 @@ run_step "$session" "1000:1000" serve 180 "$remote_serve" "$serve_env"
 recipe_json="$(run_remote "$session" "1000:1000" 10 'cat "$HOME/.orca-recipe.json"')" || die "could not read the recipe JSON from session $session"
 result="$(emit_result "$recipe_json" "$session")" || die "orca serve printed no usable recipe JSON"
 ok=1
-log "Ready: session $session on $ORCA_CPLN_WORKER. Sign agents in from Orca: Settings > this workspace's host > Accounts."
+log "Ready: session $session on $ORCA_CPLN_WORKER. Sign the agents in once in this workspace: open a terminal in it in Orca and run orca-ide account add --agent claude (or codex)."
 printf '%s\n' "$result"

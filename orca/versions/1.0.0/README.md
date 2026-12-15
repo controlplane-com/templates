@@ -62,6 +62,8 @@ internalAccess:
   workloads: [] # used only with workload-list
 ```
 
+A change of either takes from about 30 seconds to 10 minutes to reach the firewall.
+
 ### Workspace sandboxes
 
 ```yaml
@@ -80,7 +82,7 @@ The worker needs `maxWorkspaces × (session memory + 256) + 128` MiB. Session me
 
 ## Connecting
 
-The first start takes a few minutes while the server downloads Orca and installs the agents. The log line starting with `orca-chart: create a pairing link` shows when it is ready.
+The first start takes a few minutes while the server downloads Orca and installs the agents. It is ready when `cpln workload get-deployments RELEASE_NAME-orca --gvc GVC_NAME` shows `ready: true`; its log line starting with `orca-chart: pairing:` gives the exact commands below for your release.
 
 **1. Make a pairing link.** With the default private access, keep a port-forward open on your computer, then make a link for the forwarded address:
 
@@ -97,14 +99,20 @@ cpln workload exec RELEASE_NAME-orca --gvc GVC_NAME -- orca pair --address wss:/
 
 **2. Pair.** In the desktop app, open **Settings → Remote Orca Servers → Add server** and paste the `orca://pair?code=…` link. Each link pairs one device.
 
-**3. Sign the agents in, once, on the server.** The logins stay on the volume. Never copy a login from your laptop: Claude's refresh token rotates, so both copies would be signed out.
+**3. Set up the server's user, once.** Orca and its agents run as the image's `node` user, whose home is the volume. `cpln workload connect` opens a root shell, so switch to that user first; everything below then lands in the volume and survives restarts:
 
 ```bash
 cpln workload connect RELEASE_NAME-orca --gvc GVC_NAME
-orca account add --agent claude   # and: orca account add --agent codex
+su - node
+orca account add --agent claude      # and: orca account add --agent codex
+git config --global user.name "Your Name"
+git config --global user.email you@example.com
+git config --global credential.helper store   # the first HTTPS push asks for a username and a token, then remembers them
 ```
 
-**Manage devices** in `cpln workload connect`: `orca pair devices` lists paired devices and links, and `orca pair revoke DEVICE_ID` disconnects one immediately and revokes the links it created.
+Never copy an agent login from your laptop: Claude's refresh token rotates, so both copies would be signed out. For SSH remotes, create a key in the same shell with `ssh-keygen -t ed25519` and add `~/.ssh/id_ed25519.pub` to your git host.
+
+**Manage devices** in the same shell: `orca pair devices` lists paired devices and links, and `orca pair revoke DEVICE_ID` disconnects one immediately and revokes the links it created.
 
 ## Per-workspace sandboxes
 
@@ -118,24 +126,21 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace 
    done
    chmod +x *.sh && cp cpln.env.example cpln.env
    ```
-2. Fill in `cpln.env`. `helm install` prints the org, sandbox GVC and worker values. The other settings are the session's runtime (`runsc` gVisor, or `runc`), image, memory, lifetime and Orca version. An empty Orca version uses the version of the Orca app on your computer.
+2. Fill in `cpln.env`: your org, and the sandbox GVC and worker that `helm install` prints. The other settings are the session's runtime (`runsc` gVisor, or `runc`), image, memory, lifetime and Orca version. An empty Orca version uses the version of the Orca app on your computer.
 3. Merge `orca.yaml.example` into the repository's `orca.yaml`, and commit both. Orca reads recipes only from the default branch.
 4. In Orca, create a workspace and choose **Run on → Control Plane sandbox**. Suspending the workspace in Orca stops its server, so the worker can sleep; resuming starts it again, and deleting the workspace deletes its session.
+5. Each workspace has its own agent logins. Open a terminal in the workspace in Orca and run `orca-ide account add --agent claude` (or `codex`) once.
 
 ## Important Notes
 
-- **A pairing link is a password.** Anyone who holds it gets the server's terminals and your agent logins. Upstream calls Remote Servers beta, so keep the server private unless you need the mobile app.
-- Agents run in their own home on the server. Clone repositories there and give it git credentials, for example with `gh auth login` in `cpln workload connect`.
-- A restart (an upgrade, or `cpln workload force-redeployment`) stops every running agent and terminal. Paired apps reconnect when the server is back.
-- Keep your apps close to `orca.version`. An app too far ahead or behind reports an incompatible protocol version; raise `orca.version` (with its checksum) or update the app.
-- **Workspace sessions are not durable.** A worker restart, such as an upgrade that changes the worker or platform maintenance, ends every session. Commit and push from workspaces often. Repositories on the server's volume are durable.
-- A running workspace keeps the worker, and its billing, awake. Suspend or delete workspaces you are not using. Each session also ends `ORCA_CPLN_TIMEOUT_HOURS` after it was created or last resumed (7 days by default). A full worker refuses new workspaces until one is deleted.
-- Under `runsc`, a workspace that goes over its memory ends with everything in it; raise `ORCA_CPLN_MEMORY_MB` (and `worker.memory`) for heavy builds.
-- Workspaces are public preview URLs, where the pairing code is the credential. The recipe checks the pinned Orca release against its embedded checksum. For another version, it checks against the release's own checksum file.
-- Turning `workspaceSandbox.enabled` off, or uninstalling, deletes the worker and every workspace on it.
-- Orca's Slack, GitHub and Linear bot connectors need an Orca Cloud sign-in (`orca auth login`). Schedules work without one.
-- Orca collects anonymous usage data; see the upstream README to opt out.
-- Uninstalling deletes the volume, with every repository, worktree and agent login on it.
+- **A pairing link is a password:** it gives the server's terminals and your agent logins. Keep the server private unless you need the mobile app (upstream calls Remote Servers beta), and revoke links you no longer use.
+- A restart (an upgrade or `cpln workload force-redeployment`) stops every running agent and terminal; paired apps reconnect afterwards.
+- If an app reports an incompatible protocol version, raise `orca.version` (with its checksum) or update the app.
+- **Push work from workspaces often:** a worker restart (an upgrade that changes the worker, or platform maintenance) ends every session. Turning `workspaceSandbox.enabled` off, or uninstalling, deletes the worker and every workspace on it.
+- A running workspace keeps the worker awake and billed: suspend or delete workspaces you are not using. Sessions end `ORCA_CPLN_TIMEOUT_HOURS` after create or the last resume.
+- Under `runsc`, a workspace that exceeds its memory ends; raise `ORCA_CPLN_MEMORY_MB` (and `worker.memory`) for heavy builds.
+- Orca's Slack, GitHub and Linear bot connectors need an Orca Cloud sign-in (`orca auth login`); schedules do not.
+- **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`.
 
 ## Links
 

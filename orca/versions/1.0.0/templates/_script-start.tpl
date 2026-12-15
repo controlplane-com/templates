@@ -13,13 +13,14 @@ H=/home/orca
 SRV="$H/.orca-server"
 UPATH="$H/.npm-global/bin:$SRV/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-for c in git curl tar sha256sum setpriv npm getent; do
+for c in git curl tar sha256sum setpriv npm getent su; do
   command -v "$c" >/dev/null 2>&1 || die "$c not found in the image; use a full Debian-based Node image such as node:24.24.0-bookworm (not -slim or -alpine)"
 done
 [ "$(uname -m)" = x86_64 ] || die "the chart installs the linux-x64 Orca server, and this machine is $(uname -m)"
 U="$(getent passwd 1000 | cut -d: -f1)"
 [ -n "$U" ] || die "the image has no user with uid 1000 (the node user of the official Node images)"
-# Give uid 1000 the volume as its home, so `su - $U` in a shell lands in the server's home.
+# Give uid 1000 the volume as its home, so `su - $U` in a connected shell is the server's own user,
+# with its agent logins, git credentials and repositories.
 sed -i "s#^\($U:[^:]*:1000:[^:]*:[^:]*:\)[^:]*:#\1$H:#" /etc/passwd
 
 # The volume mounts root-owned: hand it to uid 1000, recursively only on the first start.
@@ -56,6 +57,10 @@ if [ ! -x "$DEST/bin/orca-ide" ] || [ "$(cat "$DEST/.chart-sha256" 2>/dev/null |
 fi
 ln -sfn "$DEST" "$SRV/current"
 chown -h 1000:1000 "$SRV/current"
+# Releases from earlier orca.version values are no longer used.
+for d in "$SRV"/*; do
+  case "$d" in "$DEST"|"$SRV/current") ;; *) rm -rf "$d" ;; esac
+done
 
 # `orca` and `orca-ide` for shells and `cpln workload exec`: they act on the uid-1000 runtime.
 cat > /usr/local/bin/orca <<'ORCA_WRAPPER'
@@ -69,9 +74,15 @@ exec /home/orca/.orca-server/current/bin/orca-ide "$@"
 ORCA_WRAPPER
 chmod 755 /usr/local/bin/orca
 ln -sf /usr/local/bin/orca /usr/local/bin/orca-ide
+# Login shells: uid 1000 gets its agent CLIs first; root gets them appended only, so nothing on the
+# volume (writable by uid 1000) can shadow a system command for root.
 cat > /etc/profile.d/orca.sh <<'ORCA_PROFILE'
 export NPM_CONFIG_PREFIX=/home/orca/.npm-global
-export PATH="/home/orca/.npm-global/bin:/home/orca/.orca-server/current/bin:$PATH"
+if [ "$(id -u)" = 0 ]; then
+  export PATH="$PATH:/home/orca/.npm-global/bin:/home/orca/.orca-server/current/bin"
+else
+  export PATH="/home/orca/.npm-global/bin:/home/orca/.orca-server/current/bin:$PATH"
+fi
 ORCA_PROFILE
 
 as_user() {
@@ -98,10 +109,11 @@ done
 
 W="${CPLN_WORKLOAD##*/}"
 {{- if .Values.publicAccess.enabled }}
-log "create a pairing link with: cpln workload exec $W --gvc $CPLN_GVC -- orca pair --address wss://${CPLN_GLOBAL_ENDPOINT#https://}"
+log "pairing: once the replica is ready, create a link with: cpln workload exec $W --gvc $CPLN_GVC -- orca pair --address wss://${CPLN_GLOBAL_ENDPOINT#https://}"
 {{- else }}
-log "private: run cpln port-forward $W 6768:6768 --gvc $CPLN_GVC on your computer, then create a pairing link with: cpln workload exec $W --gvc $CPLN_GVC -- orca pair --address ws://127.0.0.1:6768"
+log "pairing: once the replica is ready, run cpln port-forward $W 6768:6768 --gvc $CPLN_GVC on your computer, then create a link with: cpln workload exec $W --gvc $CPLN_GVC -- orca pair --address ws://127.0.0.1:6768"
 {{- end }}
+log "starting orca-ide serve on port 6768"
 
 cd "$H"
 # --supervise: this container is the service manager. --force: a supervisor that gave up after

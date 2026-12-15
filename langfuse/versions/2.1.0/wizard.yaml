@@ -38,7 +38,7 @@ steps:
     description: The prerequisite secrets, sign-in, and the web and worker workloads.
     sections:
       - title: Langfuse 4 data model
-        docs: "#upgrading-from-130"
+        docs: "#upgrading-from-1-3-0"
         # Upgrade only: a fresh install is always Langfuse 4 with nothing to copy (the defaults stay events_only).
         when: context.mode == 'upgrade'
         fields:

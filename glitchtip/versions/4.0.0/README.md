@@ -480,7 +480,7 @@ GlitchTip is briefly unavailable while it restarts. Redis and Sentinel need no r
 - **A replica is not ready until it has applied the database migrations** (several minutes on a first install in HA mode, and on an upgrade with a large database) — check its logs first if it seems stuck.
 - **The first `helm upgrade` after an install re-applies the bundled database and Redis**, so expect GlitchTip to be briefly unreachable while they restart; later upgrades do not do this.
 - **DSNs embed the endpoint URL** — if you add a custom domain later, set `domain`, upgrade, and update the DSNs in your apps.
-- **Source-map/artifact uploads are ephemeral** (local disk) — lost on restart and not shared across web replicas; error ingest itself is unaffected.
+- **Source-map/artifact uploads are ephemeral** (local disk) — lost on restart and not shared across replicas; error ingest itself is unaffected.
 - **Uninstall deletes the database volumesets** — all issues, events, and users. Enable backups if the data matters.
 - **Rotating the database password in HA mode needs a leader switchover first** — follow [Rotating the database password in HA mode](#rotating-the-database-password-in-ha-mode). A plain redeploy can promote a member still holding the old password and split the cluster.
 

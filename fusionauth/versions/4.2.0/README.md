@@ -332,7 +332,7 @@ The upgrade restarts the bundled PostgreSQL too (it now reads the new secret), s
 
 ## Important Notes
 
-- **Upgrading a 2.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is a dump and restore into a new release. See [Upgrading from 2.x](#upgrading-from-2x).
+- **Upgrading a 2.x release needs `postgres.image: postgres:18`** in your values on that and every later upgrade, or the database refuses to start (data untouched); moving the data to PostgreSQL 19 is done in place with `postgres.majorUpgrade.enabled`, or by a copy into a new release. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Replace and delete the Kickstart API key after setup.** It has global authority over the FusionAuth API — see [The Kickstart API key](#the-kickstart-api-key).
 - **Upgrading from 3.0.0 needs the admin secret first**, and a 3.0.0 release whose setup wizard was never finished must be claimed or reinstalled first — see [Upgrading from 3.0.0](#upgrading-from-300).
 - **Create both prerequisite secrets before installing.** A missing prerequisite secret leaves the workloads waiting with zero log lines — see Prerequisites for how to diagnose it.

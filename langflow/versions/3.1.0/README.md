@@ -10,6 +10,7 @@ This app deploys [Langflow](https://www.langflow.org), a visual low-code builder
 - **PostgreSQL (HA, optional)**: the `postgres-highly-available` template instead: 3 Patroni replicas, 3 etcd replicas and an HAProxy leader endpoint that Langflow connects through; the members and etcd accept connections only from the release's own workloads. New clusters run PostgreSQL 18; a cluster created by a 1.x release stays on PostgreSQL 17.
 - **Redis (optional, required above 1 replica)**: the `redis` template as one node. It holds the shared editor build queue and the login rate limits.
 - **Control Plane MCP server (optional)**: with `cplnMcp.keySecretName` set, Langflow registers `https://mcp.cpln.io/mcp?toolsets=readonly` (read-only tools) as the superuser's MCP server `cpln` at boot, authenticated with a service-account key.
+- **Execution sandbox (optional)**: with `executionSandbox.enabled`, the Python Interpreter components run their code in a Control Plane worker sandbox (`RELEASE_NAME-langflow-sandbox`) that the template creates in your org's sandbox GVC, with its own identity there and a policy letting Langflow open sessions on that worker only.
 - **Identity + policy**: `reveal` on exactly the secrets you name. The template creates no secrets.
 
 ## Prerequisites
@@ -47,6 +48,7 @@ Secret names are org-wide, so give each release its own secrets. Langflow refuse
 - Provider keys: a dictionary secret whose keys (such as `OPENAI_API_KEY`) you list in `variableSecrets.keys`.
 - A Redis password: a dictionary secret with a URL-safe `password` key.
 - Backups: a bucket and a Control Plane cloud account, set up as in the [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) template. On AWS you also need a bucket-scoped IAM policy.
+- The execution sandbox: your org's sandbox GVC, on the sandbox location (currently `oci-us-ashburn-1`), named in `executionSandbox.gvc`; see **Execution sandbox**.
 - The Control Plane MCP server: an opaque secret holding a service-account key, named in `cplnMcp.keySecretName`. Langflow's MCP client cannot sign in with OAuth, so every flow that uses the server acts as this service account. Give it only what your flows need. This example lets it view one GVC:
 
 ```bash
@@ -103,6 +105,41 @@ internalAccess:
   type: same-gvc                # none | same-gvc | same-org | workload-list
   workloads: []                 # used only with workload-list
 ```
+
+### Execution sandbox
+
+```yaml
+executionSandbox:
+  enabled: false
+  gvc: ""                       # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name
+  identity: ""                  # an identity in the sandbox GVC the worker runs as, to give sandboxed code its access; "" = one the template creates, with no access
+  runtime: runsc                # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
+  egress: closed                # closed (no network from sandboxed code) or open (internet access)
+  image: ""                     # image each run uses, e.g. python:3.12-slim (needs egress: open); "" = the worker's Debian python3
+  timeoutSeconds: 30            # per run (1-300); waking an idle worker is not counted
+  memoryMb: 256                 # per run (128 or more)
+  maxConcurrent: 6              # runs at once (1-500); they share the worker's memory
+  scaleToZeroDelay: 900         # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
+  worker:
+    cpu: 1000m
+    memory: 2Gi
+```
+
+Each run of a **Python Interpreter** component (or the legacy **Python REPL** tool, including when an agent calls it as a tool) opens a session on the worker, runs the code with `python3` and deletes the session. The code sees none of Langflow's environment, secrets or files, and its output, errors and exit code come back to the flow. Size `worker.memory` for `maxConcurrent` runs of `memoryMb` each, plus 256 MiB; a run is refused while the worker has no room for it.
+
+Every sandbox in an org lives in the org's sandbox GVC, placed on the sandbox location (currently `oci-us-ashburn-1`); your org needs that location enabled. Langflow itself can run in any GVC. Find the sandbox GVC before you install and set `executionSandbox.gvc` to the `name` it prints:
+
+```bash
+cpln rest get /org/ORG_NAME/gvc/-sandbox
+```
+
+**Scoping what sandboxed code can reach.** By default the template creates an identity for the worker with no access, so sandboxed code reaches nothing beyond what `egress` allows. To let it use a cloud resource, such as reading one bucket, create an identity in the sandbox GVC, give it exactly that access (a cloud account binding or a native network), and name it in `executionSandbox.identity`. The worker runs as that identity, and every run gets its access and nothing more. The template never changes that identity, and uninstalling leaves it in place. Workers bound to one identity share sessions and scaling, so give Langflow an identity of its own.
+
+```bash
+cpln identity create --name my-langflow-runs --gvc SANDBOX_GVC
+```
+
+The worker is billed while awake and sleeps after `scaleToZeroDelay` idle seconds. A change of `egress` takes a few minutes to reach the worker. See [Sandboxes](https://docs.controlplane.com/concepts/sandbox).
 
 ### Database
 
@@ -290,7 +327,9 @@ Langflow blocks requests to private addresses by default, which includes service
 - Never rotate or delete the encryption key secret: API keys already saved in Langflow could no longer be decrypted.
 - The superuser secret is read on first start only. Change the password in the Langflow UI, since later changes to the secret are ignored.
 - Anyone who reaches the public URL can sign up, but new accounts stay inactive until an admin activates them in Langflow; to turn sign-up off, add `{name: LANGFLOW_ENABLE_SIGNUP, value: "false"}` to `langflow.extraEnv`.
-- Any user who can log in can run Python on the server through custom components. Give accounts only to people you trust.
+- Any user who can log in can run Python on the server through custom components. Give accounts only to people you trust. The execution sandbox covers the Python Interpreter components only; custom components and their code editor still run inside Langflow.
+- If the sandbox worker stays `Initializing` for more than 5 minutes after it is created, run `cpln workload force-redeployment RELEASE_NAME-langflow-sandbox --gvc SANDBOX_GVC`; runs fail with a `session create` error until it is ready.
+- With `executionSandbox.egress: closed`, sandboxed code has the Python standard library only: it cannot reach the network or `pip install`, and `executionSandbox.image` is refused because the worker pulls images through the same firewall. For third-party packages, set `egress: open` and an `image` that contains them.
 - With more than one replica, use the Streamable HTTP MCP URL. The legacy SSE URL (`/sse`) works with one replica only.
 - MCP clients authenticate with a Langflow API key in the `x-api-key` header (create one under Settings → API Keys), even when the MCP Server tab shows no auth.
 - After turning on `redis.enabled` or Redis auth on a running release, run `cpln workload force-redeployment RELEASE_NAME-langflow --gvc GVC_NAME` so every replica picks up the change.

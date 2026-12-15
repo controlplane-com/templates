@@ -1,4 +1,4 @@
-# langflow 2.3.0 — the production-leaning shape at the smallest size that runs: two Langflow replicas on
+# langflow 3.1.0 — the production-leaning shape at the smallest size that runs: two Langflow replicas on
 # the bundled single PostgreSQL and a one-node Redis that requires a password, with a provider-keys
 # secret loaded as a global variable and one extraEnv setting. All credentials are prerequisite secrets
 # CI creates (hex, so the database and Redis passwords are URL-safe; the encryption key is a real
@@ -79,8 +79,9 @@ values:
           enabled: true
           name: "{secrets.redis.name}"
 
-# The highly available database (postgres-highly-available 3.0.0): a fresh HA install, where every Langflow
-# check runs against the HAProxy leader endpoint and ha-is-18 proves the new cluster's major.
+# The highly available database (postgres-highly-available 4.0.0) as its own fresh install: every Langflow check
+# runs against the HAProxy leader endpoint, ha-is-18 proves the new cluster's major, and the ha-* lockdown
+# checks prove the members and etcd admit only the release's database workloads.
 variants:
   - name: ha
     values:
@@ -92,7 +93,7 @@ variants:
           credentialsSecretName: "{secrets.db.name}"
     timeoutSeconds: 1200
 
-# 2.2.0 is the previous version (same values shape; 2.3.0 adds the optional executionSandbox block, off here:
+# 3.0.0 is the previous version (same values shape; 3.1.0 adds the optional executionSandbox block, off here:
 # CI has no sandbox GVC, so the sandbox path is proven live in the test environment).
 upgradeFrom:
-  - version: 2.2.0
+  - version: 3.0.0

@@ -46,7 +46,7 @@ additionalNodes: [aws-us-west-2]
 ### Image and resources
 
 ```yaml
-image: docker.io/spooksystems/qscs:4.3.47@sha256:78563485cfaecfd8d452d2a3877cabe903c5f1577607a18d5bb4c9ac70124d2f # pinned by tag and digest
+image: docker.io/spooksystems/qscs:4.3.48@sha256:b8202a3698151e7fe25d345dbb48eebdcee6c8f206cf89f72cdd32493023416b # pinned by tag and digest
 resources:
   cpu: 500m # per node
   memory: 512Mi # per node; size for response sizes and cached state

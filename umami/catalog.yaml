@@ -68,6 +68,12 @@ prerequisites:
     required: true
     description: Credentials the bundled PostgreSQL initializes with and Umami connects with (URL-safe values); set the key of the database mode in use. When it is missing the deployment waits with no logs.
   - kind: secret
+    secretType: dictionary
+    keys: [username, password]
+    valuesPath: admin.secretName
+    required: true
+    description: Admin login (password of 8 or more characters) that replaces Umami's seeded admin/umami before it serves. When missing, Umami stays unavailable.
+  - kind: secret
     secretType: opaque
     valuesPath: app.twoFactorKeySecretName
     required: false

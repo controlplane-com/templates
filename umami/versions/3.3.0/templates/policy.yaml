@@ -1,0 +1,23 @@
+kind: policy
+name: {{ include "umami.policy.name" . }}
+description: Lets the Umami workload read its prerequisite secrets
+tags: {{- include "umami.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "umami.identity.name" . }}
+targetKind: secret
+targetLinks:
+  {{- /* Prerequisite secrets the user creates — the app secret, the active
+         backing store's database credentials, the admin secret (read through
+         the API by the start script, only while the seeded login exists) and,
+         when set, the two-factor key — granted by name, nothing broader. A name
+         given twice is listed once. */}}
+  {{- $names := list .Values.app.appSecretName (include "umami.db.secretName" .) .Values.admin.secretName }}
+  {{- if .Values.app.twoFactorKeySecretName }}
+  {{- $names = append $names .Values.app.twoFactorKeySecretName }}
+  {{- end }}
+  {{- range uniq $names }}
+  - //secret/{{ . }}
+  {{- end }}

@@ -5,7 +5,7 @@ location: aws-us-east-1
 # ─── Mattermost ───────────────────────────────────────────────────────────────
 # Team Edition: free, MIT-licensed binary; up to 250 active users; one replica (clustering is Enterprise-only).
 mattermost:
-  image: mattermost/mattermost-team-edition:12.1.1
+  image: mattermost/mattermost-team-edition:12.1.2
   siteUrl: ""            # empty = canonical endpoint (http://localhost:8065 when private); custom domain with scheme, no path, e.g. https://chat.example.com
   resources:
     minCpu: 250m

@@ -39,7 +39,7 @@ Optional: an SMTP login `dictionary` for `email.auth.secretName` (`cpln secret c
 ```yaml
 location: aws-us-east-1        # the ONE location of your GVC that Mattermost runs in
 mattermost:
-  image: mattermost/mattermost-team-edition:12.1.1
+  image: mattermost/mattermost-team-edition:12.1.2
   siteUrl: ""                  # empty = canonical endpoint (http://localhost:8065 when private); custom domain with scheme, no path, e.g. https://chat.example.com
   resources: { minCpu: 250m, maxCpu: 1000m, minMemory: 1Gi, maxMemory: 2Gi }
 bootstrap:
@@ -139,6 +139,10 @@ read -rs NEW_PASSWORD
 cpln workload exec {release}-mattermost --gvc {gvc} --container mattermost -- \
   mmctl --local user change-password sysadmin --password "$NEW_PASSWORD"
 ```
+
+## Upgrading from 2.0.0
+
+Mattermost moves from 12.1.1 to 12.1.2, a security release with no database changes: there is nothing to do. Upstream removed the `FileSettings.ArchiveRecursion` setting, so the contents of uploaded archives are no longer indexed for file search (archives stay searchable by name).
 
 ## Upgrading from 1.0.0
 

@@ -57,6 +57,53 @@ checks:
     retryDelaySeconds: 15
     timeoutSeconds: 180
 
+  # The [join] scenario adds a fifth node to a running 4-node cluster (helm upgrade with replicas 2 -> 3 in
+  # the first location). Fresh installs never join a node, so without this a change that breaks Spock's
+  # add_node (a table in the new database, an object its schema restore finds already there) only shows
+  # when a customer scales up or a node rebuilds itself. First on purpose: later checks then run on a
+  # finished join. The node is "ready" (pg_isready) while it is still copying, hence the long retries.
+  - id: new-node-joins
+    description: >-
+      A node added to a running cluster joins it: all 5 nodes list 5 Spock nodes and 4 replicating
+      subscriptions, the new node keeps the 3 guard event triggers, holds the same rows as every other node
+      (including those written before it existed), and a row written on it reaches the other location.
+    since: 5.0.0
+    scenarios: "\\[join\\]$"   # not the "[before, on 5.0.0]" pass on the 4-node start
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        NODES="replica-0.{release}-pgedge.{locations.0} replica-1.{release}-pgedge.{locations.0} replica-2.{release}-pgedge.{locations.0} replica-0.{release}-pgedge.{locations.1} replica-1.{release}-pgedge.{locations.1}"
+        bad=""; counts=""
+        for N in $NODES; do
+          H="$N.{gvc}.cpln.local"
+          v=$(PGPASSWORD='{admin_password}' psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -F' ' -c "select (select count(*) from spock.node), (select count(*) from spock.sub_show_status() where status = 'replicating'), (select count(*) from pg_event_trigger where evtname in ('pgedge_refuse_untrusted_code', 'pgedge_refuse_unreplicated_ddl', 'pgedge_refuse_concurrent_index'))" 2>&1)
+          [ "$v" = "5 4 3" ] || bad="$bad $N=[$v]"
+          c=$(PGPASSWORD='{pg_password}' psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where version = '{installed_version}'" 2>&1)
+          counts="$counts $c"
+        done
+        [ "$(echo $counts | tr ' ' '\n' | sort -u | wc -l)" = "1" ] && [ "${c:-0}" -ge 1 ] 2>/dev/null || bad="$bad rows=[$counts]"
+        [ -n "$bad" ] && { echo "NOT JOINED:$bad"; exit 0; }
+        echo "MESH_OK rows=$c"
+        export PGPASSWORD='{pg_password}'
+        M="e2e-written-on-new-node"
+        psql -h "replica-2.{release}-pgedge.{locations.0}.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "insert into e2e (version, marker) select '{version}', '$M' where not exists (select 1 from e2e where marker = '$M')" >/dev/null 2>&1
+        R="replica-1.{release}-pgedge.{locations.1}.{gvc}.cpln.local"
+        for n in $(seq 1 12); do
+          [ "$(psql -h "$R" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where marker = '$M'" 2>/dev/null)" = "1" ] && { echo "NEW_NODE_WRITE_REPLICATED"; exit 0; }
+          sleep 5
+        done
+        echo "NEW NODE WRITE MISSING on $R"
+    expect:
+      stdout: "(?s)^MESH_OK rows=[1-9][0-9]*$.*^NEW_NODE_WRITE_REPLICATED$"
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180
+
   # Runs before pooled-write-replicates on purpose: on 3.0.1 (the upgrade source for 3.0.2) the pooler can
   # be ready before the full mesh exists, and a row written then never reaches the late peers (fixed in
   # 3.0.2 by the pooler waiting for the mesh; first-pooled-write-on-every-node proves that on 3.0.2+).
@@ -89,6 +136,7 @@ checks:
       Every node has a replicating Spock subscription from each of its 3 peers, read as the internal admin
       role (the application role has no access to the spock schema from 5.0.0).
     since: 5.0.0
+    scenarios: "^(?!.*\\[join\\]$)"  # 5 nodes there: new-node-joins checks 4 peers each
     exec:
       workload: "{release}-pgedge"
       container: pgedge

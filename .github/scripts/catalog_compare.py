@@ -144,6 +144,9 @@ def build():
             "decisive first, every question whose answer changes which option fits, and the options each answer "
             "leads to. Before recommending an option, ask the user each deciding question they have not already "
             "answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources."
+            " When sizing, say these are the template's defaults, not a load-tested production size, and name the "
+            "setting that scales each workload (the valuesPath on its replicasPerLocation in the template's "
+            "architecture block); resources are cpu cores and GiB, never prices."
         ),
         "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
         "groups": result,

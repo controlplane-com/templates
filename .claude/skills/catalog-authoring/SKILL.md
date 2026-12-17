@@ -12,7 +12,7 @@ description: Create, update or review a template's catalog.yaml (the search meta
 ## When
 
 - **New template:** `catalog.yaml` is required; CI rejects the template without it.
-- **New version** that changes the components, prerequisites, a `valuesPath`, or the topology: update `catalog.yaml` in the same pull request.
+- **New version** that changes the components, prerequisites, a `valuesPath`, or the topology: update `catalog.yaml` in the same pull request. Any new version: rerun `catalog_architecture.py "$T"` and `catalog_compare.py` (CI fails on a stale generated block).
 - **New variant** of existing software (an HA or multi-location template): set `family`, and add the variant to the `pickInsteadIf` of its siblings.
 - **A template that must not be public** (a test app, an internal tool): the file holds only `apiVersion`, `kind` and `internal: true` (guide §2). Library charts need no file.
 
@@ -33,10 +33,12 @@ description: Create, update or review a template's catalog.yaml (the search meta
    - `pickInsteadIf`: the realistic confusions, each with the template that covers it;
    - `related`: companions and alternatives, no bundled subcharts;
    - `prerequisites`: every secret, cloud account, bucket or domain the user creates, with `required`, `when`, `valuesPath`, `secretType` and `keys`; `[]` when there is none.
+   - `engine`, `modes`, `backups`, `knobs` (§3.1): a mode only where a setting changes `writeModel`, `replication` or `failover`; sizing settings are knobs; every backup method including volume snapshots.
 4. **Check the references** (§6 step 4): every `family` and `template:` value exists, and none is the template itself.
 5. **Check it finds** (§6 step 5): three requests it should win, one it should lose to a template named in `pickInsteadIf`.
 6. **Update the neighbours** whose `pickInsteadIf` or `related` should now mention this template.
-7. **Validate** with `python3 .github/scripts/validate_catalog.py "$T"` (§7; `pip install jsonschema pyyaml` once) until it reports no problems, then go through the review checklist (§8).
+7. **Generate** (§7): `python3 .github/scripts/catalog_architecture.py "$T"`, then `python3 .github/scripts/catalog_compare.py`. Read the generated block; delete `$T` from `.schema/catalog-architecture-pending.txt` if it is listed.
+8. **Validate** with `python3 .github/scripts/validate_catalog.py "$T"` (§7; `pip install jsonschema pyyaml` once) until it reports no problems, then go through the review checklist (§8).
 
 ## Never
 
@@ -44,3 +46,5 @@ description: Create, update or review a template's catalog.yaml (the search meta
 - Add a keyword or use case for something the chart does not deploy.
 - Copy the `Chart.yaml` description into `summary`, or mention versions in it.
 - Leave a prerequisite secret out: a missing one makes the install wait silently with no logs.
+- Edit the generated `architecture` block or `catalog-compare.json` by hand, or add a template to `.schema/catalog-architecture-pending.txt`.
+- Write `failover` or `pointInTimeRestore` from upstream docs: only what the chart delivers.

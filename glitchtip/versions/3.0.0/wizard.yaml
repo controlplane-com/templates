@@ -424,7 +424,7 @@ steps:
               workloads: anything that connected to a member or to etcd directly stops working, so connect through
               the HAProxy endpoint, as GlitchTip does. Patroni's REST API needs user `patroni` and the secret's
               `password` for changes. The members restart one after another. See
-              [Upgrading from 2.x](#upgrading-from-2x).
+              [Upgrading from 2.x](#upgrading-from-2-x).
           - type: note
             severity: warning
             text: >-

@@ -1,8 +1,8 @@
 # QSCS — Maintainer Briefing
 
 ## What it is
-- QSCS (QSCSCore 4.3.41) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
-- **Contributed by the vendor** (templates PR #773); they maintain the image and bump the pin after testing new releases.
+- QSCS (QSCSCore 4.3.48 in chart 1.0.1) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
+- **Contributed by the vendor** (templates PR #773); they maintain the image and bump the pin after testing new releases (1.0.1 = image bump from #855, no chart setting changed).
 - **License: proprietary, closed source.** Free for development and testing with no limit on nodes or origins; **production use requires an Enterprise license** (£300/month at the time of writing). Listed as a one-off partner exception to the license rule (maintainer ruling 2026-12-09); the README, catalog entry and docs state the requirement.
 - Replaces: a hosted CDN (Cloudflare, CloudFront, Fastly) or a self-run Varnish tier.
 
@@ -42,3 +42,5 @@
 - The vendor's `QSCS_PUBLIC_TOPOLOGY` option is not exposed: no published URL could be found in testing.
 - A request whose Host matches no configured frontend gets a 2-byte `ok` with `Access-Control-Allow-Origin: *`.
 - Not tested: nodes in two different locations joining (test slots have one location each; CI covers it) and the claim flow.
+- 1.0.1 (QSCS 4.3.48) is an image bump: fixes for HTTPS origins that close TLS without a shutdown notice and for replication on low-memory nodes. The image also adds InstantAuth (sign-in in front of an origin) and unlimited local API Boost, but **the chart exposes neither**: it passes a fixed set of environment variables and has no setting for `QSCS_INSTANT_AUTH`. Candidate for a 1.1.0.
+- Vendor upgrade order is thin nodes first, master last, and a downgrade is not promised safe on state written by a newer release (vendor docs, Upgrades page).

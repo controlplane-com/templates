@@ -12,7 +12,10 @@ checks:
   # Umami's server binds $HOSTNAME (0.0.0.0 in the image; the platform may set the replica name, which
   # /etc/hosts maps to the replica's own address), so the app checks call it there.
   - id: admin-login
-    description: The seeded admin logs in to Umami's API and gets a token, which needs the database and the app secret.
+    description: >-
+      The seeded admin logs in to Umami's API and gets a token, which needs the database and the app secret.
+      From 3.3.0 the seeded login is replaced before Umami serves (admin-from-secret).
+    until: 3.2.0
     exec:
       workload: "{release}-umami"
       container: umami
@@ -52,7 +55,9 @@ checks:
       notStdout: '"token"'
 
   - id: admin-in-database
-    description: Umami's schema and its seeded admin are in the HA database, read through the HAProxy endpoint.
+    description: >-
+      Umami's schema and its seeded admin user (by its fixed id) are in the HA database, read through the HAProxy
+      endpoint. From 3.3.0 a fresh install renames that user to the admin secret's username (e2eowner).
     scenarios: "\\[ha\\]|^install 1\\."
     exec:
       workload: "{release}-postgres-ha"
@@ -61,9 +66,9 @@ checks:
       script: |
         export PGPASSWORD='{pg_password}'
         psql -h {release}-postgres-ha-proxy.{gvc}.cpln.local -U {pg_user} -d {pg_db} -qtA \
-          -c "select 'USER ' || username from \"user\" where username = 'admin'" 2>&1
+          -c "select 'USER ' || username from \"user\" where user_id = '41e2b680-648e-4b09-bcd7-3e2b10c06264'" 2>&1
     expect:
-      stdout: "^USER admin$"
+      stdout: "^USER (admin|e2eowner)$"
     retries: 4
     retryDelaySeconds: 15
 
@@ -207,7 +212,8 @@ checks:
 
   - id: single-admin-in-database
     description: >-
-      Umami migrated its schema into the single-instance database and seeded its admin there, reached with the
+      Umami migrated its schema into the single-instance database and seeded its admin user there (found by its
+      fixed id; from 3.3.0 a fresh install renames it to the admin secret's username), reached with the
       credentials secret's password; a wrong database password is refused (the control).
     since: 2.0.0
     scenarios: "^(?!.*\\[ha\\])"
@@ -218,11 +224,11 @@ checks:
       script: |
         H=$(hostname -i | awk '{print $1}')
         PGPASSWORD='{pg_password}' psql -h "$H" -U {pg_user} -d {pg_db} -qtA \
-          -c "select 'USER ' || username from \"user\" where username = 'admin'" 2>&1
+          -c "select 'USER ' || username from \"user\" where user_id = '41e2b680-648e-4b09-bcd7-3e2b10c06264'" 2>&1
         PGPASSWORD=wrong-password psql -h "$H" -U {pg_user} -d {pg_db} -c "select 1" >/dev/null 2>&1 \
           && echo BAD_PASSWORD_ACCEPTED || echo BAD_PASSWORD_REFUSED
     expect:
-      stdout: "(?s)^USER admin$.*^BAD_PASSWORD_REFUSED$"
+      stdout: "(?s)^USER (admin|e2eowner)$.*^BAD_PASSWORD_REFUSED$"
     retries: 4
     retryDelaySeconds: 15
 
@@ -376,4 +382,93 @@ checks:
     expect:
       stdout: "^MIGRATED 27_add_error_tracking$"
     retries: 8
+    retryDelaySeconds: 15
+
+  # ── Admin login from a prerequisite secret (3.3.0) ──
+  # The seeded user admin / umami is renamed and given the admin secret's password before Umami serves.
+  # The plain upgrade from 3.2.0 carries 3.2.0's values, which name no existing admin secret: its admin
+  # password is changed on 3.2.0 first (preexisting-password-changed), so 3.3.0 must start without the
+  # secret and keep that password. That password is derived from the app secret, so both versions' checks
+  # compute it and it never appears in a log.
+  - id: admin-from-secret
+    description: >-
+      The admin secret's username and password log in, and the seeded admin / umami login is refused, on a
+      fresh install and on the upgrade from an untouched 3.2.0 that switches to this version's values.
+    since: 3.3.0
+    scenarios: "^install |new values"
+    exec:
+      workload: "{release}-umami"
+      container: umami
+      shell: sh
+      script: |
+        L() {
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'Content-Type: application/json' -d "{\"username\":\"$1\",\"password\":\"$2\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
+        }
+        c=$(L '{admin_user}' '{admin_password}')
+        u=$(node -e 'try { const d = require("/tmp/e2e-login.json"); console.log(d.token ? "TOKEN" : "NO_TOKEN"); } catch (e) { console.log("NO_JSON"); }')
+        echo "SECRET_LOGIN $c $u"
+        echo "SEEDED_LOGIN $(L admin umami)"
+    expect:
+      stdout: "^SECRET_LOGIN 200 TOKEN\nSEEDED_LOGIN 401$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: preexisting-password-changed
+    description: >-
+      Setup step for the plain upgrade from 3.2.0, run on the 3.2.0 install: changes the seeded admin's password
+      the way Umami's profile page does (POST /api/me/password), so the upgrade starts from an admin that no
+      longer logs in with umami.
+    until: 3.2.0
+    scenarios: "^upgrade (?!.*new values)"
+    exec:
+      workload: "{release}-umami"
+      container: umami
+      shell: sh
+      script: |
+        P="Kp1$(printf '%s' "$APP_SECRET-e2e" | sha256sum | cut -c1-24)"
+        L() {
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$1\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
+        }
+        if [ "$(L "$P")" = 200 ]; then
+          echo "CHANGE 200 (an earlier attempt)"
+        else
+          L umami >/dev/null
+          T=$(node -e 'try { console.log(require("/tmp/e2e-login.json").token || ""); } catch (e) {}')
+          curl -s -m 20 -o /dev/null -D /tmp/e2e-change.h -X POST http://127.0.0.1:3000/api/me/password \
+            -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+            -d "{\"currentPassword\":\"umami\",\"newPassword\":\"$P\"}"
+          echo "CHANGE $(awk 'NR==1 {print $2}' /tmp/e2e-change.h | tr -d '\r')"
+        fi
+        echo "SEEDED_LOGIN $(L umami)"
+    expect:
+      stdout: "^CHANGE 200.*\nSEEDED_LOGIN 401$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: preexisting-password-kept
+    description: >-
+      After the plain upgrade from 3.2.0 (whose values name an admin secret that does not exist) Umami started
+      and serves, and the admin keeps the password set on 3.2.0: it logs in, and admin / umami stays refused.
+    since: 3.3.0
+    scenarios: "^upgrade (?!.*new values)"
+    exec:
+      workload: "{release}-umami"
+      container: umami
+      shell: sh
+      script: |
+        P="Kp1$(printf '%s' "$APP_SECRET-e2e" | sha256sum | cut -c1-24)"
+        L() {
+          curl -s -m 20 -o /tmp/e2e-login.json -D /tmp/e2e-login.h -X POST http://127.0.0.1:3000/api/auth/login \
+            -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$1\"}"
+          awk 'NR==1 {print $2}' /tmp/e2e-login.h | tr -d '\r'
+        }
+        echo "KEPT_LOGIN $(L "$P")"
+        echo "SEEDED_LOGIN $(L umami)"
+    expect:
+      stdout: "^KEPT_LOGIN 200\nSEEDED_LOGIN 401$"
+    retries: 6
     retryDelaySeconds: 15

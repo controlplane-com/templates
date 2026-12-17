@@ -1,0 +1,2578 @@
+{
+  "description": "Templates grouped by engine, and databases also by the wire protocol they speak (one group per protocol whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most decisive first, every question whose answer changes which option fits, and the options each answer leads to. Before recommending an option, ask the user each deciding question they have not already answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources. When sizing, say these are the template's defaults, not a load-tested production size, and name the setting that scales each workload (the valuesPath on its replicasPerLocation in the template's architecture block); resources are cpu cores and GiB, never prices.",
+  "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
+  "groups": [
+    {
+      "engine": "cassandra",
+      "options": [
+        {
+          "id": "cassandra/one-copy",
+          "template": "cassandra",
+          "mode": "one-copy",
+          "title": "Apache Cassandra",
+          "writeModel": "distributed",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "replicationFactor 1 keeps each row on one node; its rows are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 12,
+            "minCpu": 3,
+            "minMemoryGiB": 12,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "cassandra"
+        },
+        {
+          "id": "cassandra/three-copies",
+          "template": "cassandra",
+          "mode": "three-copies",
+          "title": "Apache Cassandra",
+          "set": {
+            "replicationFactor": 3
+          },
+          "writeModel": "distributed",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "any node coordinates; the other replicas of a row keep serving it; a location outage stops the cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 12,
+            "minCpu": 3,
+            "minMemoryGiB": 12,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "cassandra"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "cassandra/one-copy"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "cassandra/three-copies"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "cassandra/one-copy"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "cassandra/three-copies"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "cockroachdb",
+      "options": [
+        {
+          "id": "cockroach/one-location",
+          "template": "cockroach",
+          "mode": "one-location",
+          "title": "CockroachDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "three nodes in one location survive the loss of one node; a location outage stops the cluster"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.4,
+            "memoryGiB": 14,
+            "minCpu": 6.2,
+            "minMemoryGiB": 12.25,
+            "storageGiB": 30,
+            "scope": "1 location"
+          },
+          "engine": "cockroachdb"
+        },
+        {
+          "id": "cockroach/three-locations",
+          "template": "cockroach",
+          "mode": "three-locations",
+          "title": "CockroachDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "survival goal REGION is set at first deploy; with one or two locations a region loss stops it"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 7.2,
+            "memoryGiB": 18,
+            "minCpu": 6.6,
+            "minMemoryGiB": 12.75,
+            "storageGiB": 30,
+            "scope": "all 3 locations"
+          },
+          "engine": "cockroachdb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "cockroach/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "cockroach/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "etcd",
+      "options": [
+        {
+          "id": "etcd/raft-quorum",
+          "template": "etcd",
+          "mode": "raft-quorum",
+          "title": "etcd",
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the members elect a new raft leader; three survive losing one; a location outage stops the cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 6,
+            "minCpu": 3,
+            "minMemoryGiB": 6,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "etcd"
+        },
+        {
+          "id": "etcd-multi-location/two-locations",
+          "template": "etcd-multi-location",
+          "mode": "two-locations",
+          "title": "etcd (multi-location)",
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "manual",
+            "note": "losing either member stops writes; an operator restarts the survivor with recovery.forceNewClusterInLocation"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 1,
+            "minCpu": 1,
+            "minMemoryGiB": 1,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "etcd"
+        },
+        {
+          "id": "etcd-multi-location/three-locations",
+          "template": "etcd-multi-location",
+          "mode": "three-locations",
+          "title": "etcd (multi-location)",
+          "set": {
+            "global.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-west-2"
+              },
+              {
+                "name": "aws-eu-central-1"
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one member per location; the two survivors keep quorum and elect a leader; five locations survive two"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 1.5,
+            "minCpu": 1.5,
+            "minMemoryGiB": 1.5,
+            "storageGiB": 30,
+            "scope": "all 3 locations"
+          },
+          "engine": "etcd"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "etcd/raft-quorum"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "Yes, but an operator may promote a standby by hand",
+              "options": [
+                "etcd-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "etcd-multi-location/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "etcd/raft-quorum",
+                "etcd-multi-location/three-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "etcd-multi-location/two-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "mongodb",
+      "options": [
+        {
+          "id": "mongodb/single",
+          "template": "mongodb",
+          "mode": "single",
+          "title": "MongoDB",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no replica set; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.5,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.25,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "mongodb"
+        },
+        {
+          "id": "mongodb-cluster/one-location",
+          "template": "mongodb-cluster",
+          "mode": "one-location",
+          "title": "MongoDB (replica set)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the members elect a new primary and HAProxy routes clients to it; three members survive losing one"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.2,
+            "memoryGiB": 6.25,
+            "minCpu": 3.2,
+            "minMemoryGiB": 6.25,
+            "storageGiB": 30,
+            "scope": "1 location"
+          },
+          "engine": "mongodb"
+        },
+        {
+          "id": "mongodb-cluster/three-locations",
+          "template": "mongodb-cluster",
+          "mode": "three-locations",
+          "title": "MongoDB (replica set)",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one voting member per location; the two survivors elect a primary; 2 locations x 2 members survive no loss"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.6,
+            "memoryGiB": 6.75,
+            "minCpu": 3.6,
+            "minMemoryGiB": 6.75,
+            "storageGiB": 30,
+            "scope": "all 3 locations"
+          },
+          "engine": "mongodb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "mongodb/single",
+                "mongodb-cluster/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "mongodb-cluster/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mongodb/single"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "mongodb-cluster/one-location",
+                "mongodb-cluster/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mongodb/single"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "mongodb-cluster/one-location",
+                "mongodb-cluster/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mongodb/single"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "mongodb-cluster/one-location",
+                "mongodb-cluster/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "postgresql",
+      "options": [
+        {
+          "id": "pgedge/active-active",
+          "template": "pgedge",
+          "mode": "active-active",
+          "title": "pgEdge",
+          "writeModel": "multi-primary",
+          "replication": "last-write-wins",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "every node takes writes; HAProxy moves clients to another local node, then a remote location; no promotion"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 21.6,
+            "memoryGiB": 37.5,
+            "minCpu": 8.1,
+            "minMemoryGiB": 10.5,
+            "storageGiB": 90,
+            "scope": "all 3 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "pgvector/single",
+          "template": "pgvector",
+          "mode": "single",
+          "title": "pgvector",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.3,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgis/single",
+          "template": "postgis",
+          "mode": "single",
+          "title": "PostGIS",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 1,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.516,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres/single",
+          "template": "postgres",
+          "mode": "single",
+          "title": "PostgreSQL",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.25,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-highly-available/async",
+          "template": "postgres-highly-available",
+          "mode": "async",
+          "title": "PostgreSQL (highly available)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a replica; a failover can lose the last writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-highly-available/sync",
+          "template": "postgres-highly-available",
+          "mode": "sync",
+          "title": "PostgreSQL (highly available)",
+          "set": {
+            "synchronous.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a commit waits for a synced replica, so failover loses none; without synchronous.strict, writes go on if none is in sync"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-multi-location/three-plus-locations",
+          "template": "postgres-multi-location",
+          "mode": "three-plus-locations",
+          "title": "PostgreSQL (multi-location)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "a replica in a surviving location is promoted; a failover can lose the last writes not yet replicated"
+          },
+          "locations": 3,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.1,
+            "memoryGiB": 8.25,
+            "minCpu": 3.6,
+            "minMemoryGiB": 5.25,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-multi-location/two-locations",
+          "template": "postgres-multi-location",
+          "mode": "two-locations",
+          "title": "PostgreSQL (multi-location)",
+          "set": {
+            "global.locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "manual",
+            "acrossLocations": "manual",
+            "note": "warm standby; two locations cannot form a quorum, so an operator promotes the surviving replica"
+          },
+          "locations": 2,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.4,
+            "memoryGiB": 5.5,
+            "minCpu": 2.4,
+            "minMemoryGiB": 3.5,
+            "storageGiB": 40,
+            "scope": "all 2 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "supabase/single",
+          "template": "supabase",
+          "mode": "single",
+          "title": "Supabase",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one Postgres replica with no standby; it is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.7,
+            "memoryGiB": 5.75,
+            "minCpu": 1.225,
+            "minMemoryGiB": 1.562,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "timescaledb/single",
+          "template": "timescaledb",
+          "mode": "single",
+          "title": "TimescaleDB",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 1,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "timescaledb-highly-available/async",
+          "template": "timescaledb-highly-available",
+          "mode": "async",
+          "title": "TimescaleDB (highly available)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a standby and HAProxy follows the leader; a failover can lose the last writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "pgedge/active-active",
+                "postgres-multi-location/three-plus-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "supabase/single",
+                "timescaledb/single",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "Yes, but an operator may promote a standby by hand",
+              "options": [
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "pgedge/active-active"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "last-write-wins",
+              "answer": "Each location keeps its own writes; rows not yet replicated from a lost location can be lost, and concurrent updates keep the latest",
+              "options": [
+                "pgedge/active-active"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "postgres-highly-available/sync"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "pgedge/active-active",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "An operator promotes a standby",
+              "options": [
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "pgedge/active-active",
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "tidb",
+      "options": [
+        {
+          "id": "tidb/one-location",
+          "template": "tidb",
+          "mode": "one-location",
+          "title": "TiDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "three PD members and three TiKV nodes in one location survive the loss of a node; a location outage stops it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 18,
+            "memoryGiB": 30,
+            "minCpu": 18,
+            "minMemoryGiB": 30,
+            "storageGiB": 60,
+            "scope": "1 location"
+          },
+          "engine": "tidb"
+        },
+        {
+          "id": "tidb/three-locations",
+          "template": "tidb",
+          "mode": "three-locations",
+          "title": "TiDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              },
+              {
+                "name": "aws-us-west-2",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              },
+              {
+                "name": "aws-eu-central-1",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one PD member and TiKV copy per location; a lost location pauses writes while leaders are re-elected"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 24,
+            "memoryGiB": 36,
+            "minCpu": 24,
+            "minMemoryGiB": 36,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "tidb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "tidb/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "tidb/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "yugabytedb",
+      "options": [
+        {
+          "id": "yugabytedb/one-location",
+          "template": "yugabytedb",
+          "mode": "one-location",
+          "title": "YugabyteDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "replication factor 3 in one location tolerates the loss of one server; a location outage stops it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "1 location"
+          },
+          "engine": "yugabytedb"
+        },
+        {
+          "id": "yugabytedb/three-locations",
+          "template": "yugabytedb",
+          "mode": "three-locations",
+          "title": "YugabyteDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "tserverReplicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "every location holds a copy of every tablet; locations and replicationFactor are fixed after install"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "all 3 locations"
+          },
+          "engine": "yugabytedb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "yugabytedb/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "yugabytedb/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "zookeeper",
+      "options": [
+        {
+          "id": "zookeeper/ensemble-per-location",
+          "template": "zookeeper",
+          "mode": "ensemble-per-location",
+          "title": "Apache ZooKeeper",
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the servers elect a new leader; 3 survive one down, 5 survive two; each location is a separate ensemble"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 3,
+            "minCpu": 1.5,
+            "minMemoryGiB": 3,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "zookeeper"
+        },
+        {
+          "id": "zookeeper/global-ensemble",
+          "template": "zookeeper",
+          "mode": "global-ensemble",
+          "title": "Apache ZooKeeper",
+          "set": {
+            "topology": "global",
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-west-2"
+              },
+              {
+                "name": "aws-eu-central-1"
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one server per location; the survivors keep a majority and elect a leader; 5 or 7 locations survive more"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 3,
+            "minCpu": 1.5,
+            "minMemoryGiB": 3,
+            "storageGiB": 30,
+            "scope": "all 3 locations"
+          },
+          "engine": "zookeeper"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "zookeeper/ensemble-per-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "zookeeper/global-ensemble"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "cql",
+      "options": [
+        {
+          "id": "cassandra/one-copy",
+          "template": "cassandra",
+          "mode": "one-copy",
+          "title": "Apache Cassandra",
+          "writeModel": "distributed",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "replicationFactor 1 keeps each row on one node; its rows are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 12,
+            "minCpu": 3,
+            "minMemoryGiB": 12,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "cassandra"
+        },
+        {
+          "id": "cassandra/three-copies",
+          "template": "cassandra",
+          "mode": "three-copies",
+          "title": "Apache Cassandra",
+          "set": {
+            "replicationFactor": 3
+          },
+          "writeModel": "distributed",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "any node coordinates; the other replicas of a row keep serving it; a location outage stops the cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 12,
+            "minCpu": 3,
+            "minMemoryGiB": 12,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "cassandra"
+        },
+        {
+          "id": "yugabytedb/one-location",
+          "template": "yugabytedb",
+          "mode": "one-location",
+          "title": "YugabyteDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "replication factor 3 in one location tolerates the loss of one server; a location outage stops it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "1 location"
+          },
+          "engine": "yugabytedb"
+        },
+        {
+          "id": "yugabytedb/three-locations",
+          "template": "yugabytedb",
+          "mode": "three-locations",
+          "title": "YugabyteDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "tserverReplicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "every location holds a copy of every tablet; locations and replicationFactor are fixed after install"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "all 3 locations"
+          },
+          "engine": "yugabytedb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "cassandra/one-copy",
+                "cassandra/three-copies",
+                "yugabytedb/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "yugabytedb/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "cassandra/one-copy"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "cassandra/three-copies"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "cassandra/one-copy"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "cassandra/three-copies",
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "mysql-wire",
+      "options": [
+        {
+          "id": "mariadb/single",
+          "template": "mariadb",
+          "mode": "single",
+          "title": "MariaDB",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.25,
+            "memoryGiB": 0.258,
+            "minCpu": 0.1,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "mariadb"
+        },
+        {
+          "id": "mysql/single",
+          "template": "mysql",
+          "mode": "single",
+          "title": "MySQL",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.4,
+            "memoryGiB": 0.5,
+            "minCpu": 0.1,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "mysql"
+        },
+        {
+          "id": "tidb/one-location",
+          "template": "tidb",
+          "mode": "one-location",
+          "title": "TiDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "three PD members and three TiKV nodes in one location survive the loss of a node; a location outage stops it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 18,
+            "memoryGiB": 30,
+            "minCpu": 18,
+            "minMemoryGiB": 30,
+            "storageGiB": 60,
+            "scope": "1 location"
+          },
+          "engine": "tidb"
+        },
+        {
+          "id": "tidb/three-locations",
+          "template": "tidb",
+          "mode": "three-locations",
+          "title": "TiDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              },
+              {
+                "name": "aws-us-west-2",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              },
+              {
+                "name": "aws-eu-central-1",
+                "tikvReplicas": 1,
+                "serverReplicas": 2
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one PD member and TiKV copy per location; a lost location pauses writes while leaders are re-elected"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 24,
+            "memoryGiB": 36,
+            "minCpu": 24,
+            "minMemoryGiB": 36,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "tidb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "mariadb/single",
+                "mysql/single",
+                "tidb/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "tidb/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mariadb/single",
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "tidb/one-location",
+                "tidb/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mariadb/single",
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "tidb/one-location",
+                "tidb/three-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mariadb/single",
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "tidb/one-location",
+                "tidb/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "postgres-wire",
+      "options": [
+        {
+          "id": "cockroach/one-location",
+          "template": "cockroach",
+          "mode": "one-location",
+          "title": "CockroachDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "three nodes in one location survive the loss of one node; a location outage stops the cluster"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.4,
+            "memoryGiB": 14,
+            "minCpu": 6.2,
+            "minMemoryGiB": 12.25,
+            "storageGiB": 30,
+            "scope": "1 location"
+          },
+          "engine": "cockroachdb"
+        },
+        {
+          "id": "cockroach/three-locations",
+          "template": "cockroach",
+          "mode": "three-locations",
+          "title": "CockroachDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "survival goal REGION is set at first deploy; with one or two locations a region loss stops it"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 7.2,
+            "memoryGiB": 18,
+            "minCpu": 6.6,
+            "minMemoryGiB": 12.75,
+            "storageGiB": 30,
+            "scope": "all 3 locations"
+          },
+          "engine": "cockroachdb"
+        },
+        {
+          "id": "pgdog/proxy",
+          "template": "pgdog",
+          "mode": "proxy",
+          "title": "PgDog",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "n/a",
+            "acrossLocations": "n/a",
+            "note": "stateless pooler; with replicas above 1 another replica serves; backend failover is the database's own"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.25,
+            "minCpu": 0.1,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 0,
+            "scope": "per GVC location"
+          },
+          "engine": "pgdog"
+        },
+        {
+          "id": "pgedge/active-active",
+          "template": "pgedge",
+          "mode": "active-active",
+          "title": "pgEdge",
+          "writeModel": "multi-primary",
+          "replication": "last-write-wins",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "every node takes writes; HAProxy moves clients to another local node, then a remote location; no promotion"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 21.6,
+            "memoryGiB": 37.5,
+            "minCpu": 8.1,
+            "minMemoryGiB": 10.5,
+            "storageGiB": 90,
+            "scope": "all 3 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "pgvector/single",
+          "template": "pgvector",
+          "mode": "single",
+          "title": "pgvector",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.3,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgis/single",
+          "template": "postgis",
+          "mode": "single",
+          "title": "PostGIS",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 1,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.516,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres/single",
+          "template": "postgres",
+          "mode": "single",
+          "title": "PostgreSQL",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.25,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-highly-available/async",
+          "template": "postgres-highly-available",
+          "mode": "async",
+          "title": "PostgreSQL (highly available)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a replica; a failover can lose the last writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-highly-available/sync",
+          "template": "postgres-highly-available",
+          "mode": "sync",
+          "title": "PostgreSQL (highly available)",
+          "set": {
+            "synchronous.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a commit waits for a synced replica, so failover loses none; without synchronous.strict, writes go on if none is in sync"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-multi-location/three-plus-locations",
+          "template": "postgres-multi-location",
+          "mode": "three-plus-locations",
+          "title": "PostgreSQL (multi-location)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "a replica in a surviving location is promoted; a failover can lose the last writes not yet replicated"
+          },
+          "locations": 3,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.1,
+            "memoryGiB": 8.25,
+            "minCpu": 3.6,
+            "minMemoryGiB": 5.25,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "postgres-multi-location/two-locations",
+          "template": "postgres-multi-location",
+          "mode": "two-locations",
+          "title": "PostgreSQL (multi-location)",
+          "set": {
+            "global.locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "manual",
+            "acrossLocations": "manual",
+            "note": "warm standby; two locations cannot form a quorum, so an operator promotes the surviving replica"
+          },
+          "locations": 2,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.4,
+            "memoryGiB": 5.5,
+            "minCpu": 2.4,
+            "minMemoryGiB": 3.5,
+            "storageGiB": 40,
+            "scope": "all 2 locations"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "supabase/single",
+          "template": "supabase",
+          "mode": "single",
+          "title": "Supabase",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one Postgres replica with no standby; it is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.7,
+            "memoryGiB": 5.75,
+            "minCpu": 1.225,
+            "minMemoryGiB": 1.562,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "timescaledb/single",
+          "template": "timescaledb",
+          "mode": "single",
+          "title": "TimescaleDB",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 1,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "timescaledb-highly-available/async",
+          "template": "timescaledb-highly-available",
+          "mode": "async",
+          "title": "TimescaleDB (highly available)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a standby and HAProxy follows the leader; a failover can lose the last writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 7.75,
+            "minCpu": 3.2,
+            "minMemoryGiB": 4.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "postgresql"
+        },
+        {
+          "id": "yugabytedb/one-location",
+          "template": "yugabytedb",
+          "mode": "one-location",
+          "title": "YugabyteDB",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "replication factor 3 in one location tolerates the loss of one server; a location outage stops it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "1 location"
+          },
+          "engine": "yugabytedb"
+        },
+        {
+          "id": "yugabytedb/three-locations",
+          "template": "yugabytedb",
+          "mode": "three-locations",
+          "title": "YugabyteDB",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "tserverReplicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "tserverReplicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "every location holds a copy of every tablet; locations and replicationFactor are fixed after install"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9,
+            "memoryGiB": 18,
+            "minCpu": 9,
+            "minMemoryGiB": 18,
+            "storageGiB": 90,
+            "scope": "all 3 locations"
+          },
+          "engine": "yugabytedb"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "cockroach/one-location",
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "supabase/single",
+                "timescaledb/single",
+                "timescaledb-highly-available/async",
+                "yugabytedb/one-location"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "cockroach/three-locations",
+                "pgedge/active-active",
+                "postgres-multi-location/three-plus-locations",
+                "yugabytedb/three-locations"
+              ]
+            },
+            {
+              "value": "n/a",
+              "answer": "Not applicable",
+              "options": [
+                "pgdog/proxy"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "Yes, but an operator may promote a standby by hand",
+              "options": [
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "cockroach/one-location",
+                "cockroach/three-locations",
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "pgdog/proxy"
+              ]
+            },
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "pgedge/active-active"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "cockroach/one-location",
+                "cockroach/three-locations",
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "pgdog/proxy",
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "last-write-wins",
+              "answer": "Each location keeps its own writes; rows not yet replicated from a lost location can be lost, and concurrent updates keep the latest",
+              "options": [
+                "pgedge/active-active"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "postgres-highly-available/sync"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "cockroach/one-location",
+                "cockroach/three-locations",
+                "pgedge/active-active",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "timescaledb-highly-available/async",
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            },
+            {
+              "value": "n/a",
+              "answer": "Not applicable",
+              "options": [
+                "pgdog/proxy"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "An operator promotes a standby",
+              "options": [
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "cockroach/one-location",
+                "cockroach/three-locations",
+                "pgdog/proxy",
+                "pgedge/active-active",
+                "pgvector/single",
+                "postgis/single",
+                "postgres/single",
+                "supabase/single",
+                "timescaledb/single",
+                "timescaledb-highly-available/async",
+                "yugabytedb/one-location",
+                "yugabytedb/three-locations"
+              ]
+            },
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

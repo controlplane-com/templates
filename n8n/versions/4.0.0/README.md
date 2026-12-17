@@ -1,7 +1,8 @@
 # n8n
 
-> **Upgrading from 2.x:** the HA database's members and etcd stop accepting connections from outside its own
-> workloads, and Patroni's REST API needs a password for changes — see [Upgrading from 2.x](#upgrading-from-2x).
+> **Upgrading from 3.x:** this version runs n8n 3, which migrates the database on its first start, and n8n 2.x
+> cannot read it afterwards. Back up the database and run n8n's Migration Report first — see
+> [Upgrading from 3.x](#upgrading-from-3x).
 
 This app deploys [n8n](https://n8n.io/) — a workflow automation platform (fair-code, [Sustainable Use License](https://docs.n8n.io/choose-n8n/faircode-license/)) — backed by a highly available PostgreSQL cluster by default. The editor, REST API, and webhook endpoints are served on one public HTTPS endpoint, and the instance owner account is pre-provisioned at install so there is never an unauthenticated setup page.
 
@@ -70,7 +71,7 @@ Set the `credentialsSecretName` of the database mode you use to that name — `p
 ### n8n
 
 ```yaml
-image: n8nio/n8n:2.45.4
+image: n8nio/n8n:3.6.6        # tags before 3.6.1 are refused at render
 
 resources:
   minCpu: 250m
@@ -87,6 +88,8 @@ owner:                        # instance owner, re-applied from the secret on ev
   lastName: Owner
 
 timezone: UTC                 # IANA timezone for Schedule triggers and $now
+
+extraEnv: []                  # plain n8n env vars, e.g. [{name: N8N_RUNNERS_TASK_TIMEOUT, value: "300"}]
 
 volumeset:
   capacity: 10                # GiB — instance config and binary execution data
@@ -152,6 +155,62 @@ postgres:                     # dev/lightweight: single-instance PostgreSQL
 | Login | the `email` and the password behind `passwordHash` in your `owner.secretName` secret |
 | Postgres (internal, HA mode) | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432`, credentials from your `postgresHA.config.credentialsSecretName` secret |
 | Postgres (internal, single mode) | `{release}-postgres.{gvc}.cpln.local:5432`, credentials from your `postgres.config.credentialsSecretName` secret |
+
+## Upgrading from 3.x
+
+4.0.0 moves n8n from 2.45.4 to 3.6.6, which closes high-severity advisories in 2.45.4 (code execution on the
+host, owner-account takeover). Your secrets, values, database and endpoint stay the same, but on its first
+start n8n 3 migrates the database, and n8n 2.x cannot run on it afterwards. **The only way back is a backup
+taken before the upgrade.**
+
+1. **Run the Migration Report** in the n8n editor of your current release (**Settings > Migration Report**) and
+   fix what it lists as *Upgrade blocked* or *Executions will fail*. Workflows that use nodes n8n 3 removed
+   (Function, Function Item, Cron, Interval, Item Lists, the legacy OpenAI nodes, …) stop running after the
+   upgrade, and a Slack Trigger needs the Slack app's signing secret on its credential.
+2. **Back up the database** to a file on your machine (plain SQL text). HA mode:
+
+   ```bash
+   cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- \
+     pg_dump -h RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local -d DATABASE > n8n-before-4.0.0.sql
+   ```
+
+   Single-instance mode:
+
+   ```bash
+   cpln workload exec RELEASE_NAME-postgres --gvc GVC_NAME --container postgresql -- \
+     bash -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > n8n-before-4.0.0.sql
+   ```
+
+   `DATABASE` is the `database` key of your database credentials secret. Check that the file contains
+   `-- PostgreSQL database dump complete` near its end.
+3. **Upgrade** as usual. The editor and webhooks are down for a few minutes while n8n restarts and migrates the
+   database. A `binaryData` folder left on the n8n volume by an older n8n is renamed to `storage`.
+
+**Defaults n8n 3 changes**, each restorable with `extraEnv`:
+
+| n8n 3 behaviour | To keep the 2.x behaviour |
+|---|---|
+| Code node tasks time out after 60 s (was 300 s) | `{name: N8N_RUNNERS_TASK_TIMEOUT, value: "300"}` |
+| Community nodes installed from npm that n8n has not verified stop loading | `{name: N8N_UNVERIFIED_PACKAGES_ENABLED, value: "true"}` |
+| Chat Hub is off | `{name: N8N_ENABLED_MODULES, value: "chat-hub"}` |
+| The Compression node refuses archives over 256 MiB or 1,000 entries | `N8N_COMPRESSION_NODE_MAX_DECOMPRESSED_SIZE_BYTES` / `N8N_COMPRESSION_NODE_MAX_ZIP_ENTRIES` |
+
+The editor also enforces a Content Security Policy now. The full list of changes is in n8n's
+[v3.0 breaking changes](https://docs.n8n.io/changelog/v30-breaking-changes).
+
+**To go back to 3.1.0** (n8n 2.45.4) in HA mode, restore the backup into an emptied schema, then downgrade the chart:
+
+```bash
+cpln workload stop RELEASE_NAME-n8n --gvc GVC_NAME
+cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- \
+  psql -h RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local -d DATABASE -v ON_ERROR_STOP=1 -q \
+  -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres --stdin -- \
+  psql -h RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local -d DATABASE -v ON_ERROR_STOP=1 -q < n8n-before-4.0.0.sql
+cpln helm upgrade RELEASE_NAME CHART --version 3.1.0 --gvc GVC_NAME -f my-values.yaml
+```
+
+The upgrade starts n8n 2.45.4 again on the restored database. Anything created after the backup is lost.
 
 ## Upgrading from 2.x
 
@@ -373,6 +432,7 @@ pctl N reinit RELEASE_NAME RELEASE_NAME-postgres-ha-N --force
 
 ## Important Notes
 
+- **Upgrading from 3.x moves n8n to 3.6.6 and cannot be undone without a backup.** Back up the database and run n8n's Migration Report first — see [Upgrading from 3.x](#upgrading-from-3x).
 - **Upgrading from 2.x cuts off direct connections to the HA database's members and to etcd.** Move such clients to the HAProxy endpoint first; Patroni REST API changes need the database password (user `patroni`) — see [Upgrading from 2.x](#upgrading-from-2x).
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the database volumes (and, in highly available mode, its etcd volumes)**, kept 7 days. Earlier versions never scheduled any. Set `postgres.volumeset.snapshots.schedule: ""`, `postgresHA.volumeset.snapshots.schedule: ""` and `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **2.0.0 moves new databases to PostgreSQL 18 (HA, the default) and 19 (single-instance).** An existing HA cluster keeps PostgreSQL 17 with no action. A single-instance release from 1.x keeps PostgreSQL 18 only with `postgres.image: postgres:18` in its values; without it the database refuses to start and leaves the data untouched. See [Upgrading from 1.x](#upgrading-from-1x).

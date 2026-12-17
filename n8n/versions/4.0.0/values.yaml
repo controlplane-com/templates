@@ -1,4 +1,4 @@
-image: n8nio/n8n:2.45.4
+image: n8nio/n8n:3.6.6
 
 resources:
   minCpu: 250m
@@ -27,6 +27,9 @@ owner:
   lastName: Owner
 
 timezone: UTC # IANA timezone for Schedule triggers and $now (GENERIC_TIMEZONE)
+
+# Extra n8n environment variables (plain values, not secrets), e.g. to keep a 2.x default n8n 3 changed:
+extraEnv: [] # e.g. [{name: N8N_RUNNERS_TASK_TIMEOUT, value: "300"}]; names the chart sets are refused
 
 volumeset:
   capacity: 10 # GiB (minimum 10) — instance config and binary execution data

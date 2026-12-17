@@ -72,6 +72,10 @@ spec:
           value: {{ .Values.timezone | quote }}
         - name: N8N_DIAGNOSTICS_ENABLED
           value: 'false'
+        {{- range .Values.extraEnv }}
+        - name: {{ .name }}
+          value: {{ .value | toString | quote }}
+        {{- end }}
       ports:
         - number: 5678
           protocol: http
@@ -89,6 +93,7 @@ spec:
         httpGet:
           path: /healthz/readiness
           port: 5678
+          scheme: HTTP
         initialDelaySeconds: 5
         periodSeconds: 5
         failureThreshold: 20
@@ -98,9 +103,11 @@ spec:
         httpGet:
           path: /healthz
           port: 5678
+          scheme: HTTP
         initialDelaySeconds: 30
         periodSeconds: 30
         failureThreshold: 5
+        successThreshold: 1
         timeoutSeconds: 5
   defaultOptions:
     autoscaling:

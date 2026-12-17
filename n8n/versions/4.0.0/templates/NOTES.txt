@@ -1,4 +1,8 @@
 n8n is deploying as {{ include "n8n.name" . }} in GVC {{ .Values.global.cpln.gvc }}.
+
+UPGRADING FROM n8n 3.x (n8n 2.45.4)? This version runs n8n 3, which migrates the database on its
+first start; n8n 2.x cannot read it afterwards, so the only way back is a backup taken before the
+upgrade. Workflows that use nodes n8n 3 removed stop running. README, "Upgrading from 3.x".
 {{- if .Values.postgresHA.enabled }}
 
   Database: highly available PostgreSQL (postgres-highly-available 4.0.0, {{ .Values.postgresHA.image }}).

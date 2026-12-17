@@ -86,6 +86,7 @@ Both hold the same three keys — username, password, database.
 {{- include "n8n.validateRemovedKeys" . -}}
 {{- include "n8n.validateImage" . -}}
 {{- include "n8n.validatePostgresHAImage" . -}}
+{{- include "n8n.validateExtraEnv" . -}}
 {{- if not .Values.encryptionKey.secretName -}}
 {{- fail "n8n: encryptionKey.secretName is required — the name of a pre-created opaque secret (encoding: plain) holding the credential-encryption key" -}}
 {{- end -}}
@@ -108,11 +109,14 @@ Both hold the same three keys — username, password, database.
 
 
 {{/*
-Validate the image - refuse an official n8nio/n8n tag older than 2.45.4 (every
-1.x tag, and 2.x before 2.45.4). Those tags carry Critical CVEs, including vm2
-sandbox escapes (CVE-2026-100721, CVE-2026-47686, CVE-2026-47698). Values stored
-by an earlier install (the wizard stores image) would otherwise keep the old tag
-through a helm upgrade -f. 3.x, digests, other registries and non-version tags pass.
+Validate the image - refuse an official n8nio/n8n tag older than 3.6.1: every 1.x
+and 2.x tag, and 3.x before 3.6.1. 3.6.1 is the first 3.x with every published
+advisory fixed, among them code execution on the host (GHSA-wmc2-39vm-5q69,
+GHSA-w6f8-8qh4-h3j4) and owner-account takeover (GHSA-q8rc-7m84-mfvj). This chart
+runs n8n 3, whose database 2.x cannot read, so a 2.x tag is refused even where it is
+patched. Values stored by an earlier install (the wizard stores image, 3.1.0 stored
+n8nio/n8n:2.45.4) would otherwise keep the old tag through a helm upgrade -f.
+Digests, other registries and non-version tags pass.
 */}}
 {{- define "n8n.validateImage" -}}
 {{- $raw := .Values.image | default "" | toString -}}
@@ -120,8 +124,8 @@ through a helm upgrade -f. 3.x, digests, other registries and non-version tags p
 {{- $prefix := "n8nio/n8n:" -}}
 {{- if hasPrefix $prefix $image -}}
 {{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
-{{- if and $ver (semverCompare "<2.45.4" $ver) -}}
-{{- fail (printf "n8n: image %s is n8n %s, which carries Critical CVEs (vm2 sandbox escapes CVE-2026-100721, CVE-2026-47686 and CVE-2026-47698, among others). Set image to n8nio/n8n:2.45.4, or remove `image` from your values to use the chart default." $raw $ver) -}}
+{{- if and $ver (semverCompare "<3.6.1" $ver) -}}
+{{- fail (printf "n8n: image %s is n8n %s. This chart runs n8n 3.6.1 or later: earlier tags carry high-severity advisories (code execution on the host, owner-account takeover), and n8n 2.x cannot read the database n8n 3 migrates. Set image to n8nio/n8n:3.6.6, or remove `image` from your values to use the chart default." $raw $ver) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -141,6 +145,47 @@ NO compatibility fallbacks — the version bump IS the migration path.
 {{- end -}}
 {{- if dig "password" "" .Values.owner -}}
 {{- fail "n8n: owner.password was removed in 1.1.0. Put a BCRYPT HASH of it in the prerequisite dictionary secret named by owner.secretName (key: passwordHash) — see the README. n8n re-applies the owner from those values on every start, so hash the password you are using today to keep the same login." -}}
+{{- end -}}
+{{- end }}
+
+
+{{/*
+Env var names the chart sets itself (workload env and start.sh). extraEnv may not
+repeat them: a duplicate would either be ignored or silently replace the chart's
+value (database, owner, encryption key, public URLs).
+*/}}
+{{- define "n8n.reservedEnv" -}}
+DB_TYPE DB_POSTGRESDB_HOST DB_POSTGRESDB_PORT DB_POSTGRESDB_DATABASE DB_POSTGRESDB_USER DB_POSTGRESDB_PASSWORD N8N_ENCRYPTION_KEY N8N_INSTANCE_OWNER_MANAGED_BY_ENV N8N_INSTANCE_OWNER_EMAIL N8N_INSTANCE_OWNER_FIRST_NAME N8N_INSTANCE_OWNER_LAST_NAME N8N_INSTANCE_OWNER_PASSWORD_HASH N8N_PROTOCOL N8N_PROXY_HOPS GENERIC_TIMEZONE TZ N8N_DIAGNOSTICS_ENABLED N8N_HOST N8N_WEBHOOK_URL N8N_EDITOR_BASE_URL
+{{- end }}
+
+{{/*
+extraEnv (4.0.0): plain name/value pairs passed to n8n, e.g. to keep a default
+n8n 3 changed. Same checks as node-red's extraEnv.
+*/}}
+{{- define "n8n.validateExtraEnv" -}}
+{{- if not (kindIs "slice" (.Values.extraEnv | default list)) -}}
+{{- fail "n8n: extraEnv must be a list of {name, value} entries, e.g. [{name: N8N_RUNNERS_TASK_TIMEOUT, value: \"300\"}]" -}}
+{{- end -}}
+{{- $reserved := splitList " " (include "n8n.reservedEnv" .) -}}
+{{- $seen := dict -}}
+{{- range (.Values.extraEnv | default list) -}}
+{{- if not (and (kindIs "map" .) (hasKey . "name") (hasKey . "value")) -}}
+{{- fail "n8n: every extraEnv entry needs a name and a value" -}}
+{{- end -}}
+{{- $n := toString .name -}}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $n) -}}
+{{- fail (printf "n8n: extraEnv name %q is not a valid env var name (letters, digits and _, not starting with a digit)" $n) -}}
+{{- end -}}
+{{- if hasPrefix "CPLN_" (upper $n) -}}
+{{- fail (printf "n8n: extraEnv name %s is reserved: names starting with CPLN_ belong to Control Plane" $n) -}}
+{{- end -}}
+{{- if has $n $reserved -}}
+{{- fail (printf "n8n: extraEnv cannot set %s: the chart sets it from its own values or secrets" $n) -}}
+{{- end -}}
+{{- if hasKey $seen $n -}}
+{{- fail (printf "n8n: extraEnv sets %s more than once" $n) -}}
+{{- end -}}
+{{- $_ := set $seen $n true -}}
 {{- end -}}
 {{- end }}
 

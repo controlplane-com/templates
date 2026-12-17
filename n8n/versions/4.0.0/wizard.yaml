@@ -78,12 +78,26 @@ steps:
               minutes.
           - type: note
             severity: warning
+            when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
+            text: >-
+              This upgrade moves n8n to 3.6.6, which migrates the database on its first start, and n8n 2.x cannot
+              read it afterwards. **Back up the database first**: going back means restoring that backup. Before you
+              upgrade, open **Settings > Migration Report** in n8n and fix what it lists: workflows that use nodes
+              n8n 3 removed stop running. See the README, "Upgrading from 3.x".
+          - type: note
+            severity: info
+            when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.0.0') < 0
+            text: >-
+              n8n 3 changes some defaults: Code node tasks time out after 60 seconds instead of 300, unverified
+              community nodes stop loading, and Chat Hub is off. To keep the old behaviour, add
+              `N8N_RUNNERS_TASK_TIMEOUT`, `N8N_UNVERIFIED_PACKAGES_ENABLED` or `N8N_ENABLED_MODULES` under Extra
+              environment variables.
+          - type: note
+            severity: info
             when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '1.5.0') < 0
             text: >-
-              This upgrade moves n8n from 2.29.8 to 2.45.4, which migrates the database on its first start. Rolling
-              back to an earlier chart version is not supported, so back up the database first. Schedule Triggers
-              set to "every N seconds/minutes" then run N apart from when the workflow was activated, instead of on
-              clock boundaries.
+              Schedule Triggers set to "every N seconds/minutes" run N apart from when the workflow was activated,
+              instead of on clock boundaries (since n8n 2.45).
           - path: image
             type: string
             format: image
@@ -95,11 +109,12 @@ steps:
                   !(self.image.split(':')[0] in ['n8nio/n8n', 'docker.io/n8nio/n8n']) ||
                   size(self.image.split(':')) < 2 ||
                   !self.image.split(':')[1].matches('^[0-9]+[.][0-9]+[.][0-9]+') ||
-                  semverCompare(self.image.split(':')[1].split('@')[0].split('-')[0], '2.45.4') >= 0
+                  semverCompare(self.image.split(':')[1].split('@')[0].split('-')[0], '3.6.1') >= 0
                 mirrors: n8n.validateImage
                 message: >-
-                  n8n before 2.45.4 carries Critical CVEs, including vm2 sandbox escapes (CVE-2026-100721,
-                  CVE-2026-47686, CVE-2026-47698). Use n8nio/n8n:2.45.4.
+                  This version runs n8n 3.6.1 or later: earlier tags carry high-severity advisories (code execution
+                  on the host, owner-account takeover), and n8n 2.x cannot read the database n8n 3 migrates. Use
+                  n8nio/n8n:3.6.6.
           - path: resources
             type: resources
             label: Resources
@@ -145,6 +160,51 @@ steps:
             message: >-
               Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
               empty string ("") to turn them off.
+      - id: extra-env
+        title: Extra environment variables
+        description: >-
+          Plain n8n settings passed as environment variables, for example to keep a default that n8n 3 changed.
+          Changing them restarts n8n.
+        fields:
+          - path: extraEnv
+            type: list
+            label: Variables
+            widget: table
+            uniqueBy: [name]
+            newItem: { name: "", value: "" }
+            itemLabel: "item.name"
+            description: >-
+              Not for passwords or tokens: the values are stored in the release. The chart's own variables
+              (database, owner, encryption key, URLs, timezone) cannot be set here.
+            item:
+              type: object
+              fields:
+                - path: name
+                  type: string
+                  label: Name
+                  required: true
+                  pattern: '^[A-Za-z_][A-Za-z0-9_]*$'
+                  patternMessage: Use letters, digits and _, not starting with a digit.
+                  suggestions: [N8N_RUNNERS_TASK_TIMEOUT, N8N_UNVERIFIED_PACKAGES_ENABLED, N8N_ENABLED_MODULES]
+                - path: value
+                  type: string
+                  label: Value
+                  required: true
+              rules:
+                - rule: item.name == '' || !item.name.upperAscii().startsWith('CPLN_')
+                  mirrors: n8n.validateExtraEnv
+                  paths: [name]
+                  message: Names starting with CPLN_ are reserved by Control Plane.
+                - rule: >-
+                    !(item.name in ['DB_TYPE', 'DB_POSTGRESDB_HOST', 'DB_POSTGRESDB_PORT', 'DB_POSTGRESDB_DATABASE',
+                    'DB_POSTGRESDB_USER', 'DB_POSTGRESDB_PASSWORD', 'N8N_ENCRYPTION_KEY',
+                    'N8N_INSTANCE_OWNER_MANAGED_BY_ENV', 'N8N_INSTANCE_OWNER_EMAIL', 'N8N_INSTANCE_OWNER_FIRST_NAME',
+                    'N8N_INSTANCE_OWNER_LAST_NAME', 'N8N_INSTANCE_OWNER_PASSWORD_HASH', 'N8N_PROTOCOL', 'N8N_PROXY_HOPS',
+                    'GENERIC_TIMEZONE', 'TZ', 'N8N_DIAGNOSTICS_ENABLED', 'N8N_HOST', 'N8N_WEBHOOK_URL',
+                    'N8N_EDITOR_BASE_URL'])
+                  mirrors: n8n.validateExtraEnv
+                  paths: [name]
+                  message: The chart sets this variable itself, from its own values or secrets.
       - title: Encryption key
         docs: "#prerequisites"
         fields:

@@ -166,7 +166,14 @@ This version moves Qdrant from 1.18.3 to 1.20.4. Qdrant upgrades one minor versi
 
 3. Upgrade to this version as usual.
 
-**Never go back to an older image afterwards.** Qdrant 1.18 cannot read collections that 1.20 has written: it stops at start-up with `missing field ef_construct` and the API stays down. To go back, restore the snapshot from step 1 with `cpln volumeset snapshot restore` and upgrade with the old image. Upgrade your Qdrant client libraries after the server, and keep them within one minor version of it.
+**Never go back to an older image afterwards.** Qdrant 1.18 cannot read collections that 1.20 has written: it stops at start-up with `missing field ef_construct` and the API stays down. To go back, restore the snapshot from step 1 (everything written since is lost), then upgrade to template 1.0.0 with its own image:
+
+```bash
+cpln volumeset snapshot restore RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-20 \
+  --location LOCATION --volume-index 0
+```
+
+Upgrade your Qdrant client libraries after the server, and keep them within one minor version of it.
 
 ## Important Notes
 

@@ -64,8 +64,11 @@ variants:
           credentialsSecretName: "{secrets.db.name}"
     timeoutSeconds: 1200
 
-# 2.0.0 is the previous release (an image-only step to 12.1.2); 1.0.0 is kept as the older path. A plain
-# upgrade keeps the posts, files and the single-instance database.
+# 2.0.0 is the previous release (an image-only step to 12.1.2); 1.0.0 is kept as the older path. The upgrade
+# keeps the posts, files and the single-instance database. `values: new` switches to this baseline's values
+# (the same settings) so its vars apply after the upgrade: server-healthy then expects mm_version 12.1.2.
 upgradeFrom:
   - version: 2.0.0
+    values: new
   - version: 1.0.0
+    values: new

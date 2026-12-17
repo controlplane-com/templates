@@ -1,0 +1,129 @@
+# qdrant e2e checks. The runner installs each version's baseline (tests/baselines/{version}.yaml) and runs every
+# check whose since/until range includes the version. Add a check with `since: <new version>` for every change
+# you ship. Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
+# (qdrant_version, api_key, ro_key).
+#
+# The Qdrant image has bash but no curl or wget, so every check speaks HTTP/1.1 to 127.0.0.1:6333 over bash's
+# /dev/tcp. The runner reads any brace-wrapped word as a placeholder, so JSON bodies keep a space after every
+# opening brace and shell variables are written without braces.
+checks:
+  - id: server-healthy
+    description: >-
+      The server reports the pinned version to an authenticated client, and /readyz answers without a key (the
+      probes depend on it).
+    exec:
+      workload: "{release}-qdrant"
+      container: qdrant
+      shell: bash
+      script: |
+        req() {
+          exec 3<>/dev/tcp/127.0.0.1/6333 || { echo "000 connect-failed"; return; }
+          local b="$3" h=""
+          [ -n "$4" ] && h="api-key: $4"$'\r\n'
+          printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n%sContent-Length: %s\r\n\r\n%s' \
+            "$1" "$2" "$h" "$(printf '%s' "$b" | wc -c | tr -d ' ')" "$b" >&3
+          local r; r=$(cat <&3 | tr -d '\r'); exec 3<&-
+          printf '%s %s\n' "$(printf '%s\n' "$r" | sed -n '1s/^HTTP\/1\.1 \([0-9]*\).*/\1/p')" "$(printf '%s\n' "$r" | sed '1,/^$/d' | tr -d '\n')"
+        }
+        R=$(req GET / "" "{api_key}")
+        if echo "$R" | grep -q '^200 .*"version":"{qdrant_version}"'; then echo VERSION_OK; else echo "VERSION_BAD $R"; fi
+        R=$(req GET /readyz "" "")
+        case "$R" in 200*) echo READYZ_OK ;; *) echo "READYZ_BAD $R" ;; esac
+    expect:
+      stdout: "(?s)^VERSION_OK$.*^READYZ_OK$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: api-key-enforced
+    description: >-
+      Without a key and with a wrong key the API answers 401; the read-only key can list collections (200) but
+      creating one is refused with 403; the read-write key lists them.
+    exec:
+      workload: "{release}-qdrant"
+      container: qdrant
+      shell: bash
+      script: |
+        req() {
+          exec 3<>/dev/tcp/127.0.0.1/6333 || { echo "000 connect-failed"; return; }
+          local b="$3" h=""
+          [ -n "$4" ] && h="api-key: $4"$'\r\n'
+          printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n%sContent-Length: %s\r\n\r\n%s' \
+            "$1" "$2" "$h" "$(printf '%s' "$b" | wc -c | tr -d ' ')" "$b" >&3
+          local r; r=$(cat <&3 | tr -d '\r'); exec 3<&-
+          printf '%s %s\n' "$(printf '%s\n' "$r" | sed -n '1s/^HTTP\/1\.1 \([0-9]*\).*/\1/p')" "$(printf '%s\n' "$r" | sed '1,/^$/d' | tr -d '\n')"
+        }
+        echo "NOKEY=$(req GET /collections "" "" | cut -d' ' -f1)"
+        echo "WRONGKEY=$(req GET /collections "" "wrong-key-e2e" | cut -d' ' -f1)"
+        echo "RO_READ=$(req GET /collections "" "{ro_key}" | cut -d' ' -f1)"
+        echo "RO_WRITE=$(req PUT /collections/e2e-ro-refused '{ "vectors": { "size": 4, "distance": "Cosine" } }' "{ro_key}" | cut -d' ' -f1)"
+        echo "RW_READ=$(req GET /collections "" "{api_key}" | cut -d' ' -f1)"
+    expect:
+      stdout: "(?s)^NOKEY=401$.*^WRONGKEY=401$.*^RO_READ=200$.*^RO_WRITE=403$.*^RW_READ=200$"
+
+  - id: write-search
+    description: >-
+      A collection created for this version takes an upsert and a nearest-neighbour search returns the closest
+      point with its payload.
+    exec:
+      workload: "{release}-qdrant"
+      container: qdrant
+      shell: bash
+      script: |
+        req() {
+          exec 3<>/dev/tcp/127.0.0.1/6333 || { echo "000 connect-failed"; return; }
+          local b="$3" h=""
+          [ -n "$4" ] && h="api-key: $4"$'\r\n'
+          printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n%sContent-Length: %s\r\n\r\n%s' \
+            "$1" "$2" "$h" "$(printf '%s' "$b" | wc -c | tr -d ' ')" "$b" >&3
+          local r; r=$(cat <&3 | tr -d '\r'); exec 3<&-
+          printf '%s %s\n' "$(printf '%s\n' "$r" | sed -n '1s/^HTTP\/1\.1 \([0-9]*\).*/\1/p')" "$(printf '%s\n' "$r" | sed '1,/^$/d' | tr -d '\n')"
+        }
+        K="{api_key}"
+        C=e2e-$(echo '{version}' | tr . -)
+        req DELETE "/collections/$C" "" "$K" >/dev/null
+        echo "CREATE=$(req PUT "/collections/$C" '{ "vectors": { "size": 4, "distance": "Cosine" } }' "$K" | cut -d' ' -f1)"
+        echo "UPSERT=$(req PUT "/collections/$C/points?wait=true" '{ "points": [ { "id": 1, "vector": [0.1, 0.2, 0.3, 0.4], "payload": { "tag": "'"$C"'" } }, { "id": 2, "vector": [0.9, 0.1, 0.1, 0.1], "payload": { "tag": "far" } }, { "id": 3, "vector": [-0.4, 0.3, -0.2, 0.1], "payload": { "tag": "far" } } ] }' "$K" | cut -d' ' -f1)"
+        R=$(req POST "/collections/$C/points/query" '{ "query": [0.1, 0.2, 0.3, 0.41], "limit": 1, "with_payload": true }' "$K")
+        if echo "$R" | grep -q "^200 .*\"points\":\[{\"id\":1,[^]]*\"payload\":{\"tag\":\"$C\"}"; then echo SEARCH_OK; else echo "SEARCH_BAD $R"; fi
+    expect:
+      stdout: "(?s)^CREATE=200$.*^UPSERT=200$.*^SEARCH_OK$"
+
+  - id: data-persists
+    description: >-
+      The collection written on the version the scenario installed first still answers the same search (after
+      an upgrade, this is the data written before it).
+    exec:
+      workload: "{release}-qdrant"
+      container: qdrant
+      shell: bash
+      script: |
+        req() {
+          exec 3<>/dev/tcp/127.0.0.1/6333 || { echo "000 connect-failed"; return; }
+          local b="$3" h=""
+          [ -n "$4" ] && h="api-key: $4"$'\r\n'
+          printf '%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json\r\n%sContent-Length: %s\r\n\r\n%s' \
+            "$1" "$2" "$h" "$(printf '%s' "$b" | wc -c | tr -d ' ')" "$b" >&3
+          local r; r=$(cat <&3 | tr -d '\r'); exec 3<&-
+          printf '%s %s\n' "$(printf '%s\n' "$r" | sed -n '1s/^HTTP\/1\.1 \([0-9]*\).*/\1/p')" "$(printf '%s\n' "$r" | sed '1,/^$/d' | tr -d '\n')"
+        }
+        C=e2e-$(echo '{installed_version}' | tr . -)
+        R=$(req POST "/collections/$C/points/query" '{ "query": [0.1, 0.2, 0.3, 0.41], "limit": 1, "with_payload": true }' "{api_key}")
+        if echo "$R" | grep -q "^200 .*\"points\":\[{\"id\":1,[^]]*\"payload\":{\"tag\":\"$C\"}"; then echo PERSIST_OK; else echo "PERSIST_BAD $R"; fi
+        R=$(req GET "/collections/$C" "" "{api_key}")
+        if echo "$R" | grep -q '"points_count":3'; then echo COUNT_OK; else echo "COUNT_BAD $R"; fi
+    expect:
+      stdout: "(?s)^PERSIST_OK$.*^COUNT_OK$"
+
+  - id: dashboard-served
+    description: The built-in web UI (service.dashboard, on by default) serves its HTML shell at /dashboard/.
+    exec:
+      workload: "{release}-qdrant"
+      container: qdrant
+      shell: bash
+      script: |
+        exec 3<>/dev/tcp/127.0.0.1/6333
+        printf 'GET /dashboard/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' >&3
+        R=$(cat <&3 | tr -d '\r'); exec 3<&-
+        if printf '%s\n' "$R" | head -1 | grep -q ' 200' && printf '%s' "$R" | grep -qi '<div id="root"\|<title>'; then echo DASHBOARD_OK; else echo "DASHBOARD_BAD $(printf '%s\n' "$R" | head -1)"; fi
+    expect:
+      stdout: "^DASHBOARD_OK$"

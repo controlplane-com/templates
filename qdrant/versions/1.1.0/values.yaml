@@ -1,5 +1,5 @@
 # ─── Image ────────────────────────────────────────────────────────
-image: qdrant/qdrant:v1.18.3
+image: qdrant/qdrant:v1.20.4
 
 # ─── Resources ────────────────────────────────────────────────────
 # HNSW vector indexes are RAM-resident by default. Rough sizing:

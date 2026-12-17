@@ -1079,6 +1079,275 @@
       ]
     },
     {
+      "engine": "redis",
+      "options": [
+        {
+          "id": "redis/production",
+          "template": "redis",
+          "mode": "production",
+          "title": "Redis",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Sentinel promotes a replica; a failover can lose writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.2,
+            "memoryGiB": 1.5,
+            "minCpu": 0.48,
+            "minMemoryGiB": 0.75,
+            "storageGiB": 0,
+            "scope": "per GVC location"
+          },
+          "engine": "redis"
+        },
+        {
+          "id": "redis/dev",
+          "template": "redis",
+          "mode": "dev",
+          "title": "Redis",
+          "set": {
+            "mode": "dev"
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one node, no Sentinel; a restart means downtime, and data is lost unless persistence is on"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 0.2,
+            "memoryGiB": 0.25,
+            "minCpu": 0.08,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 0,
+            "scope": "per GVC location"
+          },
+          "engine": "redis"
+        },
+        {
+          "id": "redis-cluster/sharded",
+          "template": "redis-cluster",
+          "mode": "sharded",
+          "title": "Redis Cluster",
+          "writeModel": "distributed",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a replica takes over its primary's hash slots; a failover can lose writes not yet replicated"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.2,
+            "memoryGiB": 1.464,
+            "minCpu": 1.2,
+            "minMemoryGiB": 1.464,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "redis"
+        },
+        {
+          "id": "redis-multi-location/three-locations",
+          "template": "redis-multi-location",
+          "mode": "three-locations",
+          "title": "Redis (multi-location)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "one Sentinel per location; a failover can lose writes not yet replicated"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.8,
+            "memoryGiB": 2.25,
+            "minCpu": 1.8,
+            "minMemoryGiB": 2.25,
+            "storageGiB": 150,
+            "scope": "all 3 locations"
+          },
+          "engine": "redis"
+        },
+        {
+          "id": "redis-multi-location/two-locations",
+          "template": "redis-multi-location",
+          "mode": "two-locations",
+          "title": "Redis (multi-location)",
+          "set": {
+            "global.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-eu-central-1"
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "manual",
+            "note": "two Sentinels cannot reach a majority when a location is lost, so no replica is promoted automatically"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.2,
+            "memoryGiB": 1.5,
+            "minCpu": 1.2,
+            "minMemoryGiB": 1.5,
+            "storageGiB": 100,
+            "scope": "all 2 locations"
+          },
+          "engine": "redis"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "redis/production",
+                "redis/dev",
+                "redis-cluster/sharded"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "redis-multi-location/three-locations"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "Yes, but an operator may promote a standby by hand",
+              "options": [
+                "redis-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "redis/production",
+                "redis-multi-location/three-locations",
+                "redis-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "redis/dev"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "redis-cluster/sharded"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "redis/production",
+                "redis-cluster/sharded",
+                "redis-multi-location/three-locations",
+                "redis-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "redis/dev"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "redis/production",
+                "redis-cluster/sharded",
+                "redis-multi-location/three-locations",
+                "redis-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "redis/dev"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "tidb",
       "options": [
         {

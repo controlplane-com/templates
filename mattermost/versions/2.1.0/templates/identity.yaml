@@ -1,0 +1,11 @@
+kind: identity
+name: {{ include "mattermost.identity.name" . }}
+description: Mattermost identity (secret reveal; AWS S3 keyless access when configured)
+tags: {{- include "mattermost.tags" . | nindent 4 }}
+gvc: {{ .Values.global.cpln.gvc }}
+{{- if eq (include "mattermost.s3.keyless" .) "true" }}
+aws:
+  cloudAccountLink: //cloudaccount/{{ .Values.storage.s3.cloudAccountName }}
+  policyRefs:
+    - "{{ .Values.storage.s3.policyName }}"
+{{- end }}

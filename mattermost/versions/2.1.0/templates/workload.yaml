@@ -1,0 +1,245 @@
+kind: workload
+name: {{ include "mattermost.name" . }}
+description: Mattermost Team Edition — web app, REST API and websockets, HTTP :8065
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "mattermost.tags" . | nindent 4 }}
+spec:
+  {{- /*
+    `stateful`, exactly one replica: Team Edition has no clustering (Enterprise
+    only), so two servers on one database would serve stale caches. The file
+    store is a block (ext4) volumeset, which only a stateful workload mounts.
+    rolloutOptions.maxUnavailableReplicas is dropped on stateful, so it is not
+    sent; the cpu:minCpu 4:1 cap applies (defaults are exactly 4).
+  */}}
+  type: stateful
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mattermost.identity.name" . }}
+  containers:
+    - name: mattermost
+      image: {{ .Values.mattermost.image }}
+      inheritEnv: false
+      minCpu: {{ .Values.mattermost.resources.minCpu | quote }}
+      cpu: {{ .Values.mattermost.resources.maxCpu | quote }}
+      minMemory: {{ .Values.mattermost.resources.minMemory | quote }}
+      memory: {{ .Values.mattermost.resources.maxMemory | quote }}
+      env:
+        # ── Database ──
+        # The three credentials come from the prerequisite secret and MUST be
+        # listed before the URL that uses them: $(VAR) expands only variables
+        # defined earlier. Names avoid the MM_ and CPLN_ prefixes.
+        - name: DB_USERNAME
+          value: cpln://secret/{{ include "mattermost.secret.db.name" . }}.username
+        - name: DB_PASSWORD
+          value: cpln://secret/{{ include "mattermost.secret.db.name" . }}.password
+        - name: DB_NAME
+          value: cpln://secret/{{ include "mattermost.secret.db.name" . }}.database
+        - name: MM_SQLSETTINGS_DRIVERNAME
+          value: postgres
+        - name: MM_SQLSETTINGS_DATASOURCE
+          value: {{ include "mattermost.dataSource" . | quote }}
+        # The whole configuration lives in the same database (the Configurations
+        # table), so System Console edits and generated salts survive restarts
+        # without a config volume.
+        - name: MM_CONFIG
+          value: {{ include "mattermost.dataSource" . | quote }}
+        # Below upstream's 100/50 so the default max_connections=100 leaves
+        # room for backups, psql and the HA proxy's checks.
+        - name: MM_SQLSETTINGS_MAXOPENCONNS
+          value: "40"
+        - name: MM_SQLSETTINGS_MAXIDLECONNS
+          value: "20"
+        # ── Server ──
+        - name: MM_SERVICESETTINGS_LISTENADDRESS
+          value: ":8065"
+        - name: MM_SERVICESETTINGS_SITEURL
+          value: {{ include "mattermost.siteUrl" . | quote }}
+        # Upstream logs DEBUG to the console by default (about 40 lines a
+        # minute on an idle server). The console format stays JSON.
+        - name: MM_LOGSETTINGS_CONSOLELEVEL
+          value: INFO
+        # ── File storage ──
+        {{- if eq .Values.storage.type "local" }}
+        - name: MM_FILESETTINGS_DRIVERNAME
+          value: local
+        - name: MM_FILESETTINGS_DIRECTORY
+          value: /mattermost/data/
+        {{- else }}
+        - name: MM_FILESETTINGS_DRIVERNAME
+          value: amazons3
+        - name: MM_FILESETTINGS_AMAZONS3BUCKET
+          value: {{ .Values.storage.s3.bucket | quote }}
+        - name: MM_FILESETTINGS_AMAZONS3REGION
+          value: {{ .Values.storage.s3.region | quote }}
+        - name: MM_FILESETTINGS_AMAZONS3ENDPOINT
+          value: {{ include "mattermost.s3.endpoint" . | quote }}
+        - name: MM_FILESETTINGS_AMAZONS3SSL
+          value: {{ .Values.storage.s3.ssl | quote }}
+        {{- if .Values.storage.s3.pathPrefix }}
+        - name: MM_FILESETTINGS_AMAZONS3PATHPREFIX
+          value: {{ .Values.storage.s3.pathPrefix | quote }}
+        {{- end }}
+        {{- if .Values.storage.s3.auth.secretName }}
+        # Static keys (S3-compatible servers only). Without them Mattermost's
+        # S3 client falls back to the IAM credential chain, which the AWS
+        # cloud account on the identity serves (keyless).
+        - name: MM_FILESETTINGS_AMAZONS3ACCESSKEYID
+          value: cpln://secret/{{ .Values.storage.s3.auth.secretName }}.accessKeyId
+        - name: MM_FILESETTINGS_AMAZONS3SECRETACCESSKEY
+          value: cpln://secret/{{ .Values.storage.s3.auth.secretName }}.secretAccessKey
+        {{- end }}
+        {{- end }}
+        {{- if .Values.email.enabled }}
+        # ── Email ──
+        - name: MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS
+          value: "true"
+        - name: MM_EMAILSETTINGS_SMTPSERVER
+          value: {{ .Values.email.host | quote }}
+        - name: MM_EMAILSETTINGS_SMTPPORT
+          value: {{ .Values.email.port | quote }}
+        - name: MM_EMAILSETTINGS_CONNECTIONSECURITY
+          value: {{ include "mattermost.email.security" . | quote }}
+        - name: MM_EMAILSETTINGS_FEEDBACKEMAIL
+          value: {{ .Values.email.fromAddress | quote }}
+        - name: MM_EMAILSETTINGS_FEEDBACKNAME
+          value: {{ .Values.email.fromName | quote }}
+        - name: MM_EMAILSETTINGS_REPLYTOADDRESS
+          value: {{ .Values.email.fromAddress | quote }}
+        {{- if .Values.email.auth.secretName }}
+        - name: MM_EMAILSETTINGS_ENABLESMTPAUTH
+          value: "true"
+        - name: MM_EMAILSETTINGS_SMTPUSERNAME
+          value: cpln://secret/{{ .Values.email.auth.secretName }}.username
+        - name: MM_EMAILSETTINGS_SMTPPASSWORD
+          value: cpln://secret/{{ .Values.email.auth.secretName }}.password
+        {{- end }}
+        {{- end }}
+        # ── Plugins ──
+        # Always rendered so values are the source of truth: an uploaded plugin
+        # runs arbitrary server-side code. The Marketplace works either way.
+        - name: MM_PLUGINSETTINGS_ENABLEUPLOADS
+          value: {{ .Values.plugins.enableUploads | quote }}
+      ports:
+        - number: 8065
+          protocol: http
+      readinessProbe:
+        # get_server_status=true adds a database write/delete and a file-store
+        # check, and answers HTTP 500 when either fails. Startup window
+        # ~ 10 + 30 x 15 = 460 s (first-boot migrations, S3 credentials).
+        httpGet:
+          path: /api/v4/system/ping?get_server_status=true
+          port: 8065
+          scheme: HTTP
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+      livenessProbe:
+        # The plain ping touches nothing, so a database blip never restarts a
+        # healthy server.
+        httpGet:
+          path: /api/v4/system/ping
+          port: 8065
+          scheme: HTTP
+        initialDelaySeconds: 60
+        periodSeconds: 30
+        failureThreshold: 5
+        successThreshold: 1
+        timeoutSeconds: 5
+      {{- if eq .Values.storage.type "local" }}
+      volumes:
+        - path: /mattermost/data
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "mattermost.volume.name" . }}
+      {{- end }}
+    - name: bootstrap
+      image: {{ .Values.bootstrap.image }}
+      inheritEnv: false
+      minCpu: 25m
+      cpu: 100m
+      minMemory: 32Mi
+      memory: 64Mi
+      {{- /* First admin, location guard, GVC report, watchdog: see
+             _script-bootstrap.tpl. Inline, so no secret or reveal grant. */}}
+      command: /bin/sh
+      args:
+        - "-c"
+        - {{- include "mattermost.inlineScript" (include "mattermost.script.bootstrap" .) | nindent 10 }}
+      env:
+        - name: ADMIN_USERNAME
+          value: cpln://secret/{{ .Values.admin.secretName }}.username
+        - name: ADMIN_EMAIL
+          value: cpln://secret/{{ .Values.admin.secretName }}.email
+        - name: ADMIN_PASSWORD
+          value: cpln://secret/{{ .Values.admin.secretName }}.password
+      readinessProbe:
+        # Ready only once an administrator exists. The replica is ready only
+        # when every container is, and a not-ready replica receives no traffic.
+        exec:
+          command:
+            - test
+            - "-f"
+            - /tmp/mattermost-bootstrap-done
+        initialDelaySeconds: 5
+        periodSeconds: 15
+        failureThreshold: 1
+        successThreshold: 1
+        timeoutSeconds: 3
+  {{- if eq .Values.storage.type "local" }}
+  # The image runs as mattermost (uid/gid 2000) and a volumeset mounts root-owned.
+  securityOptions:
+    filesystemGroupId: 2000
+  {{- end }}
+  {{- /*
+    Scale 0 EVERYWHERE by default, with one replica in the configured location
+    only. See `mattermost.autoscaling` in _helpers.tpl.
+  */}}
+  defaultOptions:
+    autoscaling:
+      {{- include "mattermost.autoscaling" (dict "scale" 0) | nindent 6 }}
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 300   # headroom for large file uploads
+  localOptions:
+    {{- include "mattermost.localOptions" . | nindent 4 }}
+  rolloutOptions:
+    {{- /* terminationGracePeriodSeconds is declared because the API backfills 90. */}}
+    minReadySeconds: 0
+    scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
+  firewallConfig:
+    {{- /* Every field is declared: the API backfills the empty lists. */}}
+    external:
+      {{- if .Values.publicAccess.enabled }}
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      inboundAllowCIDR: []
+      {{- end }}
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      {{- $own := splitList "\n" (trim (include "mattermost.ownWorkloadLinks" .)) }}
+      inboundAllowWorkload:
+        {{- include "mattermost.ownWorkloadLinks" . | nindent 8 }}
+        {{- range .Values.internalAccess.workloads }}
+        {{- if not (has (printf "- %s" .) $own) }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []
+      {{- end }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: false
+  supportDynamicTags: false
+{{- include "mattermost.validate" . }}

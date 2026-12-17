@@ -1,0 +1,14 @@
+apiVersion: v2
+name: orca
+description: Remote Orca server for coding agents, with optional per-workspace sandboxes
+type: application
+version: 1.0.0
+appVersion: "1.4.310"
+annotations:
+  created: "2026-12-15"
+  lastModified: "2026-12-15"
+  createsGvc: false
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

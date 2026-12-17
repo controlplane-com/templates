@@ -64,9 +64,6 @@ polaris
 prometheus
 qscs
 rabbitmq
-redis-cluster
-redis-multi-location
-redis
 redpanda
 searxng
 seaweedfs

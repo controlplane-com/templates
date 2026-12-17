@@ -271,11 +271,10 @@ log "preflight OK: ${#NODES[@]} node(s) reachable, database empty on all"
 # The nodes refuse application DDL with replication switched off unless an
 # administrator opens a window for it; this job applies the schema per node.
 # The window closes when the job ends, and lapses by itself at its deadline.
-WINDOW_SQL="DELETE FROM pgedge.unreplicated_ddl_window;"
-close_window() { for n in "${NODES[@]}"; do q "${n}" "${WINDOW_SQL}" >/dev/null 2>&1 || true; done; }
+close_window() { for n in "${NODES[@]}"; do q "${n}" "SELECT pg_catalog.setval('pgedge.unreplicated_ddl_until', 1);" >/dev/null 2>&1 || true; done; }
 trap close_window EXIT
 for n in "${NODES[@]}"; do
-  q "${n}" "${WINDOW_SQL} INSERT INTO pgedge.unreplicated_ddl_window VALUES (now() + interval '{{ .Values.backup.activeDeadlineSeconds | int }} seconds');" >/dev/null \
+  q "${n}" "SELECT pg_catalog.setval('pgedge.unreplicated_ddl_until', extract(epoch FROM now())::bigint + {{ .Values.backup.activeDeadlineSeconds | int }});" >/dev/null \
     || die "could not prepare ${n} for the restore"
 done
 

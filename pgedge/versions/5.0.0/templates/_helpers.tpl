@@ -158,6 +158,19 @@ Validate that each location has at least 1 replica
 {{- end -}}
 
 {{/*
+Validate the cluster size. Every node keeps a replication slot, an origin and
+an apply worker per peer, and its Snowflake node number is 16 per location;
+the server settings in start.sh are sized for at most 16 nodes.
+*/}}
+{{- define "pgedge.validateNodeCount" -}}
+{{- $total := 0 -}}
+{{- range .Values.locations -}}{{- $total = add $total (.replicas | int) -}}{{- end -}}
+{{- if gt $total 16 -}}
+{{- fail (printf "pgedge: the locations add up to %d nodes; a cluster can have at most 16 (every node replicates to every other)." $total) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Validate that no location is listed twice. With the GVC gone a duplicate no
 longer produces a duplicated locationLinks entry -- it produces duplicated
 localOptions entries (which the platform accepts without validating) and a
@@ -261,6 +274,7 @@ unconditionally rendered -- so `is validation still wired up?` is one grep.
 {{- include "pgedge.validateLocations" . -}}
 {{- include "pgedge.validateReplicas" . -}}
 {{- include "pgedge.validateUniqueLocations" . -}}
+{{- include "pgedge.validateNodeCount" . -}}
 {{- include "pgedge.validateBackupConfig" . -}}
 {{- include "pgedge.validateCredentials" . -}}
 {{- include "pgedge.validatePgbouncer" . -}}

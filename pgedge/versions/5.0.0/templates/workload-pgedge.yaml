@@ -104,8 +104,10 @@ spec:
     external:
       inboundAllowCIDR: []
       inboundBlockedCIDR: []
-      outboundAllowCIDR:
-        - 0.0.0.0/0  # Required for inter-node Spock replication across locations
+      {{- /* No internet egress: replication between nodes uses internal
+         replica addresses, and the start script reads the GVC through the
+         platform API, which the internal firewall does not block. */}}
+      outboundAllowCIDR: []
       outboundAllowHostname: []
       outboundBlockedCIDR: []
     internal:

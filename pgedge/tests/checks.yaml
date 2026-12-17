@@ -347,6 +347,36 @@ checks:
         psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index "$T"_p on "$T" (v)" >/dev/null 2>&1 && echo PLAIN_ACCEPTED
     expect:
       stdout: "(?s)CREATE INDEX CONCURRENTLY does not replicate.*^PLAIN_ACCEPTED$"
+  - id: node-settings-and-snowflake
+    description: >-
+      Every node runs with its own Snowflake node number, conflict resolutions recorded and room for its
+      peers' replication origins, and a Snowflake id is issued once the administrator creates the extension.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{admin_password}'
+        nums=""; bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          v=$(psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -F' ' -c "select current_setting('snowflake.node'), current_setting('spock.save_resolutions'), current_setting('max_active_replication_origins')" 2>&1)
+          set -- $v; nums="$nums $1"
+          [ "$2" = "on" ] && [ "$3" = "40" ] || bad="$bad $H=$v"
+        done; done
+        [ "$(echo $nums | tr ' ' '\n' | sort -u | wc -l)" = "4" ] || bad="$bad numbers=$nums"
+        [ -z "$bad" ] && echo SETTINGS_OK || echo "BAD:$bad"
+        psql -U pgedge_admin -d {pg_db} -qtA -c "create extension if not exists snowflake" >/dev/null 2>&1
+        export PGPASSWORD='{pg_password}'
+        S="sf_$(date +%s%N)"
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA -c "create sequence $S" -c "select snowflake.nextval('$S') > 0" 2>&1 | grep -m1 -x t >/dev/null && echo SNOWFLAKE_OK
+    expect:
+      stdout: "(?s)^SETTINGS_OK$.*^SNOWFLAKE_OK$"
+    retries: 5
+    retryDelaySeconds: 15
   - id: refuses-unreplicated-ddl
     description: >-
       DDL from the application user with spock.enable_ddl_replication switched off in its session is

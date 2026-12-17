@@ -280,8 +280,21 @@ gate_open_file() {
 gate_close "starting"
 
 # --- Server settings that must hold on every start --------------------------------
+# Snowflake ids need a node number unique in the cluster (1-1023): 16 per
+# location, in the order of 'locations' (the chart caps a cluster at 16 nodes).
+LOC_INDEX=0
+for l in ${TOPO_LOCATIONS}; do [ "${l}" = "${LOCATION}" ] && break; LOC_INDEX=$((LOC_INDEX + 1)); done
+SNOWFLAKE_NODE=$(( LOC_INDEX * 16 + REPLICA_INDEX + 1 ))
+# Workers: each node runs an apply worker per peer, sync workers while a node
+# joins, and up to 8 parallel query workers. Origins: one per peer.
 SERVER_OPTS=(
   -c max_connections=300
+  -c "shared_preload_libraries=spock,snowflake,pg_stat_statements,pgaudit"
+  -c "snowflake.node=${SNOWFLAKE_NODE}"
+  -c max_worker_processes=64
+  -c max_active_replication_origins=40
+  -c spock.save_resolutions=on
+  -c checkpoint_timeout=15min
   -c logging_collector=off
   -c spock.enable_ddl_replication=on
   -c spock.include_ddl_repset=on
@@ -462,11 +475,14 @@ GRANT EXECUTE ON FUNCTION pgedge.refuse_concurrent_index() TO PUBLIC;
 -- exist on one node only: the schemas diverge, and a constraint on one node can
 -- stop it applying its peers' rows. The restore job applies the schema to each
 -- node itself with replication off; it opens a window here (admin only) first.
-CREATE UNLOGGED TABLE IF NOT EXISTS pgedge.unreplicated_ddl_window (until timestamptz NOT NULL);
-REVOKE ALL ON pgedge.unreplicated_ddl_window FROM PUBLIC;
+-- The window is the epoch second it ends at, held in a sequence: Spock's
+-- add_node refuses a database that holds any table, so a joining node can have
+-- none here.
+CREATE SEQUENCE IF NOT EXISTS pgedge.unreplicated_ddl_until;
+REVOKE ALL ON SEQUENCE pgedge.unreplicated_ddl_until FROM PUBLIC;
 CREATE OR REPLACE FUNCTION pgedge.unreplicated_ddl_allowed() RETURNS boolean
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-  SELECT EXISTS (SELECT 1 FROM pgedge.unreplicated_ddl_window WHERE until > now())
+  SELECT last_value > extract(epoch FROM now()) FROM pgedge.unreplicated_ddl_until
 $$;
 REVOKE ALL ON FUNCTION pgedge.unreplicated_ddl_allowed() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pgedge.unreplicated_ddl_allowed() TO PUBLIC;
@@ -809,9 +825,12 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
       forget_node "${NODE_NAME}"
 
       # add_node copies the source's schema with pg_dump, which carries the
-      # (schema-less) guard event trigger: drop the local one so the copy can
-      # create it. App access is closed on this node until the join completes.
-      q "" "DROP EVENT TRIGGER IF EXISTS pgedge_refuse_untrusted_code" >/dev/null
+      # (schema-less) guard event triggers, and its restore stops at the first
+      # one that already exists: drop the local ones so the copy can create
+      # them. App access is closed on this node until the join completes.
+      q "" "DROP EVENT TRIGGER IF EXISTS pgedge_refuse_untrusted_code;
+            DROP EVENT TRIGGER IF EXISTS pgedge_refuse_unreplicated_ddl;
+            DROP EVENT TRIGGER IF EXISTS pgedge_refuse_concurrent_index" >/dev/null
       log "join: copying the cluster from ${SRC_NODE} with Spock add_node (Z0DAN) -- this takes as long as the copy"
       printf 'from %s, started %s' "${SRC_NODE}" "$(date -u +%FT%TZ)" > "${JOINING_FLAG}"; sync
       JOIN_LOG="${RUN_DIR}/join.log"
@@ -822,6 +841,9 @@ PEER_COUNT=$(( ${#ALL_NODES[@]} - 1 ))
         psql -X -v ON_ERROR_STOP=1 -U "${ADMIN_USER}" -d "${PG_DATABASE}" > "${JOIN_LOG}" 2>&1 <<SQL
 SET spock.enable_ddl_replication = off;
 SET client_min_messages = notice;
+-- add_node's waits fail after this many seconds without visible progress; a
+-- large index build or the source's schema dump shows none for minutes.
+SET spock.sync_timeout = 1800;
 \i /pgedge/zodan.sql
 CALL spock.add_node('${SRC_NODE}', '$(dsn "${SRC}")', '${NODE_NAME}', '$(dsn "${SELF_FQDN}")', true, '${LOCATION}', 'cpln', '{}'::jsonb);
 SQL
@@ -840,9 +862,13 @@ SQL
         request_reseed "join from ${SRC_NODE} failed"
       fi
       LOCAL_NODE="${NODE_NAME}"
-      q "" "SELECT 1 FROM pg_event_trigger WHERE evtname = 'pgedge_refuse_untrusted_code'" | grep -q 1 \
-        || q "" "CREATE EVENT TRIGGER pgedge_refuse_untrusted_code ON ddl_command_end EXECUTE FUNCTION pgedge.refuse_untrusted_code()" >/dev/null \
-        || warn "join: could not recreate the pgedge_refuse_untrusted_code event trigger"
+      for et in "pgedge_refuse_untrusted_code ON ddl_command_end EXECUTE FUNCTION pgedge.refuse_untrusted_code()" \
+                "pgedge_refuse_unreplicated_ddl ON ddl_command_start EXECUTE FUNCTION pgedge.refuse_unreplicated_ddl()" \
+                "pgedge_refuse_concurrent_index ON ddl_command_start WHEN TAG IN ('CREATE INDEX', 'DROP INDEX') EXECUTE FUNCTION pgedge.refuse_concurrent_index()"; do
+        q "" "SELECT 1 FROM pg_event_trigger WHERE evtname = '${et%% *}'" | grep -q 1 \
+          || q "" "CREATE EVENT TRIGGER ${et}" >/dev/null \
+          || warn "join: could not recreate the ${et%% *} event trigger"
+      done
       # add_node does not copy sequence positions: start each where the source's
       # is, so a serial column does not hand out ids that already exist.
       SEQ_SQL=$(q "${SRC}" "SELECT string_agg(format('SELECT pg_catalog.setval(%L, %s) WHERE %s > coalesce(pg_catalog.pg_sequence_last_value(%L), 0);',

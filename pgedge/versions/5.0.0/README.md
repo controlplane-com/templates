@@ -200,7 +200,7 @@ cpln port-forward RELEASE_NAME-pgbouncer 5432:5432 --gvc GVC_NAME --location LOC
 psql "host=127.0.0.1 port=5432 dbname=DATABASE user=USERNAME sslmode=disable"
 ```
 
-**What the application user can do:** everything inside its own database: create schemas, tables, functions and trusted extensions (`btree_gin`, `btree_gist`, `citext`, `cube`, `fuzzystrmatch`, `hstore`, `intarray`, `ltree`, `pg_trgm`, `pgcrypto`, `tablefunc`, `unaccent`, `uuid-ossp` and others), and own the `public` schema. It cannot change database or server settings, read Spock's tables, run `ALTER EXTENSION`, or connect to other databases. Other extensions (`vector`, `postgis`, `pg_stat_statements`, `pg_cron`, `pgaudit`, `snowflake`) are created by the administrator; a `CREATE EXTENSION` run once replicates to every node.
+**What the application user can do:** everything inside its own database: create schemas, tables, functions and trusted extensions (`btree_gin`, `btree_gist`, `citext`, `cube`, `fuzzystrmatch`, `hstore`, `intarray`, `ltree`, `pg_trgm`, `pgcrypto`, `tablefunc`, `unaccent`, `uuid-ossp` and others), and own the `public` schema. It cannot change database or server settings, read Spock's tables, run `ALTER EXTENSION`, or connect to other databases. Other extensions (`vector`, `postgis`, `pg_stat_statements`, `pgaudit`, `snowflake`) are created by the administrator; a `CREATE EXTENSION` run once replicates to every node. `pg_cron` is not loaded (its jobs would run on every node), and large objects (`lolor`) are not supported.
 
 **Administrative access** (Spock status, database settings, extensions that need a superuser) is as `pgedge_admin`, from inside a node:
 
@@ -242,16 +242,23 @@ Spock replicates asynchronously, so writes a lost location had not yet replicate
 
 **Give every table a PRIMARY KEY.** A table without one is accepted, but only its `INSERT`s replicate: an `UPDATE` or `DELETE` applies only on the node that ran it, and the copies then differ for good.
 
-Use `uuid` keys rather than `serial`, `bigserial` or identity columns. Sequences do not replicate: each node has its own. A serving node keeps its sequences above the highest id it holds, so ids continue after a failover, but two nodes inserting within a few seconds of each other (two locations, or a location during a failover) can still hand out the same id: the second insert fails with a duplicate-key error, or both commit and one of the rows is lost to the conflict:
+Use `uuid` or Snowflake keys rather than `serial`, `bigserial` or identity columns. Sequences do not replicate: each node has its own. A serving node keeps its sequences above the highest id it holds, so ids continue after a failover, but two nodes inserting within a few seconds of each other (two locations, or a location during a failover) can still hand out the same id: the second insert fails with a duplicate-key error, or both commit and one of the rows is lost to the conflict:
 
 ```sql
 id uuid PRIMARY KEY DEFAULT gen_random_uuid()   -- good
 id serial PRIMARY KEY                           -- collides under multi-node writes
 ```
 
+Snowflake ids are `bigint`s that are unique across the cluster and ordered by time: every node has its own node number. The administrator creates the extension once (`CREATE EXTENSION snowflake;`); the application then creates a sequence and uses it as the default:
+
+```sql
+CREATE SEQUENCE orders_id_seq;
+CREATE TABLE orders (id bigint PRIMARY KEY DEFAULT snowflake.nextval('orders_id_seq'), ...);
+```
+
 ### Unique constraints and conflicts
 
-Each node checks constraints against its own rows. Two nodes that insert the same value into a `UNIQUE` column (other than the primary key) at about the same moment both commit, and the change that arrives second is rejected on the other node: the copies then differ, and the rejection is recorded in `spock.exception_log`. Generate such values in one place, or route the writes for a given value to one location. Concurrent updates to the same row resolve by last-update-wins (commit timestamp).
+Each node checks constraints against its own rows. Two nodes that insert the same value into a `UNIQUE` column (other than the primary key) at about the same moment both commit, and the change that arrives second is rejected on the other node: the copies then differ, and the rejection is recorded in `spock.exception_log`. Generate such values in one place, or route the writes for a given value to one location. Concurrent updates to the same row resolve by last-update-wins (commit timestamp); each change that was overwritten is recorded in `spock.resolutions` on the node that discarded it (kept 100 days, readable as `pgedge_admin`).
 
 ### Functions in constraints, indexes and generated columns
 
@@ -296,7 +303,7 @@ Until PgBouncer has restarted, the old application password keeps working; while
 
 ### Scaling
 
-Raise `replicas` or add a location and upgrade. The upgrade first restarts every existing node, one at a time; each new node then copies the cluster from a node in sync and serves applications once it has caught up. A new node joins only while every existing node is reachable, so while a location is down, add nodes after it returns or is removed from `locations`. Lowering `replicas` or removing a location is also an upgrade that restarts every node; each remaining node forgets the removed ones about 10 minutes after its own restart, and until then `sub_show_status()` can still list them. A removed node's volume stays in the volume set, and raising `replicas` again reuses it (that node rebuilds itself).
+Raise `replicas` or add a location and upgrade. A cluster has at most 16 nodes in all locations together. Add a location at the end of `locations` and never reorder the list: a node's Snowflake node number follows its location's place in it. The upgrade first restarts every existing node, one at a time; each new node then copies the cluster from a node in sync and serves applications once it has caught up. A new node joins only while every existing node is reachable, so while a location is down, add nodes after it returns or is removed from `locations`. Lowering `replicas` or removing a location is also an upgrade that restarts every node; each remaining node forgets the removed ones about 10 minutes after its own restart, and until then `sub_show_status()` can still list them. A removed node's volume stays in the volume set, and raising `replicas` again reuses it (that node rebuilds itself).
 
 **Change the node count only with `helm upgrade`.** `cpln workload stop` and `start` replace the per-location replica count of the pgEdge workload with platform defaults; if they were used, run `helm upgrade` with your values again.
 
@@ -478,7 +485,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-pgedge-backup", container="ba
 - **Your application must retry failed connections and statements**: otherwise every upgrade and node restart shows up as errors. See [Resiliency](#resiliency)
 - **Applications connect as a regular user, not a superuser.** Administrative work is done as `pgedge_admin` from inside a node; see [Connecting](#connecting)
 - **Moving from 4.x or earlier, or to another PostgreSQL major, is a backup and a restore into a new release**; the data directory is never upgraded in place. See [Upgrading from 4.x](#upgrading-from-4x)
-- **Give every table a primary key**: without one, `UPDATE` and `DELETE` do not replicate. Prefer `uuid` keys. See [Primary keys](#primary-keys)
+- **Give every table a primary key**: without one, `UPDATE` and `DELETE` do not replicate. Prefer `uuid` or Snowflake keys. See [Primary keys](#primary-keys)
 - **Schema changes that would not replicate are refused**: `CREATE INDEX CONCURRENTLY` (use plain `CREATE INDEX`) and any DDL with Spock's DDL settings switched off. See [Schema Changes](#schema-changes-ddl)
 - **The application's own functions are refused in constraints, index expressions, generated columns and always-on triggers**; use ordinary triggers. See [Functions in constraints, indexes and generated columns](#functions-in-constraints-indexes-and-generated-columns)
 - **Conflict resolution is last-update-wins**, and unique constraints other than the primary key are checked per node. See [Unique constraints and conflicts](#unique-constraints-and-conflicts)

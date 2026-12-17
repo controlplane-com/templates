@@ -127,6 +127,10 @@ steps:
         mirrors: pgedge.validateReplicas
         paths: [locations]
         message: Every location needs at least 1 node; to stop running in a location, remove it.
+      - rule: "sum(self.locations.map(l, l.replicas == null ? 0 : l.replicas)) <= 16"
+        mirrors: pgedge.validateNodeCount
+        paths: [locations]
+        message: A cluster can have at most 16 nodes in all locations together; every node replicates to every other.
       - rule: isUnique(self.locations.filter(l, l.name != null && l.name != '').map(l, l.name))
         mirrors: pgedge.validateUniqueLocations
         paths: [locations]

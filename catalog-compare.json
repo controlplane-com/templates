@@ -3,6 +3,314 @@
   "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
   "groups": [
     {
+      "engine": "artemis",
+      "options": [
+        {
+          "id": "artemis/single-broker",
+          "template": "artemis",
+          "mode": "single-broker",
+          "title": "Apache Artemis",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker; clients are refused until the platform restarts it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 1,
+            "minMemoryGiB": 2,
+            "storageGiB": 10,
+            "scope": "1 location"
+          },
+          "engine": "artemis"
+        },
+        {
+          "id": "artemis/replication-pairs",
+          "template": "artemis",
+          "mode": "replication-pairs",
+          "title": "Apache Artemis",
+          "set": {
+            "replication.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the backup holds every write before the client is told; ZooKeeper hands the pair to it in seconds"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 7,
+            "minCpu": 3.5,
+            "minMemoryGiB": 7,
+            "storageGiB": 50,
+            "scope": "1 location"
+          },
+          "engine": "artemis"
+        },
+        {
+          "id": "artemis/two-locations-active-passive",
+          "template": "artemis",
+          "mode": "two-locations-active-passive",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials"
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "the other location opens after mirror.takeoverSeconds; it can lose messages not yet mirrored"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis"
+        },
+        {
+          "id": "artemis/two-locations-active-active",
+          "template": "artemis",
+          "mode": "two-locations-active-active",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials",
+            "mirror.mode": "active-active"
+          },
+          "writeModel": "multi-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "clients reconnect to the other location from their failover URL; it can lose messages not yet mirrored"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis"
+        },
+        {
+          "id": "artemis/two-locations-sync-mirror",
+          "template": "artemis",
+          "mode": "two-locations-sync-mirror",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials",
+            "mirror.sync": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "active-passive; a send returns once the other location holds it"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "artemis/single-broker",
+                "artemis/replication-pairs"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active",
+                "artemis/two-locations-sync-mirror"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "artemis/single-broker"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-sync-mirror"
+              ]
+            },
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "artemis/two-locations-active-active"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "artemis/single-broker"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-sync-mirror"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "artemis/single-broker"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active",
+                "artemis/two-locations-sync-mirror"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "cassandra",
       "options": [
         {
@@ -212,6 +520,150 @@
       ]
     },
     {
+      "engine": "debezium",
+      "options": [
+        {
+          "id": "cdc-pipeline/ha-pipeline",
+          "template": "cdc-pipeline",
+          "mode": "ha-pipeline",
+          "title": "CDC Pipeline (PostgreSQL to Kafka)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a replica and Debezium resumes from its failover slot; Kafka brokers fail over in-sync"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9.45,
+            "memoryGiB": 15.836,
+            "minCpu": 5.19,
+            "minMemoryGiB": 12.452,
+            "storageGiB": 130,
+            "scope": "per GVC location"
+          },
+          "engine": "debezium"
+        },
+        {
+          "id": "debezium-server/connector",
+          "template": "debezium-server",
+          "mode": "connector",
+          "title": "Debezium Server",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one connector replica; after a restart it resumes from its stored offsets and the source's replication slot"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.5,
+            "minCpu": 0.5,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "debezium"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "debezium-server/connector"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "debezium-server/connector"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "debezium-server/connector"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "debezium-server/connector"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "etcd",
       "options": [
         {
@@ -354,6 +806,130 @@
               "answer": "Waiting for a restart is fine (minutes of downtime)",
               "options": [
                 "etcd-multi-location/two-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "kafka",
+      "options": [
+        {
+          "id": "kafka/three-plus-brokers",
+          "template": "kafka",
+          "mode": "three-plus-brokers",
+          "title": "Apache Kafka",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "in-sync replicas take over partition leadership; each GVC location runs a separate cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 5.5,
+            "memoryGiB": 10.29,
+            "minCpu": 2.015,
+            "minMemoryGiB": 8.352,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "kafka"
+        },
+        {
+          "id": "kafka/single-broker",
+          "template": "kafka",
+          "mode": "single-broker",
+          "title": "Apache Kafka",
+          "set": {
+            "kafka.replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker and controller; topics are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 2.7,
+            "memoryGiB": 5.384,
+            "minCpu": 1.155,
+            "minMemoryGiB": 3.826,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "kafka"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "kafka/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "kafka/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "kafka/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "kafka/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "kafka/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "kafka/single-broker"
               ]
             }
           ]
@@ -548,6 +1124,110 @@
               "options": [
                 "mongodb-cluster/one-location",
                 "mongodb-cluster/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "nats",
+      "options": [
+        {
+          "id": "nats/core",
+          "template": "nats",
+          "mode": "core",
+          "title": "NATS",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "core NATS stores no messages; clients reconnect to another server of the cluster"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 0.3,
+            "memoryGiB": 0.75,
+            "minCpu": 0.3,
+            "minMemoryGiB": 0.75,
+            "storageGiB": 0,
+            "scope": "1 location"
+          },
+          "engine": "nats"
+        },
+        {
+          "id": "nats/jetstream",
+          "template": "nats",
+          "mode": "jetstream",
+          "title": "NATS",
+          "set": {
+            "jetstream.enabled": true
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "for streams created with num_replicas 3 or more (Raft); a num_replicas 1 stream waits for its server"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 0.3,
+            "memoryGiB": 0.75,
+            "minCpu": 0.3,
+            "minMemoryGiB": 0.75,
+            "storageGiB": 30,
+            "scope": "1 location"
+          },
+          "engine": "nats"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "nats/core"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "nats/jetstream"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "nats/core"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "nats/jetstream"
               ]
             }
           ]
@@ -1341,6 +2021,130 @@
               "answer": "Waiting for a restart is fine (minutes of downtime)",
               "options": [
                 "redis/dev"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "redpanda",
+      "options": [
+        {
+          "id": "redpanda/three-plus-brokers",
+          "template": "redpanda",
+          "mode": "three-plus-brokers",
+          "title": "Redpanda",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "each partition's Raft group elects a new leader; each GVC location runs a separate cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 12.25,
+            "minCpu": 1.55,
+            "minMemoryGiB": 6.062,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "redpanda"
+        },
+        {
+          "id": "redpanda/single-broker",
+          "template": "redpanda",
+          "mode": "single-broker",
+          "title": "Redpanda",
+          "set": {
+            "redpanda.replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker; topics are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1.7,
+            "memoryGiB": 4.25,
+            "minCpu": 0.55,
+            "minMemoryGiB": 2.062,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "redpanda"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "redpanda/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "redpanda/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "redpanda/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "redpanda/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "redpanda/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "redpanda/single-broker"
               ]
             }
           ]

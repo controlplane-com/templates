@@ -165,6 +165,13 @@ Search never returns an internal template. Where it appears in the catalog still
 | `related` | no | up to 10 `{template, relation, note?}` entries |
 | `prerequisites` | yes | a list; `[]` when the default install needs nothing created first |
 | `internal` | no | `true` keeps the template out of search; then only `apiVersion` and `kind` are required, and every other field is ignored |
+| `engine` | yes* | lowercase software name clients talk to (§3.1) |
+| `modes` | yes* | 1 to 6 entries (§3.1) |
+| `backups` | yes* | a list; `[]` when the template offers no backup (§3.1) |
+| `knobs` | no | up to 12 values paths that change the architecture (§3.1) |
+| `architecture` | yes* | **generated**, never written by hand (§3.2) |
+
+\* Required for every public template except those still listed in `.schema/catalog-architecture-pending.txt` (the backfill of work item 5964). A new template is never added to that list.
 
 ### `title`
 
@@ -264,6 +271,87 @@ Everything someone must create before installing, plus what optional features ne
 
 A secret the template creates by itself is not a prerequisite.
 
+### 3.1 Architecture fields (hand-written)
+
+These let an agent compare templates that answer the same request (`postgres` vs `postgres-highly-available` vs `postgres-multi-location` vs `pgedge`) and ask the user the question that separates them. Every value is an enum; there is no free-text "unique features" field. Write them after `prerequisites`, above the generated block.
+
+```yaml
+engine: postgresql
+modes:
+  - name: three-plus-locations            # first mode = the default install
+    writeModel: single-primary
+    replication: async
+    failover:
+      withinLocation: automatic
+      acrossLocations: automatic
+      note: a replica in a surviving location is promoted; a failover can lose the last writes not yet replicated
+  - name: two-locations
+    set: {global.locations: [{name: aws-us-east-1, replicas: 1}, {name: aws-eu-central-1, replicas: 1}]}
+    writeModel: single-primary
+    replication: async
+    failover: {withinLocation: manual, acrossLocations: manual, note: warm standby; an operator promotes the surviving replica}
+backups:
+  - method: wal-archive
+    destinations: [s3, gcs, minio]
+    pointInTimeRestore: true
+    enabledByDefault: false
+    valuesPath: backup.enabled
+    note: backup.mode wal-g; base backups plus continuous WAL
+knobs:
+  - global.locations
+  - global.locations[].replicas
+  - pgbouncer.enabled
+```
+
+**`engine`.** What clients talk to, lowercase (`postgresql`, `mysql`, `mongodb`, `redis`, `etcd`). Wider than `family`: every template that runs that engine shares it, whoever built it (`pgedge` and `postgres` are both `postgresql`; `cockroach` is `cockroachdb`). `catalog-compare.json` groups options by it.
+
+**`modes`.** A mode exists only when a setting changes how writes or failures behave: `writeModel`, `replication` or `failover`. Synchronous replication on (`postgres-highly-available`), two locations instead of three (`postgres-multi-location`: failover turns manual), active-active vs active-passive (`artemis`). A setting that changes only sizes or adds a component (replica counts, PgBouncer, a proxy) is a knob, not a mode. Most templates have one mode.
+
+| Key | Meaning |
+|---|---|
+| `name` | lowercase-hyphenated, says what differs (`async`, `sync`, `two-locations`); the first mode is the default install |
+| `set` | the values that select the mode, keyed by dotted path; omit on a default mode that needs none |
+| `writeModel` | §4.6 |
+| `replication` | §4.7: what a failover can lose |
+| `failover.withinLocation` / `failover.acrossLocations` | §4.8 |
+| `failover.note` | optional, up to 120 characters: what actually happens, or the condition that changes the answer |
+| `note` | optional, up to 120 characters: a constraint of the mode a user must know (`DDL does not replicate`) |
+
+**`backups`.** Every backup method the template offers, `[]` when none. Agents ask "can it back up to X?" and "can I restore to a moment?", so list each method separately, even when one values key switches between them. Volume set snapshots count: list them as `volume-snapshot` to `platform` when the chart sets a snapshot schedule.
+
+| Key | Meaning |
+|---|---|
+| `method` | §4.9 |
+| `destinations` | §4.9 |
+| `pointInTimeRestore` | `true` only when a restore can target any moment (WAL archiving); a dump or a snapshot is `false` |
+| `enabledByDefault` | whether the default install takes them |
+| `valuesPath` | the setting that turns it on or off (must exist in the latest `values.yaml`) |
+| `note` | optional, up to 120 characters: the selector (`backup.mode wal-g`) or a constraint; never a schedule or retention number (they live in `values.yaml` and would drift) |
+
+**`knobs`.** The `values.yaml` settings that change the architecture: location list, replica counts, `multiZone`, a switch that adds a workload. `name[].field` means that field of every item of a list (`global.locations[].replicas`). The generator proves each one: it renders with the knob changed and fails when nothing in the architecture changes. Settings that change only behaviour inside a container (pool sizes, schedules, images) are not knobs.
+
+### 3.2 Generated fields
+
+Never edit these by hand. `.github/scripts/catalog_architecture.py` renders the latest version once per mode and rewrites everything below the `# GENERATED` line; CI fails when the block is stale.
+
+```yaml
+# GENERATED by .github/scripts/catalog_architecture.py from helm template; do not edit below (CI fails on drift).
+architecture:
+  async:
+    locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy ...'}
+    defaultTotal: {cpu: 4.7, memoryGiB: 7.75, minCpu: 3.2, minMemoryGiB: 4.75, storageGiB: 60, scope: per GVC location}
+    workloads:
+      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: pgbouncer, ..., enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
+```
+
+- `locations.default` is a count when the chart places workloads by `localOptions`, or `gvc` when it runs in every location of the GVC (each a separate copy).
+- `replicasPerLocation`, `multiZone`, `locations` carry the knob that changes them as `valuesPath`; a field without one is fixed.
+- `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the volume set it mounts. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). These are resources, never prices: an agent with pricing applies its own rates.
+- `enabledBy` marks an optional workload and the values that add it; `enabledByDefault` says whether the default install has it.
+
+`.github/scripts/catalog_compare.py` then writes `catalog-compare.json` at the repo root from every entry with `modes` (§5).
+
 ---
 
 ## 4. Vocabularies
@@ -312,6 +400,47 @@ Take the first value that applies:
 
 The Control Plane secret types: `opaque`, `dictionary`, `tls`, `userpass`, `keypair`, `aws`, `ecr`, `gcp`, `azure-sdk`, `azure-connector`, `docker`, `nats-account`
 
+
+### 4.6 `modes[].writeModel`
+
+| Value | Meaning |
+|---|---|
+| `single-node` | one server, no replica |
+| `single-primary` | one writable node; replicas follow it and one can take over |
+| `multi-primary` | several nodes or locations accept writes and replicate to each other |
+| `distributed` | data is sharded and every node accepts writes, agreed by consensus |
+| `none` | keeps no data of its own (a proxy, a stateless app) |
+
+### 4.7 `modes[].replication`
+
+| Value | What a failover can lose |
+|---|---|
+| `none` | there is no other copy; recovery is from backups or snapshots |
+| `async` | the last writes acknowledged but not yet replicated |
+| `sync` | nothing acknowledged (a commit waits for a replica) |
+| `consensus` | nothing acknowledged (a majority confirms every write) |
+| `last-write-wins` | rows not yet replicated from a lost node; concurrent updates keep the latest |
+
+### 4.8 `modes[].failover.*`
+
+| Value | Meaning |
+|---|---|
+| `none` | no standby: unavailable until the platform restarts it (`withinLocation`) or the location returns (`acrossLocations`) |
+| `manual` | a standby exists and an operator promotes it |
+| `automatic` | a standby or peer takes over with no action |
+| `n/a` | the case cannot arise in this mode |
+
+### 4.9 `backups[].method` and `destinations`
+
+| `method` | Meaning |
+|---|---|
+| `logical-dump` | an export such as `pg_dump` or `mysqldump` |
+| `physical` | a copy of the data files |
+| `wal-archive` | continuous log shipping plus base backups (point-in-time restore) |
+| `volume-snapshot` | the platform's volume set snapshots |
+
+`destinations`: `s3`, `gcs`, `azure-blob`, `minio` (any S3-compatible endpoint), `platform` (snapshots the platform keeps; no bucket).
+
 ---
 
 ## 5. How search uses each field
@@ -326,6 +455,8 @@ Knowing this explains the rules above. Weights are tuned against a set of real q
 How `pickInsteadIf` is indexed: each `need` counts as text of the template it points to, never of the template that declares it. `postgres` saying "automatic failover → postgres-highly-available" makes `postgres-highly-available` rank higher for "postgres with automatic failover", and does not make `postgres` rank for it.
 
 What appears in results: `title`, `summary`, `useCases`, `alternativeTo`, `compatibleWith`, `topology`, `prerequisites`, `pickInsteadIf`, `related` and the family's variants. Search returns these to agents verbatim, so write them to stand alone.
+
+**`catalog-compare.json`** (generated, repo root) groups every mode of every entry with `modes` by `engine`, and databases also by wire protocol (`compatibleWith`) when the protocol spans more than one engine. For each group it lists `decidingQuestions`: one fixed question per field on which the options differ (cross-location failover, write model, replication, in-location failover, point-in-time restore), most decisive first, with the options each answer leads to, plus each option's `defaultTotal`. It exists so an agent asks the question that separates the candidates ("must more than one region accept writes?") before recommending one. The question wording lives in the generator, once per field; never per template.
 
 ---
 
@@ -355,7 +486,8 @@ Run everything from the repo root. `T=<template>` and `D=$T/versions/<latest ver
    done
    ```
 5. **Check it finds.** Write three requests someone would make that this template should answer, such as "postgres for my web app", "something like Heroku Postgres" or "sql database with backups to s3". For each one, make sure its distinctive words appear in `title`, `keywords`, `alternativeTo` or `useCases`. Write one request this template should **not** win, and make sure it appears in `pickInsteadIf` of this template, pointing to the right one.
-6. **Validate** (§7) and run the review checklist (§8).
+6. **Write the architecture fields** (§3.1): read the README's architecture, failover and backup sections and `values.yaml`. Decide the modes first (a setting that changes `writeModel`, `replication` or `failover`), then the backups, then the knobs. Then generate (§7) and read the generated block: a workload, count or resource that surprises you is a wrong knob or mode, or a chart fact the summary should state.
+7. **Validate** (§7) and run the review checklist (§8).
 
 **For a new version:** reread the diff of the README and `values.yaml` against the previous version. Update `summary`, `topology` and `prerequisites` (including every `valuesPath`) when they changed.
 
@@ -369,6 +501,17 @@ python3 .github/scripts/validate_catalog.py          # every template; exits 1 o
 python3 .github/scripts/validate_catalog.py "$T"     # report only this template's problems
 ```
 
+Then the generated files (needs `helm`; builds chart dependencies when missing):
+
+```sh
+python3 .github/scripts/catalog_architecture.py "$T"     # rewrite $T's architecture block
+python3 .github/scripts/catalog_compare.py               # rewrite catalog-compare.json
+python3 .github/scripts/catalog_architecture.py --check  # what CI runs: exit 1 when a block is stale
+python3 .github/scripts/catalog_compare.py --check
+```
+
+When you add the fields to a template that is still listed in `.schema/catalog-architecture-pending.txt`, delete its line.
+
 Start the file with `# yaml-language-server: $schema=../.schema/catalog.v1.schema.json` and editors with the YAML language server validate it as you type.
 
 CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull request. It checks every template, because entries reference each other:
@@ -377,6 +520,9 @@ CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull
 - every template reference (`family`, `pickInsteadIf`, `related`) exists, is not internal, and is not the template itself; a `family` points at the family's default member;
 - no `alternativeTo` entry is a template name;
 - every `valuesPath` exists in the latest `values.yaml`.
+- every public template not in `.schema/catalog-architecture-pending.txt` has `engine`, `modes`, `backups` and `architecture`, and every listed one has none of them;
+- `architecture` has one shape per mode, in mode order, and is what the generator produces (it re-renders and proves every knob);
+- `catalog-compare.json` is current.
 
 ---
 
@@ -395,6 +541,11 @@ CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull
 - [ ] `related` lists no bundled subcharts.
 - [ ] `prerequisites` lists every secret, cloud account, bucket or domain the user creates, with the right `required`, `when` and `valuesPath`; `[]` only when there is none.
 - [ ] The check in §6 step 5 passes.
+- [ ] `engine` names what clients talk to; templates running the same engine share it.
+- [ ] Each mode differs from the others in `writeModel`, `replication` or `failover`; sizing-only settings are knobs.
+- [ ] `replication` says what a failover can lose, and `failover` matches what the README says happens (not what upstream can do).
+- [ ] `backups` lists every method, including volume snapshots, with real destinations and `pointInTimeRestore: true` only for WAL archiving.
+- [ ] The generated block is current and every knob that changes the architecture is listed.
 
 ---
 
@@ -411,3 +562,8 @@ CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull
 | A missing prerequisite secret | The install waits silently with no logs | List every secret the user creates |
 | A stale `valuesPath` after a version bump | Agents put the secret name under a key the chart ignores | Recheck every path against the latest `values.yaml` |
 | Versions in `summary` ("PostgreSQL 18") | Goes stale with the next version | Leave versions out |
+| A mode for a sizing setting (replicas, PgBouncer) | Doubles the generated block and dilutes the deciding questions | Make it a knob |
+| `failover: automatic` taken from upstream docs | Agents promise an outcome the chart does not deliver | Write what the chart does; condition goes in `note` |
+| `pointInTimeRestore: true` on a dump or snapshot | Users plan on restoring to a moment they can't | Only WAL archiving or equivalent |
+| Editing the generated block by hand | CI fails on drift; the next generation overwrites it | Change the knobs or modes, then regenerate |
+| A summary that claims a whole scenario ("pick it when it must survive a region outage") when a neighbour also serves it | Agents pick it without asking the deciding question | Make the claim conditional and name the boundary ("…and one writable primary is enough; for writes in every region use pgedge") |

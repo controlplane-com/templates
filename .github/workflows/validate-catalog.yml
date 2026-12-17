@@ -14,7 +14,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -27,3 +27,15 @@ jobs:
 
       - name: Validate catalog.yaml files
         run: python3 .github/scripts/validate_catalog.py
+
+      - name: Install Helm
+        uses: azure/setup-helm@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The architecture block is generated from helm template (work item 5964); a stale one fails here.
+      - name: Check generated architecture blocks
+        run: python3 .github/scripts/catalog_architecture.py --check
+
+      - name: Check catalog-compare.json
+        run: python3 .github/scripts/catalog_compare.py --check

@@ -15,6 +15,10 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / ".schema" / "catalog.v1.schema.json"
+# Templates not yet given engine/modes/knobs/architecture (work item 5964). Remove a name when its entry gains them;
+# never add one: every new template needs the fields.
+ARCHITECTURE_PENDING = ROOT / ".schema" / "catalog-architecture-pending.txt"
+ARCHITECTURE_FIELDS = ("engine", "modes", "backups", "architecture")
 
 
 def load_yaml(path):
@@ -46,13 +50,29 @@ def discover_templates():
     return templates
 
 
-def has_values_path(values, dotted):
+def has_values_path(values, dotted, version_dir=None):
+    """True when dotted is a key in values, or in the defaults of a dependency of this repo that values pass through to
+    (constructive's postgres.volumeset.snapshots.schedule is the bundled postgres chart's own default)."""
     node = values
     for part in dotted.split("."):
         if not isinstance(node, dict) or part not in node:
-            return False
+            break
         node = node[part]
-    return True
+    else:
+        return True
+    if version_dir is None:
+        return False
+    head, _, rest = dotted.partition(".")
+    try:
+        chart = load_yaml(version_dir / "Chart.yaml") or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    for dep in chart.get("dependencies") or []:
+        if head in (dep.get("alias"), dep.get("name")) and rest:
+            dep_values = ROOT / dep["name"] / "versions" / str(dep.get("version")) / "values.yaml"
+            if dep_values.exists() and has_values_path(load_yaml(dep_values) or {}, rest):
+                return True
+    return False
 
 
 def main(only):
@@ -91,8 +111,28 @@ def main(only):
         elif target in entries and target not in public:
             fail(name, f"{where}: '{target}' is internal and never shown to users")
 
+    pending = set()
+    if ARCHITECTURE_PENDING.exists():
+        pending = {line.strip() for line in ARCHITECTURE_PENDING.read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.startswith("#")}
+    for name in sorted(pending - public):
+        fail(name, f"{ARCHITECTURE_PENDING.relative_to(ROOT)} lists it, but it is not a public template; remove the line")
+
     for name in sorted(public):
         entry = entries[name]
+        has = [f for f in ARCHITECTURE_FIELDS if f in entry]
+        if name in pending:
+            if has:
+                fail(name, f"has {', '.join(has)}; remove it from {ARCHITECTURE_PENDING.relative_to(ROOT)}")
+        else:
+            for field in ARCHITECTURE_FIELDS:
+                if field not in entry:
+                    fail(name, f"{field}: required (CATALOG_AUTHORING.md, section 3)")
+        modes = [m["name"] for m in entry.get("modes", [])]
+        if len(set(modes)) != len(modes):
+            fail(name, "modes: names must be unique")
+        if "modes" in entry and "architecture" in entry and list(entry["architecture"]) != modes:
+            fail(name, "architecture: one shape per mode, in mode order; run .github/scripts/catalog_architecture.py")
         family = entry.get("family", name)
         if family != name:
             check_reference(name, "family", family)
@@ -108,10 +148,13 @@ def main(only):
                 fail(name, f"alternativeTo/{i}: '{product}' is a template in this repo; list it under related")
         values_file = templates[name] / "values.yaml"
         values = load_yaml(values_file) if values_file.exists() else {}
+        for i, item in enumerate(entry.get("backups", [])):
+            if not has_values_path(values or {}, item["valuesPath"], templates[name]):
+                fail(name, f"backups/{i}/valuesPath: '{item['valuesPath']}' is not a key in {values_file.relative_to(ROOT)}")
         for i, item in enumerate(entry.get("prerequisites", [])):
             paths = item.get("valuesPath", [])
             for values_path in [paths] if isinstance(paths, str) else paths:
-                if not has_values_path(values or {}, values_path):
+                if not has_values_path(values or {}, values_path, templates[name]):
                     fail(name, f"prerequisites/{i}/valuesPath: '{values_path}' is not a key in {values_file.relative_to(ROOT)}")
 
     reported = {name: messages for name, messages in errors.items() if not only or name in only}

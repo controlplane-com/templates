@@ -103,3 +103,27 @@ checks:
     expect:
       stdout: "^SURVIVED_OK$"
     timeoutSeconds: 120
+
+  - id: cpln-mcp-listed
+    description: >-
+      With cplnMcp.enabled (the default), the first start listed the Control Plane MCP server in the
+      server's MCP list, owned by uid 1000 and readable by it only, with a credential id so Orca offers
+      Sign in (an entry without one has no Sign in button).
+    exec:
+      workload: "{release}-orca"
+      container: orca
+      script: |
+        f=/home/orca/.config/orca/mcp-servers/.orca/bot-tools.json
+        [ -f "$f" ] || { echo "MCP_BAD no list"; exit 0; }
+        own=$(stat -c '%u %a' "$f")
+        cred=$(grep -o '"credential":"[A-Za-z0-9]*"' "$f" | head -n 1 | cut -d'"' -f4)
+        if grep -q '"url":"https://mcp.cpln.io/mcp?toolsets=full"' "$f" && grep -q '"name":"cpln"' "$f" \
+          && [ "$own" = "1000 600" ] && [ "$(printf '%s' "$cred" | wc -c)" -eq 16 ]; then
+          echo "MCP_OK"
+        else
+          echo "MCP_BAD own=$own credlen=$(printf '%s' "$cred" | wc -c)"
+        fi
+    expect:
+      stdout: "^MCP_OK$"
+    retries: 4
+    retryDelaySeconds: 15

@@ -107,6 +107,22 @@ for a in $ORCA_CHART_AGENTS; do
   fi
 done
 
+{{- if .Values.cplnMcp.enabled }}
+
+# The Control Plane MCP server, listed once on the first start so this host's Settings > MCP servers
+# offers Sign in for it (the credential is the id Orca stores that login under; nobody is signed in).
+# The list is never rewritten after, so a user's edits, removals and login stay.
+MCP="$H/.config/orca/mcp-servers/.orca/bot-tools.json"
+if [ ! -e "$MCP" ]; then
+  id="$(cat /proc/sys/kernel/random/uuid)"
+  cred="$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16)"
+  as_user sh -c 'umask 077 && mkdir -p "${1%/*}" && printf "%s\n" "$2" > "$1"' sh "$MCP" \
+    "{\"servers\":[{\"id\":\"$id\",\"name\":\"cpln\",\"url\":\"https://mcp.cpln.io/mcp?toolsets=full\",\"transport\":\"http\",\"credential\":\"$cred\"}]}" \
+    && log "listed the Control Plane MCP server; sign in under Settings > MCP servers with this server selected" \
+    || log "warning: could not list the Control Plane MCP server; the next start tries again"
+fi
+{{- end }}
+
 W="${CPLN_WORKLOAD##*/}"
 {{- if .Values.publicAccess.enabled }}
 log "pairing: once the replica is ready, create a link with: cpln workload exec $W --gvc $CPLN_GVC -- orca pair --address wss://${CPLN_GLOBAL_ENDPOINT#https://}"

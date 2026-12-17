@@ -7,6 +7,7 @@
 - **Server**: stateful workload `RELEASE_NAME-orca`, one replica, port `6768` (Orca's WebSocket runtime, end-to-end encrypted). It runs the official Node image. On the first start it installs the pinned Orca server release, checking it against `orca.sha256`, and the agent CLIs in `orca.agents`. It runs them as the image's `node` user (uid 1000). One replica by design: Orca has no clustering, so a second replica would be a separate server.
 - **Volume set**: `RELEASE_NAME-orca-data`, mounted at `/home/orca` (the server's home directory). It holds the server identity, paired devices, agent logins, repositories and worktrees, the Orca install and the agent CLIs. Daily snapshots are on by default.
 - **Identity**: `RELEASE_NAME-orca-identity`, with no grants. The template has no secrets: devices get access through pairing links, and agent logins are made on the server.
+- **Control Plane MCP server**: with `cplnMcp.enabled` (the default), the first start lists `https://mcp.cpln.io/mcp?toolsets=full` in the server's MCP servers, for its Claude and Codex agents. Nobody is signed in at install.
 - **Workspace sandboxes (optional)**: with `workspaceSandbox.enabled`, the template creates the worker sandbox `RELEASE_NAME-orca-ws` (and an identity for it) in your org's sandbox GVC. The bundled recipe runs on your computer, under your own `cpln` login. It opens one sandbox session per Orca workspace, and each session runs its own Orca server, isolated by gVisor.
 
 ## Prerequisites
@@ -30,6 +31,15 @@ orca:
 ```
 
 To change `orca.version`, also set `orca.sha256` to the `orca-server-linux-x64.tar.gz` line of that release's `orca-server-sha256sums.txt`. With a wrong checksum the server does not start, and the release already on the volume stays as it was. Fix the value and upgrade again; after the failed starts the restart can take several minutes.
+
+### Control Plane MCP server
+
+```yaml
+cplnMcp:
+  enabled: true # list https://mcp.cpln.io on the server's first start; sign in once (OAuth) under Settings > MCP servers with this server selected
+```
+
+The server is listed once, on the first start of a server with no MCP list yet. Later edits and removals in the app are kept, and changing `cplnMcp.enabled` on an upgrade does not change the list.
 
 ### Resources and storage
 
@@ -118,6 +128,8 @@ git config --global credential.helper store   # the first HTTPS push asks for a 
 
 Never copy an agent login from your laptop: Claude's refresh token rotates, so both copies would be signed out. For SSH remotes, create a key in the same shell with `ssh-keygen -t ed25519` and add `~/.ssh/id_ed25519.pub` to your git host.
 
+**4. Sign in to the Control Plane MCP server.** In the desktop app, open **Settings → MCP servers** and pick this server in the host picker at the top right (not your computer). Next to **cpln**, choose **Sign in** and finish the Control Plane login in the browser. The login is stored on the volume, and the server's agents can then use the Control Plane tools with your access. Workspace sandboxes run their own Orca and do not get this list.
+
 **Manage devices** in the same shell: `orca pair devices` lists paired devices and links, and `orca pair revoke DEVICE_ID` disconnects one immediately and revokes the links it created.
 
 ## Per-workspace sandboxes
@@ -148,7 +160,7 @@ Orca offers per-workspace environments only when **Cloud VM** is turned on in it
 - A running workspace keeps the worker awake and billed: suspend or delete workspaces you are not using. Sessions end `ORCA_CPLN_TIMEOUT_HOURS` after create or the last resume.
 - Under `runsc`, a workspace that exceeds its memory ends; raise `ORCA_CPLN_MEMORY_MB` (and `worker.memory`) for heavy builds.
 - Orca's Slack, GitHub and Linear bot connectors need an Orca Cloud sign-in (`orca auth login`); schedules do not.
-- **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`. Once the volume set is deleted, its snapshots (the final one included) can no longer be listed or deleted; they expire after `backup.retention`.
+- **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, the Control Plane MCP login, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`. Once the volume set is deleted, its snapshots (the final one included) can no longer be listed or deleted; they expire after `backup.retention`.
 
 ## Links
 

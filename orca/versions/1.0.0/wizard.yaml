@@ -82,6 +82,26 @@ steps:
             message: >-
               Changing the release restarts the server, which stops every running agent and terminal; paired
               apps reconnect when it is back. Pairings and agent logins are kept.
+      - id: cpln-mcp
+        title: Control Plane MCP server
+        toggle: cplnMcp.enabled
+        description: >-
+          Lists the Control Plane MCP server for the agents on the server, so they can work with your
+          org. Nobody is signed in at install: sign in once in the desktop app, under Settings > MCP servers
+          with this server selected.
+        fields:
+          - type: note
+            severity: info
+            text: >-
+              It is listed once, on the first start of a server that has no MCP list yet; your later edits
+              and removals are kept. Workspace sandboxes run their own Orca and do not get it.
+        rules:
+          - rule: oldSelf == null || self.cplnMcp.enabled == oldSelf.cplnMcp.enabled
+            severity: info
+            paths: [cplnMcp.enabled]
+            message: >-
+              This does not change a server that already has an MCP list: add or remove the Control Plane MCP
+              server there under Settings > MCP servers in the desktop app.
       - title: Resources and storage
         docs: "#resources-and-storage"
         fields:

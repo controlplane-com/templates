@@ -17,6 +17,11 @@ Sign the agents in on the server, as its node user (once; the logins stay on the
   cpln workload connect {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   su - node
   orca account add --agent claude
+{{- if .Values.cplnMcp.enabled }}
+
+Control Plane MCP server: in the desktop app, open Settings > MCP servers, pick this server in the
+host picker (top right), and choose Sign in next to cpln.
+{{- end }}
 {{- if .Values.workspaceSandbox.enabled }}
 
 Per-workspace sandboxes: worker {{ include "orca.ws.name" . }} in GVC {{ .Values.workspaceSandbox.gvc }}.

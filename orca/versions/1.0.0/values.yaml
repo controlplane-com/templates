@@ -10,6 +10,10 @@ orca:
     - claude
     - codex
 
+# ─── Control Plane MCP server ─────────────────────────────────────────────────
+cplnMcp:
+  enabled: true # list https://mcp.cpln.io on the server's first start; sign in once (OAuth) under Settings > MCP servers with this server selected
+
 # ─── Resources ────────────────────────────────────────────────────────────────
 resources:
   minCpu: 500m # keep maxCpu at most 4x minCpu (stateful workload)

@@ -338,3 +338,114 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  # ─── 4.0.0: n8n 3.6.6 (one-way database migration from n8n 2.45.4) ──────────────────────────────────────────
+  - id: workflow-survives-upgrade
+    description: >-
+      Creates, once per version, an httpHeaderAuth credential and an active webhook workflow that uses it, then
+      calls the webhook of the workflow created on the version this scenario installed first: it answers with
+      that version's marker for the stored header and 403 for a wrong one. After the 3.1.0 → 4.0.0 upgrade this
+      proves a workflow and a credential from n8n 2.45.4 survive n8n 3's database migration, decrypt with the
+      same key and run. The marker is printed as WANT so the expectation can match it (expect has no
+      placeholders).
+    since: 3.1.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        python3 - <<'PY'
+        import json, uuid, urllib.request, urllib.error
+        BASE = "http://{release}-n8n.{gvc}.cpln.local:5678"
+        TAG = "{version}".replace(".", "-")
+        ITAG = "{installed_version}".replace(".", "-")
+        COOKIE = {}
+        def call(method, path, body=None, headers=None):
+            h = {"Content-Type": "application/json", "browser-id": "e2e"}
+            if COOKIE:
+                h["Cookie"] = "n8n-auth=" + COOKIE["v"]  # the cookie is Secure (https), so replay it by hand over http
+            h.update(headers or {})
+            req = urllib.request.Request(BASE + path, method=method, headers=h,
+                                         data=None if body is None else json.dumps(body).encode())
+            try:
+                r = urllib.request.urlopen(req, timeout=30)
+                for c in r.headers.get_all("Set-Cookie") or []:
+                    if c.startswith("n8n-auth="):
+                        COOKIE["v"] = c.split(";", 1)[0].split("=", 1)[1]
+                return r.status, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+        st, b = call("POST", "/rest/login", {"emailOrLdapLoginId": "{owner_email}", "password": "{owner_password}"})
+        if st != 200:
+            print("LOGIN FAILED", st, b[:200]); raise SystemExit(1)
+        # Created once per version: a credential and an active webhook workflow that uses it.
+        st, b = call("GET", "/rest/credentials")
+        cred = next((c for c in json.loads(b)["data"] if c["name"] == "e2e-cred-" + TAG), None)
+        if cred is None:
+            st, b = call("POST", "/rest/credentials", {"name": "e2e-cred-" + TAG, "type": "httpHeaderAuth",
+                                                       "data": {"name": "X-E2E", "value": "tok-" + TAG}})
+            if st != 200:
+                print("CRED CREATE FAILED", st, b[:300]); raise SystemExit(1)
+            cred = json.loads(b)["data"]
+        st, b = call("GET", "/rest/workflows")
+        wf = next((w for w in json.loads(b)["data"] if w["name"] == "e2e-wf-" + TAG), None)
+        if wf is None:
+            nodes = [
+                {"id": str(uuid.uuid4()), "name": "Webhook", "type": "n8n-nodes-base.webhook", "typeVersion": 2,
+                 "position": [0, 0], "webhookId": str(uuid.uuid4()),
+                 "parameters": {"httpMethod": "GET", "path": "e2e-" + TAG, "authentication": "headerAuth",
+                                "responseMode": "lastNode", "options": {}},
+                 "credentials": {"httpHeaderAuth": {"id": cred["id"], "name": cred["name"]}}},
+                {"id": str(uuid.uuid4()), "name": "Mark", "type": "n8n-nodes-base.set", "typeVersion": 3.4,
+                 "position": [200, 0],
+                 "parameters": {"assignments": {"assignments": [
+                     {"id": str(uuid.uuid4()), "name": "ran", "value": "e2e-" + TAG, "type": "string"}]}, "options": {}}},
+            ]
+            st, b = call("POST", "/rest/workflows", {"name": "e2e-wf-" + TAG, "nodes": nodes, "active": False,
+                "connections": {"Webhook": {"main": [[{"node": "Mark", "type": "main", "index": 0}]]}},
+                "settings": {"executionOrder": "v1"}})
+            if st != 200:
+                print("WF CREATE FAILED", st, b[:300]); raise SystemExit(1)
+            wf = json.loads(b)["data"]
+            st, b = call("POST", "/rest/workflows/%s/activate" % wf["id"], {"versionId": wf["versionId"]})
+            if st != 200:
+                print("WF ACTIVATE FAILED", st, b[:300]); raise SystemExit(1)
+        # The workflow created on the version this scenario installed first runs with its stored credential.
+        import time
+        for _ in range(10):  # a just-activated webhook registers a few seconds after the activate call returns
+            st, good = call("GET", "/webhook/e2e-" + ITAG, headers={"X-E2E": "tok-" + ITAG})
+            if st != 404:
+                break
+            time.sleep(3)
+        st2, _ = call("GET", "/webhook/e2e-" + ITAG, headers={"X-E2E": "wrong"})
+        try:
+            ran = json.loads(good).get("ran") or "HTTP%s:%s" % (st, good[:200])
+        except Exception:
+            ran = "HTTP%s:%s" % (st, good[:120].replace("\n", " "))
+        print("WANT=e2e-" + ITAG)
+        print("GOT=%s WRONG=%s" % (ran, st2))
+        PY
+    expect:
+      stdout: "(?s)^WANT=(\\S+)$.*^GOT=\\1 WRONG=403$"
+    retries: 8
+    retryDelaySeconds: 15
+    timeoutSeconds: 180
+
+  - id: n8n-3-storage-dir
+    description: >-
+      n8n runs a 3.x release, and its binary data folder on the volume is storage, with no binaryData left
+      beside it (n8n 3 refuses to start when both exist).
+    since: 4.0.0
+    exec:
+      workload: "{release}-n8n"
+      container: n8n
+      shell: sh
+      script: |
+        echo "VERSION=$(n8n --version 2>&1)"
+        [ -d /home/node/.n8n/storage ] && echo STORAGE || echo NO_STORAGE
+        [ -e /home/node/.n8n/binaryData ] && echo BINARYDATA_LEFT || echo NO_BINARYDATA
+    expect:
+      stdout: "(?s)^VERSION=3\\.[0-9]+\\.[0-9]+$.*^STORAGE$.*^NO_BINARYDATA$"
+    retries: 6
+    retryDelaySeconds: 15

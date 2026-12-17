@@ -11,7 +11,7 @@ secrets:
     keys: [api-key, read-only-api-key]
 
 vars:
-  qdrant_version: "1.20.4"        # the version GET / reports; bump with the image tag
+  qdrant_version: "1.19.2"        # the version GET / reports; bump with the image tag
   api_key: "{secrets.keys.api-key}"
   ro_key: "{secrets.keys.read-only-api-key}"
 
@@ -22,8 +22,8 @@ values:
   publicAccess:
     enabled: true
 
-# 1.0.0 is the previous release. Qdrant upgrades one minor version at a time, so its baseline is 1.0.0 after
-# the README's step 2 (image qdrant/qdrant:v1.19.2); `values: new` then takes the 1.1.0 values (Qdrant 1.20.4).
+# 1.0.0 (Qdrant 1.18.3) is the previous release; 1.1.0 (Qdrant 1.19.2) is one minor step from it, so it upgrades
+# directly. `values: new` takes the 1.1.0 values (and its qdrant_version var) after the upgrade.
 upgradeFrom:
   - version: 1.0.0
     values: new

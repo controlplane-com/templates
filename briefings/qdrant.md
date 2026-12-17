@@ -13,7 +13,7 @@
 ## Architecture on cpln
 | Resource | Purpose |
 |---|---|
-| `{release}-qdrant` (stateful, 1 replica, :6333 + :6334) | `qdrant/qdrant:v1.20.4` root image (template 1.1.0); 6333 MUST stay the first port — the canonical endpoint routes to it |
+| `{release}-qdrant` (stateful, 1 replica, :6333 + :6334) | `qdrant/qdrant:v1.19.2` root image (template 1.1.0); 6333 MUST stay the first port — the canonical endpoint routes to it |
 | `{release}-qdrant-data` volumeset (20 GiB) | single `/qdrant/data` mount: collections, segments, WAL, **and** Qdrant's own logical snapshots (both paths repointed via `QDRANT__STORAGE__*` env) |
 | `{release}-qdrant-identity` | always created |
 | `{release}-qdrant-policy` | **only when `auth.secretName` is set** — `reveal` on exactly that one secret (verified: one binding, one permission, one target) |
@@ -24,7 +24,7 @@
 ## Key knobs
 | Knob | Default | Meaning |
 |---|---|---|
-| `image` | `qdrant/qdrant:v1.20.4` | root image, not the `-unprivileged` variant |
+| `image` | `qdrant/qdrant:v1.19.2` | root image, not the `-unprivileged` variant |
 | `resources.*` | 250m/1000m · 1Gi/4Gi | minCpu:cpu is exactly 4:1 (the platform cap); sizing ≈ `vectors × dims × 4 bytes × 1.5` |
 | `volumeset.capacity` | `20` | GiB; render-validated at the platform minimum of 10 |
 | `backup.{enabled,schedule,retention}` | `true` / `0 3 * * *` / `7d` | platform volume snapshots — no cloud account or bucket needed |
@@ -62,8 +62,8 @@ cpln secret create-dictionary --name my-qdrant-keys \
 - **Uninstall deletes the volumeset**; a reinstall starts empty — collections are not restored automatically.
 - Open WebUI can use Qdrant as its vector store (`VECTOR_DB=qdrant`, `QDRANT_URI`, `QDRANT_API_KEY`), but our `open-webui` template does not expose those knobs yet — set them on the deployed workload; wiring them up is a follow-up on that template, not this one.
 
-## 1.1.0 — Qdrant 1.18.3 → 1.20.4 (2026-12-17)
-- Image-only change; every env key the chart sets (`STORAGE_PATH`, `SNAPSHOTS_PATH`, `MAX_REQUEST_SIZE_MB`, `ENABLE_STATIC_CONTENT`, `TELEMETRY_DISABLED`, `API_KEY`, `READ_ONLY_API_KEY`) is unchanged upstream. Security fixes in the range: S3 snapshot path traversal (1.19.0), webpki RUSTSEC-2026-0382/0383 and vector names escaping the segment dir (1.20.0). 1.20's `enforce_internal_auth` default only affects distributed mode (not used here).
-- **Upstream supports one minor version per upgrade, single node included** ("you cannot skip versions to ensure that all data migrations are properly applied"). A direct 1.18.3 → 1.20.4 upgrade worked on a tiny collection in testing, but it is unsupported; the README and a wizard upgrade note give the path: volume snapshot → 1.0.0 with `image=qdrant/qdrant:v1.19.2` → 1.1.0. CI's 1.0.0 baseline runs that 1.19.2 image for the same reason.
-- **No downgrade.** Measured: after 1.20.4 had run, the 1.18.3 image panics at start (`Can't read collection config … missing field ef_construct`, exit 101; 1.20 no longer writes `ef_construct` into new collection configs). Going back means restoring the pre-upgrade volume snapshot. Upgrading forward again recovered the data; the stateful rollout sat on the crash-looping replica for ~8 min until `cpln workload replica stop` (force-redeployment alone did not move it within a minute).
-- tests/ onboarded in 1.1.0: version reported, API key enforced (401 no/wrong key, read-only 403 on write), write + nearest-neighbour search, data surviving the upgrade, dashboard served. Checks speak HTTP over bash `/dev/tcp` (the image has no curl/wget).
+## 1.1.0 — Qdrant 1.18.3 → 1.19.2 (2026-12-17)
+- Image-only change; every env key the chart sets (`STORAGE_PATH`, `SNAPSHOTS_PATH`, `MAX_REQUEST_SIZE_MB`, `ENABLE_STATIC_CONTENT`, `TELEMETRY_DISABLED`, `API_KEY`, `READ_ONLY_API_KEY`) is unchanged upstream. Security: 1.19.2 patches GHSA-3gph-6c29-p29v (high); 1.19.0 fixed an S3 snapshot path traversal. GHSA-frc7-44gm-99qq (critical, fixed in 1.20.0) affects distributed mode only; this template runs a single server.
+- **Why 1.19 and not 1.20 (maintainer ruling 2026-12-17):** Qdrant upgrades one minor version at a time, single node included ("you cannot skip versions to ensure that all data migrations are properly applied"). 1.18 → 1.20 needed a manual two-step path, so 1.1.0 takes one step; **Qdrant 1.20 ships later as template 1.2.0** (one step from 1.1.0). Measured while deciding: after 1.20.4 has run, the 1.18.3 image panics at start (`missing field ef_construct`, exit 101) — a 1.2.0 README must say that downgrade from 1.20 needs the snapshot.
+- **Upgrade from 1.0.0 is one step** (README "Upgrading from 1.0.0"): volume snapshot first, then `helm upgrade`. Measured: data written on 1.18.3 answered the same search on 1.19.2; ready ~2.5 min after the command (single-replica restart). Qdrant documents no downgrades, so the README offers only the snapshot as the way back: restore + `helm upgrade` to 1.0.0 was executed verbatim and returned exactly the pre-upgrade data. (A plain image downgrade 1.19.2 → 1.18.3 also started and read a 1.19-written collection in testing; not documented, since upstream does not support it.)
+- tests/ onboarded in 1.1.0: version reported, API key enforced (401 no/wrong key, read-only 403 on write), write + nearest-neighbour search, data surviving the upgrade from 1.0.0 (its own 1.18.3 image), dashboard served. Checks speak HTTP over bash `/dev/tcp` (the image has no curl/wget).

@@ -1,7 +1,6 @@
 # qdrant 1.0.0 — the shape 1.1.0 upgrades from: the single Qdrant replica on its snapshotted volume, API-key
 # authentication on (read-write and read-only keys from a prerequisite dictionary secret CI creates) and the
-# REST API public. The image is Qdrant 1.19, as after step 2 of the 1.1.0 README ("Upgrading from 1.0.0"):
-# Qdrant upgrades one minor version at a time, so 1.18 → 1.20 goes through 1.19.
+# REST API public, on the chart's own image (Qdrant 1.18.3).
 locations: [aws-us-east-1]
 timeoutSeconds: 600
 
@@ -11,12 +10,11 @@ secrets:
     keys: [api-key, read-only-api-key]
 
 vars:
-  qdrant_version: "1.19.2"        # the version GET / reports
+  qdrant_version: "1.18.3"        # the version GET / reports
   api_key: "{secrets.keys.api-key}"
   ro_key: "{secrets.keys.read-only-api-key}"
 
 values:
-  image: qdrant/qdrant:v1.19.2
   auth:
     secretName: "{secrets.keys.name}"
     readOnlyKey: true

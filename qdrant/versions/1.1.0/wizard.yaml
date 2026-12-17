@@ -96,15 +96,14 @@ steps:
               is offline until the new replica is ready (about one to two minutes). Plan writes around
               it; the data on the volume survives.
           - type: note
-            severity: warning
+            severity: info
             when: >-
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '1.1.0') < 0
             text: >-
-              This version runs Qdrant 1.20, and Qdrant upgrades one minor version at a time. Before you continue,
-              take a volume snapshot of the data volume set, then upgrade this release on template 1.0.0 with the
-              image qdrant/qdrant:v1.19.2 and wait until it is ready. There is no way back to an older image
-              afterwards except restoring that snapshot (README, "Upgrading from 1.0.0").
+              This version moves Qdrant from 1.18 to 1.19, a one-step upgrade. Qdrant documents upgrades only,
+              not downgrades, so take a volume snapshot of the data volume set before you continue; restoring it
+              is the way back to 1.0.0 (README, "Upgrading from 1.0.0").
           - path: image
             type: string
             format: image

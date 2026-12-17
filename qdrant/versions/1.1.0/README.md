@@ -27,7 +27,7 @@ Qdrant is an open-source (Apache-2.0) vector database for similarity search and 
 ### Image
 
 ```yaml
-image: qdrant/qdrant:v1.20.4
+image: qdrant/qdrant:v1.19.2
 ```
 
 ### Resources
@@ -149,28 +149,21 @@ httpx.post(f"http://my-litellm.{GVC}.cpln.local:4000/v1/chat/completions", json=
 
 ## Upgrading from 1.0.0
 
-This version moves Qdrant from 1.18.3 to 1.20.4. Qdrant upgrades one minor version at a time, so the data goes through 1.19 first, and there is no way back to an older image:
-
-1. Take a volume snapshot, your only way back to 1.18:
-
-   ```bash
-   cpln volumeset snapshot create RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-20
-   ```
-
-2. Stay on template 1.0.0 and upgrade it to Qdrant 1.19, then wait until the workload is ready again:
-
-   ```bash
-   cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/qdrant --version 1.0.0 \
-     --gvc GVC_NAME -f my-values.yaml --set image=qdrant/qdrant:v1.19.2
-   ```
-
-3. Upgrade to this version as usual.
-
-**Never go back to an older image afterwards.** Qdrant 1.18 cannot read collections that 1.20 has written: it stops at start-up with `missing field ef_construct` and the API stays down. To go back, restore the snapshot from step 1 (everything written since is lost), then upgrade to template 1.0.0 with its own image:
+This version moves Qdrant from 1.18.3 to 1.19.2, one minor version, so it upgrades in one step. Qdrant documents upgrades only, not downgrades, so take a volume snapshot first; it is your way back to 1.0.0:
 
 ```bash
-cpln volumeset snapshot restore RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-20 \
+cpln volumeset snapshot create RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-19
+```
+
+Then upgrade to this version as usual. The API is offline while the single replica restarts.
+
+To go back, restore the snapshot (everything written since is lost), then upgrade to template 1.0.0:
+
+```bash
+cpln volumeset snapshot restore RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-19 \
   --location LOCATION --volume-index 0
+cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/qdrant --version 1.0.0 \
+  --gvc GVC_NAME -f my-values.yaml
 ```
 
 Upgrade your Qdrant client libraries after the server, and keep them within one minor version of it.

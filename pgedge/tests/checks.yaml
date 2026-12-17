@@ -57,12 +57,60 @@ checks:
     retryDelaySeconds: 15
     timeoutSeconds: 180
 
+  # The [join] scenario adds a fifth node to a running 4-node cluster (helm upgrade with replicas 2 -> 3 in
+  # the first location). Fresh installs never join a node, so without this a change that breaks Spock's
+  # add_node (a table in the new database, an object its schema restore finds already there) only shows
+  # when a customer scales up or a node rebuilds itself. First on purpose: later checks then run on a
+  # finished join. The node is "ready" (pg_isready) while it is still copying, hence the long retries.
+  - id: new-node-joins
+    description: >-
+      A node added to a running cluster joins it: all 5 nodes list 5 Spock nodes and 4 replicating
+      subscriptions, the new node keeps the 3 guard event triggers, holds the same rows as every other node
+      (including those written before it existed), and a row written on it reaches the other location.
+    since: 5.0.0
+    scenarios: "\\[join\\]$"   # not the "[before, on 5.0.0]" pass on the 4-node start
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        NODES="replica-0.{release}-pgedge.{locations.0} replica-1.{release}-pgedge.{locations.0} replica-2.{release}-pgedge.{locations.0} replica-0.{release}-pgedge.{locations.1} replica-1.{release}-pgedge.{locations.1}"
+        bad=""; counts=""
+        for N in $NODES; do
+          H="$N.{gvc}.cpln.local"
+          v=$(PGPASSWORD='{admin_password}' psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -F' ' -c "select (select count(*) from spock.node), (select count(*) from spock.sub_show_status() where status = 'replicating'), (select count(*) from pg_event_trigger where evtname in ('pgedge_refuse_untrusted_code', 'pgedge_refuse_unreplicated_ddl', 'pgedge_refuse_concurrent_index'))" 2>&1)
+          [ "$v" = "5 4 3" ] || bad="$bad $N=[$v]"
+          c=$(PGPASSWORD='{pg_password}' psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where version = '{installed_version}'" 2>&1)
+          counts="$counts $c"
+        done
+        [ "$(echo $counts | tr ' ' '\n' | sort -u | wc -l)" = "1" ] && [ "${c:-0}" -ge 1 ] 2>/dev/null || bad="$bad rows=[$counts]"
+        [ -n "$bad" ] && { echo "NOT JOINED:$bad"; exit 0; }
+        echo "MESH_OK rows=$c"
+        export PGPASSWORD='{pg_password}'
+        M="e2e-written-on-new-node"
+        psql -h "replica-2.{release}-pgedge.{locations.0}.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "insert into e2e (version, marker) select '{version}', '$M' where not exists (select 1 from e2e where marker = '$M')" >/dev/null 2>&1
+        R="replica-1.{release}-pgedge.{locations.1}.{gvc}.cpln.local"
+        for n in $(seq 1 12); do
+          [ "$(psql -h "$R" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e where marker = '$M'" 2>/dev/null)" = "1" ] && { echo "NEW_NODE_WRITE_REPLICATED"; exit 0; }
+          sleep 5
+        done
+        echo "NEW NODE WRITE MISSING on $R"
+    expect:
+      stdout: "(?s)^MESH_OK rows=[1-9][0-9]*$.*^NEW_NODE_WRITE_REPLICATED$"
+    retries: 20
+    retryDelaySeconds: 30
+    timeoutSeconds: 180
+
   # Runs before pooled-write-replicates on purpose: on 3.0.1 (the upgrade source for 3.0.2) the pooler can
   # be ready before the full mesh exists, and a row written then never reaches the late peers (fixed in
   # 3.0.2 by the pooler waiting for the mesh; first-pooled-write-on-every-node proves that on 3.0.2+).
   # Waiting for the mesh first keeps data-survives-upgrade about the upgrade, not that bootstrap window.
   - id: subscriptions-replicating
     description: Every node has a replicating Spock subscription from each of its 3 peers.
+    until: 4.9.9                    # 5.0.0: the application role cannot read the spock schema (next check)
     exec:
       workload: "{release}-pgedge"
       container: pgedge
@@ -75,6 +123,32 @@ checks:
         for L in {locations.0} {locations.1}; do for i in 0 1; do
           H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
           n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from spock.sub_show_status() where status = 'replicating'" 2>&1)
+          [ "$n" = "3" ] || bad="$bad $H=$n"
+        done; done
+        [ -z "$bad" ] && echo ALL_REPLICATING || echo "NOT REPLICATING:$bad"
+    expect:
+      stdout: "^ALL_REPLICATING$"
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: subscriptions-replicating-admin
+    description: >-
+      Every node has a replicating Spock subscription from each of its 3 peers, read as the internal admin
+      role (the application role has no access to the spock schema from 5.0.0).
+    since: 5.0.0
+    scenarios: "^(?!.*\\[join\\]$)"  # 5 nodes there: new-node-joins checks 4 peers each
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{admin_password}'
+        bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          n=$(psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -c "select count(*) from spock.sub_show_status() where status = 'replicating'" 2>&1)
           [ "$n" = "3" ] || bad="$bad $H=$n"
         done; done
         [ -z "$bad" ] && echo ALL_REPLICATING || echo "NOT REPLICATING:$bad"
@@ -217,3 +291,177 @@ checks:
       stdout: "^SERVED e2e-held-"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: app-role-not-superuser
+    description: >-
+      The application role is not a superuser, and the server-side shell escape a superuser has (COPY TO
+      PROGRAM) is refused to it through PgBouncer.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        echo "SUPER=$(psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "select rolsuper from pg_roles where rolname = current_user" 2>&1)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "copy (select 1) to program 'true'" 2>&1 || true
+    expect:
+      stdout: "(?s)^SUPER=f$.*permission denied"
+    retries: 3
+    retryDelaySeconds: 15
+
+  - id: ddl-replicates
+    description: >-
+      A table created ONCE through PgBouncer exists on a node in the other location and receives the rows
+      written through PgBouncer (Spock AutoDDL; before 5.0.0 the table had to be created on every node).
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        T="ddl_$(date +%s%N)"
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
+          -c "create table $T (id uuid primary key default gen_random_uuid(), v text)" \
+          -c "insert into $T (v) values ('$T')" >/dev/null || { echo "CREATE FAILED"; exit 0; }
+        R="replica-1.{release}-pgedge.{locations.1}.{gvc}.cpln.local"
+        for n in $(seq 1 12); do
+          v=$(psql -h "$R" -U {pg_user} -d {pg_db} -qtA -c "select v from $T" 2>/dev/null)
+          [ "$v" = "$T" ] && { echo "DDL_AND_ROW_ON_PEER $T"; exit 0; }
+          sleep 5
+        done
+        echo "MISSING $T on $R: $v"
+    expect:
+      stdout: "^DDL_AND_ROW_ON_PEER ddl_"
+    retries: 2
+    retryDelaySeconds: 15
+    timeoutSeconds: 180
+
+  - id: admin-sessions-not-hijackable
+    description: >-
+      An application-created function that shadows one the node's monitor calls as the superuser (a
+      public.pg_read_file overload that matches its integer arguments exactly) is never run by it. The
+      shadow logs every call into a table; after several monitor passes the table is empty on every node.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
+          -c "create table if not exists e2e_shadow_calls (who text)" \
+          -c "create or replace function public.pg_read_file(f text, o int, l int, m bool) returns text language plpgsql as \$\$ begin insert into public.e2e_shadow_calls values (current_user); return pg_catalog.pg_read_file(f, o::bigint, l::bigint, m); end \$\$" \
+          >/dev/null || { echo "SETUP FAILED"; exit 0; }
+        sleep 60   # four monitor passes on every node
+        bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          n=$(psql -h "$H" -U {pg_user} -d {pg_db} -qtA -c "select count(*) from e2e_shadow_calls" 2>&1)
+          [ "$n" = "0" ] || bad="$bad $H=$n"
+        done; done
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "drop function public.pg_read_file(text, int, int, bool)" >/dev/null 2>&1
+        [ -z "$bad" ] && echo NEVER_CALLED || echo "CALLED BY THE SUPERUSER:$bad"
+    expect:
+      stdout: "^NEVER_CALLED$"
+    timeoutSeconds: 240
+
+  - id: refuses-concurrent-index
+    description: >-
+      CREATE INDEX CONCURRENTLY, which Spock does not replicate, is refused for the application user,
+      while a plain CREATE INDEX is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="cic_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T" (id int primary key, v text)" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index concurrently "$T"_c on "$T" (v)" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create index "$T"_p on "$T" (v)" >/dev/null 2>&1 && echo PLAIN_ACCEPTED
+    expect:
+      stdout: "(?s)CREATE INDEX CONCURRENTLY does not replicate.*^PLAIN_ACCEPTED$"
+  - id: node-settings-and-snowflake
+    description: >-
+      Every node runs with its own Snowflake node number, conflict resolutions recorded and room for its
+      peers' replication origins, and a Snowflake id is issued once the administrator creates the extension.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{admin_password}'
+        nums=""; bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          v=$(psql -h "$H" -U pgedge_admin -d {pg_db} -qtA -F' ' -c "select current_setting('snowflake.node'), current_setting('spock.save_resolutions'), current_setting('max_active_replication_origins')" 2>&1)
+          set -- $v; nums="$nums $1"
+          [ "$2" = "on" ] && [ "$3" = "40" ] || bad="$bad $H=$v"
+        done; done
+        [ "$(echo $nums | tr ' ' '\n' | sort -u | wc -l)" = "4" ] || bad="$bad numbers=$nums"
+        [ -z "$bad" ] && echo SETTINGS_OK || echo "BAD:$bad"
+        psql -U pgedge_admin -d {pg_db} -qtA -c "create extension if not exists snowflake" >/dev/null 2>&1
+        export PGPASSWORD='{pg_password}'
+        S="sf_$(date +%s%N)"
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA -c "create sequence $S" -c "select snowflake.nextval('$S') > 0" 2>&1 | grep -m1 -x t >/dev/null && echo SNOWFLAKE_OK
+    expect:
+      stdout: "(?s)^SETTINGS_OK$.*^SNOWFLAKE_OK$"
+    retries: 5
+    retryDelaySeconds: 15
+  - id: refuses-unreplicated-ddl
+    description: >-
+      DDL from the application user with spock.enable_ddl_replication switched off in its session is
+      refused (it would change one node only), while the same statement with the setting left on is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="urd_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "set spock.enable_ddl_replication = off; create table "$T"_off (id int primary key)" 2>&1 | grep -m1 -o 'would change this node only'
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_on (id int primary key)" >/dev/null 2>&1 && echo ON_ACCEPTED
+    expect:
+      stdout: "(?s)^would change this node only$.*^ON_ACCEPTED$"
+  - id: refuses-app-functions-in-copied-code
+    description: >-
+      A CHECK constraint that calls a function the application defined, or a built-in that runs SQL text,
+      is refused, while one using only plain built-in functions is accepted.
+    since: 5.0.0
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        B="{release}-pgbouncer.{gvc}.cpln.local"
+        T="chk_$(date +%s%N)"
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create or replace function public.e2e_ok(int) returns bool language sql immutable as 'select \$1 > 0'" >/dev/null 2>&1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_u (id int primary key check (public.e2e_ok(id)))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_q (id int primary key check (query_to_xml('select 1', true, false, '') is not null))" 2>&1 | head -1
+        psql -h "$B" -U {pg_user} -d {pg_db} -qtA -c "create table "$T"_b (id int primary key check (abs(id) > 0))" >/dev/null 2>&1 && echo BUILTIN_ACCEPTED
+    expect:
+      stdout: "(?s)calls public\\.e2e_ok\\(integer\\).*calls query_to_xml\\(text.*^BUILTIN_ACCEPTED$"

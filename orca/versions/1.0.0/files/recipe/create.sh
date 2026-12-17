@@ -121,6 +121,10 @@ echo "$sum  $tgz" | sha256sum --check --quiet --strict || { echo "checksum misma
 rm -rf "$srv"; mkdir -p "$srv" "$HOME/.local/bin"
 tar -xzf "$tgz" -C "$srv" --strip-components=1; rm -f "$tgz"
 ln -sfn "$srv/bin/orca-ide" "$HOME/.local/bin/orca-ide"
+# Login shells (workspace terminals) reset PATH from /etc/profile: put the CLIs back on it.
+for rc in "$HOME/.profile" "$HOME/.bashrc"; do
+  grep -q "orca-recipe PATH" "$rc" 2>/dev/null || echo "export PATH=\"\$HOME/.local/bin:\$HOME/.npm-global/bin:\$PATH\" # orca-recipe PATH" >> "$rc"
+done
 orca-ide --version
 npm install -g --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code @openai/codex
 git init -q --initial-branch=orca-recipe-unborn "$PROJECT_ROOT"

@@ -6,6 +6,7 @@ Pair the Orca desktop app (Settings > Remote Orca Servers > Add server) with a l
 {{- if .Values.publicAccess.enabled }}
   cpln workload exec {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }} -- orca pair --address wss://CANONICAL_HOST
   (CANONICAL_HOST: status.canonicalEndpoint of `cpln workload get {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }}`, without https://)
+Pair the mobile app (Pair, then scan the QR code) with a link from the same command with --mobile --rotate added.
 {{- else }}
   cpln port-forward {{ include "orca.name" . }} 6768:6768 --gvc {{ .Values.global.cpln.gvc }}     # keep it running
   cpln workload exec {{ include "orca.name" . }} --gvc {{ .Values.global.cpln.gvc }} -- orca pair --address ws://127.0.0.1:6768
@@ -23,5 +24,6 @@ Put the recipe from the README (files/recipe) in your repository and set scripts
   ORCA_CPLN_ORG=ORG_NAME
   ORCA_CPLN_SANDBOX_GVC={{ .Values.workspaceSandbox.gvc }}
   ORCA_CPLN_WORKER={{ include "orca.ws.name" . }}
+  ORCA_CPLN_PROFILE=                 # the cpln profile for ORG_NAME; empty = your default profile
   ORCA_CPLN_MEMORY_MB=3072
 {{- end }}

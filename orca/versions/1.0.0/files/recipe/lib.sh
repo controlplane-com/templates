@@ -40,6 +40,10 @@ ORCA_CPLN_APT_PACKAGES="${ORCA_CPLN_APT_PACKAGES-git curl ca-certificates procps
 ORCA_CPLN_MEMORY_MB="${ORCA_CPLN_MEMORY_MB:-3072}"
 ORCA_CPLN_TIMEOUT_HOURS="${ORCA_CPLN_TIMEOUT_HOURS:-168}"
 ORCA_CPLN_ORCA_VERSION="${ORCA_CPLN_ORCA_VERSION:-}"
+ORCA_CPLN_PROFILE="${ORCA_CPLN_PROFILE:-}"
+# The cpln profile every phase uses: ORCA_CPLN_PROFILE, else CPLN_PROFILE from Orca's environment,
+# else the CLI's default profile.
+if [ -n "$ORCA_CPLN_PROFILE" ]; then export CPLN_PROFILE="$ORCA_CPLN_PROFILE"; fi
 
 command -v cpln >/dev/null 2>&1 || die "the cpln CLI is not on PATH (npm install -g @controlplane/cli, then cpln login)"
 command -v jq >/dev/null 2>&1 || die "jq is not on PATH; the recipe uses it to read and write JSON"
@@ -85,7 +89,7 @@ sessions_path() {
 }
 
 # cpln_rest <verb> <path> [args...]: the API answer on stdout; non-zero with the CLI's error on stderr.
-# The CLI's default profile is used; set CPLN_PROFILE in the environment Orca starts from for another.
+# The profile is ORCA_CPLN_PROFILE from cpln.env, else CPLN_PROFILE, else the CLI's default.
 cpln_rest() {
   local verb="$1" path="$2"; shift 2
   cpln rest "$verb" "$path" -o json --color=false "$@"
@@ -128,7 +132,7 @@ run_step() {
   [ -n "$envs" ] || envs='{}'
   local launch='mkdir -p /tmp/orca-recipe 2>/dev/null; chmod 1777 /tmp/orca-recipe 2>/dev/null
 d=/tmp/orca-recipe; printf "%s\n" "$STEP_SCRIPT" > "$d/$STEP_NAME.sh"; rm -f "$d/$STEP_NAME.rc"
-runner="sh $d/$STEP_NAME.sh > $d/$STEP_NAME.log 2>&1; echo \$? > $d/$STEP_NAME.rc"
+runner="env -u STEP_SCRIPT -u STEP_NAME sh $d/$STEP_NAME.sh > $d/$STEP_NAME.log 2>&1; echo \$? > $d/$STEP_NAME.rc"
 if command -v setsid >/dev/null 2>&1; then setsid -f sh -c "$runner" < /dev/null > /dev/null 2>&1
 else nohup sh -c "$runner" < /dev/null > /dev/null 2>&1 & fi'
   envs="$(printf '%s' "$envs" | jq -c --arg sc "$script" --arg n "$name" '. + {STEP_SCRIPT: $sc, STEP_NAME: $n}')"
@@ -171,11 +175,12 @@ sleep 1
 
 # Remote script: start orca serve for the workspace and print its recipe JSON. Run as uid 1000 with
 # PROJECT_ROOT and PAIRING_ADDRESS in the environment. orca-ide serve --recipe-json prints the JSON,
-# leaves the server running and returns.
+# leaves the server running and returns. Workspace terminals inherit serve's environment, so the step's
+# own variables are dropped before it starts.
 remote_serve='set -eu
 out="$HOME/.orca-recipe.json"
 rm -f "$out" "$out.tmp"
-orca-ide serve --bind 0.0.0.0 --port 6768 --project-root "$PROJECT_ROOT" --pairing-address "$PAIRING_ADDRESS" --recipe-json > "$out.tmp" 2> "$HOME/.orca-serve.log" \
+env -u PROJECT_ROOT -u PAIRING_ADDRESS orca-ide serve --bind 0.0.0.0 --port 6768 --project-root "$PROJECT_ROOT" --pairing-address "$PAIRING_ADDRESS" --recipe-json > "$out.tmp" 2> "$HOME/.orca-serve.log" \
   || { tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }
 node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1], \"utf8\")); if (!r.pairingCode) throw new Error(\"no pairingCode\")" "$out.tmp" \
   || { echo "orca serve printed no recipe JSON" >&2; tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }

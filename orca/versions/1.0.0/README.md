@@ -91,13 +91,19 @@ cpln port-forward RELEASE_NAME-orca 6768:6768 --gvc GVC_NAME
 cpln workload exec RELEASE_NAME-orca --gvc GVC_NAME -- orca pair --address ws://127.0.0.1:6768
 ```
 
-With `publicAccess.enabled: true`, no port-forward is needed. Use the `status.canonicalEndpoint` of `cpln workload get RELEASE_NAME-orca --gvc GVC_NAME`, without `https://`. The mobile app needs public access; add `--mobile` to get a QR code:
+With `publicAccess.enabled: true`, no port-forward is needed. Use the `status.canonicalEndpoint` of `cpln workload get RELEASE_NAME-orca --gvc GVC_NAME`, without `https://`:
 
 ```bash
 cpln workload exec RELEASE_NAME-orca --gvc GVC_NAME -- orca pair --address wss://CANONICAL_HOST
 ```
 
-**2. Pair.** In the desktop app, open **Settings → Remote Orca Servers → Add server** and paste the `orca://pair?code=…` link. Each link pairs one device.
+The mobile app needs public access and its own kind of link; it refuses a desktop link. Add `--mobile` (and `--rotate` for a fresh link) to print a QR code:
+
+```bash
+cpln workload exec RELEASE_NAME-orca --gvc GVC_NAME -- orca pair --mobile --rotate --address wss://CANONICAL_HOST
+```
+
+**2. Pair.** In the desktop app, open **Settings → Remote Orca Servers → Add server** and paste the `orca://pair?code=…` link. In the mobile app, tap **Pair** and scan the QR code. Each link pairs one device.
 
 **3. Set up the server's user, once.** Orca and its agents run as the image's `node` user, whose home is the volume. `cpln workload connect` opens a root shell, so switch to that user first; everything below then lands in the volume and survives restarts:
 
@@ -118,6 +124,8 @@ Never copy an agent login from your laptop: Claude's refresh token rotates, so b
 
 With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace in its own Control Plane sandbox. The recipe in [`files/recipe`](files/recipe) tells Orca how. The recipe scripts run on your computer with your `cpln` login, which needs `connect` and `view` on the worker. They copy your repository into the session from a git bundle, so no git token is needed, and unpushed commits come along.
 
+Orca offers per-workspace environments only when **Cloud VM** is turned on in its experimental settings, and only for a project whose repository has a network git remote (`origin` on GitHub or another git host). Orca reads the remote when the project is added: after adding one, remove the project from Orca and add it again.
+
 1. In the repository's default branch, put the scripts in `scripts/orca-cpln/`:
    ```bash
    mkdir -p scripts/orca-cpln && cd scripts/orca-cpln
@@ -126,10 +134,10 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace 
    done
    chmod +x *.sh && cp cpln.env.example cpln.env
    ```
-2. Fill in `cpln.env`: your org, and the sandbox GVC and worker that `helm install` prints. The other settings are the session's runtime (`runsc` gVisor, or `runc`), image, memory, lifetime and Orca version. An empty Orca version uses the version of the Orca app on your computer.
+2. Fill in `cpln.env`: your org, the sandbox GVC and worker that `helm install` prints, and the `cpln` profile for that org (`ORCA_CPLN_PROFILE`; empty uses your default profile). The other settings are the session's runtime (`runsc` gVisor, or `runc`), image, memory, lifetime and Orca version. An empty Orca version uses the version of the Orca app on your computer.
 3. Merge `orca.yaml.example` into the repository's `orca.yaml`, and commit both. Orca reads recipes only from the default branch.
-4. In Orca, create a workspace and choose **Run on → Control Plane sandbox**. Suspending the workspace in Orca stops its server, so the worker can sleep; resuming starts it again, and deleting the workspace deletes its session.
-5. Each workspace has its own agent logins. Open a terminal in the workspace in Orca and run `orca-ide account add --agent claude` (or `codex`) once.
+4. In Orca, create a workspace and choose **Run on → Control Plane sandbox**. After it starts, Orca checks the workspace: agent sign-in warnings are expected until step 5, and the check that reaches `origin` fails for a private repository until git is signed in there. Choose **Open anyway**; **Dismiss** deletes the workspace. Suspending the workspace in Orca stops its server, so the worker can sleep; resuming starts it again, and deleting the workspace deletes its session.
+5. Each workspace has its own agent logins. Open a terminal in the workspace in Orca and run `orca-ide account add --agent claude` (or `codex`) once. To push from the workspace, sign git in there too (`git config --global credential.helper store`; the first push asks for a username and a token).
 
 ## Important Notes
 

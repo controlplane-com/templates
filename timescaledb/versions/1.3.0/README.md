@@ -5,7 +5,7 @@ This app deploys [TimescaleDB](https://www.timescale.com/) — the time-series d
 ## Architecture
 
 - **TimescaleDB**: stateful workload (single replica) on port 5432; the extension is preloaded, created automatically in your database, and auto-tuned to the container's resources at first boot.
-- **Volumeset**: dedicated persistent volume for the data directory, with optional autoscaling. No snapshots are scheduled; uninstalling keeps one final snapshot for 7 days.
+- **Volumeset**: dedicated persistent volume for the data directory, with optional autoscaling. Snapshotted daily (03:00 UTC) and kept 7 days by default; uninstalling takes a final snapshot.
 - **Secret, identity, and policy**: database credentials in a dictionary secret; least-privilege policy granting the workload identity `reveal` on exactly that secret.
 - **PgBouncer** (optional): serverless connection-pooler workload in front of the database.
 - **Backup** (optional): cron workload running a nightly `pg_dumpall` to AWS S3, GCS, or an S3-compatible endpoint.

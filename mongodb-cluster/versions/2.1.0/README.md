@@ -8,7 +8,7 @@ A MongoDB replica set built on Percona Server for MongoDB, with automatic primar
 - **Volume set** — per-member `/data/db` storage, with optional capacity autoscaling, snapshotted daily (03:00 UTC) and kept 7 days by default.
 - **HAProxy workload** *(optional, on by default)* — one stable address that TCP-health-checks every member and routes to whichever one is primary.
 - **Backup workload** *(optional)* — a cron job running a logical `mongodump` to object storage.
-- **Secrets** — the MongoDB startup script, the HAProxy startup script, and the PBM agent script.
+- **Secrets** — the MongoDB startup script and the HAProxy startup script.
 - **Identity** — the workloads' identity, bound to your cloud account when backups are enabled.
 - **Policy** — `reveal` on this release's secrets and on your two prerequisite secrets.
 - **Policy** — `view` on the install GVC alone, so each member can check at boot that the GVC really has the locations it was configured for.
@@ -178,8 +178,7 @@ backup:
     prefix: mongodb-cluster/backups
 ```
 
-- **Logical** (`mongodump`) — portable BSON archives, good for smaller databases, cross-version moves and selective restores.
-- **Physical** (PBM) — a filesystem-level copy of the WiredTiger data files, faster for large databases. It adds a `pbm-agent` sidecar to every member. Read the restore caveat below before choosing it.
+Backups are logical (`mongodump`): portable BSON archives that suit cross-version moves and selective restores. Physical (PBM) backups were removed in 2.0.0; see Physical (PBM) below.
 
 ## Storage setup
 

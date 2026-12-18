@@ -1,0 +1,7 @@
+# The server's workload identity. It has no grants: the chart mounts no secret, and agent logins are
+# made interactively on the server.
+kind: identity
+name: {{ include "orca.identity.name" . }}
+description: Orca server identity (no grants)
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "orca.tags" . | nindent 4 }}

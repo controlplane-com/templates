@@ -64,7 +64,7 @@ prerequisites:
     required: false
     when: workspaceSandbox.enabled
     valuesPath: workspaceSandbox.gvc
-    description: Control Plane Sandboxes enabled for the org (its sandbox GVC, on oci-us-ashburn-1); the recipe also needs bash, git, jq and the cpln CLI on your computer.
+    description: Control Plane Sandboxes enabled for the org (its sandbox GVC, on oci-us-ashburn-1); the Orca plugin also needs bash, git, jq and the cpln CLI on your computer.
 
 engine: orca
 modes:

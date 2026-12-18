@@ -138,6 +138,8 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace 
 
 Orca offers per-workspace environments only when **Cloud VM** is turned on in its experimental settings, and only for a project whose repository has a network git remote (`origin` on GitHub or another git host). Orca reads the remote when the project is added: after adding one, remove the project from Orca and add it again.
 
+**Sandbox workspaces are driven from the desktop app, not from the server.** Orca runs per-workspace environment recipes only for projects on the computer running the desktop app, so add the project with **Host** set to your computer, not to the Remote Orca Server. Once a workspace is created, its agent runs in the sandbox and keeps working while your computer sleeps; creating, suspending, resuming and deleting workspaces need the desktop app, and the mobile app cannot start one.
+
 1. In the repository's default branch, put the scripts in `scripts/orca-cpln/`:
    ```bash
    mkdir -p scripts/orca-cpln && cd scripts/orca-cpln

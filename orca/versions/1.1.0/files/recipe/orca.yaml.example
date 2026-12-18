@@ -1,0 +1,18 @@
+# Only to keep the recipe in the repository; the Control Plane Sandboxes Orca plugin needs no files here.
+# Orca reads recipes only from orca.yaml in the repository's primary checkout (the default branch).
+# Merge this entry into your orca.yaml; the scripts live in scripts/orca-cpln/. This recipe takes the
+# place of the plugin's in this repository (same id).
+environmentRecipes:
+  - id: controlplane
+    name: Control Plane sandbox
+    create: ./scripts/orca-cpln/create.sh
+    suspend: ./scripts/orca-cpln/suspend.sh
+    resume: ./scripts/orca-cpln/resume.sh
+    destroy: ./scripts/orca-cpln/destroy.sh
+    timeoutSeconds:
+      create: 1800
+      suspend: 120
+      resume: 300
+      destroy: 120
+    # Only the cpln CLI's own variables and the recipe's settings reach the scripts.
+    passEnv: ['CPLN_*', 'ORCA_CPLN_*']

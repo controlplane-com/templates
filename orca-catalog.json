@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-catalog.v2.schema.json",
+  "catalogVersion": 2,
+  "name": "Control Plane",
+  "owner": "controlplane-com",
+  "plugins": [
+    {
+      "id": "controlplane-com.controlplane-sandbox",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/controlplane-com/templates.git",
+        "ref": "jacob/orca-1.1.0",
+        "path": "orca/versions/1.1.0/plugin"
+      },
+      "description": "Run each Orca workspace in its own Control Plane sandbox, on the worker the orca template creates.",
+      "categories": ["cloud"],
+      "releases": [
+        {
+          "version": "1.1.0",
+          "commit": "d939ae64c6d2bc0a4fd1c98874666a1185ab4eec",
+          "contentHash": "d23796339b3f807ddc86bd3413ed3b59d57260e4bce4969be6c870413156bdcb",
+          "execution": "declarative",
+          "minimumOrca": "1.4.246",
+          "name": "Control Plane Sandboxes",
+          "license": "Apache-2.0",
+          "repository": "https://github.com/controlplane-com/templates",
+          "contributes": [{ "kind": "vmRecipes", "name": "recipes/controlplane.json" }]
+        }
+      ]
+    }
+  ]
+}

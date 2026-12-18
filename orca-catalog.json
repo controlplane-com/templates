@@ -19,8 +19,8 @@
       "releases": [
         {
           "version": "1.1.0",
-          "commit": "f39e8f5c09999aeda5da184aa288e98cb55529e3",
-          "contentHash": "1fbad605c9b226cf3ff12861b6195bb70938056f68a6a340123f83d4a4386498",
+          "commit": "adbd294e20b2cd3354921bb6a34e7973f11f4c30",
+          "contentHash": "332e272b7aab14ecce93e2168953c7869c281eb56a9dc37cfb645244305ca9d8",
           "execution": "declarative",
           "minimumOrca": "1.4.246",
           "name": "Control Plane Sandboxes",

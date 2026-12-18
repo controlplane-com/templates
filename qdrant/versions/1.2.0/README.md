@@ -27,7 +27,7 @@ Qdrant is an open-source (Apache-2.0) vector database for similarity search and 
 ### Image
 
 ```yaml
-image: qdrant/qdrant:v1.19.2
+image: qdrant/qdrant:v1.20.4
 ```
 
 ### Resources
@@ -147,22 +147,24 @@ httpx.post(f"http://my-litellm.{GVC}.cpln.local:4000/v1/chat/completions", json=
 
 **Open WebUI** can use Qdrant as its native vector store instead of the bundled Chroma — set `VECTOR_DB=qdrant`, `QDRANT_URI=http://{release}-qdrant.{gvc}.cpln.local:6333` and `QDRANT_API_KEY` on the Open WebUI workload (the `open-webui` template does not expose these knobs yet; set them on the deployed workload).
 
-## Upgrading from 1.0.0
+## Upgrading
 
-This version moves Qdrant from 1.18.3 to 1.19.2, one minor version, so it upgrades in one step. Qdrant documents upgrades only, not downgrades, so take a volume snapshot first; it is your way back to 1.0.0:
+This version moves Qdrant from 1.19.2 to 1.20.4. Qdrant upgrades one minor version at a time, so upgrade from template 1.1.0 (Qdrant 1.19); on template 1.0.0 (Qdrant 1.18), upgrade to 1.1.0 first and wait until the replica is ready.
+
+Qdrant documents upgrades only, not downgrades, so take a volume snapshot first; it is your way back:
 
 ```bash
-cpln volumeset snapshot create RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-19
+cpln volumeset snapshot create RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-20
 ```
 
 Then upgrade to this version as usual. The API is offline while the single replica restarts.
 
-To go back, restore the snapshot (everything written since is lost), then upgrade to template 1.0.0:
+To go back, restore the snapshot (everything written since is lost), then upgrade to template 1.1.0:
 
 ```bash
-cpln volumeset snapshot restore RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-19 \
+cpln volumeset snapshot restore RELEASE_NAME-qdrant-data --gvc GVC_NAME --snapshot-name before-qdrant-1-20 \
   --location LOCATION --volume-index 0
-cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/qdrant --version 1.0.0 \
+cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/qdrant --version 1.1.0 \
   --gvc GVC_NAME -f my-values.yaml
 ```
 

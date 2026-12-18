@@ -142,15 +142,15 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place each workspa
 
 | Step | Who | Done when |
 |---|---|---|
-| Install the template with `workspaceSandbox.enabled: true` | you or an agent | `cpln workload get RELEASE_NAME-orca-ws --gvc SANDBOX_GVC` shows the tag `orca.controlplane.com/workspace-worker: "true"` |
-| `cpln` 3.20.0 or later, logged in to that org; `git` and `jq` installed | you or an agent | `cpln --version`; `cpln profile get` shows the org on the default profile (or set `ORCA_CPLN_PROFILE`, step 2) |
+| Install the template with `workspaceSandbox.enabled: true` | you or an agent | `cpln workload get RELEASE_NAME-orca-ws --gvc SANDBOX_GVC_NAME` shows the tag `orca.controlplane.com/workspace-worker: "true"` |
+| `cpln` 3.20.0 or later, logged in to that org; `git` and `jq` installed | you or an agent | `cpln version` reports 3.20.0 or later; `cpln profile get` shows the org on the default profile (or set `ORCA_CPLN_PROFILE`, step 2) |
 | 1. Add the catalog and install the plugin | you, or an agent after you approve | `orca plugin list` shows `controlplane-com.controlplane-sandbox` with status `idle` |
 | 2. Settings | only to override | `~/.config/orca-cpln/cpln.env` holds only the keys you need |
 | 3. Git token | you: create it on GitHub and type it in | `grep -c ORCA_CPLN_GIT_TOKEN ~/.config/orca-cpln/cpln.env` prints `1` (an agent never needs to see the token) |
-| 4. Create a workspace | you, in the desktop app | the create output ends with `Ready: session …`; `cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions` lists it |
+| 4. Create a workspace | you, in the desktop app | the create output ends with `Ready: session …`; `cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC_NAME/workload/RELEASE_NAME-orca-ws/-sessions` lists it |
 | 5. Delete the workspace when done | you, in the desktop app | that session list is empty |
 
-An agent can do step 1 from the CLI: `orca plugin catalog add https://github.com/controlplane-com/templates.git --ref main`, then `orca plugin install controlplane-com.controlplane-sandbox`. Each command first exits with code 3 and prints a fingerprint and what it grants; the agent shows you that and re-runs with `--approve <fingerprint>` only after you agree.
+An agent can do step 1 from the CLI: `orca plugin catalog add https://github.com/controlplane-com/templates.git --ref main`, then `orca plugin install controlplane-com.controlplane-sandbox`. Each command first exits with code 3 and prints a fingerprint and what it grants; the agent shows you that and re-runs with `--approve FINGERPRINT` only after you agree.
 
 **1. Install the plugin, once per computer.** In Orca, open **Settings → Plugins**, open **⋯** next to **Add plugin** and choose **Catalog sources…**. Add the Git URL `https://github.com/controlplane-com/templates.git` with the Git ref `main`. Find **Control Plane Sandboxes** (filter by the Control Plane catalog), choose **Install**, then **Enable**: enabling approves the recipe the plugin adds.
 
@@ -170,8 +170,8 @@ The recipe installs the token as each new workspace's Git credential, and pushes
 **5. Suspend and delete.** Suspending a workspace stops its Orca server, so the worker can sleep; resuming starts it again. Deleting the workspace deletes its session, and so does **Dismiss** on a failed create. **Settings → Cloud VMs** lists the VMs Orca knows, and **Cleanup** deletes one. Delete a project's sandbox workspaces before removing the project: once the project is gone, Orca cannot clean up ("Repo not found"), and the session stays until its deadline. List and delete such a session with:
 
 ```bash
-cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions
-cpln rest delete /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions/SESSION_NAME
+cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC_NAME/workload/RELEASE_NAME-orca-ws/-sessions
+cpln rest delete /org/ORG_NAME/gvc/SANDBOX_GVC_NAME/workload/RELEASE_NAME-orca-ws/-sessions/SESSION_NAME
 ```
 
 **Keeping the recipe in the repository instead.** To version the recipe with your code, copy the scripts into the default branch and merge [`orca.yaml.example`](files/recipe/orca.yaml.example) into its `orca.yaml`. A repository recipe with the id `controlplane` takes the place of the plugin's in that repository, and it also reads `scripts/orca-cpln/cpln.env` (never commit a token there).

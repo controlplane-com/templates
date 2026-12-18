@@ -138,6 +138,20 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place each workspa
 
 **Sandbox workspaces are driven from the desktop app, not from the server.** Orca runs per-workspace environment recipes only for projects on the computer running the desktop app, so add the project with **Host** set to your computer, not to the Remote Orca Server. Once a workspace is created, its agent runs in the sandbox and keeps working while your computer sleeps; creating, suspending, resuming and deleting workspaces need the desktop app, and the mobile app cannot start one.
 
+**Setup at a glance.** Each step says who does it and how to check it, so an AI agent helping you can run the checks and tell you which steps are yours. On macOS the Orca CLI is `/Applications/Orca.app/Contents/Resources/bin/orca` (`orca-ide` on Linux).
+
+| Step | Who | Done when |
+|---|---|---|
+| Install the template with `workspaceSandbox.enabled: true` | you or an agent | `cpln workload get RELEASE_NAME-orca-ws --gvc SANDBOX_GVC` shows the tag `orca.controlplane.com/workspace-worker: "true"` |
+| `cpln` 3.20.0 or later, logged in to that org; `git` and `jq` installed | you or an agent | `cpln --version`; `cpln profile get` shows the org on the default profile (or set `ORCA_CPLN_PROFILE`, step 2) |
+| 1. Add the catalog and install the plugin | you, or an agent after you approve | `orca plugin list` shows `controlplane-com.controlplane-sandbox` with status `idle` |
+| 2. Settings | only to override | `~/.config/orca-cpln/cpln.env` holds only the keys you need |
+| 3. Git token | you: create it on GitHub and type it in | `grep -c ORCA_CPLN_GIT_TOKEN ~/.config/orca-cpln/cpln.env` prints `1` (an agent never needs to see the token) |
+| 4. Create a workspace | you, in the desktop app | the create output ends with `Ready: session …`; `cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions` lists it |
+| 5. Delete the workspace when done | you, in the desktop app | that session list is empty |
+
+An agent can do step 1 from the CLI: `orca plugin catalog add https://github.com/controlplane-com/templates.git --ref main`, then `orca plugin install controlplane-com.controlplane-sandbox`. Each command first exits with code 3 and prints a fingerprint and what it grants; the agent shows you that and re-runs with `--approve <fingerprint>` only after you agree.
+
 **1. Install the plugin, once per computer.** In Orca, open **Settings → Plugins**, open **⋯** next to **Add plugin** and choose **Catalog sources…**. Add the Git URL `https://github.com/controlplane-com/templates.git` with the Git ref `main`. Find **Control Plane Sandboxes** (filter by the Control Plane catalog), choose **Install**, then **Enable**: enabling approves the recipe the plugin adds.
 
 **2. Check the settings.** The recipe finds its target by itself: the org of your `cpln` profile, the org's sandbox GVC, and the worker this template tagged in it. To override, put settings in `~/.config/orca-cpln/cpln.env` (or the file named by `ORCA_CPLN_ENV_FILE`); [`cpln.env.example`](files/recipe/cpln.env.example) lists every key. Set `ORCA_CPLN_PROFILE` when your default profile is for another org, and `ORCA_CPLN_WORKER` when the sandbox GVC holds several orca workers.

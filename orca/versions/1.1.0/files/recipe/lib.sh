@@ -159,7 +159,7 @@ cpln_rest() {
 
 # transient <cli output>: the API timed out or the connection failed, so a read is worth repeating.
 transient() {
-  case "$1" in *ECONNABORTED*|*ECONNRESET*|*ETIMEDOUT*|*"timeout of"*|*"socket hang up"*|*" 502"*|*" 503"*|*" 504"*) return 0 ;; esac
+  case "$1" in *ECONNABORTED*|*ECONNRESET*|*ETIMEDOUT*|*"timeout of"*|*"socket hang up"*|*" 502"*|*" 503"*|*" 504"*|*" 507"*|*"exceeded request buffer"*) return 0 ;; esac
   return 1
 }
 

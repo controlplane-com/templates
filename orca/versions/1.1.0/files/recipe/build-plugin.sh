@@ -7,14 +7,15 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="$here/../../plugin/recipes/controlplane.json"
 version="$(sed -n 's/^version: *//p' "$here/../../Chart.yaml" | tr -d '"')"
 
-# phase_command <phase>: the phase script with lib.sh in place of its `. lib.sh` line, as one
-# single-quoted bash -c command (POSIX sh runs it; each ' becomes '\'').
+# phase_command <phase>: the phase script with lib.sh in place of its `. lib.sh` line, without
+# comment and blank lines (Orca caps each command at 32 KiB), as one single-quoted bash -c command (POSIX sh runs it; each ' becomes '\'').
 phase_command() {
   local body
   body="$(awk -v lib="$here/lib.sh" '
     NR == 1 && /^#!/ { next }
     /^\. "\$\(dirname "\$0"\)\/lib\.sh"$/ { while ((getline l < lib) > 0) print l; close(lib); next }
-    { print }' "$here/$1.sh")"
+    { print }' "$here/$1.sh" \
+    | sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d')"   # comments and blank lines cost bytes, not behaviour
   grep -q '^load_settings$' <<<"$body" || { echo "build-plugin: lib.sh was not inlined into $1.sh" >&2; exit 1; }
   printf "bash -c '%s' controlplane-%s" "$(printf '%s' "$body" | sed "s/'/'\\\\''/g")" "$1"
 }

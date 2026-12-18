@@ -124,11 +124,22 @@ trap 'rm -rf "$tmp"; cleanup' EXIT
 { git -C "$repo_dir" for-each-ref --format='%(refname)' refs/heads refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/HEAD$'; echo HEAD; } \
   | git -C "$repo_dir" bundle create "$tmp/repo.bundle" --stdin 2>/dev/null || die "could not bundle $repo_dir"
 cp_args=(--session "$session" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC")
-cpln cp "$tmp/repo.bundle" "$ORCA_CPLN_WORKER:orca-repo.bundle" "${cp_args[@]}" >&2 || die "could not copy the repository into session $session"
+# copy_in <file> <name>: copies a file into the session, up to 3 tries when the worker's proxy refuses it
+# for a passing reason (a retry it could not buffer answers 507); the copy overwrites, so a retry is safe.
+copy_in() {
+  local out try=1
+  while :; do
+    if out="$(cpln cp "$1" "$ORCA_CPLN_WORKER:$2" "${cp_args[@]}" 2>&1)"; then return 0; fi
+    if [ "$try" -ge 3 ] || ! transient "$out"; then printf '%s\n' "$out" >&2; return 1; fi
+    log "the worker refused the upload for a passing reason; trying again ($try of 2)"
+    try=$((try + 1)); sleep 5
+  done
+}
+copy_in "$tmp/repo.bundle" orca-repo.bundle || die "could not copy the repository into session $session"
 if [ -n "$ORCA_CPLN_GIT_TOKEN" ]; then
   # The token travels as a file (never in an argument, the environment of a session process or the log).
   (umask 077; printf 'https://x-access-token:%s@%s\n' "$ORCA_CPLN_GIT_TOKEN" "$repo_host" > "$tmp/git-credentials")
-  cpln cp "$tmp/git-credentials" "$ORCA_CPLN_WORKER:orca-git-credentials" "${cp_args[@]}" >/dev/null 2>&1 \
+  copy_in "$tmp/git-credentials" orca-git-credentials 2>/dev/null \
     || die "could not copy the Git credential into session $session"
 fi
 rm -rf "$tmp"

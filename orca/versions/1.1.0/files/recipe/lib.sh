@@ -23,7 +23,10 @@ fi
 # Settings are optional: with none, the recipe finds the org, sandbox GVC and worker itself (see
 # require_target). A variable already set in Orca's environment wins over a settings file. The file,
 # KEY=value lines of which only ORCA_CPLN_* keys are read, is the first that exists of
-# ORCA_CPLN_ENV_FILE, cpln.env beside the scripts, and ~/.config/orca-cpln/cpln.env.
+# ORCA_CPLN_ENV_FILE, cpln.env beside the scripts, and ~/.config/orca-cpln/cpln.env. Its path is
+# kept in settings_file. ORCA_CPLN_GIT_TOKEN (optional) is a Git token create hands to each workspace,
+# so agents can pull and push: a GitHub fine-grained token with Contents read/write on the repositories.
+settings_file=""
 load_settings() {
   local f="" c line key value
   if [ -n "${ORCA_CPLN_ENV_FILE:-}" ]; then
@@ -35,6 +38,7 @@ load_settings() {
     done
   fi
   [ -n "$f" ] || return 0
+  settings_file="$f"
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     key="${line%%=*}"; value="${line#*=}"
@@ -58,6 +62,7 @@ ORCA_CPLN_MEMORY_MB="${ORCA_CPLN_MEMORY_MB:-3072}"
 ORCA_CPLN_TIMEOUT_HOURS="${ORCA_CPLN_TIMEOUT_HOURS:-168}"
 ORCA_CPLN_ORCA_VERSION="${ORCA_CPLN_ORCA_VERSION:-}"
 ORCA_CPLN_PROFILE="${ORCA_CPLN_PROFILE:-}"
+ORCA_CPLN_GIT_TOKEN="${ORCA_CPLN_GIT_TOKEN:-}"
 # The cpln profile every phase uses: ORCA_CPLN_PROFILE, else CPLN_PROFILE from Orca's environment,
 # else the CLI's default profile.
 if [ -n "$ORCA_CPLN_PROFILE" ]; then export CPLN_PROFILE="$ORCA_CPLN_PROFILE"; fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Orca recipe `create` for Control Plane sandboxes: opens a session on the worker, installs Orca
 # and the agent CLIs in it, checks out this repository from a git bundle (unpushed commits included,
-# no git token needed), starts orca serve and prints one recipe-result JSON object.
+# no git token needed to send it; ORCA_CPLN_GIT_TOKEN lets agents pull and push), starts orca serve and prints one recipe-result JSON object.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -21,7 +21,7 @@ git -C "$repo_dir" rev-parse --verify --quiet HEAD >/dev/null || die "$repo_dir 
 [ "$(git -C "$repo_dir" rev-parse --is-shallow-repository)" != true ] || die "$repo_dir is a shallow clone; run git fetch --unshallow first"
 repo_ref="$(git -C "$repo_dir" symbolic-ref --quiet HEAD 2>/dev/null || true)"; repo_ref="${repo_ref#refs/heads/}"
 [ -n "$repo_ref" ] || repo_ref="$(git -C "$repo_dir" rev-parse HEAD)"
-# origin as HTTPS without credentials, so pushing works in the workspace after `gh auth login` there.
+# origin as HTTPS without credentials in the URL; ORCA_CPLN_GIT_TOKEN, when set, is the credential.
 repo_url="$(git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
 repo_url="$(printf '%s' "$repo_url" | sed -E 's#^(https?://)[^/@]+@#\1#')"
 case "$repo_url" in
@@ -30,6 +30,15 @@ case "$repo_url" in
   ssh://git@*) repo_url="https://${repo_url#ssh://git@}" ;;
   *) repo_url="" ;;
 esac
+repo_host="$(printf '%s' "$repo_url" | sed -E 's#^https?://([^/]+).*#\1#')"
+if [ -n "$ORCA_CPLN_GIT_TOKEN" ]; then
+  case "$ORCA_CPLN_GIT_TOKEN" in *[!A-Za-z0-9_-]*) die "ORCA_CPLN_GIT_TOKEN has characters a Git token does not (letters, digits, _ and - only)" ;; esac
+  [ -n "$repo_url" ] || die "ORCA_CPLN_GIT_TOKEN is set, but origin is not an HTTPS or SSH remote it can be used with"
+  if [ -n "$settings_file" ]; then
+    mode="$(stat -c '%a' "$settings_file" 2>/dev/null || stat -f '%Lp' "$settings_file" 2>/dev/null || true)"
+    case "$mode" in *00|'') ;; *) log "warning: $settings_file holds ORCA_CPLN_GIT_TOKEN and other users can read it; run chmod 600 $settings_file" ;; esac
+  fi
+fi
 repo_name="$(basename "$(git -C "$repo_dir" rev-parse --show-toplevel)")"
 project_root="$remote_home/work/$(sanitize "$repo_name")"
 
@@ -116,13 +125,20 @@ trap 'rm -rf "$tmp"; cleanup' EXIT
   | git -C "$repo_dir" bundle create "$tmp/repo.bundle" --stdin 2>/dev/null || die "could not bundle $repo_dir"
 cp_args=(--session "$session" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC")
 cpln cp "$tmp/repo.bundle" "$ORCA_CPLN_WORKER:orca-repo.bundle" "${cp_args[@]}" >&2 || die "could not copy the repository into session $session"
+if [ -n "$ORCA_CPLN_GIT_TOKEN" ]; then
+  # The token travels as a file (never in an argument, the environment of a session process or the log).
+  (umask 077; printf 'https://x-access-token:%s@%s\n' "$ORCA_CPLN_GIT_TOKEN" "$repo_host" > "$tmp/git-credentials")
+  cpln cp "$tmp/git-credentials" "$ORCA_CPLN_WORKER:orca-git-credentials" "${cp_args[@]}" >/dev/null 2>&1 \
+    || die "could not copy the Git credential into session $session"
+fi
 rm -rf "$tmp"
 
 log "[4/5] Installing Orca $orca_version, Claude Code and Codex, checking out into $project_root"
 install_env="$(jq -n --arg v "$orca_version" --arg sum "$orca_sha256" \
   --arg bundle "${workspace:+$workspace/}orca-repo.bundle" --arg root "$project_root" --arg ref "$repo_ref" --arg url "$repo_url" \
   --arg gname "$(git -C "$repo_dir" config user.name 2>/dev/null || true)" --arg gmail "$(git -C "$repo_dir" config user.email 2>/dev/null || true)" \
-  '{ORCA_VERSION: $v, ORCA_SHA256: $sum, BUNDLE: $bundle, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
+  --arg cred "${workspace:+$workspace/}orca-git-credentials" \
+  '{ORCA_VERSION: $v, ORCA_SHA256: $sum, BUNDLE: $bundle, CREDENTIALS: $cred, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
 run_step "$session" "1000:1000" install 1200 'set -eu
 srv="$HOME/.orca-server"; tgz=/tmp/orca-recipe/orca-server.tar.gz
 base="https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION"
@@ -152,6 +168,13 @@ if [ -n "$REPO_URL" ]; then
   git remote add origin "$REPO_URL"
   if git show-ref --verify --quiet "refs/remotes/origin/$REPO_REF"; then git branch -q --set-upstream-to "origin/$REPO_REF"; fi
 fi
+rm -f "$HOME/.orca-recipe-git"
+if [ -f "$CREDENTIALS" ]; then
+  install -m 600 "$CREDENTIALS" "$HOME/.git-credentials"; rm -f "$CREDENTIALS"
+  git config --global credential.helper "store --file=$HOME/.git-credentials"
+  if GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code origin HEAD >/dev/null 2>&1; then echo read-ok > "$HOME/.orca-recipe-git"
+  else echo refused > "$HOME/.orca-recipe-git"; fi
+fi
 if [ -n "$GIT_USER_NAME" ]; then git config --global user.name "$GIT_USER_NAME"; fi
 if [ -n "$GIT_USER_EMAIL" ]; then git config --global user.email "$GIT_USER_EMAIL"; fi
 # Claude Code: skip the first-run screens and trust the project, so an agent Orca starts does not wait.
@@ -163,6 +186,16 @@ c.projects = c.projects || {};
 c.projects[root] = Object.assign(c.projects[root] || {}, { hasTrustDialogAccepted: true });
 fs.writeFileSync(p, JSON.stringify(c, null, 2), { mode: 0o600 });
 "' "$install_env"
+
+if [ -z "$ORCA_CPLN_GIT_TOKEN" ]; then
+  log "      pushes from this workspace need ORCA_CPLN_GIT_TOKEN in ~/.config/orca-cpln/cpln.env (a GitHub fine-grained token with Contents read/write on this repo)"
+else
+  case "$(run_remote "$session" "1000:1000" 10 'cat "$HOME/.orca-recipe-git" 2>/dev/null || true' 2>/dev/null || true)" in
+    read-ok*) log "      Git credential from ORCA_CPLN_GIT_TOKEN installed; $repo_host accepted it for reading origin" ;;
+    refused*) log "      warning: $repo_host refused ORCA_CPLN_GIT_TOKEN for origin; check that the token covers this repository and has not expired" ;;
+    *) log "      warning: could not confirm the Git credential in the session" ;;
+  esac
+fi
 
 log "[5/5] Starting Orca in the session"
 serve_env="$(jq -n --arg root "$project_root" --arg addr "$pairing_address" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')"

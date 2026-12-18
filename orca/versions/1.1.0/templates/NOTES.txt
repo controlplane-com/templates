@@ -25,10 +25,10 @@ host picker (top right), and choose Sign in next to cpln.
 {{- if .Values.workspaceSandbox.enabled }}
 
 Per-workspace sandboxes: worker {{ include "orca.ws.name" . }} in GVC {{ .Values.workspaceSandbox.gvc }}.
-Put the recipe from the README (files/recipe) in your repository and set scripts/orca-cpln/cpln.env to:
-  ORCA_CPLN_ORG=ORG_NAME
-  ORCA_CPLN_SANDBOX_GVC={{ .Values.workspaceSandbox.gvc }}
-  ORCA_CPLN_WORKER={{ include "orca.ws.name" . }}
-  ORCA_CPLN_PROFILE=                 # the cpln profile for ORG_NAME; empty = your default profile
-  ORCA_CPLN_MEMORY_MB=3072
+On each computer that runs the Orca desktop app (once):
+  1. Settings > Plugins > ... > Catalog sources: add https://github.com/controlplane-com/templates.git, ref main.
+  2. Install "Control Plane Sandboxes", then Enable it.
+  3. In a project on that computer: New workspace > Run on > Control Plane sandbox.
+The recipe finds this worker through your cpln login. To push from workspaces, add a GitHub
+fine-grained token as ORCA_CPLN_GIT_TOKEN in ~/.config/orca-cpln/cpln.env (see the README).
 {{- end }}

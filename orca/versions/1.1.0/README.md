@@ -8,13 +8,13 @@
 - **Volume set**: `RELEASE_NAME-orca-data`, mounted at `/home/orca` (the server's home directory). It holds the server identity, paired devices, agent logins, repositories and worktrees, the Orca install and the agent CLIs. Daily snapshots are on by default.
 - **Identity**: `RELEASE_NAME-orca-identity`, with no grants. The template has no secrets: devices get access through pairing links, and agent logins are made on the server.
 - **Control Plane MCP server**: with `cplnMcp.enabled` (the default), the first start lists `https://mcp.cpln.io/mcp?toolsets=full` in the server's MCP servers, for its Claude and Codex agents. Nobody is signed in at install.
-- **Workspace sandboxes (optional)**: with `workspaceSandbox.enabled`, the template creates the worker sandbox `RELEASE_NAME-orca-ws` (and an identity for it) in your org's sandbox GVC. The bundled recipe runs on your computer, under your own `cpln` login. It opens one sandbox session per Orca workspace, and each session runs its own Orca server, isolated by gVisor.
+- **Workspace sandboxes (optional)**: with `workspaceSandbox.enabled`, the template creates the worker sandbox `RELEASE_NAME-orca-ws` (and an identity for it) in your org's sandbox GVC. The **Control Plane Sandboxes** Orca plugin, built from the recipe in [`files/recipe`](files/recipe), runs on your computer under your own `cpln` login. It opens one sandbox session per Orca workspace, and each session runs its own Orca server, isolated by gVisor.
 
 ## Prerequisites
 
 - **A GVC with one location.** In each extra location, the GVC would run a separate, unrelated server.
 - **The Orca desktop app** ([orca.dev](https://orca.dev)), the `cpln` CLI, and an account for each agent you use (a Claude subscription or API account, a ChatGPT plan for Codex).
-- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. On your computer (macOS or Linux), the recipe needs bash, git, jq and `cpln` CLI 3.20.0 or later (for `cpln cp --session`).
+- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. On your computer (macOS or Linux), the recipe needs bash, git, jq and `cpln` CLI 3.20.0 or later (for `cpln cp --session`), logged in to that org. Pushing from workspaces needs a GitHub fine-grained token (see below).
 
 ## Configuration
 
@@ -88,7 +88,7 @@ workspaceSandbox:
     memory: 8Gi # orgs with a 4 GiB per-workload quota: 4Gi with maxWorkspaces: 1
 ```
 
-The worker needs `maxWorkspaces × (session memory + 256) + 128` MiB. Session memory is `ORCA_CPLN_MEMORY_MB` in the recipe, 3072 by default. Workspaces always have internet access: they download Orca and the agents, clone and push code and call the agents' APIs.
+The worker needs `maxWorkspaces × (session memory + 256) + 128` MiB. Session memory is `ORCA_CPLN_MEMORY_MB` in the recipe settings, 3072 by default. Workspaces always have internet access: they download Orca and the agents, clone and push code and call the agents' APIs.
 
 ## Connecting
 
@@ -134,22 +134,41 @@ Never copy an agent login from your laptop: Claude's refresh token rotates, so b
 
 ## Per-workspace sandboxes
 
-With `workspaceSandbox.enabled`, Orca's **Run on** picker can place a workspace in its own Control Plane sandbox. The recipe in [`files/recipe`](files/recipe) tells Orca how. The recipe scripts run on your computer with your `cpln` login, which needs `connect` and `view` on the worker. They copy your repository into the session from a git bundle, so no git token is needed, and unpushed commits come along.
+With `workspaceSandbox.enabled`, Orca's **Run on** picker can place each workspace in its own Control Plane sandbox. The recipe runs on your computer with your `cpln` login, which needs `connect` and `view` on the worker. Nothing goes in your repository.
 
-Orca offers per-workspace environments only when **Cloud VM** is turned on in its experimental settings, and only for a project whose repository has a network git remote (`origin` on GitHub or another git host). Orca reads the remote when the project is added: after adding one, remove the project from Orca and add it again.
+**Sandbox workspaces are driven from the desktop app, not from the server.** Orca runs per-workspace environment recipes only for projects on the computer running the desktop app, so add the project with **Host** set to your computer, not to the Remote Orca Server. Once a workspace is created, its agent runs in the sandbox and keeps working while your computer sleeps; creating, suspending, resuming and deleting workspaces need the desktop app, and the mobile app cannot start one.
 
-1. In the repository's default branch, put the scripts in `scripts/orca-cpln/`:
-   ```bash
-   mkdir -p scripts/orca-cpln && cd scripts/orca-cpln
-   for f in lib.sh create.sh suspend.sh resume.sh destroy.sh cpln.env.example orca.yaml.example; do
-     curl -fsSLO "https://raw.githubusercontent.com/controlplane-com/templates/main/orca/versions/1.0.0/files/recipe/$f"
-   done
-   chmod +x *.sh && cp cpln.env.example cpln.env
-   ```
-2. Fill in `cpln.env`: your org, the sandbox GVC and worker that `helm install` prints, and the `cpln` profile for that org (`ORCA_CPLN_PROFILE`; empty uses your default profile). The other settings are the session's runtime (`runsc` gVisor, or `runc`), image, memory, lifetime and Orca version. An empty Orca version uses the version of the Orca app on your computer.
-3. Merge `orca.yaml.example` into the repository's `orca.yaml`, and commit both. Orca reads recipes only from the default branch.
-4. In Orca, create a workspace and choose **Run on → Control Plane sandbox**. After it starts, Orca checks the workspace: agent sign-in warnings are expected until step 5, and the check that reaches `origin` fails for a private repository until git is signed in there. Choose **Open anyway**; **Dismiss** deletes the workspace. Suspending the workspace in Orca stops its server, so the worker can sleep; resuming starts it again, and deleting the workspace deletes its session.
-5. Each workspace has its own agent logins. Open a terminal in the workspace in Orca and run `orca-ide account add --agent claude` (or `codex`) once. To push from the workspace, sign git in there too (`git config --global credential.helper store`; the first push asks for a username and a token).
+**1. Install the plugin, once per computer.** In Orca, open **Settings → Plugins**, open **⋯** next to **Add plugin** and choose **Catalog sources…**. Add the Git URL `https://github.com/controlplane-com/templates.git` with the Git ref `main`. Find **Control Plane Sandboxes** (filter by the Control Plane catalog), choose **Install**, then **Enable**: enabling approves the recipe the plugin adds.
+
+**2. Check the settings.** The recipe finds its target by itself: the org of your `cpln` profile, the org's sandbox GVC, and the worker this template tagged in it. To override, put settings in `~/.config/orca-cpln/cpln.env` (or the file named by `ORCA_CPLN_ENV_FILE`); [`cpln.env.example`](files/recipe/cpln.env.example) lists every key. Set `ORCA_CPLN_PROFILE` when your default profile is for another org, and `ORCA_CPLN_WORKER` when the sandbox GVC holds several orca workers.
+
+**3. Give the workspaces a Git credential.** Orca checks that each new workspace can read `origin` and push to it. Create a GitHub fine-grained token limited to the repositories you use, with **Contents: Read and write** (add **Pull requests: Read and write** if agents should open pull requests). Store it without showing it on screen: run the second line, paste the token and press Enter.
+
+```bash
+mkdir -p ~/.config/orca-cpln
+read -s T && printf 'ORCA_CPLN_GIT_TOKEN=%s\n' "$T" >> ~/.config/orca-cpln/cpln.env && unset T && chmod 600 ~/.config/orca-cpln/cpln.env
+```
+
+The recipe installs the token as each new workspace's Git credential, and pushes are made as the token's owner. Without one, a workspace cannot push, and on a private repository it cannot read `origin`; **Open anyway** still opens it. Workspaces have git but not the GitHub CLI.
+
+**4. Create a workspace.** Turn on **Cloud VM** in Orca's experimental settings. In a project whose repository has a network git remote (`origin` on GitHub or another git host), choose **New workspace → Run on → Control Plane sandbox**. Orca refuses sandbox workspaces for a project without a remote; after adding one, Orca re-checks the project within a few minutes. The recipe copies the repository in from a git bundle, so unpushed commits come along, and starts Orca in the session. Each workspace has its own agent logins: open a terminal in it and run `orca-ide account add --agent claude` (or `codex`) once.
+
+**5. Suspend and delete.** Suspending a workspace stops its Orca server, so the worker can sleep; resuming starts it again. Deleting the workspace deletes its session, and so does **Dismiss** on a failed create. **Settings → Cloud VMs** lists the VMs Orca knows, and **Cleanup** deletes one. Delete a project's sandbox workspaces before removing the project: once the project is gone, Orca cannot clean up ("Repo not found"), and the session stays until its deadline. List and delete such a session with:
+
+```bash
+cpln rest get /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions
+cpln rest delete /org/ORG_NAME/gvc/SANDBOX_GVC/workload/RELEASE_NAME-orca-ws/-sessions/SESSION_NAME
+```
+
+**Keeping the recipe in the repository instead.** To version the recipe with your code, copy the scripts into the default branch and merge [`orca.yaml.example`](files/recipe/orca.yaml.example) into its `orca.yaml`. A repository recipe with the id `controlplane` takes the place of the plugin's in that repository, and it also reads `scripts/orca-cpln/cpln.env` (never commit a token there).
+
+```bash
+mkdir -p scripts/orca-cpln && cd scripts/orca-cpln
+for f in lib.sh create.sh suspend.sh resume.sh destroy.sh cpln.env.example orca.yaml.example; do
+  curl -fsSLO "https://raw.githubusercontent.com/controlplane-com/templates/main/orca/versions/1.1.0/files/recipe/$f"
+done
+chmod +x *.sh
+```
 
 ## Important Notes
 
@@ -157,7 +176,9 @@ Orca offers per-workspace environments only when **Cloud VM** is turned on in it
 - A restart (an upgrade or `cpln workload force-redeployment`) stops every running agent and terminal; paired apps reconnect afterwards.
 - If an app reports an incompatible protocol version, raise `orca.version` (with its checksum) or update the app.
 - **Push work from workspaces often:** a worker restart (an upgrade that changes the worker, or platform maintenance) ends every session. Turning `workspaceSandbox.enabled` off, or uninstalling, deletes the worker and every workspace on it.
-- A running workspace keeps the worker awake and billed: suspend or delete workspaces you are not using. Sessions end `ORCA_CPLN_TIMEOUT_HOURS` after create or the last resume.
+- A running workspace keeps the worker awake and billed: suspend or delete workspaces you are not using. Sessions end `ORCA_CPLN_TIMEOUT_HOURS` (168, at most) after create or the last resume.
+- "The worker is full" means every slot is taken, and a suspended workspace still holds its slot: delete a workspace, or raise `workspaceSandbox.maxWorkspaces` and `worker.memory`.
+- **`ORCA_CPLN_GIT_TOKEN` is a credential:** keep `cpln.env` readable only by you (the recipe warns otherwise). Each workspace gets the token, and its agents act as you on those repositories.
 - Under `runsc`, a workspace that exceeds its memory ends; raise `ORCA_CPLN_MEMORY_MB` (and `worker.memory`) for heavy builds.
 - Orca's Slack, GitHub and Linear bot connectors need an Orca Cloud sign-in (`orca auth login`); schedules do not.
 - **Uninstalling deletes the volume** with every repository and worktree, but takes a final snapshot of it first, kept for `backup.retention`. That snapshot, like the scheduled ones, holds the agent logins, the Control Plane MCP login, git credentials and pairing keys. Before uninstalling, sign the agents out and revoke paired devices if the snapshot must not hold live credentials, and delete scheduled snapshots you do not want kept: list them with `cpln volumeset snapshot get RELEASE_NAME-orca-data --gvc GVC_NAME`, then `cpln volumeset snapshot delete RELEASE_NAME-orca-data --gvc GVC_NAME --snapshot-name SNAPSHOT_NAME`. Once the volume set is deleted, its snapshots (the final one included) can no longer be listed or deleted; they expire after `backup.retention`.
@@ -166,5 +187,6 @@ Orca offers per-workspace environments only when **Cloud VM** is turned on in it
 
 - [Orca on GitHub](https://github.com/stablyai/orca)
 - [Remote Orca servers](https://github.com/stablyai/orca/blob/v1.4.310/docs/site/content/docs/remote-servers.mdx)
+- [Orca plugin catalogs](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/plugins/catalogs.mdx)
 - [Per-workspace environment recipes](https://github.com/stablyai/orca/blob/v1.4.310/src/cli/skills/guides/orca-per-workspace-env.md)
 - [Control Plane sandboxes](https://docs.controlplane.com/concepts/sandbox)

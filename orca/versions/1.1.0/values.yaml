@@ -47,7 +47,7 @@ internalAccess:
   #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 # ─── Per-workspace sandboxes ──────────────────────────────────────────────────
-# A worker sandbox in your org's sandbox GVC; the bundled recipe (files/recipe) opens one session per Orca workspace on it.
+# A worker sandbox in your org's sandbox GVC; the Control Plane Sandboxes Orca plugin (built from files/recipe) opens one session per Orca workspace on it.
 workspaceSandbox:
   enabled: false
   gvc: "" # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name

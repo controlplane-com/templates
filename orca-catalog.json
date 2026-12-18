@@ -9,7 +9,7 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/controlplane-com/templates.git",
-        "ref": "jacob/orca-1.1.0",
+        "ref": "main",
         "path": "orca/versions/1.1.0/plugin"
       },
       "description": "Run each Orca workspace in its own Control Plane sandbox, on the worker the orca template creates.",

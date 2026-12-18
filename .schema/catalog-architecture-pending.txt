@@ -3,17 +3,13 @@
 aegra
 airflow
 anythingllm
-artemis
 calcom
-cdc-pipeline
 chatwoot
 clickhouse
 coraza
 cpln-jenkins
-cpln-task-runner
 cpln-trivy
 dbeaver
-debezium-server
 dify
 directus
 docmost
@@ -32,7 +28,6 @@ hatchet
 hermes-agent
 hindsight
 infisical
-kafka
 keycloak
 langflow
 langfuse
@@ -47,7 +42,6 @@ metabase
 mimir
 minio
 n8n
-nats
 nextcloud
 nginx
 nocodb
@@ -63,8 +57,6 @@ plausible
 polaris
 prometheus
 qscs
-rabbitmq
-redpanda
 searxng
 seaweedfs
 secret-env-var-syncer

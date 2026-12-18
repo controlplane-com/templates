@@ -16,6 +16,8 @@ name: {{ include "orca.ws.name" . }}
 description: Orca workspace sandboxes (one session per Orca workspace)
 gvc: {{ $s.gvc }}
 tags: {{- include "orca.tags" . | nindent 4 }}
+    # The Control Plane recipe finds this worker by this tag when no ORCA_CPLN_WORKER is set.
+    orca.controlplane.com/workspace-worker: "true"
 spec:
   type: stateful
   identityLink: //gvc/{{ $s.gvc }}/identity/{{ $s.identity | default (include "orca.ws.name" .) }}

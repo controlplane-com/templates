@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Orca per-workspace recipe for Control Plane sandboxes (orca template 1.0.0): shared helpers.
+# Orca per-workspace recipe for Control Plane sandboxes (orca template 1.1.0): shared helpers.
 #
 # Orca runs every phase on your computer, from the repository's root, with your own `cpln` login.
 # Each workspace gets one session on the worker sandbox the orca template created; the session runs
@@ -11,13 +11,28 @@
 log() { printf '[controlplane] %s\n' "$*" >&2; }
 die() { printf '[controlplane] error: %s\n' "$*" >&2; exit 1; }
 
-recipe_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The folder of these scripts when they run from a repository (scripts/orca-cpln/); empty when the
+# Control Plane Orca plugin runs them inline.
+recipe_dir=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  recipe_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
 
-# Settings: cpln.env beside the scripts (KEY=value lines); a variable already set in Orca's
-# environment wins. Only ORCA_CPLN_* keys are read.
+# Settings are optional: with none, the recipe finds the org, sandbox GVC and worker itself (see
+# require_target). A variable already set in Orca's environment wins over a settings file. The file,
+# KEY=value lines of which only ORCA_CPLN_* keys are read, is the first that exists of
+# ORCA_CPLN_ENV_FILE, cpln.env beside the scripts, and ~/.config/orca-cpln/cpln.env.
 load_settings() {
-  local f="${ORCA_CPLN_ENV_FILE:-$recipe_dir/cpln.env}" line key value
-  [ -r "$f" ] || die "no settings file at $f: copy cpln.env.example to cpln.env and fill it in"
+  local f="" c line key value
+  if [ -n "${ORCA_CPLN_ENV_FILE:-}" ]; then
+    [ -r "$ORCA_CPLN_ENV_FILE" ] || die "ORCA_CPLN_ENV_FILE is set, but $ORCA_CPLN_ENV_FILE cannot be read"
+    f="$ORCA_CPLN_ENV_FILE"
+  else
+    for c in ${recipe_dir:+"$recipe_dir/cpln.env"} "${XDG_CONFIG_HOME:-$HOME/.config}/orca-cpln/cpln.env"; do
+      if [ -r "$c" ]; then f="$c"; break; fi
+    done
+  fi
+  [ -n "$f" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     key="${line%%=*}"; value="${line#*=}"
@@ -48,11 +63,47 @@ if [ -n "$ORCA_CPLN_PROFILE" ]; then export CPLN_PROFILE="$ORCA_CPLN_PROFILE"; f
 command -v cpln >/dev/null 2>&1 || die "the cpln CLI is not on PATH (npm install -g @controlplane/cli, then cpln login)"
 command -v jq >/dev/null 2>&1 || die "jq is not on PATH; the recipe uses it to read and write JSON"
 
-# require_target: the org, sandbox GVC and worker from cpln.env must be set.
+# profile_org: the org of the cpln profile in use (CPLN_PROFILE, else the CLI's default profile).
+profile_org() {
+  local name="${CPLN_PROFILE:-}"
+  if [ -z "$name" ]; then
+    # The default profile is the row marked * in the DEFAULT column of `cpln profile get`.
+    name="$(cpln profile get -o text --color=false 2>/dev/null \
+      | awk -F'|' 'NR > 2 { gsub(/ /, "", $2); gsub(/ /, "", $4); if ($4 == "*") { print $2; exit } }')"
+  fi
+  [ -n "$name" ] || return 0
+  cpln profile get "$name" -o json --color=false 2>/dev/null | jq -r 'if type == "array" then .[0] else . end | .context.org // empty'
+}
+
+# require_target: the org, sandbox GVC and worker. Each one not set in the environment or a settings
+# file is found: the org from the cpln profile, the sandbox GVC from the org, and the worker as the
+# only workload in that GVC tagged as an orca template's workspace worker.
 require_target() {
-  [ -n "$ORCA_CPLN_ORG" ] || die "set ORCA_CPLN_ORG in cpln.env"
-  [ -n "$ORCA_CPLN_SANDBOX_GVC" ] || die "set ORCA_CPLN_SANDBOX_GVC in cpln.env"
-  [ -n "$ORCA_CPLN_WORKER" ] || die "set ORCA_CPLN_WORKER in cpln.env"
+  local out names count
+  if [ -z "$ORCA_CPLN_ORG" ]; then
+    ORCA_CPLN_ORG="$(profile_org)"
+    [ -n "$ORCA_CPLN_ORG" ] || die "could not tell the org from your cpln profile; set ORCA_CPLN_PROFILE or ORCA_CPLN_ORG in ~/.config/orca-cpln/cpln.env"
+  fi
+  if [ -z "$ORCA_CPLN_SANDBOX_GVC" ]; then
+    out="$(cpln_rest get "/org/$ORCA_CPLN_ORG/gvc/-sandbox" 2>&1)" \
+      || die "could not read the sandbox GVC of org $ORCA_CPLN_ORG (is cpln logged in to it, and are sandboxes enabled?): $out"
+    ORCA_CPLN_SANDBOX_GVC="$(printf '%s' "$out" | jq -r '.name // empty')"
+    [ -n "$ORCA_CPLN_SANDBOX_GVC" ] || die "org $ORCA_CPLN_ORG returned no sandbox GVC"
+  fi
+  if [ -z "$ORCA_CPLN_WORKER" ]; then
+    out="$(cpln workload query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
+        --tag orca.controlplane.com/workspace-worker=true \
+        -o json --color=false 2>&1)" \
+      || die "could not list the workloads in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: $out"
+    names="$(printf '%s' "$out" | jq -r '[.items[]?.name] | sort | .[]')"
+    count="$(printf '%s' "$names" | grep -c . || true)"
+    case "$count" in
+      1) ORCA_CPLN_WORKER="$names" ;;
+      0) die "no orca workspace worker in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: install the orca template with workspaceSandbox.enabled=true, or set ORCA_CPLN_ORG / ORCA_CPLN_PROFILE for the right org" ;;
+      *) die "several orca workspace workers in GVC $ORCA_CPLN_SANDBOX_GVC ($(printf '%s' "$names" | tr '\n' ' ')); pick one with ORCA_CPLN_WORKER in ~/.config/orca-cpln/cpln.env" ;;
+    esac
+  fi
+  log "using worker $ORCA_CPLN_WORKER in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG"
 }
 
 # use_recorded <payload>: suspend, resume and destroy act on the org, GVC and worker that create recorded

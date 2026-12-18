@@ -9,6 +9,8 @@
 # Needs on this computer: bash, git, jq and cpln CLI 3.20.0 or later (for `cpln cp --session`).
 
 log() { printf '[controlplane] %s\n' "$*" >&2; }
+# fd 3 keeps the phase's own stderr, so a note logged inside $(... 2>&1) still reaches Orca's output.
+exec 3>&2
 die() { printf '[controlplane] error: %s\n' "$*" >&2; exit 1; }
 
 # The folder of these scripts when they run from a repository (scripts/orca-cpln/); empty when the
@@ -91,7 +93,7 @@ require_target() {
     [ -n "$ORCA_CPLN_SANDBOX_GVC" ] || die "org $ORCA_CPLN_ORG returned no sandbox GVC"
   fi
   if [ -z "$ORCA_CPLN_WORKER" ]; then
-    out="$(cpln workload query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
+    out="$(cpln_retry cpln workload query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
         --tag orca.controlplane.com/workspace-worker=true \
         -o json --color=false 2>&1)" \
       || die "could not list the workloads in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: $out"
@@ -143,7 +145,28 @@ sessions_path() {
 # The profile is ORCA_CPLN_PROFILE from cpln.env, else CPLN_PROFILE, else the CLI's default.
 cpln_rest() {
   local verb="$1" path="$2"; shift 2
-  cpln rest "$verb" "$path" -o json --color=false "$@"
+  if [ "$verb" = get ]; then
+    cpln_retry cpln rest "$verb" "$path" -o json --color=false "$@"
+  else
+    cpln rest "$verb" "$path" -o json --color=false "$@"
+  fi
+}
+
+# transient <cli output>: the API timed out or the connection failed, so a read is worth repeating.
+transient() {
+  case "$1" in *ECONNABORTED*|*ECONNRESET*|*ETIMEDOUT*|*"timeout of"*|*"socket hang up"*|*" 502"*|*" 503"*|*" 504"*) return 0 ;; esac
+  return 1
+}
+
+# cpln_retry <command...>: runs a read-only cpln command, up to 3 tries when the API times out.
+cpln_retry() {
+  local out try=1
+  while :; do
+    if out="$("$@" 2>&1)"; then printf '%s' "$out"; return 0; fi
+    if [ "$try" -ge 3 ] || ! transient "$out"; then printf '%s\n' "$out" >&2; return 1; fi
+    log "the Control Plane API timed out; trying again ($try of 2)" 2>&3
+    try=$((try + 1)); sleep 3
+  done
 }
 
 # not_found <cli output>: the API answered that the resource does not exist.

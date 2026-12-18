@@ -13,18 +13,25 @@
         "path": "orca/versions/1.1.0/plugin"
       },
       "description": "Run each Orca workspace in its own Control Plane sandbox, on the worker the orca template creates.",
-      "categories": ["cloud"],
+      "categories": [
+        "cloud"
+      ],
       "releases": [
         {
           "version": "1.1.0",
-          "commit": "d939ae64c6d2bc0a4fd1c98874666a1185ab4eec",
-          "contentHash": "d23796339b3f807ddc86bd3413ed3b59d57260e4bce4969be6c870413156bdcb",
+          "commit": "76ab74c379e76efdb2105a3768fbcb8acfb8a565",
+          "contentHash": "31c551d26f01854e1125cf46c692e660d4c64abc9f785fb5f9bf35bea762789c",
           "execution": "declarative",
           "minimumOrca": "1.4.246",
           "name": "Control Plane Sandboxes",
           "license": "Apache-2.0",
           "repository": "https://github.com/controlplane-com/templates",
-          "contributes": [{ "kind": "vmRecipes", "name": "recipes/controlplane.json" }]
+          "contributes": [
+            {
+              "kind": "vmRecipes",
+              "name": "recipes/controlplane.json"
+            }
+          ]
         }
       ]
     }

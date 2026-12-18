@@ -276,16 +276,18 @@ steps:
         toggle: workspaceSandbox.enabled
         docs: "#per-workspace-sandboxes"
         description: >-
-          Creates a worker sandbox in your org's sandbox GVC. With the bundled recipe in a repository, Orca's
-          **Run on** picker opens one sandbox session per workspace, each running its own Orca server, isolated
-          by gVisor. The recipe runs on your computer under your own `cpln` login.
+          Creates a worker sandbox in your org's sandbox GVC. With the Control Plane Sandboxes plugin in the
+          Orca desktop app, **Run on → Control Plane sandbox** opens one sandbox session per workspace, each
+          running its own Orca server, isolated by gVisor. The plugin runs on your computer under your own
+          `cpln` login and needs no files in your repositories.
         fields:
           - type: note
             text: >-
-              After install, set up the recipe from the README's **Per-workspace sandboxes** section; it needs bash, git,
-              jq and `cpln` CLI 3.20.0 or later on your computer (macOS or Linux). A running
-              workspace keeps the worker awake and billed; suspend or delete workspaces you are not using.
-              Workspaces always have internet access.
+              After install, add the Control Plane plugin catalog in Orca once per computer, as the README's
+              **Per-workspace sandboxes** section describes; it needs bash, git, jq and `cpln` CLI 3.20.0 or
+              later on your computer (macOS or Linux). Projects need a Git remote, and agents push with a
+              GitHub token you set on your computer. A running workspace keeps the worker awake and billed;
+              suspend or delete workspaces you are not using. Workspaces always have internet access.
           - path: workspaceSandbox.gvc
             type: string
             label: Sandbox GVC

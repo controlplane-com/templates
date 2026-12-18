@@ -65,12 +65,28 @@ body="$(jq -n --arg name "$(session_base_for "$instance")" --arg image "$ORCA_CP
     envs: {HOME: $home, PATH: $path, NPM_CONFIG_PREFIX: ($home + "/.npm-global")},
     metadata: {app: "orca", instance: $instance}}')"
 log "[1/5] Opening a session on $ORCA_CPLN_WORKER ($ORCA_CPLN_SANDBOX_GVC, $ORCA_CPLN_RUNTIME, $ORCA_CPLN_IMAGE, ${ORCA_CPLN_MEMORY_MB} MB)"
+# instance_session: the session this workspace already has, as the API lists it; empty when none.
+# A create whose answer times out (the CLI gives up after 30 s) has often opened the session anyway.
+instance_session() {
+  cpln_rest get "$(sessions_path)" 2>/dev/null \
+    | jq -c --arg i "$instance" '[.sessions[]? | select(.metadata.instance == $i)] | first // empty' 2>/dev/null || true
+}
 if ! created="$(printf '%s' "$body" | cpln_rest post "$(sessions_path)" --file - 2>&1)"; then
-  printf '%s\n' "$created" >&2
-  case "$created" in
-    *429*|*"worker is full"*) die "the worker is full (a suspended workspace still holds its slot): destroy a workspace, or raise workspaceSandbox.maxWorkspaces (and worker.memory) in the orca release" ;;
-  esac
-  die "could not open a session on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (org $ORCA_CPLN_ORG)"
+  failure="$created"; created=""
+  for _ in 1 2 3 4 5 6; do
+    created="$(instance_session)"
+    [ -z "$created" ] || break
+    sleep 5
+  done
+  if [ -n "$created" ]; then
+    log "      this workspace already has session $(printf '%s' "$created" | jq -r .name) (an earlier try opened it); using it"
+  else
+    printf '%s\n' "$failure" >&2
+    case "$failure" in
+      *429*|*"worker is full"*) die "the worker is full (a suspended workspace still holds its slot): destroy a workspace, or raise workspaceSandbox.maxWorkspaces (and worker.memory) in the orca release" ;;
+    esac
+    die "could not open a session on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (org $ORCA_CPLN_ORG)"
+  fi
 fi
 session="$(printf '%s' "$created" | jq -r '.name // empty')"
 [ -n "$session" ] || { printf '%s\n' "$created" >&2; die "the session answer has no name"; }

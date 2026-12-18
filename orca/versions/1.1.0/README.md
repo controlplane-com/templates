@@ -142,10 +142,10 @@ With `workspaceSandbox.enabled`, Orca's **Run on** picker can place each workspa
 
 **2. Check the settings.** The recipe finds its target by itself: the org of your `cpln` profile, the org's sandbox GVC, and the worker this template tagged in it. To override, put settings in `~/.config/orca-cpln/cpln.env` (or the file named by `ORCA_CPLN_ENV_FILE`); [`cpln.env.example`](files/recipe/cpln.env.example) lists every key. Set `ORCA_CPLN_PROFILE` when your default profile is for another org, and `ORCA_CPLN_WORKER` when the sandbox GVC holds several orca workers.
 
-**3. Give the workspaces a Git credential.** Orca checks that each new workspace can read `origin` and push to it. Create a GitHub fine-grained token limited to the repositories you use, with **Contents: Read and write** (add **Pull requests: Read and write** if agents should open pull requests). Store it without showing it on screen: run the second line, paste the token and press Enter.
+**3. Give the workspaces a Git credential.** Orca checks that each new workspace can read `origin` and push to it. Create a GitHub fine-grained token limited to the repositories you use, with **Contents: Read and write** (add **Pull requests: Read and write** if agents should open pull requests). Store it without showing it on screen: run the second line, paste the token and press Enter. To replace a token, run it again: the last line wins.
 
 ```bash
-mkdir -p ~/.config/orca-cpln
+mkdir -p ~/.config/orca-cpln && umask 077
 read -s T && printf 'ORCA_CPLN_GIT_TOKEN=%s\n' "$T" >> ~/.config/orca-cpln/cpln.env && unset T && chmod 600 ~/.config/orca-cpln/cpln.env
 ```
 
@@ -187,6 +187,6 @@ chmod +x *.sh
 
 - [Orca on GitHub](https://github.com/stablyai/orca)
 - [Remote Orca servers](https://github.com/stablyai/orca/blob/v1.4.310/docs/site/content/docs/remote-servers.mdx)
-- [Orca plugin catalogs](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/plugins/catalogs.mdx)
+- [Orca plugin catalogs](https://github.com/stablyai/orca/blob/v1.4.312/docs/site/content/docs/plugins/catalogs.mdx)
 - [Per-workspace environment recipes](https://github.com/stablyai/orca/blob/v1.4.310/src/cli/skills/guides/orca-per-workspace-env.md)
 - [Control Plane sandboxes](https://docs.controlplane.com/concepts/sandbox)

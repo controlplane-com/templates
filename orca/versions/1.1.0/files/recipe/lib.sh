@@ -28,7 +28,7 @@ fi
 # so agents can pull and push: a GitHub fine-grained token with Contents read/write on the repositories.
 settings_file=""
 load_settings() {
-  local f="" c line key value
+  local f="" c line key value preset
   if [ -n "${ORCA_CPLN_ENV_FILE:-}" ]; then
     [ -r "$ORCA_CPLN_ENV_FILE" ] || die "ORCA_CPLN_ENV_FILE is set, but $ORCA_CPLN_ENV_FILE cannot be read"
     f="$ORCA_CPLN_ENV_FILE"
@@ -39,15 +39,19 @@ load_settings() {
   fi
   [ -n "$f" ] || return 0
   settings_file="$f"
+  # Orca's environment wins over the file; within the file a later line wins, so an appended line
+  # (a new token) takes effect, and an empty value keeps the default.
+  preset=" $(env | sed -n 's/^\(ORCA_CPLN_[A-Z0-9_]*\)=.*/\1/p' | tr '\n' ' ') "
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     key="${line%%=*}"; value="${line#*=}"
     key="${key//[[:space:]]/}"
-    case "$key" in ORCA_CPLN_[A-Z0-9_]*) ;; *) continue ;; esac
+    [[ "$key" =~ ^ORCA_CPLN_[A-Z0-9_]+$ ]] || continue
     value="${value%%[[:space:]]#*}"                 # an inline comment
     value="${value%"${value##*[![:space:]]}"}"      # trailing spaces
     value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
-    if [ -z "${!key+set}" ]; then export "$key=$value"; fi
+    case "$preset" in *" $key "*) continue ;; esac
+    [ -n "$value" ] && export "$key=$value"
   done < "$f"
 }
 load_settings
@@ -165,10 +169,12 @@ transient() {
 
 # cpln_retry <command...>: runs a read-only cpln command, up to 3 tries when the API times out.
 cpln_retry() {
-  local out try=1
+  local out err errf try=1
+  errf="$(mktemp "${TMPDIR:-/tmp}/orca-cpln-err.XXXXXX")"
   while :; do
-    if out="$("$@" 2>&1)"; then printf '%s' "$out"; return 0; fi
-    if [ "$try" -ge 3 ] || ! transient "$out"; then printf '%s\n' "$out" >&2; return 1; fi
+    if out="$("$@" 2>"$errf")"; then rm -f "$errf"; printf '%s' "$out"; return 0; fi
+    err="$(cat "$errf")"; [ -n "$err" ] || err="$out"   # the error is on stderr; stdout only on success
+    if [ "$try" -ge 3 ] || ! transient "$err"; then rm -f "$errf"; printf '%s\n' "$err" >&2; return 1; fi
     log "the Control Plane API timed out; trying again ($try of 2)" 2>&3
     try=$((try + 1)); sleep 3
   done

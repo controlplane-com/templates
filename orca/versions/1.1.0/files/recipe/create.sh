@@ -78,7 +78,7 @@ log "[1/5] Opening a session on $ORCA_CPLN_WORKER ($ORCA_CPLN_SANDBOX_GVC, $ORCA
 # A create whose answer times out (the CLI gives up after 30 s) has often opened the session anyway.
 instance_session() {
   cpln_rest get "$(sessions_path)" 2>/dev/null \
-    | jq -c --arg i "$instance" '[.sessions[]? | select(.metadata.instance == $i)] | first // empty' 2>/dev/null || true
+    | jq -c --arg i "$instance" '[(.sessions // .items // [])[] | select(.metadata.instance == $i and ((.endReason // .status.endReason // "") == ""))] | first // empty' 2>/dev/null || true
 }
 if ! created="$(printf '%s' "$body" | cpln_rest post "$(sessions_path)" --file - 2>&1)"; then
   failure="$created"; created=""

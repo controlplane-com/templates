@@ -201,3 +201,22 @@ checks:
         echo "$E" | grep -q '"etcdserver"' && echo ETCD_OPEN || echo ETCD_BLOCKED
     expect:
       stdout: "(?s)^PATRONI_OK$.*^ETCD_BLOCKED$"
+
+  - id: database-name-exact
+    description: >-
+      The application database exists under exactly the name in the credentials secret (the baseline's
+      starts with a digit and mixes case), and a client connecting by that name through the proxy lands in it.
+    since: 3.0.1
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        out=$(psql -h {release}-postgres-proxy.{gvc}.cpln.local -U {pg_user} -d '{pg_db}' -qtA \
+          -c "select current_database() || '|' || (select count(*) from pg_database where datname = '{pg_db}')" 2>&1)
+        echo "DB ${out%%|*} COUNT ${out##*|} WANT {pg_db}"
+    expect:
+      stdout: '^DB (\S+) COUNT 1 WANT \1$'
+    retries: 6
+    retryDelaySeconds: 15

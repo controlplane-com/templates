@@ -216,8 +216,8 @@ steps:
           A dictionary secret with the keys `username`, `password` and `database`. The PostgreSQL members,
           the optional pooler and the optional backups all read it.
         help: >-
-          PostgreSQL applies these values only when the cluster is first created. Use plain identifiers for
-          `username` and `database`: they are used unquoted when the database is created. Create the secret
+          PostgreSQL applies these values only when the cluster is first created. `database` may use
+          letters, digits and `_` in any order, and is kept exactly as written, capitals included. Create the secret
           with:
           `cpln secret create-dictionary --name SECRET_NAME --entry username=postgres --entry password="$(openssl rand -hex 24)" --entry database=mydb`
         docs: "#credentials"

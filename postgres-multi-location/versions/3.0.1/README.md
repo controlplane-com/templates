@@ -40,10 +40,9 @@ primary's location is lost. For a single-location cluster, use `postgres-highly-
    ```
 
    Then set `postgres.credentialsSecretName` to that name. Reveal it later with
-   `cpln secret reveal my-postgres-credentials -o yaml`. `database` is used unquoted when the
-   cluster creates the database: use lowercase letters, digits and `_`, starting with a letter or `_`
-   (at most 63 characters). If you generate it, use a fixed prefix plus a random suffix (for example
-   `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
+   `cpln secret reveal my-postgres-credentials -o yaml`. `database` may use letters, digits
+   and `_` in any order (it may start with a digit), up to 63 characters. It is used exactly as written,
+   capitals included, so clients connect with the same spelling.
 
 3. **For backups only** — a bucket and, for AWS or GCP, a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account). Supported providers:

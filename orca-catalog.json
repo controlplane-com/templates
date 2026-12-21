@@ -32,6 +32,22 @@
               "name": "recipes/controlplane.json"
             }
           ]
+        },
+        {
+          "version": "1.2.1",
+          "commit": "8cb8cfd15c14581e6a1f3c0d2ea28aa235fa63c5",
+          "contentHash": "5eb447fa05015a2f1cf8a75a461b1a171c2baa1604a416732e51b7b851f2bdd6",
+          "execution": "declarative",
+          "minimumOrca": "1.4.246",
+          "name": "Control Plane Sandboxes",
+          "license": "Apache-2.0",
+          "repository": "https://github.com/controlplane-com/templates",
+          "contributes": [
+            {
+              "kind": "vmRecipes",
+              "name": "recipes/controlplane.json"
+            }
+          ]
         }
       ]
     }

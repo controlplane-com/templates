@@ -75,3 +75,4 @@ variants:
 # under the same secret name. The starting install uses 3.1.0's own default baseline.
 upgradeFrom:
   - version: 3.1.0
+    values: new                     # same values shape; takes 3.2.0's version var after the upgrade

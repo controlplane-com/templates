@@ -75,3 +75,4 @@ variants:
 # own install (single instance), so the HA lockdown is proven on the [ha] variant.
 upgradeFrom:
   - version: 3.1.0
+    values: new                     # same values shape; takes 3.2.0's version var after the upgrade

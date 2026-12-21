@@ -80,7 +80,7 @@ prerequisites:
     keys: [password, database]
     valuesPath: database.credentialsSecretName
     required: true
-    description: Password for the built-in default user and the database to create; no username key. When missing, the workload waits with no logs.
+    description: "Default user's password and the database to create; no username. Missing = waits, no logs. database: letters, digits, _, first char a letter, e.g. app_ + random hex (never bare random)."
   - kind: bucket
     valuesPath: [aws.bucket, gcp.bucket, azure.container, hetzner.bucket]
     required: false

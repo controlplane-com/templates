@@ -159,7 +159,8 @@ Plane has no bootstrap credential: whoever completes `/god-mode` first becomes t
 ```bash
 cpln port-forward {release}-plane 8080:80 --gvc {gvc}
 # open http://localhost:8080/god-mode/ and create the admin, then http://localhost:8080/ for your workspace
-cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 3.0.0 --gvc {gvc} \
+# (after each form submit Plane redirects to the public URL, which is closed until you publish: reopen the localhost URL)
+cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 3.2.0 --gvc {gvc} \
   -f values.yaml --set publicAccess.enabled=true   # the public firewall can take a few minutes to open
 ```
 
@@ -265,7 +266,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 **Stay on PostgreSQL 16:** run the upgrade with the image pinned, and keep `postgres.image: postgres:16` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you (Datastores, PostgreSQL image).
 
 ```bash
-cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 3.0.0 --gvc GVC_NAME \
+cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 3.2.0 --gvc GVC_NAME \
   -f my-values.yaml --set postgres.image=postgres:16
 ```
 

@@ -20,7 +20,7 @@
 | `workload` (standard) `{release}-orchestrator-api` | REST API; coordinates init/import/repair/backup, drives the cron job via the CPLN API |
 | `workload` (cron) `{release}-orchestrator-job` | Does the actual work. **Ships suspended**; `orchestrator.action` selects init/import/health/repair |
 | `workload` (standard) `{release}-ui` | Dashboard. Internal-only unless `orchestrator.ui.publicAccess.allowedCIDRs` lists ranges (3.0.0) |
-| `workload` (cron) `{release}-manticore-backup` | Optional delta/main logical backups to S3 |
+| `workload` (cron) `{release}-manticore-backup` | Optional physical backups of the delta and main tables to S3 |
 | `workload` ×2 (standard + cron) | Optional k6 load-test runner and the controller that scales it 0→N→0 |
 | `volumeset` ×2 | Per-replica `ext4` data volume, plus a `shared` volume used to hand import artifacts between the job and the replicas |
 | `identity` ×3–6 + `policy` ×3–5 | S3 via cloud account; `reveal` on exactly four secrets; `exec.runCronWorkload` so the API can trigger the job |

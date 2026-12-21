@@ -9,7 +9,7 @@ Manticore Search is an open-source full-text search engine. This template deploy
 - **Orchestrator job** (cron) — runs the actual init/import/health/repair actions; ships suspended, triggered on demand
 - **Web UI** (standard) — dashboard for cluster health, imports, backups and repairs; internal-only unless you list the IP ranges that may open it
 - **Volumesets** — one per-replica volume for data and cluster state, plus one shared volume used to hand off import artifacts
-- **Backup job** (cron, optional) — logical delta/main backups to S3
+- **Backup job** (cron, optional) — physical backups of the delta and main tables to S3
 - **Load-test workloads** (optional) — k6 runner plus a cron controller that scales it up and back to zero
 - **Domain** (optional) — serves the Web UI (and its `/api/*` proxy) on a hostname you own
 

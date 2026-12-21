@@ -53,7 +53,7 @@ Also optional: an S3 bucket for files (**Storage setup**) and a backup bucket.
 ```yaml
 location: aws-us-east-1        # the ONE location of your GVC that Directus runs in
 directus:
-  image: directus/directus:12.6.1   # extensions: build FROM this image and set your own (Studio marketplace installs are not persisted)
+  image: directus/directus:12.7.0   # extensions: build FROM this image and set your own (Studio marketplace installs are not persisted)
   # set directus.replicas: 2, redis.enabled: true and postgresHA.enabled: true for near-zero-downtime upgrades and failover
   replicas: 1                  # 1-10; 2+ needs redis.enabled: true
   publicUrl: ""                # empty = canonical endpoint (http://localhost:8055 when private); custom domain with scheme, e.g. https://cms.example.com

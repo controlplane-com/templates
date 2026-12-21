@@ -4,7 +4,7 @@ location: aws-us-east-1
 
 # ─── Directus ─────────────────────────────────────────────────────────────────
 directus:
-  image: directus/directus:12.6.1
+  image: directus/directus:12.7.0
   # 1-10 interchangeable replicas; 2+ needs redis.enabled: true (shared cache, locks, scheduled flows)
   # set directus.replicas: 2, redis.enabled: true and postgresHA.enabled: true for near-zero-downtime upgrades and failover
   replicas: 1

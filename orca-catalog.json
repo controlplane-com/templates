@@ -9,18 +9,18 @@
       "source": {
         "kind": "git",
         "url": "https://github.com/controlplane-com/templates.git",
-        "ref": "main",
-        "path": "orca/versions/1.1.0/plugin"
+        "ref": "jacob/orca-1.2.0",
+        "path": "orca/versions/1.2.0/plugin"
       },
-      "description": "Run each Orca workspace in its own Control Plane sandbox, on the worker the orca template creates.",
+      "description": "Run each Orca workspace in its own Control Plane sandbox, as the identity the orca template creates.",
       "categories": [
         "cloud"
       ],
       "releases": [
         {
-          "version": "1.1.0",
-          "commit": "adbd294e20b2cd3354921bb6a34e7973f11f4c30",
-          "contentHash": "332e272b7aab14ecce93e2168953c7869c281eb56a9dc37cfb645244305ca9d8",
+          "version": "1.2.0",
+          "commit": "3d962c76b5212feabcf3b10729a035c8e69a5205",
+          "contentHash": "11ab3ca2772dce02d3f6779d4fae5bf762ce9e3be7e0882e0132c9d13c3a92f6",
           "execution": "declarative",
           "minimumOrca": "1.4.246",
           "name": "Control Plane Sandboxes",

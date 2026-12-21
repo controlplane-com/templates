@@ -57,4 +57,3 @@ workspaceSandbox:
   cpu: "2"
   memory: 4Gi
   diskGb: 10 # the home volume of each workspace, in GB (at least 10)
-  scaleToZeroDelay: 3600 # seconds without a connection before a workspace's sandbox sleeps (30-3600); the next connection wakes it

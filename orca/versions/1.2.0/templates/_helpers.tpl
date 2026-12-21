@@ -100,10 +100,6 @@
 {{- if and $s.identity (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" (toString $s.identity))) -}}
 {{- fail (printf "orca: workspaceSandbox.identity %q must be the name of an identity in the sandbox GVC (lowercase letters, digits and dashes), not a link" (toString $s.identity)) -}}
 {{- end -}}
-{{- $z := int $s.scaleToZeroDelay -}}
-{{- if or (lt $z 30) (gt $z 3600) -}}
-{{- fail (printf "orca: workspaceSandbox.scaleToZeroDelay must be between 30 and 3600 seconds (got %v)" $s.scaleToZeroDelay) -}}
-{{- end -}}
 {{- if lt (int $s.diskGb) 10 -}}
 {{- fail (printf "orca: workspaceSandbox.diskGb must be at least 10 (got %v)" $s.diskGb) -}}
 {{- end -}}

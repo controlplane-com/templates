@@ -17,5 +17,4 @@ tags: {{- include "orca.tags" . | nindent 4 }}
     orca.controlplane.com/cpu: {{ $s.cpu | quote }}
     orca.controlplane.com/memory: {{ $s.memory | quote }}
     orca.controlplane.com/disk-gb: {{ int $s.diskGb | quote }}
-    orca.controlplane.com/scale-to-zero-delay: {{ int $s.scaleToZeroDelay | quote }}
 {{- end }}

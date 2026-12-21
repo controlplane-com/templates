@@ -62,7 +62,6 @@ ORCA_CPLN_IDENTITY="${ORCA_CPLN_IDENTITY:-}"
 ORCA_CPLN_CPU="${ORCA_CPLN_CPU:-}"
 ORCA_CPLN_MEMORY="${ORCA_CPLN_MEMORY:-}"
 ORCA_CPLN_DISK_GB="${ORCA_CPLN_DISK_GB:-}"
-ORCA_CPLN_SCALE_TO_ZERO_DELAY="${ORCA_CPLN_SCALE_TO_ZERO_DELAY:-}"
 ORCA_CPLN_ORCA_VERSION="${ORCA_CPLN_ORCA_VERSION:-}"
 ORCA_CPLN_PROFILE="${ORCA_CPLN_PROFILE:-}"
 ORCA_CPLN_GIT_TOKEN="${ORCA_CPLN_GIT_TOKEN:-}"
@@ -131,7 +130,6 @@ require_target() {
   ORCA_CPLN_CPU="${ORCA_CPLN_CPU:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/cpu"] // "2"')}"
   ORCA_CPLN_MEMORY="${ORCA_CPLN_MEMORY:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/memory"] // "4Gi"')}"
   ORCA_CPLN_DISK_GB="${ORCA_CPLN_DISK_GB:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/disk-gb"] // "10"')}"
-  ORCA_CPLN_SCALE_TO_ZERO_DELAY="${ORCA_CPLN_SCALE_TO_ZERO_DELAY:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/scale-to-zero-delay"] // "3600"')}"
   log "workspaces run as identity $run_as in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG"
 }
 
@@ -221,16 +219,21 @@ box_json() {
   return 1
 }
 
-# wait_ready <seconds>: until the box's deployment is ready.
+# wait_ready <seconds>: until the box's deployment is ready and the box has stayed up for 15 s.
 wait_ready() {
-  local limit="$1" start ready
+  local limit="$1" start ready boot seen=""
   start="$(date +%s)"
   while :; do
     # A stopped box still reports ready, with a "deactivated" message: wait for ready without one, then
-    # for the dev container to take commands.
+    # for the dev container to take commands. A just-started box can be replaced once more by the
+    # platform, so the box must keep the same boot id across a 15 s wait before it is used.
     ready="$(cpln workload get-deployments "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" -o json --color=false 2>/dev/null \
       | jq -r '[.items[]? | .status.ready == true and ((.status.message // "") | test("deactivated") | not)] | (length > 0 and all)' 2>/dev/null || true)"
-    if [ "$ready" = true ] && box_exec 'true' >/dev/null 2>&1; then return 0; fi
+    boot=""
+    if [ "$ready" = true ]; then boot="$(box_boot)"; fi
+    if [ -n "$boot" ] && [ "$boot" = "$seen" ]; then return 0; fi
+    if [ -n "$boot" ]; then seen="$boot"; sleep 15; continue; fi
+    seen=""
     [ $(( $(date +%s) - start )) -lt "$limit" ] || return 1
     sleep 5
   done
@@ -262,10 +265,19 @@ box_exec() {
 # The prelude of every script that runs as devuser: runuser keeps root's environment, so set the user's.
 as_user="export HOME=$remote_home USER=devuser LOGNAME=devuser PATH=$remote_path NPM_CONFIG_PREFIX=$remote_home/.npm-global; cd \$HOME"
 
+# box_boot: the boot id of the box's VM; empty when the box takes no commands. It changes when the
+# platform replaces the box, which it can do once more shortly after a start.
+box_boot() {
+  local b
+  b="$(box_exec 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | head -n 1 || true)"
+  case "$b" in *-*-*-*-*) printf '%s' "$b" ;; esac
+}
+
 # run_step <name> <timeout seconds> <script> [env json]: run a long script as devuser, detached in the
-# box, and poll until it ends; dumps the end of its log on failure.
+# box, and poll until it ends; dumps the end of its log on failure. Returns 75 when the box was replaced
+# (or stopped taking commands) under it, so the caller can wait and run it again.
 run_step() {
-  local name="$1" limit="$2" script="$3" envs="${4:-}" start rc
+  local name="$1" limit="$2" script="$3" envs="${4:-}" start rc boot0
   [ -n "$envs" ] || envs='{}'
   local launch='set -eu
 d=/tmp/orca-recipe; mkdir -p "$d"; chmod 1777 "$d"
@@ -276,13 +288,17 @@ setsid -f sh -c "runuser -u devuser -- bash $f > $d/$STEP_NAME.log 2>&1; echo \$
   step_env="$(jq -n --arg sc "$script" --arg n "$name" --arg u "$as_user" \
     --arg ex "$(printf '%s' "$envs" | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')" \
     '{STEP_SCRIPT: $sc, STEP_NAME: $n, AS_USER: $u, STEP_EXPORTS: $ex}')"
-  box_exec "$launch" "$step_env" >/dev/null || { log "could not start step $name"; return 1; }
+  boot0="$(box_boot)"
+  [ -n "$boot0" ] && box_exec "$launch" "$step_env" >/dev/null 2>&1 || return 75
   start="$(date +%s)"
   while :; do
     sleep 5
     rc="$(box_exec "cat /tmp/orca-recipe/$name.rc 2>/dev/null || true" 2>/dev/null || true)"
     rc="${rc//[[:space:]]/}"
-    [ -z "$rc" ] || break
+    case "$rc" in
+      ''|*[!0-9]*) [ "$(box_boot)" = "$boot0" ] || return 75 ;;
+      *) break ;;
+    esac
     if [ $(( $(date +%s) - start )) -ge "$limit" ]; then
       log "step $name did not finish within ${limit}s; its log:"
       box_exec "tail -n 40 /tmp/orca-recipe/$name.log" >&2 || true
@@ -329,16 +345,31 @@ node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1],
   || { echo "orca serve printed no recipe JSON" >&2; tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }
 mv "$out.tmp" "$out"'
 
-# start_serve <project root>: (re)starts orca serve in the box and prints the recipe result.
+# start_serve <project root> [pairing address]: (re)starts orca serve in the box and prints the recipe
+# result. The address (the box's endpoint, which never changes) is read from the API when not given.
+# step <name> <timeout seconds> <script> [env json]: run_step, run again (up to 4 times) on a box the
+# platform replaced, after it is ready again; fails on any other failure.
+step() {
+  local try=1 rc
+  while :; do
+    rc=0; run_step "$@" || rc=$?
+    [ "$rc" = 75 ] || return "$rc"
+    [ "$try" -lt 4 ] || { log "sandbox $box kept restarting"; return 1; }
+    log "      sandbox $box restarted; waiting for it and running step $1 again"
+    wait_ready 600 || return 1
+    try=$((try + 1))
+  done
+}
+
 start_serve() {
-  local addr json
-  addr="$(pairing_address)" || die "sandbox $box has no endpoint yet"
-  run_step stop 60 "$remote_stop" || die "could not stop the running orca serve in sandbox $box"
-  run_step serve 180 "$remote_serve" "$(jq -n --arg root "$1" --arg addr "$addr" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')" \
+  local addr="${2:-}" json
+  [ -n "$addr" ] || addr="$(pairing_address)" || die "sandbox $box has no endpoint yet"
+  step stop 60 "$remote_stop" || die "could not stop the running orca serve in sandbox $box"
+  step serve 180 "$remote_serve" "$(jq -n --arg root "$1" --arg addr "$addr" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')" \
     || die "could not start orca serve in sandbox $box"
   json="$(box_exec "cat $remote_home/.orca-recipe.json")" || die "could not read the recipe JSON from sandbox $box"
-  printf '%s' "$json" | jq -c --arg org "$ORCA_CPLN_ORG" --arg gvc "$ORCA_CPLN_SANDBOX_GVC" --arg box "$box" \
-    '. + {schemaVersion: 1, userData: ((.userData // {}) + {provider: "controlplane", kind: "dev", org: $org, gvc: $gvc, box: $box})}' \
+  printf '%s' "$json" | jq -c --arg org "$ORCA_CPLN_ORG" --arg gvc "$ORCA_CPLN_SANDBOX_GVC" --arg box "$box" --arg addr "$addr" \
+    '. + {schemaVersion: 1, userData: ((.userData // {}) + {provider: "controlplane", kind: "dev", org: $org, gvc: $gvc, box: $box, pairingAddress: $addr})}' \
     || die "orca serve printed no usable recipe JSON"
 }
 

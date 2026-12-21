@@ -11,7 +11,6 @@ cpln sandbox dev create --help >/dev/null 2>&1 || die "this cpln CLI has no dev 
 require_target
 command -v git >/dev/null 2>&1 || die "git is not on PATH"
 case "$ORCA_CPLN_DISK_GB" in ''|*[!0-9]*) die "ORCA_CPLN_DISK_GB must be a whole number of GB (10 or more)" ;; esac
-case "$ORCA_CPLN_SCALE_TO_ZERO_DELAY" in ''|*[!0-9]*) die "ORCA_CPLN_SCALE_TO_ZERO_DELAY must be a whole number of seconds (30-3600)" ;; esac
 
 # ─── The repository ───────────────────────────────────────────────────────────
 repo_dir="${ORCA_REPO_PATH:-$PWD}"
@@ -68,7 +67,7 @@ box="$(box_name_for "$instance" "$repo_name")"
 log "[1/4] Creating sandbox $box in $ORCA_CPLN_SANDBOX_GVC (${ORCA_CPLN_CPU} CPU, ${ORCA_CPLN_MEMORY}, ${ORCA_CPLN_DISK_GB} GB home volume)"
 if ! out="$(cpln sandbox dev create --name "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
     --identity "$run_as" --app-port "$orca_port" --cpu "$ORCA_CPLN_CPU" --memory "$ORCA_CPLN_MEMORY" \
-    --initial-capacity "$ORCA_CPLN_DISK_GB" --scale-to-zero-delay "$ORCA_CPLN_SCALE_TO_ZERO_DELAY" \
+    --initial-capacity "$ORCA_CPLN_DISK_GB" --scale-to-zero-delay 3600 \
     --desc "Orca workspace for $repo_name" \
     --tag orca.controlplane.com/workspace=true --tag "orca.controlplane.com/instance=$instance_tag" \
     -o json --color=false 2>&1)"; then
@@ -94,7 +93,8 @@ tmp="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/orca-cpln.XXXXXX")"
 trap 'rm -rf "$tmp"; cleanup' EXIT
 { git -C "$repo_dir" for-each-ref --format='%(refname)' refs/heads refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/HEAD$'; echo HEAD; } \
   | git -C "$repo_dir" bundle create "$tmp/repo.bundle" --stdin 2>/dev/null || die "could not bundle $repo_dir"
-inbox=/tmp/orca-recipe-in
+# On the home volume, so a box the platform replaces right after create keeps the files.
+inbox="$remote_home/.orca-recipe-in"
 box_exec "rm -rf $inbox; mkdir -p $inbox; chmod 700 $inbox" >/dev/null || die "could not prepare sandbox $box for the repository"
 # copy_in <file> <name>: copies a file into the box (as root), up to 3 tries when the proxy refuses it
 # for a passing reason; the copy overwrites, so a retry is safe.
@@ -123,7 +123,7 @@ install_env="$(jq -n --arg v "$orca_version" --arg sum "$orca_sha256" \
   --arg gname "$(git -C "$repo_dir" config user.name 2>/dev/null || true)" --arg gmail "$(git -C "$repo_dir" config user.email 2>/dev/null || true)" \
   --arg cred "$inbox/git-credentials" \
   '{ORCA_VERSION: $v, ORCA_SHA256: $sum, BUNDLE: $bundle, CREDENTIALS: $cred, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
-run_step install 1200 'set -eu
+step install 1200 'set -eu
 srv="$HOME/.orca-server"; tgz=/tmp/orca-recipe/orca-server.tar.gz
 base="https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION"
 curl -fsSL --retry 5 --retry-delay 3 -o "$tgz" "$base/orca-server-linux-x64.tar.gz"

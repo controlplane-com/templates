@@ -262,32 +262,33 @@ steps:
 
   - id: sandboxes
     title: Workspace sandboxes
-    description: Optional Control Plane sandboxes, one per Orca workspace, opened by a recipe on your computer.
+    description: Optional Control Plane dev sandboxes, one per Orca workspace, created by a plugin on your computer.
     rules:
       - rule: oldSelf == null || !oldSelf.workspaceSandbox.enabled || self.workspaceSandbox.enabled
         severity: info
         paths: [workspaceSandbox.enabled]
         message: >-
-          Turning this off deletes the worker and every workspace session on it, with any work not pushed
-          from them.
+          Turning this off deletes the workspace identity, not the workspaces' sandboxes. Delete those
+          workspaces in Orca first.
     sections:
       - id: workspace-sandbox
         title: Per-workspace sandboxes
         toggle: workspaceSandbox.enabled
-        docs: "#per-workspace-sandboxes"
+        docs: "#running-workspaces-in-sandboxes"
         description: >-
-          Creates a worker sandbox in your org's sandbox GVC. With the Control Plane Sandboxes plugin in the
-          Orca desktop app, **Run on → Control Plane sandbox** opens one sandbox session per workspace, each
-          running its own Orca server, isolated by gVisor. The plugin runs on your computer under your own
-          `cpln` login and needs no files in your repositories.
+          Creates the identity Orca workspace sandboxes run as, in your org's sandbox GVC. With the Control
+          Plane Sandboxes plugin in the Orca desktop app, **Run on → Control Plane sandbox** creates one dev
+          sandbox per workspace, with a home volume that keeps the repository, Orca and the agents' logins
+          until the workspace is deleted. The plugin runs on your computer under your own `cpln` login and
+          needs no files in your repositories.
         fields:
           - type: note
             text: >-
               After install, add the Control Plane plugin catalog in Orca once per computer, as the README's
               **Per-workspace sandboxes** section describes; it needs bash, git, jq and `cpln` CLI 3.20.0 or
               later on your computer (macOS or Linux). Projects need a Git remote, and agents push with a
-              GitHub token you set on your computer. A running workspace keeps the worker awake and billed;
-              suspend or delete workspaces you are not using. Workspaces always have internet access.
+              GitHub token you set on your computer. A workspace's sandbox runs and is billed until you suspend
+              or delete the workspace. Workspaces always have internet access.
           - path: workspaceSandbox.gvc
             type: string
             label: Sandbox GVC
@@ -299,38 +300,29 @@ steps:
               `oci-us-ashburn-1`). `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name.
           - path: workspaceSandbox.identity
             type: string
-            label: Worker identity
+            label: Workspace identity
             pattern: '^[a-z][a-z0-9-]*[a-z0-9]$'
             patternMessage: Use the identity's name only, lowercase letters, digits and dashes.
             description: >-
-              An existing identity in the sandbox GVC for the worker to run as. Empty, the template creates one with
-              no access. Workers bound to the same identity share sessions and scaling, so give Orca its own.
-          - path: workspaceSandbox.maxWorkspaces
+              An existing identity in the sandbox GVC for the workspaces to run as, with the access you want
+              workspace code to have. Empty, they run as an identity the template creates, with no access.
+          - path: workspaceSandbox.cpu
+            type: string
+            label: CPU per workspace
+            required: true
+            suggestions: ["1", "2", "4"]
+          - path: workspaceSandbox.memory
+            type: string
+            label: Memory per workspace
+            required: true
+            suggestions: [2Gi, 4Gi, 8Gi]
+          - path: workspaceSandbox.diskGb
             type: integer
-            label: Workspaces at once
+            label: Home volume per workspace (GB)
             required: true
-            min: 1
-            max: 500
-            suggestions: [1, 2, 4]
-            description: >-
-              A full worker refuses new workspaces. Each needs the recipe's session memory (3072 MB by default)
-              plus 256 MB of the worker's memory.
-          - path: workspaceSandbox.scaleToZeroDelay
-            type: integer
-            label: Idle time before the worker sleeps (seconds)
-            required: true
-            min: 30
-            max: 3600
-            advanced: true
-            suggestions: [300, 900, 3600]
-          - path: workspaceSandbox.worker
-            type: resources
-            label: Worker resources
-            required: true
-            advanced: true
-            description: One worker holds every workspace. Orgs with a 4 GiB per-workload quota use 4Gi with one workspace.
-            cpu: { min: 250m }
-            memory: { min: 512Mi }
+            min: 10
+            suggestions: [10, 20, 50]
+            description: Applies to workspaces created afterwards, like the CPU and memory.
         rules:
           - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.gvc != ''"
             mirrors: orca.validateSandbox
@@ -340,34 +332,39 @@ steps:
             rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.gvc != context.gvc"
             mirrors: orca.validateSandbox
             paths: [workspaceSandbox.gvc]
-            message: Name your org's sandbox GVC, not the GVC Orca is installed in; a worker sandbox runs only in the sandbox GVC.
+            message: Name your org's sandbox GVC, not the GVC Orca is installed in; sandboxes run only in the sandbox GVC.
           - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.identity == '' || self.workspaceSandbox.identity.matches('^[a-z][a-z0-9-]*[a-z0-9]$')"
             mirrors: orca.validateSandbox
             paths: [workspaceSandbox.identity]
             message: Name an identity in the sandbox GVC, not a link.
-          - rule: "!self.workspaceSandbox.enabled || (self.workspaceSandbox.maxWorkspaces >= 1 && self.workspaceSandbox.maxWorkspaces <= 500)"
+          - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.diskGb >= 10"
             mirrors: orca.validateSandbox
-            paths: [workspaceSandbox.maxWorkspaces]
-            message: Use between 1 and 500 workspaces.
-          - rule: "!self.workspaceSandbox.enabled || (self.workspaceSandbox.scaleToZeroDelay >= 30 && self.workspaceSandbox.scaleToZeroDelay <= 3600)"
+            paths: [workspaceSandbox.diskGb]
+            message: Use at least 10 GB.
+          - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.cpu.matches('^[0-9]+([.][0-9]+)?m?$')"
             mirrors: orca.validateSandbox
-            paths: [workspaceSandbox.scaleToZeroDelay]
-            message: Use between 30 and 3600 seconds.
-          - rule: >-
-              !self.workspaceSandbox.enabled ||
-              (self.workspaceSandbox.maxWorkspaces * 3328 + 128) * 1048576 <= memoryBytes(self.workspaceSandbox.worker.memory)
+            paths: [workspaceSandbox.cpu]
+            message: Use a CPU quantity, such as 2 or 1500m.
+          - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.memory.matches('^[0-9]+(Mi|Gi)$')"
             mirrors: orca.validateSandbox
-            paths: [workspaceSandbox.maxWorkspaces]
-            message: >-
-              The worker's memory cannot hold this many workspaces: each takes the recipe's 3072 MB plus 256 MB,
-              and the worker keeps 128 MB. Raise the worker's memory (Advanced) or lower this.
-          - when: oldSelf != null && oldSelf.workspaceSandbox.enabled && self.workspaceSandbox.enabled
-            rule: >-
-              self.workspaceSandbox.worker.cpu == oldSelf.workspaceSandbox.worker.cpu &&
-              self.workspaceSandbox.worker.memory == oldSelf.workspaceSandbox.worker.memory &&
-              self.workspaceSandbox.maxWorkspaces == oldSelf.workspaceSandbox.maxWorkspaces
+            paths: [workspaceSandbox.memory]
+            message: Use a memory quantity in Mi or Gi, such as 4Gi.
+          - when: oldSelf != null && has(oldSelf.workspaceSandbox) && has(oldSelf.workspaceSandbox.enabled) && oldSelf.workspaceSandbox.enabled && self.workspaceSandbox.enabled
+            rule: "oldSelf == null || !has(oldSelf.workspaceSandbox) || !has(oldSelf.workspaceSandbox.maxWorkspaces)"
             severity: info
-            paths: [workspaceSandbox.worker]
+            paths: [workspaceSandbox.enabled]
             message: >-
-              Changing the worker restarts it, which ends every workspace session on it. Push work from the
-              workspaces first.
+              1.2.0 gives each workspace its own sandbox in place of the shared worker. This upgrade deletes the
+              worker and every 1.1.0 workspace on it: push their work and delete those workspaces in Orca
+              first, then update the Control Plane Sandboxes plugin.
+
+migrations:
+  - fromVersions: "<1.2.0"
+    from: workspaceSandbox.maxWorkspaces
+    note: Each workspace now gets its own sandbox, so there is no limit to set; size them under Workspace sandboxes.
+  - fromVersions: "<1.2.0"
+    from: workspaceSandbox.scaleToZeroDelay
+    note: Removed with the shared worker; a workspace's sandbox runs until you suspend or delete the workspace.
+  - fromVersions: "<1.2.0"
+    from: workspaceSandbox.worker
+    note: The shared worker is gone; set each workspace's CPU and memory under Workspace sandboxes.

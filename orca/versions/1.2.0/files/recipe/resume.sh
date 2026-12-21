@@ -17,4 +17,4 @@ if [ "$(printf '%s' "$current" | jq -r '.spec.defaultOptions.suspend // false')"
   log "started sandbox $box"
 fi
 wait_ready 600 || die "sandbox $box did not become ready within 10 minutes"
-start_serve "$project_root"
+start_serve "$project_root" "$(payload_get "$payload" '.recipeResult.userData.pairingAddress')"

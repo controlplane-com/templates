@@ -15,7 +15,6 @@ directus
 docmost
 documenso
 duckdb
-elasticsearch
 ess
 fusionauth
 ghost
@@ -35,9 +34,7 @@ librechat
 listmonk
 litellm
 logto
-manticore
 mattermost
-meilisearch
 metabase
 mimir
 minio
@@ -50,14 +47,12 @@ ollama
 open-webui
 openbao
 openclaw
-opensearch
 otel-collector
 plane
 plausible
 polaris
 prometheus
 qscs
-searxng
 seaweedfs
 secret-env-var-syncer
 sftpgo

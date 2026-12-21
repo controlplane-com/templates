@@ -3,7 +3,7 @@ name: clickhouse
 description: Fast, open source column-oriented database management system
 
 type: application
-version: 3.2.0
+version: 3.2.1
 appVersion: "25.10"
 
 annotations:

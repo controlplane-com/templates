@@ -259,9 +259,9 @@ steps:
           GVC_NAME`, then update your clients: the server writes the password into `users.xml` at every start,
           and updating a secret does not restart the workload by itself. `ALTER USER` cannot change it, because
           `default` is defined in `users.xml`. Keep `database` unchanged: the server
-          creates that database at start when it does not exist. The startup script puts `database` unquoted
-          into SQL, so use a bare identifier such as `mydatabase`, and writes the password unescaped into the
-          XML configuration, so keep `<` and `&` out of it.
+          creates that database at start when it does not exist. `database` may use letters, digits and `_`
+          in any order and is kept exactly as written. The startup script writes the password unescaped into
+          the XML configuration, so keep `<` and `&` out of it.
         docs: "#prerequisites"
         ref:
           kind: secret

@@ -91,6 +91,7 @@ read cache — or, **from 3.1.0, `provider: local`: all data on the server volum
   clients. The startup script regenerates `users.xml` with `<password>${CLICKHOUSE_PASSWORD}</password>` on
   **every** start, so the new value applies at the redeploy; `ALTER USER` cannot change a user defined in
   `users.xml` (a `cpln://` secret rotation does **not** redeploy by itself).
+- **3.2.1: the database name is quoted.** 3.2.0 and earlier put `database` unquoted into `CREATE DATABASE` (both modes), into the `system.databases` lookup and into `<default_database>` in the cluster XML, so a name starting with a digit failed. From 3.2.1 the start script quotes it as an identifier (backticks), as a string and as XML (`ch_ident`/`ch_str`/`xml_esc`): letters, digits and `_` in any order, kept as written. CI's baseline uses `9Db_e2e` (check `database-name-exact`).
 - **An identity's cloud binding is never removed once set** (the API merges on update), so switching
   `provider` on an existing release leaves the old cloud-account binding attached. Switch providers with a
   fresh install.

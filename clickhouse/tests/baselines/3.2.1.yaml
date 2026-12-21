@@ -1,0 +1,34 @@
+# clickhouse 3.2.1 single node with provider: local — table data on the server volumeset, no bucket, so
+# CI needs no cloud account. One location with one replica (no Keeper), at the chart's default sizes. The
+# credentials secret is a prerequisite CI creates. The bucket providers need a cloud bucket and account in
+# the CI org and are not part of this baseline.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  chpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      password: "{gen.chpw}"
+      database: "9Db_e2e"
+
+vars:
+  ch_password: "{gen.chpw}"
+  ch_db: "9Db_e2e"
+
+values:
+  provider: local
+  locations:
+    - name: aws-us-east-1
+      replicas: 1
+  database:
+    credentialsSecretName: "{secrets.creds.name}"
+
+# The database name starts with a digit and mixes case: the version quotes it, so it is created and
+# found under exactly that name. 3.2.0 is the previous version (same values); its own baseline
+# installs it with an ordinary name, and the upgrade must keep that database and its rows.
+upgradeFrom:
+  - version: 3.2.0

@@ -22,7 +22,7 @@ This template does not create a GVC.
 - **Recommended for each Kafka Connect group: a REST API users secret** (`rest_auth_secret`, see [Kafka Connect REST API authentication](#kafka-connect-rest-api-authentication)). Without it the REST API has no authentication.
 - **With `kafka_connectors[].secrets`: those secrets**, created before install (by hand or synced by the ESS template), and `rest_auth_secret`, which is then required. See [Connector credentials](#connector-credentials).
 
-Public listener access needs a domain you control and a dedicated load balancer on the GVC. Backups need a bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account).
+Public listener access needs a domain you control and a dedicated load balancer on the GVC.
 
 ### Credentials
 

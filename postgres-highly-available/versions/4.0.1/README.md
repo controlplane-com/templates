@@ -21,7 +21,7 @@ cpln secret create-dictionary --name my-postgres-ha-credentials \
   --entry database=mydb
 ```
 
-Set `config.credentialsSecretName` to the name you used. `database` is used unquoted when the cluster creates the database: use lowercase letters, digits and `_`, starting with a letter or `_` (at most 63 characters). If you generate it, use a fixed prefix plus a random suffix (for example `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
+Set `config.credentialsSecretName` to the name you used. `database` may use letters, digits and `_` in any order (it may start with a digit), up to 63 characters. It is used exactly as written, capitals included, so clients connect with the same spelling.
 
 **If the secret does not exist at install time, the deployment wedges silently.** `cpln logs` returns **zero lines** — the container never starts, so it has nothing to log. The one place the reason appears is `status.versions[].message`:
 
@@ -752,7 +752,7 @@ A WAL-G restore creates a new cluster from the backups: install a second release
          targetTime: "" # optional, e.g. "2026-11-23 15:30:00+00"; empty replays all archived WAL
    ```
    ```sh
-   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/4.0.0 --gvc GVC_NAME --dependency-update -f restore-values.yaml
+   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/4.0.1 --gvc GVC_NAME --dependency-update -f restore-values.yaml
    ```
    The first member restores and promotes (on the PostgreSQL major the backup was taken on); the others copy it from that member. The restore setting is used only when the cluster is created, so later upgrades of the new release ignore it.
 3. Wait for one leader and two streaming replicas:
@@ -779,7 +779,7 @@ A single PostgreSQL workload whose data is on a volume set (`ext4` or `xfs`) in 
      capacity: 500 # the adopted volume set's size in GiB; it sizes WAL retention
    ```
    ```sh
-   cpln helm install RELEASE_NAME ./postgres-highly-available/versions/4.0.0 --gvc GVC_NAME --dependency-update -f adopt-values.yaml
+   cpln helm install RELEASE_NAME ./postgres-highly-available/versions/4.0.1 --gvc GVC_NAME --dependency-update -f adopt-values.yaml
    ```
    Until the platform has released the volume set from the deleted workload, the deployment reports `storage resources awaiting cleanup under a different bindingId`; it then continues on its own.
 5. Wait for one leader and two streaming replicas:

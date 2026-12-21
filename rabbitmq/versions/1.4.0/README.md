@@ -4,7 +4,7 @@ RabbitMQ is a message broker that queues, routes and delivers messages between y
 
 ## Architecture
 
-- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:3-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
+- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:3.13.7-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
 - **Volume set** — persistent storage mounted at `/var/lib/rabbitmq` holding the message store, queue definitions, the user database and the Erlang cookie.
 - **Config secret** — an `opaque` secret rendered into `/etc/rabbitmq/rabbitmq.conf` carrying the AMQP listener port.
 - **Identity + policy** — a workload identity granted `reveal` on exactly the config secret and your credentials secret, and nothing else.
@@ -34,7 +34,7 @@ credentialsSecretName: my-rabbitmq-credentials  # dictionary secret with `userna
 **Image**:
 ```yaml
 image:
-  repository: rabbitmq:3-management
+  repository: rabbitmq:3.13.7-management
 ```
 
 **Resources** — CPU and memory limits for the broker:

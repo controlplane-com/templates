@@ -1,5 +1,5 @@
 image:
-  repository: rabbitmq:3-management
+  repository: rabbitmq:3.13.7-management
 
 # ─── Credentials ──────────────────────────────────────────────────────────────
 # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.

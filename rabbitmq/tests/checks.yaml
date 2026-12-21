@@ -82,3 +82,16 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: pinned-version
+    description: The broker runs the pinned RabbitMQ release, 3.13.7, not whatever a floating tag points to.
+    since: 1.4.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: rabbitmq-diagnostics -q server_version
+    expect:
+      stdout: "^3\\.13\\.7$"
+    retries: 6
+    retryDelaySeconds: 15

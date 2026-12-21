@@ -1,89 +1,21 @@
 {{- if .Values.workspaceSandbox.enabled }}
 {{- $s := .Values.workspaceSandbox }}
-# The worker runs in the org's sandbox GVC, not the install GVC: every sandbox must live there. The
-# bundled recipe (files/recipe), run by the Orca desktop app under the user's own cpln login, opens one
-# session per Orca workspace on it, so the chart grants nothing to anyone.
-{{- if not $s.identity }}
+# The identity every Orca workspace sandbox runs as. It lives in the org's sandbox GVC, where every
+# sandbox must run. The Control Plane Orca plugin, run by the Orca desktop app under the user's own cpln
+# login, finds it by the workspace-defaults tag, reads the box size from the tags beside it and creates
+# one dev sandbox per Orca workspace with it, so the chart creates no sandbox and grants nothing to anyone.
+# The identity has no access: grant it (or the one named by workspaceSandbox.identity) what workspace code
+# may reach (README, "Per-workspace sandboxes").
 kind: identity
 name: {{ include "orca.ws.name" . }}
-description: Orca workspace sandbox worker (keeps the worker out of the org's unbound sandbox pool)
+description: Orca workspace sandboxes (one dev sandbox per Orca workspace runs as this identity)
 gvc: {{ $s.gvc }}
 tags: {{- include "orca.tags" . | nindent 4 }}
----
-{{- end }}
-kind: workload
-name: {{ include "orca.ws.name" . }}
-description: Orca workspace sandboxes (one session per Orca workspace)
-gvc: {{ $s.gvc }}
-tags: {{- include "orca.tags" . | nindent 4 }}
-    # The Control Plane recipe finds this worker by this tag when no ORCA_CPLN_WORKER is set.
-    orca.controlplane.com/workspace-worker: "true"
-spec:
-  type: stateful
-  identityLink: //gvc/{{ $s.gvc }}/identity/{{ $s.identity | default (include "orca.ws.name" .) }}
-  containers:
-    - name: dev
-      image: build.cpln.io/public/agentbox-base:v1
-      cpu: {{ $s.worker.cpu | quote }}
-      memory: {{ $s.worker.memory | quote }}
-      # Filled in by the platform for every worker sandbox; declared so the stored spec matches the chart.
-      # DEVBOXD_TOKEN (from the server-generated spec.sandbox.token) is left to the server.
-      env:
-        - name: APP_PORT
-          value: "8080"
-        - name: DEVBOXD_MAX_SESSIONS
-          value: {{ int $s.maxWorkspaces | quote }}
-      ports:
-        - number: 49983
-          protocol: http
-      metrics:
-        path: /metrics
-        port: 49984
-      readinessProbe:
-        httpGet:
-          path: /_health
-          port: 49983
-          scheme: HTTP
-        initialDelaySeconds: 1
-        periodSeconds: 5
-        failureThreshold: 20
-        successThreshold: 1
-        timeoutSeconds: 1
-      volumes:
-        - path: /home/devuser
-          uri: cpln://volumeset/{{ include "orca.ws.name" . }}-state
-  defaultOptions:
-    autoscaling:
-      maxConcurrency: 0
-      maxScale: 1
-      metric: concurrency
-      minScale: 1
-      scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
-      target: 95
-    capacityAI: false
-    timeoutSeconds: 5
-  firewallConfig:
-    external:
-      # Inbound: the Orca client reaches each workspace on its public session preview, where the pairing
-      # code (end-to-end encrypted, device-bound) is the credential.
-      inboundAllowCIDR:
-        - 0.0.0.0/0
-      inboundBlockedCIDR: []
-      # Outbound: workspaces download Orca and the agent CLIs, clone and push repositories and call
-      # the agents' model APIs.
-      outboundAllowCIDR:
-        - 0.0.0.0/0
-      outboundAllowHostname: []
-      outboundBlockedCIDR: []
-  sandbox:
-    type: worker
-    appPort: 8080
-    scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
-    volume:
-      initialCapacity: 10
-    scaling:
-      maxSessions: {{ int $s.maxWorkspaces }}
-      minWorkers: 1
-      maxWorkers: 1
-      idleDeleteDelay: 300
+    orca.controlplane.com/workspace-defaults: "true"
+    # The identity the boxes run as: workspaceSandbox.identity when set, else this one.
+    orca.controlplane.com/run-as: {{ $s.identity | default (include "orca.ws.name" .) | quote }}
+    orca.controlplane.com/cpu: {{ $s.cpu | quote }}
+    orca.controlplane.com/memory: {{ $s.memory | quote }}
+    orca.controlplane.com/disk-gb: {{ int $s.diskGb | quote }}
+    orca.controlplane.com/scale-to-zero-delay: {{ int $s.scaleToZeroDelay | quote }}
 {{- end }}

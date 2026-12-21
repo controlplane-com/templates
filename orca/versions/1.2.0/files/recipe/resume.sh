@@ -1,27 +1,20 @@
 #!/usr/bin/env bash
-# Orca recipe `resume` for Control Plane sandboxes: wakes the worker, starts orca serve in the
-# workspace's session again, extends the session's deadline and prints fresh recipe JSON.
+# Orca recipe `resume` for Control Plane sandboxes: starts the workspace's dev sandbox again, starts
+# orca serve in it and prints fresh recipe JSON. It also brings back a box that restarted on its own.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 payload="$(cat)"
-session="$(payload_get "$payload" '.recipeResult.userData.session')"
 project_root="$(payload_get "$payload" '.recipeResult.projectRoot')"
-[ -n "$session" ] && [ -n "$project_root" ] || die "no recipeResult.userData.session or projectRoot in the lifecycle payload"
+[ -n "$project_root" ] || die "no recipeResult.projectRoot in the lifecycle payload"
 use_recorded "$payload"
-rc=0; current="$(session_json "$session")" || rc=$?
-[ "$rc" != 3 ] || die "session $session no longer exists (it expired or was deleted); delete this workspace in Orca and create a new one"
+[ "$recorded" = 1 ] || die "this workspace has no recorded sandbox (orca 1.1.0 made it, or its create failed); delete it in Orca and create a new one"
+rc=0; current="$(box_json)" || rc=$?
+[ "$rc" != 3 ] || die "sandbox $box no longer exists; delete this workspace in Orca and create a new one"
 [ "$rc" = 0 ] || exit 1
-pairing_address="$(pairing_address_for "$current")" || die "session $session has no preview URL for port $orca_port"
-case "$ORCA_CPLN_TIMEOUT_HOURS" in ''|*[!0-9]*) die "ORCA_CPLN_TIMEOUT_HOURS must be a whole number of hours" ;; esac
-if [ "$ORCA_CPLN_TIMEOUT_HOURS" -gt 0 ] && [ "$ORCA_CPLN_TIMEOUT_HOURS" -le 168 ]; then
-  jq -n --argjson t "$(( ORCA_CPLN_TIMEOUT_HOURS * 3600 ))" '{timeoutSeconds: $t}' \
-    | cpln_rest patch "$(sessions_path)/$session" --file - >/dev/null \
-    || log "could not extend the deadline of session $session; it keeps its old one"
+if [ "$(printf '%s' "$current" | jq -r '.spec.defaultOptions.suspend // false')" = true ]; then
+  out="$(cpln sandbox dev start "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" 2>&1)" || { printf '%s\n' "$out" >&2; die "could not start sandbox $box"; }
+  log "started sandbox $box"
 fi
-# A serve that is still running (resume after a failed suspend) is stopped first: one server per profile.
-run_remote "$session" "1000:1000" 25 "$remote_stop" >&2 || die "could not stop the running orca serve in session $session"
-serve_env="$(jq -n --arg root "$project_root" --arg addr "$pairing_address" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')"
-run_step "$session" "1000:1000" serve 180 "$remote_serve" "$serve_env"
-recipe_json="$(run_remote "$session" "1000:1000" 10 'cat "$HOME/.orca-recipe.json"')" || die "could not read the recipe JSON from session $session"
-emit_result "$recipe_json" "$session"
+wait_ready 600 || die "sandbox $box did not become ready within 10 minutes"
+start_serve "$project_root"

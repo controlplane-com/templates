@@ -12,7 +12,7 @@
 {{- printf "%s-orca-identity" .Release.Name }}
 {{- end }}
 
-{{/* Workspace sandbox: the worker (and its identity, when none is given) live in the org's sandbox GVC. */}}
+{{/* Workspace sandboxes: the identity they run as lives in the org's sandbox GVC. */}}
 {{- define "orca.ws.name" -}}
 {{- printf "%s-orca-ws" .Release.Name }}
 {{- end }}
@@ -35,16 +35,6 @@
 {{- int (mulf (float64 $v) 1000) -}}
 {{- end -}}
 {{- end }}
-
-{{/* Memory quantity in MiB for Mi/Gi values; 0 for any other unit (the guard then skips). */}}
-{{- define "orca.mebibytes" -}}
-{{- $v := toString . -}}
-{{- if regexMatch "^[0-9]+Gi$" $v -}}{{- mul (int (trimSuffix "Gi" $v)) 1024 -}}
-{{- else if regexMatch "^[0-9]+Mi$" $v -}}{{- int (trimSuffix "Mi" $v) -}}
-{{- else -}}0
-{{- end -}}
-{{- end }}
-
 
 {{/* Validation */}}
 
@@ -105,22 +95,23 @@
 {{- fail (printf "orca: workspaceSandbox.gvc %q must be a GVC name (lowercase letters, digits and dashes), not a link" (toString $s.gvc)) -}}
 {{- end -}}
 {{- if eq (toString $s.gvc) (toString .Values.global.cpln.gvc) -}}
-{{- fail "orca: workspaceSandbox.gvc must be your org's sandbox GVC, not the GVC Orca is installed in: a worker sandbox runs only in the sandbox GVC" -}}
+{{- fail "orca: workspaceSandbox.gvc must be your org's sandbox GVC, not the GVC Orca is installed in: sandboxes run only in the sandbox GVC" -}}
 {{- end -}}
 {{- if and $s.identity (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" (toString $s.identity))) -}}
 {{- fail (printf "orca: workspaceSandbox.identity %q must be the name of an identity in the sandbox GVC (lowercase letters, digits and dashes), not a link" (toString $s.identity)) -}}
-{{- end -}}
-{{- $n := int $s.maxWorkspaces -}}
-{{- if or (lt $n 1) (gt $n 500) -}}
-{{- fail (printf "orca: workspaceSandbox.maxWorkspaces must be between 1 and 500 (got %v)" $s.maxWorkspaces) -}}
 {{- end -}}
 {{- $z := int $s.scaleToZeroDelay -}}
 {{- if or (lt $z 30) (gt $z 3600) -}}
 {{- fail (printf "orca: workspaceSandbox.scaleToZeroDelay must be between 30 and 3600 seconds (got %v)" $s.scaleToZeroDelay) -}}
 {{- end -}}
-{{- $wm := int (include "orca.mebibytes" $s.worker.memory) -}}
-{{- if and (gt $wm 0) (gt (add (mul $n 3328) 128) $wm) -}}
-{{- fail (printf "orca: workspaceSandbox.worker.memory (%s) cannot hold %d workspaces: each takes the recipe's 3072 MB plus 256 MB, and the worker keeps 128 MB, so it needs at least %d Mi. Raise worker.memory or lower maxWorkspaces." (toString $s.worker.memory) $n (add (mul $n 3328) 128)) -}}
+{{- if lt (int $s.diskGb) 10 -}}
+{{- fail (printf "orca: workspaceSandbox.diskGb must be at least 10 (got %v)" $s.diskGb) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+(\\.[0-9]+)?m?$" (toString $s.cpu)) -}}
+{{- fail (printf "orca: workspaceSandbox.cpu %q must be a CPU quantity, such as 2 or 1500m" (toString $s.cpu)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9]+(Mi|Gi)$" (toString $s.memory)) -}}
+{{- fail (printf "orca: workspaceSandbox.memory %q must be a memory quantity in Mi or Gi, such as 4Gi" (toString $s.memory)) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

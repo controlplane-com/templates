@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Orca recipe `create` for Control Plane sandboxes: opens a session on the worker, installs Orca
-# and the agent CLIs in it, checks out this repository from a git bundle (unpushed commits included,
-# no git token needed to send it; ORCA_CPLN_GIT_TOKEN lets agents pull and push), starts orca serve and prints one recipe-result JSON object.
+# Orca recipe `create` for Control Plane sandboxes: creates the workspace's own dev sandbox (a box with
+# a home volume), installs Orca in it, checks out this repository from a git bundle (unpushed commits
+# included, no git token needed to send it; ORCA_CPLN_GIT_TOKEN lets agents pull and push), starts
+# orca serve and prints one recipe-result JSON object.
 set -euo pipefail
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
+cpln sandbox dev create --help >/dev/null 2>&1 || die "this cpln CLI has no dev sandboxes; update it (npm install -g @controlplane/cli)"
 require_target
 command -v git >/dev/null 2>&1 || die "git is not on PATH"
-cp_help="$(cpln cp --help 2>&1 || true)"
-case "$cp_help" in *--session*) ;; *) die "this cpln CLI cannot copy files into a sandbox session; update it (npm install -g @controlplane/cli)" ;; esac
-case "$ORCA_CPLN_RUNTIME" in runsc|runc) ;; *) die "ORCA_CPLN_RUNTIME must be runsc or runc, not $ORCA_CPLN_RUNTIME" ;; esac
-case "$ORCA_CPLN_MEMORY_MB" in ''|*[!0-9]*) die "ORCA_CPLN_MEMORY_MB must be a whole number of MB" ;; esac
-case "$ORCA_CPLN_TIMEOUT_HOURS" in ''|*[!0-9]*) die "ORCA_CPLN_TIMEOUT_HOURS must be a whole number of hours (0 = no deadline)" ;; esac
-[ "$ORCA_CPLN_TIMEOUT_HOURS" -le 168 ] || die "ORCA_CPLN_TIMEOUT_HOURS may be at most 168 (7 days)"
+case "$ORCA_CPLN_DISK_GB" in ''|*[!0-9]*) die "ORCA_CPLN_DISK_GB must be a whole number of GB (10 or more)" ;; esac
+case "$ORCA_CPLN_SCALE_TO_ZERO_DELAY" in ''|*[!0-9]*) die "ORCA_CPLN_SCALE_TO_ZERO_DELAY must be a whole number of seconds (30-3600)" ;; esac
 
 # ─── The repository ───────────────────────────────────────────────────────────
 repo_dir="${ORCA_REPO_PATH:-$PWD}"
@@ -63,94 +61,69 @@ orca_version="${orca_version#v}"; orca_version="${orca_version:-$default_orca_ve
 [[ "$orca_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not an Orca release number: $orca_version"
 orca_sha256="$(known_sha256 "$orca_version")"
 
-# ─── The session ──────────────────────────────────────────────────────────────
+# ─── The box ──────────────────────────────────────────────────────────────────
 instance="${ORCA_VM_INSTANCE_ID:-manual-$(date +%s)-$RANDOM}"
-body="$(jq -n --arg name "$(session_base_for "$instance")" --arg image "$ORCA_CPLN_IMAGE" \
-  --arg runtime "$ORCA_CPLN_RUNTIME" --argjson mem "$ORCA_CPLN_MEMORY_MB" \
-  --argjson timeout "$(( ORCA_CPLN_TIMEOUT_HOURS * 3600 ))" --argjson port "$orca_port" \
-  --arg home "$remote_home" --arg path "$remote_path" --arg instance "$instance" \
-  '{name: $name, image: $image, runtime: $runtime, user: "1000:1000", ports: [$port], preview: "public",
-    limits: {memoryMb: $mem}, timeoutSeconds: $timeout,
-    envs: {HOME: $home, PATH: $path, NPM_CONFIG_PREFIX: ($home + "/.npm-global")},
-    metadata: {app: "orca", instance: $instance}}')"
-log "[1/5] Opening a session on $ORCA_CPLN_WORKER ($ORCA_CPLN_SANDBOX_GVC, $ORCA_CPLN_RUNTIME, $ORCA_CPLN_IMAGE, ${ORCA_CPLN_MEMORY_MB} MB)"
-# instance_session: the session this workspace already has, as the API lists it; empty when none.
-# A create whose answer times out (the CLI gives up after 30 s) has often opened the session anyway.
-instance_session() {
-  cpln_rest get "$(sessions_path)" 2>/dev/null \
-    | jq -c --arg i "$instance" '[(.sessions // .items // [])[] | select(.metadata.instance == $i and ((.endReason // .status.endReason // "") == ""))] | first // empty' 2>/dev/null || true
-}
-if ! created="$(printf '%s' "$body" | cpln_rest post "$(sessions_path)" --file - 2>&1)"; then
-  failure="$created"; created=""
-  for _ in 1 2 3 4 5 6; do
-    created="$(instance_session)"
-    [ -z "$created" ] || break
-    sleep 5
-  done
-  if [ -n "$created" ]; then
-    log "      this workspace already has session $(printf '%s' "$created" | jq -r .name) (an earlier try opened it); using it"
+instance_tag="$(sha256_hex "$instance" | cut -c1-32)"
+box="$(box_name_for "$instance" "$repo_name")"
+log "[1/4] Creating sandbox $box in $ORCA_CPLN_SANDBOX_GVC (${ORCA_CPLN_CPU} CPU, ${ORCA_CPLN_MEMORY}, ${ORCA_CPLN_DISK_GB} GB home volume)"
+if ! out="$(cpln sandbox dev create --name "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
+    --identity "$run_as" --app-port "$orca_port" --cpu "$ORCA_CPLN_CPU" --memory "$ORCA_CPLN_MEMORY" \
+    --initial-capacity "$ORCA_CPLN_DISK_GB" --scale-to-zero-delay "$ORCA_CPLN_SCALE_TO_ZERO_DELAY" \
+    --desc "Orca workspace for $repo_name" \
+    --tag orca.controlplane.com/workspace=true --tag "orca.controlplane.com/instance=$instance_tag" \
+    -o json --color=false 2>&1)"; then
+  # A create whose answer timed out has often made the box anyway; an earlier try of this workspace too.
+  existing="$(cpln_retry cpln workload get "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" -o json --color=false 2>/dev/null \
+    | jq -r --arg t "$instance_tag" 'select(.tags["orca.controlplane.com/instance"] == $t) | .name' 2>/dev/null || true)"
+  if [ "$existing" = "$box" ]; then
+    log "      this workspace already has sandbox $box (an earlier try made it); using it"
   else
-    printf '%s\n' "$failure" >&2
-    case "$failure" in
-      *429*|*"worker is full"*) die "the worker is full (a suspended workspace still holds its slot): destroy a workspace, or raise workspaceSandbox.maxWorkspaces (and worker.memory) in the orca release" ;;
-    esac
-    die "could not open a session on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (org $ORCA_CPLN_ORG)"
+    printf '%s\n' "$out" >&2
+    die "could not create sandbox $box in $ORCA_CPLN_SANDBOX_GVC (org $ORCA_CPLN_ORG)"
   fi
 fi
-session="$(printf '%s' "$created" | jq -r '.name // empty')"
-[ -n "$session" ] || { printf '%s\n' "$created" >&2; die "the session answer has no name"; }
 ok=0
-cleanup() { [ "$ok" = 1 ] || { log "create failed; deleting session $session"; delete_session "$session" || true; }; }
+cleanup() { [ "$ok" = 1 ] || { log "create failed; deleting sandbox $box"; delete_box || true; }; }
 trap cleanup EXIT
-workspace="$(printf '%s' "$created" | jq -r '.workspace // empty')"
-pairing_address="$(pairing_address_for "$created")" || die "the session answer has no preview URL for port $orca_port"
+wait_ready 600 || die "sandbox $box did not become ready within 10 minutes"
 
-log "[2/5] Installing ${ORCA_CPLN_APT_PACKAGES:-no packages}"
-run_step "$session" "0:0" packages 900 'set -eu
-if [ -n "$APT_PACKAGES" ]; then
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  # shellcheck disable=SC2086
-  apt-get install -y -qq --no-install-recommends $APT_PACKAGES
-fi
-mkdir -p "$HOME/work" && chown 1000:1000 "$HOME/work"' \
-  "$(jq -n --arg p "$ORCA_CPLN_APT_PACKAGES" '{APT_PACKAGES: $p}')"
-
-log "[3/5] Sending $repo_ref ($(git -C "$repo_dir" rev-parse --short HEAD)) from this computer"
+log "[2/4] Sending $repo_ref ($(git -C "$repo_dir" rev-parse --short HEAD)) from this computer"
 [ -z "$(git -C "$repo_dir" status --porcelain --untracked-files=no 2>/dev/null)" ] \
   || log "      uncommitted changes stay on this computer; commit them to have them in the workspace"
 tmp="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/orca-cpln.XXXXXX")"
 trap 'rm -rf "$tmp"; cleanup' EXIT
 { git -C "$repo_dir" for-each-ref --format='%(refname)' refs/heads refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/HEAD$'; echo HEAD; } \
   | git -C "$repo_dir" bundle create "$tmp/repo.bundle" --stdin 2>/dev/null || die "could not bundle $repo_dir"
-cp_args=(--session "$session" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC")
-# copy_in <file> <name>: copies a file into the session, up to 3 tries when the worker's proxy refuses it
-# for a passing reason (a retry it could not buffer answers 507); the copy overwrites, so a retry is safe.
+inbox=/tmp/orca-recipe-in
+box_exec "rm -rf $inbox; mkdir -p $inbox; chmod 700 $inbox" >/dev/null || die "could not prepare sandbox $box for the repository"
+# copy_in <file> <name>: copies a file into the box (as root), up to 3 tries when the proxy refuses it
+# for a passing reason; the copy overwrites, so a retry is safe.
 copy_in() {
   local out try=1
   while :; do
-    if out="$(cpln cp "$1" "$ORCA_CPLN_WORKER:$2" "${cp_args[@]}" 2>&1)"; then return 0; fi
+    if out="$(cpln cp "$1" "$box:$inbox/$2" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" 2>&1)"; then return 0; fi
     if [ "$try" -ge 3 ] || ! transient "$out"; then printf '%s\n' "$out" >&2; return 1; fi
-    log "the worker refused the upload for a passing reason; trying again ($try of 2)"
+    log "the sandbox refused the upload for a passing reason; trying again ($try of 2)"
     try=$((try + 1)); sleep 5
   done
 }
-copy_in "$tmp/repo.bundle" orca-repo.bundle || die "could not copy the repository into session $session"
+copy_in "$tmp/repo.bundle" repo.bundle || die "could not copy the repository into sandbox $box"
 if [ -n "$ORCA_CPLN_GIT_TOKEN" ]; then
-  # The token travels as a file (never in an argument, the environment of a session process or the log).
+  # The token travels as a file (never in an argument, the environment of a box process or the log).
   (umask 077; printf 'https://x-access-token:%s@%s\n' "$ORCA_CPLN_GIT_TOKEN" "$repo_host" > "$tmp/git-credentials")
-  copy_in "$tmp/git-credentials" orca-git-credentials 2>/dev/null \
-    || die "could not copy the Git credential into session $session"
+  copy_in "$tmp/git-credentials" git-credentials 2>/dev/null || die "could not copy the Git credential into sandbox $box"
 fi
 rm -rf "$tmp"
+# Hand the files to devuser, readable by it alone.
+box_exec "chown -R devuser:devuser $inbox; chmod 600 $inbox/*" >/dev/null || die "could not hand the repository to the sandbox's user"
 
-log "[4/5] Installing Orca $orca_version, Claude Code and Codex, checking out into $project_root"
+log "[3/4] Installing Orca $orca_version, checking out into $project_root"
 install_env="$(jq -n --arg v "$orca_version" --arg sum "$orca_sha256" \
-  --arg bundle "${workspace:+$workspace/}orca-repo.bundle" --arg root "$project_root" --arg ref "$repo_ref" --arg url "$repo_url" \
+  --arg bundle "$inbox/repo.bundle" --arg root "$project_root" --arg ref "$repo_ref" --arg url "$repo_url" \
   --arg gname "$(git -C "$repo_dir" config user.name 2>/dev/null || true)" --arg gmail "$(git -C "$repo_dir" config user.email 2>/dev/null || true)" \
-  --arg cred "${workspace:+$workspace/}orca-git-credentials" \
+  --arg cred "$inbox/git-credentials" \
   '{ORCA_VERSION: $v, ORCA_SHA256: $sum, BUNDLE: $bundle, CREDENTIALS: $cred, PROJECT_ROOT: $root, REPO_REF: $ref, REPO_URL: $url, GIT_USER_NAME: $gname, GIT_USER_EMAIL: $gmail}')"
-run_step "$session" "1000:1000" install 1200 'set -eu
+run_step install 1200 'set -eu
 srv="$HOME/.orca-server"; tgz=/tmp/orca-recipe/orca-server.tar.gz
 base="https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION"
 curl -fsSL --retry 5 --retry-delay 3 -o "$tgz" "$base/orca-server-linux-x64.tar.gz"
@@ -169,12 +142,17 @@ for rc in "$HOME/.profile" "$HOME/.bashrc"; do
   grep -q "orca-recipe PATH" "$rc" 2>/dev/null || echo "export PATH=\"\$HOME/.local/bin:\$HOME/.npm-global/bin:\$PATH\" # orca-recipe PATH" >> "$rc"
 done
 orca-ide --version
-npm install -g --no-fund --no-audit --loglevel=error @anthropic-ai/claude-code @openai/codex
+# The dev sandbox image ships Claude Code and Codex; install them only where an image does not.
+missing=""
+command -v claude >/dev/null 2>&1 || missing="$missing @anthropic-ai/claude-code"
+command -v codex >/dev/null 2>&1 || missing="$missing @openai/codex"
+if [ -n "$missing" ]; then npm install -g --no-fund --no-audit --loglevel=error $missing; fi
+rm -rf "$PROJECT_ROOT"
 git init -q --initial-branch=orca-recipe-unborn "$PROJECT_ROOT"
 cd "$PROJECT_ROOT"
 git fetch -q --update-head-ok "$BUNDLE" "refs/heads/*:refs/heads/*" "refs/remotes/origin/*:refs/remotes/origin/*" "refs/tags/*:refs/tags/*"
 if git show-ref --verify --quiet "refs/heads/$REPO_REF"; then git switch -q "$REPO_REF"; else git checkout -q --detach "$REPO_REF"; fi
-rm -f "$BUNDLE" 2>/dev/null || true
+rm -f "$BUNDLE"
 if [ -n "$REPO_URL" ]; then
   git remote add origin "$REPO_URL"
   if git show-ref --verify --quiet "refs/remotes/origin/$REPO_REF"; then git branch -q --set-upstream-to "origin/$REPO_REF"; fi
@@ -196,23 +174,20 @@ c.hasCompletedOnboarding = true;
 c.projects = c.projects || {};
 c.projects[root] = Object.assign(c.projects[root] || {}, { hasTrustDialogAccepted: true });
 fs.writeFileSync(p, JSON.stringify(c, null, 2), { mode: 0o600 });
-"' "$install_env"
+"' "$install_env" || die "could not install Orca in sandbox $box"
 
 if [ -z "$ORCA_CPLN_GIT_TOKEN" ]; then
   log "      pushes from this workspace need ORCA_CPLN_GIT_TOKEN in ~/.config/orca-cpln/cpln.env (a GitHub fine-grained token with Contents read/write on this repo)"
 else
-  case "$(run_remote "$session" "1000:1000" 10 'cat "$HOME/.orca-recipe-git" 2>/dev/null || true' 2>/dev/null || true)" in
+  case "$(box_exec "cat $remote_home/.orca-recipe-git 2>/dev/null || true" 2>/dev/null || true)" in
     read-ok*) log "      Git credential from ORCA_CPLN_GIT_TOKEN installed; $repo_host accepted it for reading origin" ;;
     refused*) log "      warning: $repo_host refused ORCA_CPLN_GIT_TOKEN for origin; check that the token covers this repository and has not expired" ;;
-    *) log "      warning: could not confirm the Git credential in the session" ;;
+    *) log "      warning: could not confirm the Git credential in the sandbox" ;;
   esac
 fi
 
-log "[5/5] Starting Orca in the session"
-serve_env="$(jq -n --arg root "$project_root" --arg addr "$pairing_address" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')"
-run_step "$session" "1000:1000" serve 180 "$remote_serve" "$serve_env"
-recipe_json="$(run_remote "$session" "1000:1000" 10 'cat "$HOME/.orca-recipe.json"')" || die "could not read the recipe JSON from session $session"
-result="$(emit_result "$recipe_json" "$session")" || die "orca serve printed no usable recipe JSON"
+log "[4/4] Starting Orca in the sandbox"
+result="$(start_serve "$project_root")"
 ok=1
-log "Ready: session $session on $ORCA_CPLN_WORKER. Sign the agents in once in this workspace: open a terminal in it in Orca and run orca-ide account add --agent claude (or codex)."
+log "Ready: sandbox $box. Sign the agents in once in this workspace: open a terminal in it in Orca and run orca-ide account add --agent claude (or codex)."
 printf '%s\n' "$result"

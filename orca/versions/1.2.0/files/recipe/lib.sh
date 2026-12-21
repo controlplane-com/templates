@@ -1,12 +1,13 @@
 # shellcheck shell=bash
-# Orca per-workspace recipe for Control Plane sandboxes (orca template 1.1.0): shared helpers.
+# Orca per-workspace recipe for Control Plane sandboxes (orca template 1.2.0): shared helpers.
 #
 # Orca runs every phase on your computer, from the repository's root, with your own `cpln` login.
-# Each workspace gets one session on the worker sandbox the orca template created; the session runs
-# its own `orca-ide serve`, and Orca pairs with it through the session's public preview URL.
+# Each workspace gets its own Control Plane dev sandbox: a box with a home volume that keeps the
+# repository, Orca and the agents' logins until the workspace is deleted. The box runs its own
+# `orca-ide serve`, and Orca pairs with it through the box's endpoint.
 # Every phase keeps stdout for its one JSON result; progress and errors go to stderr.
 #
-# Needs on this computer: bash, git, jq and cpln CLI 3.20.0 or later (for `cpln cp --session`).
+# Needs on this computer: bash, git, jq and cpln CLI 3.20.0 or later (for `cpln sandbox dev`).
 
 log() { printf '[controlplane] %s\n' "$*" >&2; }
 # fd 3 keeps the phase's own stderr, so a note logged inside $(... 2>&1) still reaches Orca's output.
@@ -20,11 +21,11 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   recipe_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-# Settings are optional: with none, the recipe finds the org, sandbox GVC and worker itself (see
-# require_target). A variable already set in Orca's environment wins over a settings file. The file,
-# KEY=value lines of which only ORCA_CPLN_* keys are read, is the first that exists of
-# ORCA_CPLN_ENV_FILE, cpln.env beside the scripts, and ~/.config/orca-cpln/cpln.env. Its path is
-# kept in settings_file. ORCA_CPLN_GIT_TOKEN (optional) is a Git token create hands to each workspace,
+# Settings are optional: with none, the recipe finds the org, sandbox GVC and the orca template's
+# workspace identity itself (see require_target). A variable already set in Orca's environment wins over
+# a settings file. The file, KEY=value lines of which only ORCA_CPLN_* keys are read, is the first that
+# exists of ORCA_CPLN_ENV_FILE, cpln.env beside the scripts, and ~/.config/orca-cpln/cpln.env. Its path
+# is kept in settings_file. ORCA_CPLN_GIT_TOKEN (optional) is a Git token create hands to each workspace,
 # so agents can pull and push: a GitHub fine-grained token with Contents read/write on the repositories.
 settings_file=""
 load_settings() {
@@ -55,15 +56,13 @@ load_settings() {
   done < "$f"
 }
 load_settings
-
 ORCA_CPLN_ORG="${ORCA_CPLN_ORG:-}"
 ORCA_CPLN_SANDBOX_GVC="${ORCA_CPLN_SANDBOX_GVC:-}"
-ORCA_CPLN_WORKER="${ORCA_CPLN_WORKER:-}"
-ORCA_CPLN_RUNTIME="${ORCA_CPLN_RUNTIME:-runsc}"
-ORCA_CPLN_IMAGE="${ORCA_CPLN_IMAGE:-node:24.24.0-bookworm-slim}"
-ORCA_CPLN_APT_PACKAGES="${ORCA_CPLN_APT_PACKAGES-git curl ca-certificates procps}"
-ORCA_CPLN_MEMORY_MB="${ORCA_CPLN_MEMORY_MB:-3072}"
-ORCA_CPLN_TIMEOUT_HOURS="${ORCA_CPLN_TIMEOUT_HOURS:-168}"
+ORCA_CPLN_IDENTITY="${ORCA_CPLN_IDENTITY:-}"
+ORCA_CPLN_CPU="${ORCA_CPLN_CPU:-}"
+ORCA_CPLN_MEMORY="${ORCA_CPLN_MEMORY:-}"
+ORCA_CPLN_DISK_GB="${ORCA_CPLN_DISK_GB:-}"
+ORCA_CPLN_SCALE_TO_ZERO_DELAY="${ORCA_CPLN_SCALE_TO_ZERO_DELAY:-}"
 ORCA_CPLN_ORCA_VERSION="${ORCA_CPLN_ORCA_VERSION:-}"
 ORCA_CPLN_PROFILE="${ORCA_CPLN_PROFILE:-}"
 ORCA_CPLN_GIT_TOKEN="${ORCA_CPLN_GIT_TOKEN:-}"
@@ -86,11 +85,15 @@ profile_org() {
   cpln profile get "$name" -o json --color=false 2>/dev/null | jq -r 'if type == "array" then .[0] else . end | .context.org // empty'
 }
 
-# require_target: the org, sandbox GVC and worker. Each one not set in the environment or a settings
-# file is found: the org from the cpln profile, the sandbox GVC from the org, and the worker as the
-# only workload in that GVC tagged as an orca template's workspace worker.
+# The tag the orca template puts on its workspace identity, and the tags beside it that size each box.
+defaults_tag=orca.controlplane.com/workspace-defaults
+
+# require_target: the org, the sandbox GVC, the identity the boxes run as and their size. Each one not
+# set in the environment or a settings file is found: the org from the cpln profile, the sandbox GVC from
+# the org, and the identity (with the size in its tags) as the only one in that GVC the orca template
+# tagged for its workspaces.
 require_target() {
-  local out names count
+  local out names count tags
   if [ -z "$ORCA_CPLN_ORG" ]; then
     ORCA_CPLN_ORG="$(profile_org)"
     [ -n "$ORCA_CPLN_ORG" ] || die "could not tell the org from your cpln profile; set ORCA_CPLN_PROFILE or ORCA_CPLN_ORG in ~/.config/orca-cpln/cpln.env"
@@ -101,42 +104,54 @@ require_target() {
     ORCA_CPLN_SANDBOX_GVC="$(printf '%s' "$out" | jq -r '.name // empty')"
     [ -n "$ORCA_CPLN_SANDBOX_GVC" ] || die "org $ORCA_CPLN_ORG returned no sandbox GVC"
   fi
-  if [ -z "$ORCA_CPLN_WORKER" ]; then
-    out="$(cpln_retry cpln workload query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
-        --tag orca.controlplane.com/workspace-worker=true \
-        -o json --color=false 2>&1)" \
-      || die "could not list the workloads in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: $out"
+  out="$(cpln_retry cpln identity query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
+      --tag "$defaults_tag=true" -o json --color=false 2>&1)" \
+    || die "could not list the identities in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: $out"
+  if [ -n "$ORCA_CPLN_IDENTITY" ]; then
+    tags="$(printf '%s' "$out" | jq -c --arg n "$ORCA_CPLN_IDENTITY" '[.items[]? | select(.name == $n)] | first | .tags // {}')"
+  else
     names="$(printf '%s' "$out" | jq -r '[.items[]?.name] | sort | .[]')"
     count="$(printf '%s' "$names" | grep -c . || true)"
     case "$count" in
-      1) ORCA_CPLN_WORKER="$names" ;;
-      0) die "no orca workspace worker in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: install the orca template with workspaceSandbox.enabled=true, or set ORCA_CPLN_ORG / ORCA_CPLN_PROFILE for the right org" ;;
-      *) die "several orca workspace workers in GVC $ORCA_CPLN_SANDBOX_GVC ($(printf '%s' "$names" | tr '\n' ' ')); pick one with ORCA_CPLN_WORKER in ~/.config/orca-cpln/cpln.env" ;;
+      1) ORCA_CPLN_IDENTITY="$names" ;;
+      0)
+        # An orca 1.1.0 release has a worker instead of the identity.
+        if cpln_retry cpln workload query --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" \
+            --tag orca.controlplane.com/workspace-worker=true -o json --color=false 2>/dev/null | jq -e '.items | length > 0' >/dev/null 2>&1; then
+          die "the orca release in GVC $ORCA_CPLN_SANDBOX_GVC is 1.1.0; this plugin needs orca 1.2.0 or later: upgrade the release (README, \"Upgrading from 1.1.0\")"
+        fi
+        die "no orca workspace identity in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG: install the orca template (1.2.0 or later) with workspaceSandbox.enabled=true, or set ORCA_CPLN_ORG / ORCA_CPLN_PROFILE for the right org" ;;
+      *) die "several orca workspace identities in GVC $ORCA_CPLN_SANDBOX_GVC ($(printf '%s' "$names" | tr '\n' ' ')); pick one with ORCA_CPLN_IDENTITY in ~/.config/orca-cpln/cpln.env" ;;
     esac
+    tags="$(printf '%s' "$out" | jq -c --arg n "$ORCA_CPLN_IDENTITY" '[.items[]? | select(.name == $n)] | first | .tags // {}')"
   fi
-  log "using worker $ORCA_CPLN_WORKER in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG"
+  # The boxes run as the identity the template names in run-as (workspaceSandbox.identity), else this one.
+  run_as="$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/run-as"] // empty')"
+  run_as="${run_as:-$ORCA_CPLN_IDENTITY}"
+  ORCA_CPLN_CPU="${ORCA_CPLN_CPU:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/cpu"] // "2"')}"
+  ORCA_CPLN_MEMORY="${ORCA_CPLN_MEMORY:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/memory"] // "4Gi"')}"
+  ORCA_CPLN_DISK_GB="${ORCA_CPLN_DISK_GB:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/disk-gb"] // "10"')}"
+  ORCA_CPLN_SCALE_TO_ZERO_DELAY="${ORCA_CPLN_SCALE_TO_ZERO_DELAY:-$(printf '%s' "$tags" | jq -r '.["orca.controlplane.com/scale-to-zero-delay"] // "3600"')}"
+  log "workspaces run as identity $run_as in GVC $ORCA_CPLN_SANDBOX_GVC of org $ORCA_CPLN_ORG"
 }
 
-# use_recorded <payload>: suspend, resume and destroy act on the org, GVC and worker that create recorded
-# in userData, so a later edit of cpln.env cannot point them at another worker. Only when the payload
-# has none (create never returned) do they fall back to cpln.env. recorded=1 marks the recorded path:
-# only there does "not found" mean the session is gone.
-recorded=0
+# use_recorded <payload>: suspend, resume and destroy act on the org, GVC and box that create recorded
+# in userData, so a later edit of cpln.env cannot point them at another box. recorded=1 marks the
+# recorded path: only there does "not found" mean the box is gone.
+recorded=0; box=""
 use_recorded() {
-  local org gvc worker
+  local org gvc b
   org="$(payload_get "$1" '.recipeResult.userData.org')"
   gvc="$(payload_get "$1" '.recipeResult.userData.gvc')"
-  worker="$(payload_get "$1" '.recipeResult.userData.worker')"
-  if [ -n "$org" ] && [ -n "$gvc" ] && [ -n "$worker" ]; then
-    ORCA_CPLN_ORG="$org"; ORCA_CPLN_SANDBOX_GVC="$gvc"; ORCA_CPLN_WORKER="$worker"; recorded=1
-  else
-    require_target; recorded=0
+  b="$(payload_get "$1" '.recipeResult.userData.box')"
+  if [ -n "$org" ] && [ -n "$gvc" ] && [ -n "$b" ]; then
+    ORCA_CPLN_ORG="$org"; ORCA_CPLN_SANDBOX_GVC="$gvc"; box="$b"; recorded=1
   fi
 }
 
-# The session's port and user: orca-ide serve listens on 6768 as the image's uid 1000 (node).
+# Orca's server listens on 6768 in the box, as the box's user devuser (uid 1000).
 orca_port=6768
-remote_home=/home/node
+remote_home=/home/devuser
 remote_path="$remote_home/.local/bin:$remote_home/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # The Orca release the orca template pins, and the checksums of the releases this recipe knows.
 default_orca_version=1.4.310
@@ -146,12 +161,7 @@ known_sha256() {
   esac
 }
 
-sessions_path() {
-  printf '/org/%s/gvc/%s/workload/%s/-sessions' "$ORCA_CPLN_ORG" "$ORCA_CPLN_SANDBOX_GVC" "$ORCA_CPLN_WORKER"
-}
-
 # cpln_rest <verb> <path> [args...]: the API answer on stdout; non-zero with the CLI's error on stderr.
-# The profile is ORCA_CPLN_PROFILE from cpln.env, else CPLN_PROFILE, else the CLI's default.
 cpln_rest() {
   local verb="$1" path="$2"; shift 2
   if [ "$verb" = get ]; then
@@ -191,64 +201,112 @@ sha256_hex() {
   else printf '%s' "$1" | shasum -a 256 | cut -c1-64; fi
 }
 
-# session_base_for <instance id>: the name create asks for (the platform appends -<8 hex>).
-session_base_for() { printf 'orca-%s' "$(sha256_hex "$1" | cut -c1-12)"; }
+# box_name_for <instance id> <repository name>: orca-<repository>-<10 hex of the instance id>.
+box_name_for() {
+  local repo
+  repo="$(sanitize "$2" | cut -c1-24 | sed -E 's/-+$//')"
+  printf 'orca-%s%s' "${repo:+$repo-}" "$(sha256_hex "$1" | cut -c1-10)"
+}
 
-# run_remote <session> <user> <wait seconds> <script> [env json]: run a short shell script in the
-# session; its stdout on stdout, its stderr on stderr, its exit code as the return code (125 when the
-# API call itself failed). Each call stays well under the CLI's 30 s request timeout.
-run_remote() {
-  local s="$1" user="$2" wait="$3" script="$4" envs="${5:-}" out rc
+# box_json: prints the box and returns 0; returns 3 when it is gone (recorded path only); returns 1 on
+# any other error, so an expired login never reads as "gone". Call it as `json="$(box_json)" || rc=$?`.
+box_json() {
+  local out
+  if out="$(cpln_retry cpln workload get "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" -o json --color=false 2>&1)"; then
+    printf '%s' "$out"; return 0
+  fi
+  if [ "$recorded" = 1 ] && not_found "$out"; then return 3; fi
+  printf '%s\n' "$out" >&2
+  log "could not read sandbox $box in $ORCA_CPLN_SANDBOX_GVC (is the cpln CLI logged in to $ORCA_CPLN_ORG?)"
+  return 1
+}
+
+# wait_ready <seconds>: until the box's deployment is ready.
+wait_ready() {
+  local limit="$1" start ready
+  start="$(date +%s)"
+  while :; do
+    # A stopped box still reports ready, with a "deactivated" message: wait for ready without one, then
+    # for the dev container to take commands.
+    ready="$(cpln workload get-deployments "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" -o json --color=false 2>/dev/null \
+      | jq -r '[.items[]? | .status.ready == true and ((.status.message // "") | test("deactivated") | not)] | (length > 0 and all)' 2>/dev/null || true)"
+    if [ "$ready" = true ] && box_exec 'true' >/dev/null 2>&1; then return 0; fi
+    [ $(( $(date +%s) - start )) -lt "$limit" ] || return 1
+    sleep 5
+  done
+}
+
+# pairing_address: wss:// form of the box's endpoint, which serves the box's app port (Orca's) at its root.
+pairing_address() {
+  local url
+  url="$(box_json | jq -r '.status.canonicalEndpoint // .status.endpoint // empty' 2>/dev/null || true)"
+  case "$url" in https://*) printf 'wss://%s/' "$(printf '%s' "${url#https://}" | sed -E 's#/+$##')" ;; *) return 1 ;; esac
+}
+
+# box_exec <script> [env json]: runs a bash script in the box as root, sent on stdin; the box's output
+# (its stdout and stderr together) on stdout and the script's exit code as the return code. A failed
+# command adds one CLI line to the output, so callers that read data only read it from scripts that succeed.
+box_exec() {
+  local script="$1" envs="${2:-}" exports errf rc=0
   [ -n "$envs" ] || envs='{}'
-  out="$(jq -n --arg u "$user" --arg sc "$script" --argjson w "$wait" --argjson e "$envs" \
-      '{cmd: "/bin/sh", args: ["-c", $sc], user: $u, wait: $w, envs: $e}' \
-    | cpln_rest post "$(sessions_path)/$s/-processes" --file -)" || { printf '%s\n' "$out" >&2; return 125; }
-  printf '%s' "$out" | jq -r '.stderr // empty' >&2
-  printf '%s' "$out" | jq -j '.stdout // empty'
-  rc="$(printf '%s' "$out" | jq -r '.exitCode // 125')"
-  case "$rc" in ''|*[!0-9]*) rc=125 ;; esac
+  exports="$(printf '%s' "$envs" | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')"
+  errf="$(mktemp "${TMPDIR:-/tmp}/orca-cpln-exec.XXXXXX")"
+  printf '%s\n%s\n' "$exports" "$script" \
+    | cpln workload exec "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" --replica "$box-0" \
+        --container dev --quiet -i -- bash -s 2>"$errf" || rc=$?
+  if [ "$rc" != 0 ]; then grep -v '^Defaulting to ' "$errf" >&2 || true; fi
+  rm -f "$errf"
   return "$rc"
 }
 
-# run_step <session> <user> <name> <timeout seconds> <script> [env json]: run a long script detached in
-# the session and poll until it ends; dumps the end of its log on failure.
+# The prelude of every script that runs as devuser: runuser keeps root's environment, so set the user's.
+as_user="export HOME=$remote_home USER=devuser LOGNAME=devuser PATH=$remote_path NPM_CONFIG_PREFIX=$remote_home/.npm-global; cd \$HOME"
+
+# run_step <name> <timeout seconds> <script> [env json]: run a long script as devuser, detached in the
+# box, and poll until it ends; dumps the end of its log on failure.
 run_step() {
-  local s="$1" user="$2" name="$3" limit="$4" script="$5" envs="${6:-}" start rc
+  local name="$1" limit="$2" script="$3" envs="${4:-}" start rc
   [ -n "$envs" ] || envs='{}'
-  local launch='mkdir -p /tmp/orca-recipe 2>/dev/null; chmod 1777 /tmp/orca-recipe 2>/dev/null
-d=/tmp/orca-recipe; printf "%s\n" "$STEP_SCRIPT" > "$d/$STEP_NAME.sh"; rm -f "$d/$STEP_NAME.rc"
-runner="env -u STEP_SCRIPT -u STEP_NAME sh $d/$STEP_NAME.sh > $d/$STEP_NAME.log 2>&1; echo \$? > $d/$STEP_NAME.rc"
-if command -v setsid >/dev/null 2>&1; then setsid -f sh -c "$runner" < /dev/null > /dev/null 2>&1
-else nohup sh -c "$runner" < /dev/null > /dev/null 2>&1 & fi'
-  envs="$(printf '%s' "$envs" | jq -c --arg sc "$script" --arg n "$name" '. + {STEP_SCRIPT: $sc, STEP_NAME: $n}')"
-  run_remote "$s" "$user" 10 "$launch" "$envs" >/dev/null || { log "could not start step $name"; return 1; }
+  local launch='set -eu
+d=/tmp/orca-recipe; mkdir -p "$d"; chmod 1777 "$d"
+f="$d/$STEP_NAME.sh"; rm -f "$d/$STEP_NAME.rc"
+printf "%s\n%s\n%s\n" "$AS_USER" "$STEP_EXPORTS" "$STEP_SCRIPT" > "$f"; chmod 644 "$f"
+setsid -f sh -c "runuser -u devuser -- bash $f > $d/$STEP_NAME.log 2>&1; echo \$? > $d/$STEP_NAME.rc" < /dev/null > /dev/null 2>&1'
+  local step_env
+  step_env="$(jq -n --arg sc "$script" --arg n "$name" --arg u "$as_user" \
+    --arg ex "$(printf '%s' "$envs" | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')" \
+    '{STEP_SCRIPT: $sc, STEP_NAME: $n, AS_USER: $u, STEP_EXPORTS: $ex}')"
+  box_exec "$launch" "$step_env" >/dev/null || { log "could not start step $name"; return 1; }
   start="$(date +%s)"
   while :; do
     sleep 5
-    rc="$(run_remote "$s" "$user" 10 "cat /tmp/orca-recipe/$name.rc 2>/dev/null || true" 2>/dev/null || true)"
+    rc="$(box_exec "cat /tmp/orca-recipe/$name.rc 2>/dev/null || true" 2>/dev/null || true)"
     rc="${rc//[[:space:]]/}"
     [ -z "$rc" ] || break
     if [ $(( $(date +%s) - start )) -ge "$limit" ]; then
       log "step $name did not finish within ${limit}s; its log:"
-      run_remote "$s" "$user" 10 "tail -n 40 /tmp/orca-recipe/$name.log" >&2 || true
+      box_exec "tail -n 40 /tmp/orca-recipe/$name.log" >&2 || true
       return 1
     fi
   done
   if [ "$rc" != 0 ]; then
     log "step $name failed (exit $rc); its log:"
-    run_remote "$s" "$user" 10 "tail -n 40 /tmp/orca-recipe/$name.log" >&2 || true
+    box_exec "tail -n 40 /tmp/orca-recipe/$name.log" >&2 || true
     return 1
   fi
 }
 
-# Remote script: stop orca serve and its terminal daemon by the PIDs in their own lock files, so the
-# session goes idle and the worker can sleep. Run as uid 1000.
-remote_stop='D="$HOME/.config/orca"
+# Remote script (as devuser): stop orca serve and its terminal daemon by the PIDs in their own lock files.
+remote_stop='D="${XDG_CONFIG_HOME:-$HOME/.config}/orca"
+[ -d "$D" ] || D="$HOME/.config/orca"
 node -e "
 const fs = require(\"node:fs\"), p = require(\"node:path\"), d = process.argv[1];
 const files = [p.join(d, \"orcad.lock\")];
 try { for (const f of fs.readdirSync(p.join(d, \"daemon\"))) if (/^daemon-v.*\\.pid$/.test(f)) files.push(p.join(d, \"daemon\", f)); } catch (e) {}
-for (const f of files) { try { const j = JSON.parse(fs.readFileSync(f, \"utf8\")); if (j.pid) process.kill(j.pid, \"SIGTERM\"); } catch (e) {} }
+// The home volume outlives the box: a lock or PID file from before a restart names a PID that is gone or
+// now belongs to something else. Signal only an Orca process; delete a file whose process is not one.
+const orca = pid => { try { return /orca/.test(fs.readFileSync(\"/proc/\" + pid + \"/cmdline\", \"utf8\")); } catch (e) { return false; } };
+for (const f of files) { try { const j = JSON.parse(fs.readFileSync(f, \"utf8\")); if (j.pid && orca(j.pid)) process.kill(j.pid, \"SIGTERM\"); else fs.unlinkSync(f); } catch (e) {} }
 " "$D"
 for _ in $(seq 1 50); do
   [ "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:6768/" 2>/dev/null)" = 000 ] && exit 0
@@ -258,10 +316,10 @@ pkill -TERM -u "$(id -u)" -f orcad 2>/dev/null || true
 sleep 1
 [ "$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:6768/" 2>/dev/null)" = 000 ] || { echo "orca serve is still listening on 6768" >&2; exit 1; }'
 
-# Remote script: start orca serve for the workspace and print its recipe JSON. Run as uid 1000 with
-# PROJECT_ROOT and PAIRING_ADDRESS in the environment. orca-ide serve --recipe-json prints the JSON,
-# leaves the server running and returns. Workspace terminals inherit serve's environment, so the step's
-# own variables are dropped before it starts.
+# Remote script (as devuser): start orca serve for the workspace and keep its recipe JSON. Needs
+# PROJECT_ROOT and PAIRING_ADDRESS. orca-ide serve --recipe-json prints the JSON, leaves the server
+# running and returns. Workspace terminals inherit serve's environment, so the step's own variables are
+# dropped before it starts.
 remote_serve='set -eu
 out="$HOME/.orca-recipe.json"
 rm -f "$out" "$out.tmp"
@@ -271,53 +329,29 @@ node -e "const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1],
   || { echo "orca serve printed no recipe JSON" >&2; tail -n 40 "$HOME/.orca-serve.log" >&2; exit 1; }
 mv "$out.tmp" "$out"'
 
-# emit_result <recipe json> <session>: add userData and print the one result object.
-emit_result() {
-  printf '%s' "$1" | jq -c --arg org "$ORCA_CPLN_ORG" --arg gvc "$ORCA_CPLN_SANDBOX_GVC" \
-    --arg worker "$ORCA_CPLN_WORKER" --arg session "$2" \
-    '. + {schemaVersion: 1, userData: ((.userData // {}) + {provider: "controlplane", org: $org, gvc: $gvc, worker: $worker, session: $session})}'
+# start_serve <project root>: (re)starts orca serve in the box and prints the recipe result.
+start_serve() {
+  local addr json
+  addr="$(pairing_address)" || die "sandbox $box has no endpoint yet"
+  run_step stop 60 "$remote_stop" || die "could not stop the running orca serve in sandbox $box"
+  run_step serve 180 "$remote_serve" "$(jq -n --arg root "$1" --arg addr "$addr" '{PROJECT_ROOT: $root, PAIRING_ADDRESS: $addr}')" \
+    || die "could not start orca serve in sandbox $box"
+  json="$(box_exec "cat $remote_home/.orca-recipe.json")" || die "could not read the recipe JSON from sandbox $box"
+  printf '%s' "$json" | jq -c --arg org "$ORCA_CPLN_ORG" --arg gvc "$ORCA_CPLN_SANDBOX_GVC" --arg box "$box" \
+    '. + {schemaVersion: 1, userData: ((.userData // {}) + {provider: "controlplane", kind: "dev", org: $org, gvc: $gvc, box: $box})}' \
+    || die "orca serve printed no usable recipe JSON"
 }
 
 # payload_get <payload> <jq path>: a string from the lifecycle payload Orca sends on stdin.
 payload_get() { printf '%s' "$1" | jq -r "$2 // empty" 2>/dev/null || true; }
 
-# session_json <session>: prints the session and returns 0; returns 3 when it is gone (recorded path
-# only); returns 1 on any other error, so an expired login or a wrong worker never reads as "gone".
-# Call it as `json="$(session_json S)" || rc=$?`: it never exits, so it works in a command substitution.
-session_json() {
+# delete_box: succeeds when the box (and its home volume) is deleted, or already gone on the recorded
+# path; fails otherwise.
+delete_box() {
   local out
-  if out="$(cpln_rest get "$(sessions_path)/$1" 2>&1)"; then
-    # A deleted or expired session is still returned for a while, with its endReason set.
-    if [ -n "$(printf '%s' "$out" | jq -r '.endReason // .status.endReason // empty' 2>/dev/null)" ]; then return 3; fi
-    printf '%s' "$out"; return 0
-  fi
-  if [ "$recorded" = 1 ] && not_found "$out"; then return 3; fi
+  if out="$(cpln sandbox dev delete "$box" --org "$ORCA_CPLN_ORG" --gvc "$ORCA_CPLN_SANDBOX_GVC" 2>&1)"; then log "deleted sandbox $box and its home volume"; return 0; fi
+  if [ "$recorded" = 1 ] && not_found "$out"; then log "sandbox $box is already gone"; return 0; fi
   printf '%s\n' "$out" >&2
-  log "could not read session $1 on worker $ORCA_CPLN_WORKER in $ORCA_CPLN_SANDBOX_GVC (is the cpln CLI logged in to $ORCA_CPLN_ORG?)"
-  return 1
-}
-
-# pairing_address_for <session json>: wss:// form of the session's preview URL for port 6768.
-pairing_address_for() {
-  local url
-  # While the worker is asleep the stored record holds `preview` as a plain string with no URLs, so
-  # fall back to the worker endpoint: https://<worker endpoint>/_s/<session>/<port>/.
-  url="$(printf '%s' "$1" | jq -r --arg p "$orca_port" '
-    if (.preview | type) == "object" and (.preview.urls[$p] // .preview.base // "") != "" then
-      (.preview.urls[$p] // (.preview.base + $p + "/"))
-    elif (.endpoint // "") != "" and (.name // "") != "" then
-      ((.endpoint | sub("/+$"; "") | if startswith("https://") then . else "https://" + sub("^[a-z]+://"; "") end) + "/_s/" + .name + "/" + $p + "/")
-    else "" end')"
-  case "$url" in https://*) printf 'wss://%s' "${url#https://}" ;; *) return 1 ;; esac
-}
-
-# delete_session <session>: succeeds when the session is deleted, or already gone on the recorded path;
-# fails otherwise.
-delete_session() {
-  local out
-  if out="$(cpln_rest delete "$(sessions_path)/$1" 2>&1)"; then log "deleted session $1"; return 0; fi
-  if [ "$recorded" = 1 ] && not_found "$out"; then log "session $1 is already gone"; return 0; fi
-  printf '%s\n' "$out" >&2
-  log "could not delete session $1; delete it by hand: cpln rest delete $(sessions_path)/$1"
+  log "could not delete sandbox $box; delete it by hand: cpln sandbox dev delete $box --org $ORCA_CPLN_ORG --gvc $ORCA_CPLN_SANDBOX_GVC"
   return 1
 }

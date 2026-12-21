@@ -32,7 +32,7 @@ jq -n --arg c "$create" --arg s "$suspend" --arg r "$resume" --arg d "$destroy" 
   schemaVersion: 1,
   id: "controlplane",
   name: "Control Plane sandbox",
-  description: ("Runs each workspace in its own Control Plane sandbox session on the orca template'"'"'s worker (orca template " + $v + "). Uses your cpln CLI login."),
+  description: ("Runs each workspace in its own Control Plane dev sandbox, with a home volume kept until the workspace is deleted (orca template " + $v + "). Uses your cpln CLI login."),
   create: $c, suspend: $s, resume: $r, destroy: $d
 }' > "$out.new"
 if [ "$check" = 1 ]; then

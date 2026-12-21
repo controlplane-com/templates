@@ -1,0 +1,34 @@
+# rabbitmq 1.4.0 — the default user in a prerequisite secret, default sizes.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  rmqpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.rmqpw}"
+
+vars:
+  rmq_workload: "{release}-rabbitmq"
+  rmq_user: e2e
+  rmq_password: "{gen.rmqpw}"
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+
+# 1.3.0 is the previous version and upgrades with its own values; 1.4.0 only pins its image to the
+# exact tag 3-management pointed to (3.13.7-management, same digest).
+#  - 1.0.0: the version customers run. It crosses the 1.1.0 rename, a known issue.
+upgradeFrom:
+  - version: 1.3.0
+  - version: 1.0.0
+    values: new
+    knownIssue:
+      note: >-
+        1.1.0 renamed the workload and volume set ({release} → {release}-rabbitmq-vs), so upgrading
+        from 1.0.0 starts on a new, empty volume and the queued messages are gone. Old versions are
+        documented, not fixed (maintainer ruling 2026-10-26); the README says not to upgrade in place.

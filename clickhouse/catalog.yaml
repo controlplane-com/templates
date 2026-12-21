@@ -80,7 +80,7 @@ prerequisites:
     keys: [password, database]
     valuesPath: database.credentialsSecretName
     required: true
-    description: "Default user's password and the database to create; no username. Missing = waits, no logs. database: letters, digits, _, first char a letter, e.g. app_ + random hex (never bare random)."
+    description: "Default user's password and the database to create; no username. Missing = waits, no logs. database: letters, digits, _, kept exactly as written; before 3.2.1 it must start with a letter."
   - kind: bucket
     valuesPath: [aws.bucket, gcp.bucket, azure.container, hetzner.bucket]
     required: false

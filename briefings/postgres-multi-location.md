@@ -50,7 +50,7 @@
 |---|---|---|
 | `global.locations[]` | `aws-us-east-1`, `aws-eu-central-1`, `aws-us-west-2`, all `replicas: 1` | The cluster roster. **≥2 required**, no duplicates; `replicas` = Patroni members per location (etcd always runs 1 and ignores it). Renamed from `global.gvc.locations` in 2.0.0; `global.gvc` now hard-fails at render |
 | `image` | `controlplanecorporation/patroni-postgres:0.8` | PostgreSQL 17 / Patroni 4.0.4 / pgvector 0.8.7 (spilo-17 4.0-p3). Tags 0.1-0.7 are refused at render (`pg-ml.validateImage`, mirrored in the wizard) |
-| `postgres.credentialsSecretName` | `my-postgres-credentials` | **Required prerequisite** `dictionary` secret with `username`, `password`, `database`. Nothing else carries the credentials |
+| `postgres.credentialsSecretName` | `my-postgres-credentials` | **Required prerequisite** `dictionary` secret with `username`, `password`, `database`. Nothing else carries the credentials. From 3.0.1 `database` is quoted in the bootstrap `CREATE DATABASE` (3.0.0 and earlier: unquoted, so a digit-leading name failed and capitals folded); CI baseline `9Db_e2e` |
 | `primaryLocation` | `""` | Preferred location for the primary. Since 1.0.2 it places the primary on a **fresh install** (bootstrap head start) as well as biasing failover (`failover_priority`); empty = neither renders |
 | `resources.minCpu/minMemory/maxCpu/maxMemory` | `500m` / `1Gi` / `1` / `2Gi` | Per Patroni member; ratio 2:1 |
 | `volumeset.capacity` / `.autoscaling.*` | `10` GiB / off | Data volume |

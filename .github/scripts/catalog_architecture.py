@@ -99,6 +99,7 @@ def shape(docs, template):
     """Reduces rendered workloads to {role: fields} plus the location count."""
     result, locations = {}, set()
     volumesets = {d["name"]: d.get("spec", {}).get("initialCapacity", 0) for d in docs if d["kind"] == "volumeset"}
+    shared = {d["name"] for d in docs if d["kind"] == "volumeset" and d.get("spec", {}).get("fileSystemType") == "shared"}
     for w in (d for d in docs if d["kind"] == "workload"):
         spec = w["spec"]
         opts = spec.get("defaultOptions") or {}
@@ -118,8 +119,12 @@ def shape(docs, template):
         containers = spec.get("containers") or []
         cpu = sum(cores(c.get("cpu", 0)) for c in containers)
         memory = sum(gib(c.get("memory", 0)) for c in containers)
-        storage = sum(volumesets.get(v.get("uri", "").rsplit("/", 1)[-1], 0)
-                      for c in containers for v in (c.get("volumes") or []) if v.get("uri", "").startswith("cpln://volumeset/"))
+        # each volume set once per workload, however many containers mount it; a shared volume set is one volume
+        # per location whatever the replica count, so it is kept out of perReplica and added to the total once
+        mounted = {v["uri"].rsplit("/", 1)[-1] for c in containers for v in (c.get("volumes") or [])
+                   if v.get("uri", "").startswith("cpln://volumeset/")}
+        storage = sum(volumesets.get(name, 0) for name in mounted - shared)
+        entry["_shared"] = {name: volumesets.get(name, 0) for name in mounted & shared}
         min_cpu = sum(cores(c.get("minCpu", c.get("cpu", 0))) for c in containers)
         min_memory = sum(gib(c.get("minMemory", c.get("memory", 0))) for c in containers)
         entry["perReplica"] = {"cpu": tidy(cpu), "memoryGiB": tidy(memory), "minCpu": tidy(min_cpu), "minMemoryGiB": tidy(min_memory)}
@@ -239,8 +244,12 @@ def generate(template, version_dir, entry):
                 "runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them"
                 if stateful else "runs in every location of the GVC, one copy per location")
         total = {"cpu": 0.0, "memoryGiB": 0.0, "minCpu": 0.0, "minMemoryGiB": 0.0, "storageGiB": 0.0}
+        shared_total = {}
         for r, w in workloads.items():
-            if w["type"] == "cron" or (r in enabled_by and r not in base):
+            if r in enabled_by and r not in base:
+                continue
+            shared_total.update(w["_shared"])
+            if w["type"] == "cron":
                 continue
             per = w["perReplica"]
             n = w["_total"] if w["_local"] else w["replicasPerLocation"]["default"] * (1 if locations == "gvc" else locations)
@@ -248,6 +257,7 @@ def generate(template, version_dir, entry):
                 total[key] += per.get(key, 0) * n
             total["minCpu"] += per["minCpu"] * n
             total["minMemoryGiB"] += per["minMemoryGiB"] * n
+        total["storageGiB"] += sum(shared_total.values()) * (1 if locations == "gvc" else locations)
         out["defaultTotal"] = {key: tidy(value) for key, value in total.items()}
         out["defaultTotal"]["scope"] = "per GVC location" if locations == "gvc" else (f"all {locations} locations" if locations > 1 else "1 location")
         out["workloads"] = []

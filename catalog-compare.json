@@ -664,6 +664,133 @@
       ]
     },
     {
+      "engine": "elasticsearch",
+      "options": [
+        {
+          "id": "elasticsearch/three-plus-nodes",
+          "template": "elasticsearch",
+          "mode": "three-plus-nodes",
+          "title": "Elasticsearch",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a replica shard is promoted; the cluster keeps serving while a majority of nodes is up (3 nodes tolerate 1)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.5,
+            "memoryGiB": 20,
+            "minCpu": 3.5,
+            "minMemoryGiB": 8,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "elasticsearch"
+        },
+        {
+          "id": "elasticsearch/single-node",
+          "template": "elasticsearch",
+          "mode": "single-node",
+          "title": "Elasticsearch",
+          "set": {
+            "replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 8,
+            "minCpu": 1.5,
+            "minMemoryGiB": 4,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "elasticsearch"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "elasticsearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "elasticsearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "elasticsearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "elasticsearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "elasticsearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "elasticsearch/single-node"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "etcd",
       "options": [
         {
@@ -1228,6 +1355,133 @@
               "answer": "No; a majority acknowledges every write",
               "options": [
                 "nats/jetstream"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "opensearch",
+      "options": [
+        {
+          "id": "opensearch/three-plus-nodes",
+          "template": "opensearch",
+          "mode": "three-plus-nodes",
+          "title": "OpenSearch",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a replica shard is promoted; the cluster keeps serving while a majority of nodes is up (3 nodes tolerate 1)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.25,
+            "memoryGiB": 13,
+            "minCpu": 1.75,
+            "minMemoryGiB": 7,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "opensearch"
+        },
+        {
+          "id": "opensearch/single-node",
+          "template": "opensearch",
+          "mode": "single-node",
+          "title": "OpenSearch",
+          "set": {
+            "replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.25,
+            "memoryGiB": 5,
+            "minCpu": 0.75,
+            "minMemoryGiB": 3,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "opensearch"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "opensearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "opensearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "opensearch/single-node"
               ]
             }
           ]

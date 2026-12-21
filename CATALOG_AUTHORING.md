@@ -347,7 +347,7 @@ architecture:
 
 - `locations.default` is a count when the chart places workloads by `localOptions`, or `gvc` when it runs in every location of the GVC (each a separate copy).
 - `replicasPerLocation`, `multiZone`, `locations` carry the knob that changes them as `valuesPath`; a field without one is fixed.
-- `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the volume set it mounts. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). These are resources, never prices: an agent with pricing applies its own rates.
+- `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the block volume sets it mounts (each counted once, however many containers mount it). A `shared` volume set is one volume per location whatever the replica count, so it is left out of `perReplica` and added to `defaultTotal` once. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). These are resources, never prices: an agent with pricing applies its own rates.
 - `enabledBy` marks an optional workload and the values that add it; `enabledByDefault` says whether the default install has it.
 
 `.github/scripts/catalog_compare.py` then writes `catalog-compare.json` at the repo root from every entry with `modes` (§5).

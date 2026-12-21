@@ -448,7 +448,7 @@ cpln workload exec RELEASE_NAME-twenty --gvc GVC_NAME --container twenty -- sh -
   'cd /app/packages/twenty-server && yarn command:prod upgrade:status --failed-only'
 ```
 
-If a workspace failed, restart the server (`cpln workload force-redeployment RELEASE_NAME-twenty --gvc GVC_NAME`): the upgrade resumes where it stopped.
+The first pass of this upgrade can leave a workspace failed; the container that runs the upgrade (the server, or the worker when `twenty.replicas` is above 1) checks this status itself and runs the upgrade again, up to twice, before it starts. If a workspace is still failed, restart that container (`cpln workload force-redeployment RELEASE_NAME-twenty --gvc GVC_NAME`, or `RELEASE_NAME-twenty-worker` when `twenty.replicas` is above 1): the upgrade resumes where it stopped.
 
 **To roll back to 4.1.0**, put the database back as it was before the upgrade, then return the release to its previous revision:
 

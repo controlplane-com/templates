@@ -60,6 +60,40 @@ done
 echo "twenty: Postgres is ready"
 {{- end }}
 
+{{/*
+Boot: run the image entrypoint's setup/migrate/upgrade, then retry a failed upgrade, then exec CMD.
+Twenty v2.74's first boot after v2.26 can leave a workspace FAILED (step 2.72.0
+SwitchRemainingWorkspacesToChatAccessRules, ROLE_LABEL_ALREADY_EXISTS) while the server reports
+healthy; a second `upgrade` pass between metadata-cache flushes completes it. On the container
+that owns migrations (DISABLE_DB_MIGRATIONS != "true") the entrypoint runs once with `true` as its
+command, upgrade:status is read, and up to two more passes run while the instance is behind or a
+workspace failed. The final exec skips migrations and cron registration (already done).
+Usage: {{ include "twenty.boot" (list . "node dist/main") }}
+*/}}
+{{- define "twenty.boot" -}}
+{{- $cmd := index . 1 -}}
+if [ "${DISABLE_DB_MIGRATIONS:-false}" != "true" ]; then
+  /app/entrypoint.sh true
+  upgrade_incomplete() {
+    yarn command:prod upgrade:status 2>&1 | sed 's/\x1b\[[0-9;]*m//g' \
+      | grep -Eq '^ *Instance: *Behind|[^0-9][1-9][0-9]* failed'
+  }
+  n=0
+  while [ "$n" -lt 2 ] && upgrade_incomplete; do
+    n=$((n+1))
+    echo "twenty: upgrade incomplete; retry ${n} of 2"
+    yarn command:prod cache:flush --namespace engine:workspace,engine:core-entity || true
+    yarn command:prod upgrade --disable-database-pause || true
+    yarn command:prod cache:flush --namespace engine:workspace,engine:core-entity || true
+  done
+  if [ "$n" -gt 0 ] && upgrade_incomplete; then
+    echo "twenty: WARNING: upgrade still incomplete after ${n} retries; see README, Upgrading from 4.1.0" >&2
+  fi
+  export DISABLE_DB_MIGRATIONS=true DISABLE_CRON_JOBS_REGISTRATION=true
+fi
+exec /app/entrypoint.sh {{ $cmd }}
+{{- end }}
+
 {{- define "twenty.identity.name" -}}
 {{- printf "%s-twenty-identity" .Release.Name }}
 {{- end }}

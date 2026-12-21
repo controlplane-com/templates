@@ -68,7 +68,7 @@ prerequisites:
     keys: [username, password, database]
     valuesPath: postgres.credentialsSecretName
     required: true
-    description: Credentials of the application user (username, password, database). Create it before installing; when it is missing the workload waits with no logs.
+    description: "App user. Create before install (missing = waits, no logs). username, database: letters, digits, _ (5.0.0: lowercase, first char a letter); not postgres, pgbouncer, pgedge_admin, all, replication."
   - kind: secret
     secretType: dictionary
     keys: [password]

@@ -11,7 +11,7 @@ summary: >-
   projects, git worktrees, terminals, Claude Code and Codex agents and their logins on a
   snapshotted volume, so agents keep working while your laptop sleeps. The Orca desktop and mobile
   apps pair with it through an end-to-end encrypted link; private by default. Optionally, each Orca
-  workspace gets its own Control Plane sandbox, isolated by gVisor.
+  workspace gets its own Control Plane dev sandbox, a microVM with a home volume.
 
 keywords:
   - agent ide
@@ -64,7 +64,7 @@ prerequisites:
     required: false
     when: workspaceSandbox.enabled
     valuesPath: workspaceSandbox.gvc
-    description: Control Plane Sandboxes enabled for the org (its sandbox GVC, on oci-us-ashburn-1); the recipe also needs bash, git, jq and the cpln CLI on your computer.
+    description: Control Plane Sandboxes enabled for the org (its sandbox GVC, on oci-us-ashburn-1); the Orca plugin also needs bash, git, jq and the cpln CLI on your computer.
 
 engine: orca
 modes:

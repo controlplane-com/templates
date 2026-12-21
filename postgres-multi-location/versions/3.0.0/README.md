@@ -40,8 +40,10 @@ primary's location is lost. For a single-location cluster, use `postgres-highly-
    ```
 
    Then set `postgres.credentialsSecretName` to that name. Reveal it later with
-   `cpln secret reveal my-postgres-credentials -o yaml`. Use a plain identifier for `database` and
-   `username` — they are used unquoted when the database is created.
+   `cpln secret reveal my-postgres-credentials -o yaml`. `database` is used unquoted when the
+   cluster creates the database: use lowercase letters, digits and `_`, starting with a letter or `_`
+   (at most 63 characters). If you generate it, use a fixed prefix plus a random suffix (for example
+   `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
 
 3. **For backups only** — a bucket and, for AWS or GCP, a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account). Supported providers:

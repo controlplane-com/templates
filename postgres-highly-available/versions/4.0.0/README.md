@@ -21,7 +21,7 @@ cpln secret create-dictionary --name my-postgres-ha-credentials \
   --entry database=mydb
 ```
 
-Set `config.credentialsSecretName` to the name you used.
+Set `config.credentialsSecretName` to the name you used. `database` is used unquoted when the cluster creates the database: use lowercase letters, digits and `_`, starting with a letter or `_` (at most 63 characters). If you generate it, use a fixed prefix plus a random suffix (for example `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
 
 **If the secret does not exist at install time, the deployment wedges silently.** `cpln logs` returns **zero lines** — the container never starts, so it has nothing to log. The one place the reason appears is `status.versions[].message`:
 

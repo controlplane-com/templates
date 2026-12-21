@@ -1,0 +1,68 @@
+# pgedge 5.0.1 — production shape at the smallest size that runs: two nearby locations with 2 nodes each
+# (2 per location is what keeps a rolling node restart to a short failover), PgBouncer and HAProxy 2 per
+# location, the application and admin credentials in two prerequisite secrets. Cross-location checks move
+# a handful of rows only.
+locations: [aws-us-east-1, aws-us-east-2]
+timeoutSeconds: 900
+
+generated:
+  pgpw: hex
+  adminpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: "8e2e0a1b"
+      password: "{gen.pgpw}"
+      database: E2e_Db
+  admin:
+    type: dictionary
+    entries:
+      password: "{gen.adminpw}"
+
+# 5.0.1 accepts generated names: the user name starts with a digit and the database name has capitals, the
+# two shapes 5.0.0 refused at boot. Every check passes them to psql -U / -d unchanged.
+vars:
+  pg_user: "8e2e0a1b"
+  pg_password: "{gen.pgpw}"
+  pg_db: E2e_Db
+  admin_password: "{gen.adminpw}"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      replicas: 2
+    - name: aws-us-east-2
+      replicas: 2
+  resources:
+    minCpu: 250m
+    minMemory: 512Mi
+    maxCpu: 1
+    maxMemory: 2Gi
+  postgres:
+    credentialsSecretName: "{secrets.creds.name}"
+    adminCredentialsSecretName: "{secrets.admin.name}"
+  proxy:
+    minReplicas: 2
+    maxReplicas: 2
+  pgbouncer:
+    minReplicas: 2
+    maxReplicas: 2
+
+# From 5.0.0, plain (Spock 5.0.14 -> 5.0.15 and the new start script on existing data, with 5.0.0's own
+# values), and scaled up by one node on the way (a node added to a running cluster joins it: new-node-joins).
+# A 4.x data directory is refused at boot (the application role is its bootstrap superuser, which cannot be
+# demoted in place) and no value makes that upgrade work; moving to 5.x is a backup and a restore into a new
+# release. That refusal is proven live, not in CI.
+upgradeFrom:
+  - version: 5.0.0
+  - version: 5.0.0
+    name: join
+    timeoutSeconds: 1500
+    set:
+      locations:
+        - name: aws-us-east-1
+          replicas: 3
+        - name: aws-us-east-2
+          replicas: 2

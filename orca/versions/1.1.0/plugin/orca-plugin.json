@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "controlplane-sandbox",
+  "name": "Control Plane Sandboxes",
+  "version": "1.1.0",
+  "description": "Run each Orca workspace in its own Control Plane sandbox, on the worker the orca template creates.",
+  "author": { "name": "Control Plane", "url": "https://controlplane.com" },
+  "repository": "https://github.com/controlplane-com/templates",
+  "license": "Apache-2.0",
+  "engines": { "orca": ">=1.4.246" },
+  "contributes": {
+    "vmRecipes": [{ "path": "recipes/controlplane.json" }]
+  }
+}

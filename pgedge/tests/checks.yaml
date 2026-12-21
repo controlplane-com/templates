@@ -235,6 +235,7 @@ checks:
   - id: fresh-is-19
     description: A fresh install runs PostgreSQL 19 with Spock 5.0.14.
     since: 4.0.0
+    until: 5.0.0
     scenarios: "^install "
     exec:
       workload: "{release}-pgedge"
@@ -248,6 +249,59 @@ checks:
           -c "select 'VERSION=' || current_setting('server_version_num') || ' SPOCK=' || extversion from pg_extension where extname = 'spock'"
     expect:
       stdout: "^VERSION=19[0-9]{4} SPOCK=5\\.0\\.14$"
+
+  - id: fresh-is-19-spock-5-0-15
+    description: A fresh install runs PostgreSQL 19 with Spock 5.0.15.
+    since: 5.0.1
+    scenarios: "^install "
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        psql -h "replica-0.{release}-pgedge.{locations.0}.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'VERSION=' || current_setting('server_version_num') || ' SPOCK=' || extversion from pg_extension where extname = 'spock'"
+    expect:
+      stdout: "^VERSION=19[0-9]{4} SPOCK=5\\.0\\.15$"
+
+  # The baseline's user name starts with a digit and its database name has capitals (5.0.1 accepts both;
+  # 5.0.0 refused them at boot). This proves the role and the database exist on every node under exactly
+  # those names (not folded to lowercase), and that the application logs in with them through PgBouncer,
+  # whose only backend is HAProxy: HAProxy accepts only PgBouncer, and its health check logs in as the same
+  # user, so a name HAProxy or PgBouncer mangles leaves this login failing.
+  - id: names-as-given
+    description: >-
+      The application role and database exist on every node under exactly the names in the secret, and the
+      application logs in with them through PgBouncer and HAProxy.
+    since: 5.0.1
+    scenarios: "^install "
+    exec:
+      workload: "{release}-pgedge"
+      container: pgedge
+      replica: "{release}-pgedge-0"
+      location: "{locations.0}"
+      shell: bash
+      script: |
+        bad=""
+        for L in {locations.0} {locations.1}; do for i in 0 1; do
+          H="replica-$i.{release}-pgedge.$L.{gvc}.cpln.local"
+          # psql variables are expanded in stdin, not in -c
+          v=$(PGPASSWORD='{admin_password}' psql -h "$H" -U pgedge_admin -d postgres -qtA -v u='{pg_user}' -v d='{pg_db}' 2>&1 \
+            <<< "select (select count(*) from pg_roles where rolname = :'u' and not rolsuper) || ' ' || (select count(*) from pg_database where datname = :'d')")
+          [ "$v" = "1 1" ] || bad="$bad $H=[$v]"
+        done; done
+        [ -z "$bad" ] && echo "NAMES_ON_EVERY_NODE"
+        [ -n "$bad" ] && echo "NAMES MISSING:$bad"
+        export PGPASSWORD='{pg_password}'
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'POOLED ' || current_user || ' ' || current_database()" 2>&1
+    expect:
+      stdout: "(?s)^NAMES_ON_EVERY_NODE$.*^POOLED 8e2e0a1b E2e_Db$"
+    retries: 3
+    retryDelaySeconds: 15
 
   - id: guard-holds
     description: >-

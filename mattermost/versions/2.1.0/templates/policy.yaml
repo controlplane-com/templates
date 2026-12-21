@@ -1,0 +1,19 @@
+kind: policy
+name: {{ include "mattermost.policy.name" . }}
+description: Mattermost secret access
+tags: {{- include "mattermost.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mattermost.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.admin.secretName }}
+  - //secret/{{ include "mattermost.secret.db.name" . }}
+  {{- if and (eq .Values.storage.type "s3") .Values.storage.s3.auth.secretName }}
+  - //secret/{{ .Values.storage.s3.auth.secretName }}
+  {{- end }}
+  {{- if and .Values.email.enabled .Values.email.auth.secretName }}
+  - //secret/{{ .Values.email.auth.secretName }}
+  {{- end }}

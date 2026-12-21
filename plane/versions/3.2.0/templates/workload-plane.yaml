@@ -28,8 +28,8 @@
   PORT DE-COLLISION. Four upstream services listen on 3000. Resolved with the
   cheapest mechanism available per container, each verified against the pinned
   images: web stays 3000; space and live take PORT (3001 / 3003); admin gets a
-  mounted /etc/nginx/nginx.conf with `listen 3002` because nginx has no PORT;
-  api stays 8000.
+  mounted /etc/caddy/Caddyfile listening on :3002, because its Caddy (nginx up
+  to v1.4.x) has a fixed listen address and no PORT; api stays 8000.
 
   No volumeset here — these six containers are stateless. Everything Plane
   persists lives in PostgreSQL, Redis, RabbitMQ and the object store.
@@ -85,7 +85,7 @@ spec:
           recoveryPolicy: retain
           uri: cpln://secret/{{ include "plane.secret.caddyfile.name" . }}.payload
 
-    # ── web: the application SPA (nginx, static) ──
+    # ── web: the application SPA (Caddy, static) ──
     - name: web
       image: makeplane/plane-frontend:{{ .Values.plane.imageTag }}
       inheritEnv: false
@@ -129,7 +129,7 @@ spec:
         successThreshold: 1
         timeoutSeconds: 5
 
-    # ── admin: God Mode (nginx, static) ──
+    # ── admin: God Mode (Caddy, static) ──
     - name: admin
       image: makeplane/plane-admin:{{ .Values.plane.imageTag }}
       inheritEnv: false
@@ -148,12 +148,12 @@ spec:
         successThreshold: 1
         timeoutSeconds: 5
       volumes:
-        # nginx has no PORT variable, so the whole config is replaced. This file
-        # is apps/admin/nginx/nginx.conf from the pinned image, differing by
-        # exactly the `listen` line.
-        - path: /etc/nginx/nginx.conf
+        # Caddy's listen address is fixed in its Caddyfile, so the whole file is
+        # replaced. This file is apps/admin/caddy/Caddyfile from the pinned
+        # image, differing by exactly the listen address.
+        - path: /etc/caddy/Caddyfile
           recoveryPolicy: retain
-          uri: cpln://secret/{{ include "plane.secret.adminNginx.name" . }}.payload
+          uri: cpln://secret/{{ include "plane.secret.admin.name" . }}.payload
 
     # ── live: Hocuspocus collaborative editor ──
     - name: live
@@ -172,7 +172,8 @@ spec:
         - name: LIVE_BASE_PATH
           value: "/live"
         # Required — the server refuses to start without it (zod: z.string(),
-        # no default). Read ONLY by this container; the backend never reads it.
+        # no default). From v1.5.2 the backend containers send the same value
+        # to its conversion endpoint (plane.backendEnv).
         - name: LIVE_SERVER_SECRET_KEY
           value: cpln://secret/{{ .Values.secrets.name }}.LIVE_SERVER_SECRET_KEY
         # Also required in practice: with no REDIS_URL the server throws
@@ -205,6 +206,22 @@ spec:
         {{- include "plane.backendEnv" . | nindent 8 }}
         - name: GUNICORN_WORKERS
           value: {{ .Values.plane.api.gunicornWorkers | quote }}
+        {{- /*
+          Rate limits (sign-in: 10/minute per client) key on the entry
+          NUM_PROXIES from the right of X-Forwarded-For. The proxy container
+          rewrites that header to the single client address (secret-caddyfile.yaml),
+          so the one entry IS the client. Upstream's default is also 1 (v1.5.2);
+          it is declared so the coupling to the Caddyfile is visible.
+        */}}
+        - name: NUM_PROXIES
+          value: "1"
+        {{- /*
+          register_instance (the image's entrypoint) records this as the
+          instance version God Mode shows; from v1.5.2 it is read only from
+          APP_VERSION. Bare, because God Mode prints "v" in front of it.
+        */}}
+        - name: APP_VERSION
+          value: {{ trimPrefix "v" .Values.plane.imageTag | quote }}
         {{- /*
           Correct BY CONSTRUCTION: this container shares a workload with the
           proxy, so its own CPLN_GLOBAL_ENDPOINT is the public endpoint the

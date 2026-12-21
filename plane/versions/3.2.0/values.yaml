@@ -7,7 +7,7 @@ location: aws-us-east-1
 plane:
   # ONE tag for all six Plane images (proxy, frontend, space, admin, live, backend);
   # they are released together and never mixed.
-  imageTag: v1.4.3
+  imageTag: v1.5.2
   replicas: 1             # the whole HTTP tier; 2+ keeps Plane up through a rolling restart
   appUrl: ""              # empty = the canonical endpoint; a custom domain WITH its scheme, e.g. https://plane.example.com
   fileSizeLimit: 5242880  # max upload in bytes (5 MiB), enforced by the proxy and the object store

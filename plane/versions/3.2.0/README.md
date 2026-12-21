@@ -48,7 +48,7 @@ cpln secret create-dictionary --name my-plane-minio-credentials \
 location: aws-us-east-1   # the ONE location of your GVC that Plane runs in; it must already be a GVC location
 
 plane:
-  imageTag: v1.4.3        # one tag for all six Plane images
+  imageTag: v1.5.2        # one tag for all six Plane images
   replicas: 1             # the whole HTTP tier; 2+ keeps Plane up through a rolling restart
   appUrl: ""              # empty = canonical endpoint; a custom domain with its scheme, e.g. https://plane.example.com
   fileSizeLimit: 5242880  # max upload in bytes (5 MiB)
@@ -232,6 +232,19 @@ cpln secret create-dictionary --name my-plane-backup-minio-credentials \
 ```
 
 The job only uploads and never deletes old backups; expire them with a lifecycle rule on the `plane/backups/` prefix. On the single-instance database with AWS S3 or MinIO, `postgres.backup.retention` can instead run a separate cleanup job with its own delete-only credential. Retention rules and restore steps are in the [`postgres`](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md) and [`postgres-highly-available`](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md) READMEs.
+
+## Upgrading from 3.1.0
+
+3.2.0 moves Plane from v1.4.3 to v1.5.2, a security release (access control between workspaces and projects, invitations, stored XSS). Keep the same values file and secrets. If your values set `plane.imageTag`, set it to `v1.5.2`: this version refuses tags older than v1.5.0.
+
+- **Take a backup first.** On its next start the scheduler applies three database migrations; one removes two unused API-token columns. Run a backup (see [Backups](#backups)) before you upgrade.
+- **Going back to 3.1.0** needs those migrations undone first. Run this against the 3.2.0 release right before you upgrade to 3.1.0, or restore the backup instead:
+
+  ```bash
+  cpln workload exec RELEASE_NAME-plane --gvc GVC_NAME --container api -- python manage.py migrate db 0122
+  ```
+
+- **What users notice:** rich text keeps only text color, background color, alignment and width as inline styles, and other inline CSS is removed the next time content is saved. With SMTP configured, an account that signed up with a password accepts invitations through the emailed link, or after verifying its email. API integrations that send `created_by` or `created_at` get the token's user and the current time.
 
 ## Upgrading from 2.x
 

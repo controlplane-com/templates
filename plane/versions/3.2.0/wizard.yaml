@@ -370,6 +370,15 @@ steps:
       - title: Web tier
         docs: "#configuration"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.2.0') < 0
+            text: >-
+              This upgrade moves Plane to v1.5.2, and the scheduler applies three database migrations on its next
+              start. Take a database backup first. Going back to the previous version needs the migrations undone
+              first (python manage.py migrate db 0122 in the api container) or the backup restored. See "Upgrading
+              from 3.1.0" in the README.
           - path: plane.imageTag
             type: string
             label: Plane image tag
@@ -450,6 +459,12 @@ steps:
             mirrors: plane.validateAppUrl
             paths: [plane.appUrl]
             message: The public URL needs its scheme, for example https://plane.example.com.
+          - rule: "!self.plane.imageTag.matches('^v?(0|1[.][0-4])[.]')"
+            mirrors: plane.validateImageTag
+            paths: [plane.imageTag]
+            message: >-
+              This chart version needs Plane v1.5.0 or later (God Mode is served by the Caddy-based admin image).
+              Use v1.5.2, or stay on the previous chart version for Plane v1.4.x.
       - title: Background jobs
         description: >-
           The Celery workers send notifications and run imports and exports. The scheduler is always one replica:

@@ -47,7 +47,7 @@ The single HTTP workload: proxy + web + space + admin + live + api.
 {{- printf "%s-plane-mq-conf" .Release.Name }}
 {{- end }}
 
-{{- define "plane.secret.adminNginx.name" -}}
+{{- define "plane.secret.admin.name" -}}
 {{- printf "%s-plane-admin-nginx" .Release.Name }}
 {{- end }}
 
@@ -328,6 +328,7 @@ defaultOptions'.
 {{- include "plane.validateLocation" . -}}
 {{- include "plane.validateSecrets" . -}}
 {{- include "plane.validateReplicas" . -}}
+{{- include "plane.validateImageTag" . -}}
 {{- include "plane.validateAppUrl" . -}}
 {{- include "plane.validateStorage" . -}}
 {{- include "plane.validateInternalAccess" . -}}
@@ -374,6 +375,20 @@ deployment wedges with no logs), which is why the README and values say so.
 {{- fail "plane: rabbitmq.credentialsSecretName is required — it names the prerequisite `dictionary` secret holding the RabbitMQ `username` and `password` (URL-safe). Create that secret BEFORE installing; see Prerequisites in the README." -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+From v1.5.0 the admin image serves with Caddy on a listen address fixed in
+/etc/caddy/Caddyfile, and this chart replaces that file to move admin to 3002
+(secret-admin-caddyfile.yaml). A v1.4.x or older admin image is nginx: it
+ignores that file, listens on 3000 next to web, and the workload never becomes
+ready. Only version-shaped tags are judged; anything else is the user's call.
+*/}}
+{{- define "plane.validateImageTag" -}}
+{{- $tag := .Values.plane.imageTag | toString -}}
+{{- if regexMatch "^v?(0|1\\.[0-4])\\." $tag -}}
+{{- fail (printf "plane: plane.imageTag '%s' is older than v1.5.0. This chart version serves God Mode with the Caddy-based admin image of Plane v1.5.0 and later; use v1.5.2, or stay on chart 3.1.0 for Plane v1.4.x." $tag) -}}
+{{- end -}}
+{{- end }}
 
 {{- define "plane.validateReplicas" -}}
 {{- if lt (int .Values.plane.replicas) 1 -}}
@@ -574,7 +589,8 @@ export LIVE_BASE_URL="${WEB_URL}"
 
 {{/*
 Env shared by every container running the Plane BACKEND image (api, worker,
-beat). Read from apps/api/plane/settings/common.py and storage.py @ v1.4.3.
+beat). Read from apps/api/plane/settings/common.py and storage.py @ v1.4.3,
+re-checked @ v1.5.2.
 
 RENDER-TIME STRINGS vs cpln:// REFERENCES — decided per CONSUMER, not per
 template. `cpln://secret/...` is resolved by the platform only when it injects
@@ -592,6 +608,14 @@ URL-safe values. The values comments and README say so.
 # ── Django signing + instance-configuration encryption key (prerequisite secret) ──
 - name: SECRET_KEY
   value: cpln://secret/{{ .Values.secrets.name }}.SECRET_KEY
+{{- /*
+  From v1.5.2 the live server's document-conversion endpoint requires this key,
+  and the api, worker and beat send it (bgtasks/copy_s3_object.py, used when a
+  page or work item is duplicated). It must equal the live container's value,
+  so both read the same secret key.
+*/}}
+- name: LIVE_SERVER_SECRET_KEY
+  value: cpln://secret/{{ .Values.secrets.name }}.LIVE_SERVER_SECRET_KEY
 - name: DEBUG
   value: "0"
 # ── Database (postgres or postgresHA subchart, whichever is enabled) ──

@@ -9,7 +9,7 @@ topology: distributed
 summary: >-
   A Manticore Search cluster of three replicas kept in sync with Galera replication, plus an
   orchestrator API, an on-demand job and a web UI that build tables from CSV files in an S3 bucket
-  and swap them in without downtime. Options add delta and full backups to a second S3 bucket, a
+  and swap them in without downtime. Options add backups of the delta and main tables to a second S3 bucket, a
   custom domain for the UI, and a k6 load test. Pick it for SQL-queried full-text search
   over large datasets loaded in bulk from S3.
 
@@ -76,7 +76,7 @@ prerequisites:
     valuesPath: orchestrator.backup.s3Bucket
     required: false
     when: orchestrator.backup.enabled
-    description: Separate S3 bucket that receives delta and full table backups; needs write access.
+    description: Separate S3 bucket that receives backups of the delta and main tables; needs write access.
   - kind: cloud-account
     valuesPath: orchestrator.backup.cloudAccountName
     required: false

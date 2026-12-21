@@ -37,9 +37,7 @@ logto
 mattermost
 metabase
 mimir
-minio
 n8n
-nextcloud
 nginx
 nocodb
 node-red
@@ -53,9 +51,7 @@ plausible
 polaris
 prometheus
 qscs
-seaweedfs
 secret-env-var-syncer
-sftpgo
 spark
 tailscale
 temporal

@@ -68,7 +68,7 @@ prerequisites:
     keys: [username, password, database]
     valuesPath: postgres.credentialsSecretName
     required: true
-    description: "App user. Create before install (missing = waits, no logs). username, database: letters, digits, _ (5.0.0: lowercase, first char a letter); not postgres, pgbouncer, pgedge_admin, all, replication."
+    description: "App user. Create before install (missing = waits, no logs). username, database: any letters, digits, _ (max 63), e.g. random hex. Refused: postgres, pgbouncer, pgedge_admin, all, replication, same*."
   - kind: secret
     secretType: dictionary
     keys: [password]
@@ -100,7 +100,7 @@ modes:
       withinLocation: automatic
       acrossLocations: automatic
       note: every node takes writes; HAProxy moves clients to another local node, then a remote location; no promotion
-    note: Spock replicates rows asynchronously; DDL does not replicate and every table needs a primary key
+    note: Spock replicates rows and schema changes asynchronously; every table needs a primary key
 backups:
   - method: logical-dump
     destinations: [s3, gcs]

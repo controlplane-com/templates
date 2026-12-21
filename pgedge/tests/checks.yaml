@@ -263,19 +263,19 @@ checks:
       script: |
         export PGPASSWORD='{pg_password}'
         psql -h "replica-0.{release}-pgedge.{locations.0}.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
-          -c "select 'VERSION=' || current_setting('server_version_num') || ' SPOCK=' || spock.spock_version()"
+          -c "select 'VERSION=' || current_setting('server_version_num') || ' SPOCK=' || extversion from pg_extension where extname = 'spock'"
     expect:
       stdout: "^VERSION=19[0-9]{4} SPOCK=5\\.0\\.15$"
 
   # The baseline's user name starts with a digit and its database name has capitals (5.0.1 accepts both;
-  # 5.0.0 refused them at boot). This proves the role and the database exist under exactly those names (not
-  # folded to lowercase), that the application connects through HAProxy as well as PgBouncer (the HAProxy
-  # health check logs in as that user, so a name HAProxy mangles leaves no healthy node), and that the
-  # names reached every node.
+  # 5.0.0 refused them at boot). This proves the role and the database exist on every node under exactly
+  # those names (not folded to lowercase), and that the application logs in with them through PgBouncer,
+  # whose only backend is HAProxy: HAProxy accepts only PgBouncer, and its health check logs in as the same
+  # user, so a name HAProxy or PgBouncer mangles leaves this login failing.
   - id: names-as-given
     description: >-
       The application role and database exist on every node under exactly the names in the secret, and the
-      application connects with them through HAProxy and through PgBouncer.
+      application logs in with them through PgBouncer and HAProxy.
     since: 5.0.1
     scenarios: "^install "
     exec:
@@ -296,11 +296,10 @@ checks:
         [ -z "$bad" ] && echo "NAMES_ON_EVERY_NODE"
         [ -n "$bad" ] && echo "NAMES MISSING:$bad"
         export PGPASSWORD='{pg_password}'
-        for E in "{release}-pgedge-proxy.{gvc}.cpln.local:HAPROXY" "{release}-pgbouncer.{gvc}.cpln.local:PGBOUNCER"; do
-          echo "$(psql -h "${E%%:*}" -U {pg_user} -d {pg_db} -qtA -c "select '${E##*:} ' || current_user || ' ' || current_database()" 2>&1)"
-        done
+        psql -h "{release}-pgbouncer.{gvc}.cpln.local" -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'POOLED ' || current_user || ' ' || current_database()" 2>&1
     expect:
-      stdout: "(?s)^NAMES_ON_EVERY_NODE$.*^HAPROXY 8e2e0a1b E2e_Db$.*^PGBOUNCER 8e2e0a1b E2e_Db$"
+      stdout: "(?s)^NAMES_ON_EVERY_NODE$.*^POOLED 8e2e0a1b E2e_Db$"
     retries: 3
     retryDelaySeconds: 15
 

@@ -30,6 +30,35 @@ checks:
     retries: 8
     retryDelaySeconds: 15
 
+  - id: filter-depth-bounded
+    description: >-
+      Directus 12.7.0 bounds query filters (GHSA-mcgv-x48q-r8xf): a filter nested 60 levels deep is refused
+      with 400 INVALID_QUERY, while the same filter 3 levels deep still returns 200.
+    since: 3.2.0
+    exec:
+      workload: "{release}-directus"
+      container: directus
+      script: |
+        node - <<'JS'
+        const B = 'http://127.0.0.1:8055';
+        const nest = (n) => { let f = { id: { _nnull: true } }; for (let i = 0; i < n; i++) f = { _and: [f] }; return f; };
+        (async () => {
+          const l = await fetch(B + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email: '{admin_email}', password: '{admin_password}' }) });
+          const h = { authorization: 'Bearer ' + (await l.json()).data.access_token };
+          const q = (n) => fetch(B + '/users?limit=1&filter=' + encodeURIComponent(JSON.stringify(nest(n))), { headers: h });
+          const shallow = await q(3);
+          const deep = await q(60);
+          const code = (((await deep.json()).errors || [])[0] || { extensions: {} }).extensions.code;
+          console.log(shallow.status === 200 && deep.status === 400 && code === 'INVALID_QUERY'
+            ? 'FILTER_BOUND_OK' : 'FILTER_BOUND_BAD shallow=' + shallow.status + ' deep=' + deep.status + ' ' + code);
+        })().catch((e) => console.log('ERROR ' + e.message));
+        JS
+    expect:
+      stdout: "^FILTER_BOUND_OK$"
+    retries: 4
+    retryDelaySeconds: 15
+
   - id: probe-endpoints
     description: >-
       The readiness path /server/info answers without sign-in (200), while /server/health refuses an

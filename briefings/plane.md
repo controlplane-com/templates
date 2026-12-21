@@ -2,7 +2,7 @@
 
 ## What it is
 
-- **Chart 2.0.0, Plane Community Edition 1.4.3** (AGPL-3.0, unmodified upstream images): open-source Jira/Linear alternative with work items, cycles, modules, roadmaps and wiki pages with a real-time collaborative editor. Nothing we ship is enterprise-gated.
+- **Chart 3.2.0, Plane Community Edition 1.5.2** (AGPL-3.0, unmodified upstream images): open-source Jira/Linear alternative with work items, cycles, modules, roadmaps and wiki pages with a real-time collaborative editor. Nothing we ship is enterprise-gated.
 - First template in the project-tracking space. Use cases: a self-hosted issue tracker and sprint board, roadmap and cycle planning with a REST API, team wiki pages, read-only published views (`/spaces`).
 
 ## Architecture on cpln
@@ -26,7 +26,7 @@
 | Knob | Default | Effect |
 |---|---|---|
 | `location` | `aws-us-east-1` | The ONE GVC location every Plane workload is pinned to; bare name only |
-| `plane.imageTag` | `v1.4.3` | Moves all six Plane images together |
+| `plane.imageTag` | `v1.5.2` | Moves all six Plane images together |
 | `plane.replicas` / `worker.replicas` | `1` / `1` | HTTP tier / Celery workers |
 | `worker.concurrency` | `4` | Celery children per replica (OOM trap below) |
 | `plane.appUrl` | `""` | Empty = canonical endpoint; custom domain must carry its scheme |
@@ -81,3 +81,12 @@
 - **E2E (`since: 3.0.0`, `[ha]`):** `patroni-rest-write-needs-auth`, `database-internals-closed-to-plane` (api container: proxy answers SSLRequest, member + etcd do not). The `[ha]` variant now sets `internal_access` to a workload-list of the three Plane workloads only, so every app check proves the shorter list works. `upgradeFrom: 2.2.0` (single); the HA 2.2.0 → 3.0.0 upgrade is a live row.
 
 - **3.1.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on. A 1.x release is on PostgreSQL 16: the same switch converts 16 → 19.
+
+## 3.2.0 — Plane v1.4.3 → v1.5.2 (security bump for upstream outreach, 2026-12-21)
+- **Why:** v1.5.0-v1.5.2 fix a large access-control set, among them the highs GHSA-3mh8-m6p6-xq59 (member raises a pending invite to admin), GHSA-59h7-j27m-3h35 (stored XSS in the editor), GHSA-8fgw-5hj4-m25p (editor image path sends DELETE/POST as another user), plus cross-workspace reads and missing-authorization fixes. Medium GHSA-j9rj-m6v5-qq97 (project cover deletes files in other workspaces) is fixed only in 1.5.3, still rc1 on 12-21: next bump.
+- **MINOR, not major:** no values key changes. Three migrations (0123 drops `apitoken.is_service`/`allowed_rate_limit`, 0124 index, 0125 RunPython with noop reverse) are reversible with `python manage.py migrate db 0122` run from the 3.2.0 api container before going back; README "Upgrading from 3.1.0" + wizard note (< 3.2.0) say back up first. That rollback command has not been run yet: it is a live row.
+- **Admin is Caddy now:** v1.5.0 moved the admin and web images from nginx to Caddy with a fixed `:3000` and no PORT. The chart mounts the image's own `/etc/caddy/Caddyfile` with `:3002` (verbatim otherwise; `caddy validate` passes in the v1.5.2 image) under the SAME secret name `{r}-plane-admin-nginx` (helper renamed `plane.secret.admin.name`), so the upgrade adds no new secret and no reveal stall. A render guard `plane.validateImageTag` (mirrored in the wizard) refuses tags < v1.5.0, which would bring back nginx on 3000. `tw carry` moves both default and pinned v1.4.3 releases to v1.5.2.
+- **Client address:** v1.5.2 keys rate limits (sign-in 10/min) on the `NUM_PROXIES=1` entry from the right of X-Forwarded-For. Caddy appends its peer (the mesh sidecar), which would put every user behind one allowance. The proxy Caddyfile sends `header_up X-Forwarded-For {client_ip}` on every in-pod route; `NUM_PROXIES: "1"` is declared. `{client_ip}` is the RIGHTMOST non-private entry (`trusted_proxies static private_ranges` + `trusted_proxies_strict`): measured on cpln (test round 2026-12-21), the edge appends the caller's real address on the right of any client-sent header and internal hops add no X-Forwarded-For, so the leftmost entry (3.1.0 and the first 3.2.0 build) let a client pick its own key and dodge the sign-in limit (14 sign-ins with random headers never throttled). In-GVC callers (no header) key on the sidecar. Proven locally against the v1.5.2 proxy image (spoofed left entries ignored); live row in round 2.
+- **Env:** `LIVE_SERVER_SECRET_KEY` added to `plane.backendEnv` (api/worker/beat send it to live's `/convert-document`, used when duplicating pages/work items; same secret key as live, no new prerequisite); `APP_VERSION` (bare, e.g. `1.5.2`) on the api so God Mode shows the version. PostHog vars were never set. `rediss://` verification does not apply (plain `redis://`).
+- **Live rows for the test round:** login + God Mode over port-forward (`http://localhost`; v1.5.x marks session/CSRF cookies Secure whenever WEB_URL is https, and WEB_URL is the canonical https endpoint even when private; Safari refuses Secure cookies on http); same-origin writes through the public endpoint and a custom domain; sign-in throttle keys differ per client and ignore a forged XFF; page duplicate keeps its description (worker → live through the public URL); upgrade 3.1.0 → 3.2.0 data survives; rollback command.
+- **E2E (`since: 3.2.0`):** `live-key-shared` (api's key converts a document via the proxy, wrong key 401), `instance-version` (Instance.current_version = baseline var `plane_version`). Baseline 3.2.0 upgrades from 3.1.0.

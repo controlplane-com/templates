@@ -1,6 +1,7 @@
 # Feature checks for the plane template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
-# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline var admin_password.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars admin_password and
+# plane_version.
 #
 # The app checks are Python (requests ships in the backend image; it has no curl) run in the `api`
 # container against the proxy on 127.0.0.1:80, the same Caddy routing table browsers use, so /api, /auth
@@ -35,6 +36,46 @@ checks:
     expect:
       stdout: "^INSTANCE 200 config=True instance=True$"
     retries: 8
+    retryDelaySeconds: 15
+
+  - id: live-key-shared
+    description: >-
+      From 3.2.0 (Plane v1.5.2) the live server's conversion endpoint requires LIVE_SERVER_SECRET_KEY, which the
+      backend containers now carry: the api's own key converts a document through the proxy (200 with
+      description_json), and a wrong key is refused with 401.
+    since: 3.2.0
+    exec:
+      workload: "{release}-plane"
+      container: api
+      script: |
+        python - <<'PY'
+        import os, requests
+        u = 'http://127.0.0.1:80/live/convert-document/'
+        body = dict(description_html='<p>e2e</p>', variant='document')
+        key = os.environ.get('LIVE_SERVER_SECRET_KEY', '')
+        ok = requests.post(u, json=body, headers={ 'live-server-secret-key': key or 'missing' }, timeout=30)
+        bad = requests.post(u, json=body, headers={ 'live-server-secret-key': 'wrong-' + key }, timeout=30)
+        good = ok.status_code == 200 and 'description_json' in ok.text
+        print('LIVE_KEY_OK' if key and good and bad.status_code == 401 else 'LIVE_KEY_BAD key=%s ok=%s bad=%s' % (bool(key), ok.status_code, bad.status_code))
+        PY
+    expect:
+      stdout: "^LIVE_KEY_OK$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: instance-version
+    description: >-
+      The api records the instance version God Mode shows from APP_VERSION (read only from there since Plane
+      v1.5.2), without the leading v, equal to the baseline var plane_version.
+    since: 3.2.0
+    exec:
+      workload: "{release}-plane"
+      container: api
+      script: |
+        cd /code && python manage.py shell -c "from plane.license.models import Instance; i = Instance.objects.first(); print('INSTANCE_VERSION ' + str(i.current_version if i else None) + ' WANT {plane_version}')" 2>/dev/null | tail -1
+    expect:
+      stdout: '^INSTANCE_VERSION (\S+) WANT \1$'
+    retries: 6
     retryDelaySeconds: 15
 
   - id: migrations-applied

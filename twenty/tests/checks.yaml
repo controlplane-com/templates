@@ -616,3 +616,35 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  # ─── 4.2.0: Twenty v2.26.1 → v2.74.0 ─────────────────────────────────────────────────────────────────────
+  # The data and API checks above (crm-record-survives-upgrade, the [single] API flow, first-workspace-only)
+  # re-prove sign-in, records and the closed sign-up on v2.74, and that data written on 4.1.0 survives the jump.
+  - id: twenty-upgrade-complete
+    description: >-
+      Twenty's own upgrade status, read in the server container: the instance's latest upgrade step was executed
+      by the running version (APP_VERSION), the instance is up to date, and no workspace is behind or failed.
+      After the 4.1.0 upgrade this proves the one-step v2.26 → v2.74 database upgrade on first boot finished;
+      a skipped or failed upgrade leaves "Executed by" on v2.26.1 or a workspace behind or failed (a release
+      with no workspace yet reports none).
+    since: 4.2.0
+    exec:
+      workload: "{release}-twenty"
+      container: twenty
+      shell: sh
+      script: |
+        cd /app/packages/twenty-server || exit 1
+        out=$(yarn command:prod upgrade:status 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+        app=$(printf '%s\n' "$out" | sed -n 's/^APP_VERSION: *//p' | head -n 1)
+        # "Executed by" under the Instance block comes before any workspace block
+        inst=$(printf '%s\n' "$out" | sed -n '/^Instance$/,/^Workspace/ s/^ *Executed by: *//p' | head -n 1)
+        state=$(printf '%s\n' "$out" | sed -n 's/^ *Instance: *//p' | tail -n 1)
+        ws=$(printf '%s\n' "$out" | sed -n 's/^ *Workspaces: *//p' | tail -n 1)
+        # a release with no workspace yet prints "No workspaces" in the summary instead of the counts
+        [ -z "$ws" ] && printf '%s\n' "$out" | grep -q '^ *No workspaces$' && ws=none
+        echo "APP $app | INSTANCE-RUN-BY $inst | INSTANCE $state | WORKSPACES $ws"
+    expect:
+      stdout: "^APP (v2\\.[0-9]+\\.[0-9]+) \\| INSTANCE-RUN-BY \\1 \\| INSTANCE Up to date \\| WORKSPACES ([0-9]+ up to date, 0 behind, 0 failed \\([0-9]+ total\\)|none)$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 180

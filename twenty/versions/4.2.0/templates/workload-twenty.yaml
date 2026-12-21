@@ -52,13 +52,16 @@ spec:
       ports:
         - number: 3000
           protocol: http
+      # A never-ready container is replaced after about initialDelaySeconds + 30 x periodSeconds (~630 s
+      # here). At the default shape the server does not listen until the boot upgrade finishes, so this is
+      # the budget for the upgrade an image change runs (resumable if it is exceeded).
       readinessProbe:
         httpGet:
           path: /healthz
           port: 3000
           scheme: HTTP
         initialDelaySeconds: 30
-        periodSeconds: 15
+        periodSeconds: 20
         failureThreshold: 20
         successThreshold: 1
         timeoutSeconds: 5
@@ -67,10 +70,9 @@ spec:
           path: /healthz
           port: 3000
           scheme: HTTP
-        # long initial delay: at the default shape the server does not listen
-        # until boot migrations finish, and a liveness kill mid-migration would
-        # restart the whole cycle
-        initialDelaySeconds: 300
+        # long initial delay (the platform maximum): at the default shape the server does not
+        # listen until the boot upgrade finishes, and a liveness kill mid-upgrade would restart it
+        initialDelaySeconds: 600
         periodSeconds: 30
         failureThreshold: 10
         successThreshold: 1
@@ -125,9 +127,10 @@ spec:
   rolloutOptions:
     # maxUnavailableReplicas is not sent: the API drops it on a stateful
     # workload (OrderedReady already rolls one replica at a time).
-    # terminationGracePeriodSeconds is declared because the API backfills 90.
+    # terminationGracePeriodSeconds is always declared (the API backfills 90); 120 matches upstream: on
+    # SIGTERM the server drains requests for up to 60 s, then flushes its recorders before exiting.
     maxSurgeReplicas: "0%"
     minReadySeconds: 10
     scalingPolicy: OrderedReady
-    terminationGracePeriodSeconds: 90
+    terminationGracePeriodSeconds: 120
   supportDynamicTags: false

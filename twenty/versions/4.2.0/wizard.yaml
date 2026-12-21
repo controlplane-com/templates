@@ -79,12 +79,21 @@ steps:
         docs: "#twenty-server"
         description: One image serving the web app and the REST and GraphQL API.
         fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '4.2.0') < 0
+            text: >-
+              This upgrade moves Twenty from v2.26 to v2.74. Back up the database first: the first boot upgrades it
+              in place and the change is one-way, so rolling back means restoring that backup, not choosing the old
+              image. Everyone signs in again once. An identity provider, mail server or webhook receiver on a private
+              network must be listed in OUTBOUND_HTTP_ALLOWED_INTERNAL_HOSTS (Admin Panel, Configuration Variables).
+              See "Upgrading from 4.1.0" in the README.
           - path: twenty.image
             type: string
             format: image
             label: Twenty image
             required: true
-            help: Pin a released tag such as `twentycrm/twenty:v2.26.1`; never `latest`.
+            help: Pin a released tag such as `twentycrm/twenty:v2.74.0`; never `latest`.
           - path: twenty.replicas
             type: integer
             label: Server replicas

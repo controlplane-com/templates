@@ -2,7 +2,7 @@
 twenty:
   # One image serves the React front end and the NestJS API on :3000.
   # Docker tag keeps the leading "v"; Chart appVersion drops it.
-  image: twentycrm/twenty:v2.26.1
+  image: twentycrm/twenty:v2.74.0
   # Stateless web tier. >1 REQUIRES storage.type: s3 and moves boot migrations
   # to the worker (they must run in exactly one container).
   replicas: 1

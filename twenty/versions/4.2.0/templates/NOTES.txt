@@ -2,6 +2,10 @@ Twenty {{ .Chart.Version }} is deploying as {{ include "twenty.name" . }} and {{
 
   Status:   cpln workload get-deployments {{ include "twenty.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Database: {{ include "twenty.postgres.host" . }}:5432
+
+UPGRADING FROM 4.1.0 OR EARLIER? Twenty moves from v2.26 to v2.74. The first boot upgrades the database
+in place (the server is not ready until it finishes) and everyone signs in again. The schema change is
+one-way: to roll back, restore the backup you took before upgrading (README, "Upgrading from 4.1.0").
 {{- if not .Values.publicAccess.enabled }}
 
 PRIVATE: no public endpoint. The first person to sign up creates the only workspace and owns the CRM,

@@ -1,5 +1,8 @@
 # Twenty
 
+> **Upgrading from 4.1.0 or earlier:** Twenty moves from v2.26 to v2.74 and upgrades its database on first boot,
+> one way. Back up the database first — see [Upgrading from 4.1.0](#upgrading-from-410).
+>
 > **Upgrading from 3.x:** in HA mode the database members and etcd stop accepting connections from outside the
 > release, and Patroni's REST API needs a password for changes — see [Upgrading from 3.x](#upgrading-from-3x).
 >
@@ -69,7 +72,7 @@
 twenty:
   # One image serves the React front end and the NestJS API on :3000.
   # Docker tag keeps the leading "v"; Chart appVersion drops it.
-  image: twentycrm/twenty:v2.26.1
+  image: twentycrm/twenty:v2.74.0
   # Stateless web tier. >1 REQUIRES storage.type: s3 and moves boot migrations
   # to the worker (they must run in exactly one container).
   replicas: 1
@@ -415,6 +418,63 @@ Redis keeps no password on disk: it takes the password from the secret each time
 
 Expect a short interruption: until all three have restarted, Redis and the app hold different passwords, so queued jobs wait and the server cannot reach its cache.
 
+## Upgrading from 4.1.0
+
+4.2.0 moves Twenty from v2.26.1 to v2.74.0, which carries upstream's security fixes since v2.26 (among them an unauthenticated workspace takeover through approved-domain auto-join, brute force of two-factor codes, and a bypass of the private-network block on outbound requests). Values, secrets, endpoints and the bundled databases are unchanged. What changes:
+
+- **The first boot upgrades the database in place, in one step.** Twenty supports a direct jump from v1.23 or later, so no intermediate version is needed. The server is not ready until the upgrade finishes (with `twenty.replicas` above 1, the worker runs it while the servers may answer with errors). The change is one-way: v2.26 cannot run on the upgraded database, so the way back is the backup below, not the old image.
+- **Everyone signs in again once.** The web app now keeps its session in a cookie instead of browser storage.
+- **Single sign-on to a private network is blocked unless you allow it.** Twenty already refused webhooks, workflow HTTP requests and mail connections to private network addresses; v2.74 applies the same block to OIDC/SAML identity providers. If your identity provider, mail server or webhook receiver runs inside your GVC or private network, add its hostname to `OUTBOUND_HTTP_ALLOWED_INTERNAL_HOSTS` in *Settings → Admin Panel → Configuration Variables* (comma-separated, exact hostnames). Do it before you upgrade if sign-in depends on it.
+
+**1. Back up the database.** Single-instance (the default): take a snapshot of the database volume, and wait until `snapshot get` lists it as ready:
+
+```bash
+cpln volumeset snapshot create RELEASE_NAME-pg-vs --gvc GVC_NAME --snapshot-name before-twenty-4-2-0
+cpln volumeset snapshot get RELEASE_NAME-pg-vs --gvc GVC_NAME
+```
+
+Highly available: run a logical backup with `postgresHA.backup` (see [Database backups](#database-backups-aws-s3-and-minio)) and check that its object is larger than a few bytes.
+
+**2. Upgrade**, with your values file as for every upgrade:
+
+```bash
+cpln helm upgrade RELEASE_NAME CHART --gvc GVC_NAME -f my-values.yaml
+```
+
+**3. Check the result.** Once `RELEASE_NAME-twenty` is ready, the upgrade status must show the instance up to date and no workspace behind or failed:
+
+```bash
+cpln workload exec RELEASE_NAME-twenty --gvc GVC_NAME --container twenty -- sh -c \
+  'cd /app/packages/twenty-server && yarn command:prod upgrade:status --failed-only'
+```
+
+If a workspace failed, restart the server (`cpln workload force-redeployment RELEASE_NAME-twenty --gvc GVC_NAME`): the upgrade resumes where it stopped.
+
+**To roll back to 4.1.0**, put the database back as it was before the upgrade, then return the release to its previous revision:
+
+1. Stop Twenty: `cpln workload stop RELEASE_NAME-twenty --gvc GVC_NAME` and `cpln workload stop RELEASE_NAME-twenty-worker --gvc GVC_NAME`.
+2. Restore the database. Single-instance: restore the snapshot (PostgreSQL restarts onto it by itself; LOCATION is your GVC's location, for example `aws-us-east-1`):
+
+   ```bash
+   cpln volumeset snapshot restore RELEASE_NAME-pg-vs --gvc GVC_NAME --snapshot-name before-twenty-4-2-0 --location LOCATION --volume-index 0
+   ```
+
+   Highly available: drop the Twenty database, then restore your backup as in [Restoring Backup](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md#restoring-backup) in the `postgres-highly-available` README (the dump creates the database again). USERNAME and DATABASE are the `username` and `database` keys of your database credentials secret:
+
+   ```bash
+   cpln workload exec RELEASE_NAME-postgres-ha --gvc GVC_NAME --container patroni-postgres -- bash -c \
+     'psql -h RELEASE_NAME-postgres-ha-proxy.GVC_NAME.cpln.local -U USERNAME -d postgres -c "DROP DATABASE \"DATABASE\" WITH (FORCE)"'
+   ```
+
+3. Empty the Redis cache, so nothing cached by v2.74 survives: `cpln workload exec RELEASE_NAME-twenty-redis --gvc GVC_NAME --container redis -- sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning FLUSHALL'`.
+4. Return the release to its 4.1.0 revision (the last revision before the upgrade in `cpln helm history RELEASE_NAME --gvc GVC_NAME`); this starts Twenty again:
+
+   ```bash
+   cpln helm rollback RELEASE_NAME REVISION --gvc GVC_NAME
+   ```
+
+Records created after the backup are lost.
+
 ## Upgrading from 3.x
 
 4.0.0 moves the bundled databases to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. Twenty itself, its values and its data are unchanged.
@@ -575,7 +635,7 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 ## Important Notes
 
 - **Keep `publicAccess.enabled: true` in your values file once you go public** — every upgrade without it closes the endpoint. See [First run](#first-run).
-- **Upgrading from an earlier version:** read the matching Upgrading section above (the HA database's closed members from 3.x, database snapshots from 2.0.0 or earlier, the PostgreSQL major from 1.x).
+- **Upgrading from an earlier version:** read the matching Upgrading section above (the one-way Twenty database upgrade from 4.1.0, the HA database's closed members from 3.x, database snapshots from 2.0.0 or earlier, the PostgreSQL major from 1.x). Back up the database before every Twenty version change: the upgrade on first boot cannot be undone by going back to the old image.
 - **In HA mode, connect only through `RELEASE_NAME-postgres-ha-proxy`** — the members and etcd refuse every workload outside the release's database, and Patroni REST changes need user `patroni` and the database password.
 
 - **First boot logs `relation "core.appToken" does not exist` and similar errors while migrations run** — wait for `ready: true` before intervening. The highly-available path takes longer, because the server retries the HAProxy endpoint until Patroni has elected a leader.
@@ -591,6 +651,7 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 - **`twenty.replicas > 1` requires `storage.type: s3`**, and moves boot migrations to the worker — on a *fresh* multi-replica install the servers may serve errors for a minute or two until the worker finishes migrating.
 - **`twenty.serverUrl` must be the URL your browser uses.** Leave it empty for the port-forward (`http://localhost:3000`) and for the canonical endpoint; set it, with `https://`, only for a custom domain. A mismatch leaves the web app unable to reach the API.
 - **SMTP, AI provider keys, rate limits and OAuth/SSO are not values knobs** — configure them in *Settings → Admin Panel → Configuration Variables* inside the app; changes apply within about 15 seconds.
+- **Outbound connections to private network addresses are refused** for webhooks, workflow HTTP requests, single sign-on and mail. Allow a mail server, identity provider or receiver inside your GVC or network by adding its hostname to `OUTBOUND_HTTP_ALLOWED_INTERNAL_HOSTS` in the same place.
 - **Foreign data wrappers ("remote objects") are unavailable** — they need upstream's custom Postgres image, which this template does not deploy.
 - **Data survives reinstall** unless you delete the volume sets and the database; uninstalling the release removes them.
 

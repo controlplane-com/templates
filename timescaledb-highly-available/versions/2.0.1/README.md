@@ -25,7 +25,7 @@ cpln secret create-dictionary --name my-timescaledb-ha-credentials \
 
 Set `postgres.credentialsSecretName` to the name you used. The TimescaleDB extension is created automatically
 in the database that secret names. Secret names are organization-wide, so give each release its own.
-`database` is used unquoted when the cluster creates the database: use lowercase letters, digits and `_`, starting with a letter or `_` (at most 63 characters). If you generate it, use a fixed prefix plus a random suffix (for example `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
+`database` may use letters, digits and `_` in any order (it may start with a digit), up to 63 characters. It is used exactly as written, capitals included, so clients connect with the same spelling.
 
 Backing up to MinIO needs a second `dictionary` secret holding `accessKey` and `secretKey` — see
 [Backups](#backups-optional).

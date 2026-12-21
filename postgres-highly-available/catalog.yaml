@@ -86,7 +86,7 @@ prerequisites:
     keys: [username, password, database]
     valuesPath: config.credentialsSecretName
     required: true
-    description: Database credentials. Create it before installing; when it is missing the workload waits with no logs.
+    description: "Database credentials. Create before install (missing = waits, no logs). database: a-z, 0-9, _, first char a letter, e.g. app_ + random hex (never bare random); it is used unquoted."
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket, backup.minio.bucket]
     required: false

@@ -66,7 +66,9 @@ cpln secret create-dictionary --name my-clickhouse-credentials \
 
 Set `database.credentialsSecretName` to the name you used. Secret names are organization-wide, so give each
 release its own. There is no `username` key: ClickHouse authenticates as its built-in `default` user, so the
-secret holds only `password` and `database`.
+secret holds only `password` and `database`. `database` is used unquoted when the database is created: use
+letters, digits and `_`, starting with a letter or `_`. If you generate it, use a fixed prefix plus a random
+suffix (for example `app_` followed by random lowercase hex), never a random string alone.
 
 **If the secret does not exist at install time, the deployment wedges silently.** `cpln logs` returns
 **zero lines** — the container never starts, so it has nothing to log. Read `status.versions[].message`:

@@ -39,7 +39,7 @@ cpln secret create-dictionary --name my-pgedge-admin-credentials \
 
 Set `postgres.credentialsSecretName` and `postgres.adminCredentialsSecretName` to the names you used. Only the pgEdge nodes and the backup job can read the admin secret.
 
-`username` and `database` use lowercase letters, digits and `_` only (`postgres`, `pgbouncer`, `pgedge_admin`, `template0` and `template1` are reserved). The two passwords must differ and contain no line breaks. A node whose secrets break these rules does not start and names the rule in its log. `username` and `database` are fixed once the cluster is created; passwords can change (see [Rotating passwords](#rotating-passwords)).
+`username` and `database` use lowercase letters, digits and `_` only, start with a letter or `_`, and have at most 63 characters (`postgres`, `pgbouncer`, `pgedge_admin`, `template0` and `template1` are reserved). The two passwords must differ and contain no line breaks. A node whose secrets break these rules does not start and names the rule in its log. `username` and `database` are fixed once the cluster is created; passwords can change (see [Rotating passwords](#rotating-passwords)). If you generate `username` and `database`, use a fixed prefix plus a random suffix (for example `app_` followed by random lowercase hex), never a random string alone, which can start with a digit.
 
 **If a secret does not exist at install time, the deployment wedges silently:** `cpln logs` returns nothing, because the container never starts. The reason appears only in `status.versions[].message` of `cpln workload get-deployments RELEASE_NAME-pgedge --gvc GVC_NAME -o yaml`. Creating the secret repairs the deployment within about 10 minutes, or force a redeployment to skip the wait.
 

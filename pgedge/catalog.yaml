@@ -68,7 +68,7 @@ prerequisites:
     keys: [username, password, database]
     valuesPath: postgres.credentialsSecretName
     required: true
-    description: "App user. Create before install (missing = waits, no logs). username, database: a-z, 0-9, _, first char a letter, e.g. app_ + random hex (never bare random); not postgres, pgbouncer, pgedge_admin."
+    description: "App user. Create before install (missing = waits, no logs). username, database: letters, digits, _ (5.0.0: lowercase, first char a letter); not postgres, pgbouncer, pgedge_admin, all, replication."
   - kind: secret
     secretType: dictionary
     keys: [password]

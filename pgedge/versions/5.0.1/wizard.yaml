@@ -174,8 +174,9 @@ steps:
           Applications connect as this user, which is not a superuser. The nodes create the user and
           database when they first initialize, and set the password at every start. PgBouncer, HAProxy
           and the optional backup job read the secret too. The user name and database name use
-          lowercase letters, digits and `_` only (starting with a letter or `_`); `postgres`,
-          `pgbouncer`, `pgedge_admin`, `template0` and `template1` are reserved. The password has no
+          letters, digits and `_` only, at most 63 characters; `postgres`, `pgbouncer`, `pgedge_admin`,
+          `template0`, `template1` and the `pg_hba.conf` keywords (`all`, `replication`, `sameuser`,
+          `samerole`, `samegroup`) are reserved. The password has no
           line breaks and differs from the admin password. A node refuses to start otherwise.
         docs: "#credentials"
         ref:

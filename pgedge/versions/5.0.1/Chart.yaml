@@ -3,8 +3,8 @@ name: pgedge
 description: Active-active distributed PostgreSQL with Spock multi-master replication across global locations
 
 type: application
-version: 5.0.0
-appVersion: "19.0-spock5.0.14-standard-1"
+version: 5.0.1
+appVersion: "19.0-spock5.0.15-standard-2"
 
 annotations:
   created: "2026-04-03"

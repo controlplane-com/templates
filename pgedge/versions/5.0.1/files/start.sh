@@ -60,12 +60,21 @@ export PATH="${PG_BIN}:${PATH}"
 for v in PG_USERNAME PG_PASSWORD PG_DATABASE PG_ADMIN_PASSWORD; do
   [ -n "${!v:-}" ] || fatal "${v} is empty -- check the credentials secrets named in your values (README, Prerequisites)"
 done
-# Role and database names are used as SQL identifiers and in pg_hba.conf, so
-# they are limited to plain lowercase identifiers. Passwords are never placed in
-# SQL text by hand: psql variables quote them.
-IDENT_RE='^[a-z_][a-z0-9_]{0,62}$'
-[[ "${PG_USERNAME}" =~ ${IDENT_RE} ]] || fatal "username '${PG_USERNAME}' must match ${IDENT_RE} (lowercase letters, digits, underscore)"
-[[ "${PG_DATABASE}" =~ ${IDENT_RE} ]] || fatal "database '${PG_DATABASE}' must match ${IDENT_RE} (lowercase letters, digits, underscore)"
+# Role and database names: letters, digits and underscore, up to 63 characters
+# (PostgreSQL's limit), in any order. SQL always quotes them (psql variables,
+# format('%I')), and pg_hba.conf, the HAProxy health check and PgBouncer take
+# them as plain words, which this character set keeps safe. A name that is a
+# pg_hba.conf keyword would change the meaning of the access rule, so those are
+# refused too. Passwords are never placed in SQL text by hand: psql variables
+# quote them.
+IDENT_RE='^[A-Za-z0-9_]{1,63}$'
+[[ "${PG_USERNAME}" =~ ${IDENT_RE} ]] || fatal "username '${PG_USERNAME}' must match ${IDENT_RE} (letters, digits, underscore; at most 63 characters)"
+[[ "${PG_DATABASE}" =~ ${IDENT_RE} ]] || fatal "database '${PG_DATABASE}' must match ${IDENT_RE} (letters, digits, underscore; at most 63 characters)"
+for n in "${PG_USERNAME}" "${PG_DATABASE}"; do
+  case "${n,,}" in
+    all|sameuser|samerole|samegroup|replication) fatal "'${n}' is a pg_hba.conf keyword and cannot be used as a username or database name" ;;
+  esac
+done
 case "${PG_USERNAME}" in
   "${ADMIN_USER}"|postgres|pgbouncer) fatal "username '${PG_USERNAME}' is reserved; choose another application username" ;;
 esac
@@ -1030,7 +1039,11 @@ SQL
     if [ -z "${REASON}" ] && [ "${REACHED}" = 0 ] && [ "${PEER_COUNT}" -gt 0 ] && [ "$(cat "${GATE_STATE}")" != open ]; then
       last=$(cat "${INSYNC_FILE}" 2>/dev/null || echo 0)
       if [ $(( $(date +%s) - last )) -gt "${STALE_MAX}" ]; then
-        REASON="no peer can be reached, and this node was last in sync $(( ($(date +%s) - last) / 60 )) minutes ago"
+        if [ "${last}" -gt 0 ] 2>/dev/null; then
+          REASON="no peer can be reached, and this node was last in sync $(( ($(date +%s) - last) / 60 )) minutes ago"
+        else
+          REASON="no peer can be reached, and this node has not been in sync with a peer yet"
+        fi
       fi
     fi
 

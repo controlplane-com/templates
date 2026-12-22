@@ -1,7 +1,6 @@
 # Public templates whose catalog.yaml does not yet have engine, modes, knobs and architecture (work item 5964).
 # Remove a name when its entry gains them. Never add one: every new template needs the fields.
 aegra
-airflow
 anythingllm
 calcom
 chatwoot
@@ -18,7 +17,6 @@ fusionauth
 ghost
 gitea
 guacamole
-hatchet
 hermes-agent
 hindsight
 infisical
@@ -30,10 +28,8 @@ listmonk
 litellm
 logto
 mattermost
-n8n
 nginx
 nocodb
-node-red
 ollama
 open-webui
 openbao
@@ -42,7 +38,6 @@ plane
 qscs
 secret-env-var-syncer
 tailscale
-temporal
 tooljet
 twenty
 tyk

@@ -20,9 +20,27 @@ s3_keys() { # "Key<TAB>LastModified<TAB>Size" lines
   aws s3api list-objects-v2 --bucket "$B" --prefix "$1" --query 'Contents[].[Key,LastModified,Size]' --output text \
     | grep -v '^None$' | sort
 }
+# Deletions are collected, then removed 1000 keys per request (one request per object is far too
+# slow for a day of binlogs from every member).
+: > /tmp/delete.list
 del() {
-  if [ "$DRY_RUN" = "true" ]; then log "WOULD DELETE s3://$B/$1"
-  else aws s3 rm "s3://$B/$1" --only-show-errors && log "deleted s3://$B/$1"; fi
+  if [ "$DRY_RUN" = "true" ]; then log "WOULD DELETE s3://$B/$1"; else echo "$1" >> /tmp/delete.list; fi
+}
+flush_deletes() {
+  [ -s /tmp/delete.list ] || return 0
+  split -l 1000 /tmp/delete.list /tmp/delete.part.
+  local f n
+  for f in /tmp/delete.part.*; do
+    n=$(wc -l < "$f")
+    if jq -R '{Key: .}' "$f" | jq -s '{Objects: ., Quiet: true}' > /tmp/delete.json \
+       && out=$(aws s3api delete-objects --bucket "$B" --delete file:///tmp/delete.json --output json) \
+       && [ "$(echo "${out:-{\}}" | jq '.Errors // [] | length')" = 0 ]; then
+      log "deleted $n object(s)"
+    else
+      log "ERROR deleting a batch of $n object(s): $(echo "$out" | jq -c '.Errors[0]' 2>/dev/null)"; rc=1
+    fi
+  done
+  rm -f /tmp/delete.part.* /tmp/delete.json
 }
 
 now=$(date +%s)
@@ -55,4 +73,5 @@ for loc in $locs; do
   done
   log "$loc: keeping backups from $oldest_kept on (newest $newest)"
 done
+flush_deletes
 exit $rc

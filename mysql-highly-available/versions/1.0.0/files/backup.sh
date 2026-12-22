@@ -52,6 +52,11 @@ s3_keys() { # $1 = prefix → "Key<TAB>LastModified" lines, sorted by key
     | grep -v '^None$' | sort
 }
 
+prev_gtids() { # the Previous_gtids of a binlog file, as one GTID set ("" when empty)
+  mysqlbinlog "$1" 2>/dev/null | awk '/Previous-GTIDs/{p=1;next} p&&/^# at /{exit} p{sub(/^# ?/,"");printf "%s",$0}' \
+    | sed 's/\[empty\]//'
+}
+
 # ── Point-in-time restore (replica-0 of a new release, driven by the mysql container) ──
 fail_restore() { log "ERROR restore: $*"; echo "$*" > "$R/failed"; }
 
@@ -98,9 +103,12 @@ restore_replay() {
   q "RESET BINARY LOGS AND GTIDS" "$rsock" >/dev/null; q "SET GLOBAL gtid_purged='$gtid'" "$rsock" >/dev/null
   [ "$(q "SELECT GTID_SUBSET('$gtid', @@gtid_executed) AND GTID_SUBSET(@@gtid_executed, '$gtid')" "$rsock")" = 1 ] \
     || { fail_restore "cannot set gtid_purged on the restored server"; return 1; }
-  # Pick ONE binlog stream: the freshest member stream that starts at or before the backup's end.
+  # Pick ONE binlog stream: the freshest member stream that starts at or before the backup's end
+  # and has not already shown a gap (streams with a gap are remembered across retries).
   local stream="" stream_last=0 u first last
+  touch "$R/bad-streams"
   for u in $(aws s3api list-objects-v2 --bucket "$B" --prefix "$src/$loc/binlogs/" --delimiter / --query 'CommonPrefixes[].Prefix' --output text 2>/dev/null | tr '\t' '\n' | grep -v '^None$'); do
+    grep -qxF "$u" "$R/bad-streams" && continue
     first=$(s3_keys "$u" | head -1 | awk '{print $1}'); first=${first##*/}; first=${first%%-*}
     last=$(s3_keys "$u" | awk '{print $2}' | sort | tail -1)
     [ -n "$first" ] && [ -n "$last" ] || continue
@@ -108,13 +116,17 @@ restore_replay() {
     if [ "$first" -le "$end" ] && [ "$last" -gt "$stream_last" ]; then stream=$u; stream_last=$last; fi
   done
   if [ -z "$stream" ]; then
-    if [ "$target" != 0 ]; then fail_restore "no binlog stream under s3://$B/$src/$loc/binlogs/ covers the backup, so targetTime cannot be reached"; return 1; fi
+    if [ "$target" != 0 ]; then fail_restore "no gap-free binlog stream under s3://$B/$src/$loc/binlogs/ covers the backup, so targetTime cannot be reached"; return 1; fi
     log "WARN restore: no binlog stream covers the backup; the restore stops at the full backup"
     touch "$R/replayed"; return 0
   fi
+  if [ "$target" != 0 ] && [ "$stream_last" -lt "$target" ]; then
+    fail_restore "binlogs under ${stream%/} end at $(date -u -d "@$stream_last" '+%F %T'), before targetTime; choose an earlier targetTime"; return 1
+  fi
   log "restore: replaying binlogs from ${stream%/}"
   rm -rf "$R/binlogs"; mkdir -p "$R/binlogs"
-  local files=() key lm fe f
+  local files=() key lm fe f prev stop=()
+  [ "$target" != 0 ] && stop=(--stop-datetime="$RESTORE_TARGET_TIME")
   while read -r key lm; do
     f=${key##*/}; fe=${f%%-*}
     [ "$(iso_epoch "$lm")" -ge $((start - 3600)) ] || continue
@@ -122,13 +134,19 @@ restore_replay() {
     aws s3 cp "s3://$B/$key" - 2>/dev/null | zstd -q -dc > "$R/binlogs/${f%.zst}" || { fail_restore "download of $key failed"; return 1; }
     files+=("$R/binlogs/${f%.zst}")
   done < <(s3_keys "$stream")
-  if [ "${#files[@]}" -gt 0 ]; then
-    local stop=()
-    [ "$target" != 0 ] && stop=(--stop-datetime="$RESTORE_TARGET_TIME")
-    TZ=UTC mysqlbinlog "${stop[@]}" "${files[@]}" | mysql --defaults-extra-file="$XBCNF" --socket="$rsock"
+  # Replay file by file. Before each file, everything it says came before it (its Previous_gtids)
+  # must already be applied; otherwise transactions are missing between the backup and this file.
+  for f in "${files[@]}"; do
+    prev=$(prev_gtids "$f")
+    if [ "$(q "SELECT GTID_SUBSET('$prev', @@gtid_executed)" "$rsock")" != 1 ]; then
+      echo "$stream" >> "$R/bad-streams"
+      fail_restore "binlog gap before ${f##*/} in ${stream%/}: missing $(q "SELECT GTID_SUBTRACT('$prev', @@gtid_executed)" "$rsock" | tr -d '\n '); retrying with another stream"
+      return 1
+    fi
+    TZ=UTC mysqlbinlog "${stop[@]}" "$f" | mysql --defaults-extra-file="$XBCNF" --socket="$rsock"
     local st=("${PIPESTATUS[@]}")
-    [ "${st[*]}" = "0 0" ] || { fail_restore "binlog replay failed (status ${st[*]})"; return 1; }
-  fi
+    [ "${st[*]}" = "0 0" ] || { fail_restore "binlog replay of ${f##*/} failed (status ${st[*]})"; return 1; }
+  done
   log "restore: replayed ${#files[@]} binlog file(s); GTID set now $(q "SELECT @@gtid_executed" "$rsock" | tr -d '\n ')"
   rm -rf "$R/binlogs"
   touch "$R/replayed"
@@ -162,6 +180,12 @@ ship_binlogs() {
       log "ERROR upload of binlog $f to s3://$B/$key failed"
       return
     fi
+  done
+  # A closed binlog still unshipped after 24 h is heading for a gap (local binlogs expire after 3 days).
+  for f in $(echo "$list" | sed '$d'); do
+    [ -e "$D/$f" ] || continue
+    grep -q -- "-$f\$" "$STATE/shipped.list" && continue
+    [ $((now - $(stat -c %Y "$D/$f"))) -gt 86400 ] && log "ERROR binlog $f not shipped for more than 24 h"
   done
   tail -n 5000 "$STATE/shipped.list" > "$STATE/shipped.tmp" && cat "$STATE/shipped.tmp" > "$STATE/shipped.list"
 }

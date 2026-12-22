@@ -48,15 +48,27 @@ spec:
           protocol: tcp
         - number: 3307
           protocol: tcp
-      {{- /* bootstrapped = ready; not a port check, since Router may close 3306 while no primary exists */}}
+      {{- /* bootstrapped and serving = ready; not a port check, since Router may close 3306 while no primary exists */}}
       readinessProbe:
         exec:
           command:
             - /bin/sh
             - -c
-            - test -s /tmp/mysqlrouter/mysqlrouter.conf
+            - test -s /tmp/mysqlrouter/mysqlrouter.conf && grep -qx mysqlrouter /proc/1/comm
         failureThreshold: 3
         initialDelaySeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 3
+      {{- /* the bootstrap loop (bash) or Router itself must be running as PID 1 */}}
+      livenessProbe:
+        exec:
+          command:
+            - /bin/sh
+            - -c
+            - grep -qxE 'mysqlrouter|bash' /proc/1/comm
+        failureThreshold: 6
+        initialDelaySeconds: 30
         periodSeconds: 10
         successThreshold: 1
         timeoutSeconds: 3

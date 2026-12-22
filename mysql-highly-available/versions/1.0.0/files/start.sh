@@ -98,6 +98,18 @@ GRANT ALL ON *.* TO root@'%' WITH GRANT OPTION;
 SQL
 }
 
+# True when any reachable peer already has cluster metadata (the restore ran before and only
+# this member's volume is new): a restore must never replace a running cluster's data.
+peer_has_cluster() {
+  local j r
+  for j in $(seq 1 $((N - 1))); do
+    r=$(mysql --defaults-extra-file="$ROOTCNF" -h "$(fq "$j")" -P3306 --connect-timeout=3 -N -B \
+          -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='mysql_innodb_cluster_metadata'" 2>/dev/null)
+    [ "${r:-0}" -gt 0 ] && return 0
+  done
+  return 1
+}
+
 # ── Point-in-time restore into an empty datadir (replica-0 only) ──
 restore_flow() {
   log "restore: requesting a point-in-time restore from the backup container"
@@ -140,7 +152,15 @@ SQL
 }
 
 if [ ! -d "$D/mysql" ]; then
+  do_restore=false
   if [ "${MYSQL_HA_RESTORE:-false}" = "true" ] && [ "$IDX" = 0 ] && [ ! -f "$BASE/restore.done" ]; then
+    if peer_has_cluster; then
+      log "restore: skipped; another member already holds this cluster, so this member joins it by clone (set backup.restore.enabled: false once a restore is done)"
+    else
+      do_restore=true
+    fi
+  fi
+  if [ "$do_restore" = true ]; then
     until restore_flow; do :; done
   else
     log "fresh data directory: initializing"
@@ -188,7 +208,8 @@ rq() { mysql --defaults-extra-file="$ROOTCNF" -h "$1" -P3306 --connect-timeout=3
 # reuses the session's credentials for the other members. (mysqlsh reads [client] option groups:
 # without --defaults-file it would auto-connect to the local socket as the OS user.)
 shell() {
-  mysqlsh --defaults-file="$ROOTCNF" --js --no-wizard -h "$1" -P 3306 -e "$2" 2>&1 | grep -v -E '^$|LC_ALL'
+  # Bounded: an AdminAPI call that hangs must not stall the reconciler (it retries next round).
+  timeout 600 mysqlsh --defaults-file="$ROOTCNF" --js --no-wizard -h "$1" -P 3306 -e "$2" 2>&1 | grep -v -E '^$|LC_ALL'
 }
 inst() { echo "'$1:3306'"; }
 
@@ -222,7 +243,7 @@ SQL
 }
 
 reconcile() {
-  local last_add=0
+  local last_add=0 retry=20 reach_since=0 outage_since=0 outage_last_log=0
   while true; do
     sleep 5
     pin_self
@@ -236,31 +257,61 @@ reconcile() {
     case "$st" in
       ONLINE)
         rm -f /tmp/mysql-ha-ready-anyway
-        [ "$role" = PRIMARY ] && housekeeping
+        reach_since=0
+        outage_since=0
+        if [ "$role" = PRIMARY ]; then
+          # A scale-down leaves members with index >= replicas: prune them now, not at the next 10-minute pass.
+          sq "SELECT address FROM mysql_innodb_cluster_metadata.instances" \
+            | grep -oE '^replica-[0-9]+' | cut -d- -f2 | awk -v n="$N" '$1 >= n {f=1} END {exit !f}' && rm -f /tmp/mysql-ha-hk
+          housekeeping
+        fi
         continue ;;
       RECOVERING) touch /tmp/mysql-ha-ready-anyway; continue ;;
     esac
     # Not in a group: a not-ready replica is unreachable, so stay "ready" while the group forms.
     touch /tmp/mysql-ha-ready-anyway
     if [ "$(sq "SELECT COUNT(*) FROM performance_schema.clone_status WHERE STATE='In Progress'")" = 1 ]; then continue; fi
-    local prim="" reach=0 peers_meta=0 j h r p
+    local prim="" reach=0 peers_meta=0 lower_pending=0 j h r p
     for j in $(seq 0 $((N - 1))); do
       [ "$j" = "$IDX" ] && continue
       h=$(fq "$j")
       r=$(rq "$h" "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='mysql_innodb_cluster_metadata'") || continue
       [ -n "$r" ] || continue
       reach=$((reach + 1)); [ "$r" -gt 0 ] && peers_meta=$((peers_meta + 1))
+      # New members join one at a time, lowest index first: AdminAPI refuses concurrent addInstance.
+      if [ "$j" -lt "$IDX" ] && [ "$(rq "$h" "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@server_uuid")" != ONLINE ]; then
+        lower_pending=1
+      fi
       p=$(rq "$h" "SELECT MEMBER_HOST FROM performance_schema.replication_group_members WHERE MEMBER_ROLE='PRIMARY' AND MEMBER_STATE='ONLINE'")
       [ -n "$p" ] && prim=$p
     done
     if [ -n "$prim" ]; then
-      [ $(($(date +%s) - last_add)) -lt 120 ] && continue
+      # The group connects back to this member through its own address, which works only once
+      # the platform sees this replica as ready (ready-anyway, above): wait for that first.
+      # Peers learn that this replica is ready some seconds after it is: require 30 s of steady
+      # reachability, since a join the group cannot complete stalls writes until it times out.
+      if ! rq "$SELF" "SELECT 1" >/dev/null; then reach_since=0; continue; fi
+      [ "$reach_since" = 0 ] && reach_since=$(date +%s)
+      [ $(($(date +%s) - reach_since)) -ge 30 ] || continue
+      [ $(($(date +%s) - last_add)) -lt "$retry" ] && continue
       last_add=$(date +%s)
-      local inmeta
+      local inmeta metauuid
       inmeta=$(rq "$prim" "SELECT COUNT(*) FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
+      [ -n "$inmeta" ] || continue   # the primary did not answer (it may be stopping): never guess
+      metauuid=$(rq "$prim" "SELECT mysql_server_uuid FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
+      if [ "${inmeta:-0}" -gt 0 ] && [ "$metauuid" != "$(sq "SELECT @@server_uuid")" ]; then
+        # This member came back with a new data directory (lost volume): replace its old registration.
+        log "this member's data directory is new: removing its old registration and joining by clone via $prim"
+        shell "$prim" "dba.getCluster().removeInstance($(inst "$SELF"),{force:true})" | tail -2
+        inmeta=0
+      fi
+      retry=120
       if [ "${inmeta:-0}" -gt 0 ]; then
+        retry=20
         log "rejoining the cluster via $prim"
         shell "$prim" "dba.getCluster().rejoinInstance($(inst "$SELF"))" | tail -3
+      elif [ "$lower_pending" = 1 ]; then
+        last_add=0; continue
       else
         log "joining the cluster by clone via $prim"
         shell "$prim" "dba.getCluster().addInstance($(inst "$SELF"),{recoveryMethod:'clone',recoveryProgress:0})" | tail -5
@@ -286,9 +337,36 @@ reconcile() {
         shell "$SELF" "dba.rebootClusterFromCompleteOutage('$CLUSTER')" | tail -4
       fi
     elif [ "${meta:-0}" -gt 0 ]; then
-      log "complete outage: waiting for every member to be reachable ($reach of $((N - 1)) peers)"
+      local now; now=$(date +%s)
+      [ "$outage_since" = 0 ] && outage_since=$now
+      if [ $((now - outage_last_log)) -ge 60 ]; then
+        outage_last_log=$now
+        if [ $((now - outage_since)) -ge 600 ]; then
+          log "ERROR complete outage: only $reach of $((N - 1)) peers reachable for $(( (now - outage_since) / 60 )) min; the cluster restarts automatically once every member is back (README, Important Notes: recovering from a complete outage)"
+        else
+          log "complete outage: waiting for every member to be reachable ($reach of $((N - 1)) peers)"
+        fi
+      fi
+      continue
     fi
+    outage_since=0
   done
+}
+
+wait_for_peers() {
+  # Planned stop: give members that are still rejoining (an earlier step of the same rollout)
+  # up to 30 s to come back ONLINE, so a rolling restart never takes two members out at once.
+  local i total online
+  for i in $(seq 1 15); do
+    total=$(sq "SELECT address FROM mysql_innodb_cluster_metadata.instances" | grep -oE '^replica-[0-9]+' \
+      | cut -d- -f2 | awk -v n="$N" '$1 < n' | wc -l)   # members a scale-down removes do not count
+    online=$(sq "SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE='ONLINE'")
+    [ -n "$total" ] && [ -n "$online" ] && [ "$online" -ge "$total" ] && return 0
+    [ "$(sq "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@server_uuid")" = ONLINE ] || return 0
+    [ "$i" = 1 ] && log "SIGTERM: waiting up to 30 s for $((total - online)) member(s) to come back ONLINE"
+    sleep 2
+  done
+  log "WARN stopping while $((total - online)) member(s) are not ONLINE"
 }
 
 switchover() {
@@ -303,11 +381,15 @@ switchover() {
 }
 
 STOP=0 MPID="" RPID=""
-trap 'STOP=1; switchover; log "stopping mysqld"; [ -n "$MPID" ] && kill -TERM "$MPID"' TERM INT
+trap 'STOP=1; wait_for_peers; switchover; log "stopping mysqld"; [ -n "$MPID" ] && kill -TERM "$MPID"' TERM INT
 reconcile &
 RPID=$!
 while true; do
   pin_self
+  # Never start Group Replication on boot: AdminAPI persists it ON, but a member that joins before
+  # the platform sees it as ready is unreachable to the group and stalls writes until the join times
+  # out. The reconciler rejoins once this member is reachable.
+  [ -f "$D/mysqld-auto.cnf" ] && sed -i -E 's/("group_replication_start_on_boot": *\{"Value": *)"ON"/\1"OFF"/' "$D/mysqld-auto.cnf" && chown mysql:mysql "$D/mysqld-auto.cnf"
   MYSQLD_PARENT_PID=$$ mysqld --defaults-file="$CNF" &
   MPID=$!
   log "mysqld started (pid $MPID)"

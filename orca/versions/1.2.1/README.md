@@ -14,7 +14,7 @@
 
 - **A GVC with one location.** In each extra location, the GVC would run a separate, unrelated server.
 - **The Orca desktop app** ([orca.dev](https://orca.dev)), the `cpln` CLI, and an account for each agent you use (a Claude subscription or API account, a ChatGPT plan for Codex).
-- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. On your computer (macOS or Linux), the recipe needs bash, git, jq and `cpln` CLI 3.20.0 or later (for `cpln sandbox dev`), logged in to that org. Pushing from workspaces needs a GitHub fine-grained token (see below).
+- **For workspace sandboxes only:** Control Plane Sandboxes enabled for your org. Your org's sandbox GVC runs on the sandbox location, currently `oci-us-ashburn-1`. Print the GVC's name with `cpln rest get /org/ORG_NAME/gvc/-sandbox` and set it in `workspaceSandbox.gvc`. Orca itself can run in that GVC or in another one. On your computer (macOS or Linux), the recipe needs bash, git, jq and `cpln` CLI 3.20.0 or later (for `cpln sandbox dev`), logged in to that org. Pushing from workspaces needs a GitHub fine-grained token (see below).
 
 ## Configuration
 

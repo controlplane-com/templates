@@ -94,9 +94,6 @@
 {{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString $s.gvc)) -}}
 {{- fail (printf "orca: workspaceSandbox.gvc %q must be a GVC name (lowercase letters, digits and dashes), not a link" (toString $s.gvc)) -}}
 {{- end -}}
-{{- if eq (toString $s.gvc) (toString .Values.global.cpln.gvc) -}}
-{{- fail "orca: workspaceSandbox.gvc must be your org's sandbox GVC, not the GVC Orca is installed in: sandboxes run only in the sandbox GVC" -}}
-{{- end -}}
 {{- if and $s.identity (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" (toString $s.identity))) -}}
 {{- fail (printf "orca: workspaceSandbox.identity %q must be the name of an identity in the sandbox GVC (lowercase letters, digits and dashes), not a link" (toString $s.identity)) -}}
 {{- end -}}

@@ -297,7 +297,8 @@ steps:
             patternMessage: Use the GVC name only, lowercase letters, digits and dashes.
             description: >-
               Your org's sandbox GVC, where every sandbox runs, on the sandbox location (currently
-              `oci-us-ashburn-1`). `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name.
+              `oci-us-ashburn-1`). `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name. It can be the GVC
+              Orca is installed in.
           - path: workspaceSandbox.identity
             type: string
             label: Workspace identity
@@ -328,11 +329,6 @@ steps:
             mirrors: orca.validateSandbox
             paths: [workspaceSandbox.gvc]
             message: Name your org's sandbox GVC.
-          - when: context.gvc != null
-            rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.gvc != context.gvc"
-            mirrors: orca.validateSandbox
-            paths: [workspaceSandbox.gvc]
-            message: Name your org's sandbox GVC, not the GVC Orca is installed in; sandboxes run only in the sandbox GVC.
           - rule: "!self.workspaceSandbox.enabled || self.workspaceSandbox.identity == '' || self.workspaceSandbox.identity.matches('^[a-z][a-z0-9-]*[a-z0-9]$')"
             mirrors: orca.validateSandbox
             paths: [workspaceSandbox.identity]

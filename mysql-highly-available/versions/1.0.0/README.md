@@ -6,10 +6,8 @@ MySQL Community 9.7 LTS as an InnoDB Cluster: three Group Replication members in
 
 - **Members** (`stateful`, 3 replicas by default) run MySQL in single-primary Group Replication. A majority certifies every commit, so a failover loses no acknowledged transaction. Each member has its own volume and its own address, `replica-N.RELEASE-mysql-ha.LOCATION.GVC.cpln.local`. Members accept connections only from each other and from MySQL Router.
 - **MySQL Router** (`standard`, 2 replicas) is the endpoint applications use. Port 3306 always reaches the current primary (reads and writes). Port 3307 reaches the secondaries (read only).
-- **Volume set** holds one `ext4` volume per member, with daily snapshots.
-- **Identities and policies:** each workload can reveal only the secrets it needs. Router can reveal only its own password.
-- **Backup container** (optional, one per member): XtraBackup full backups and binlog shipping to S3.
-- **Retention cleanup** (`cron`, optional): deletes old backups with its own delete-capable credential.
+- **Volume set:** one `ext4` volume per member, with daily snapshots. Each workload's identity can reveal only the secrets it needs.
+- **Optional:** a backup container per member (XtraBackup full backups and binlog shipping to S3), and a retention `cron` with its own delete-capable credential.
 
 ## Prerequisites
 
@@ -85,6 +83,9 @@ backup:
   image: percona/percona-xtrabackup:9.7.2-3
   intervalSeconds: 86400 # a full backup every 24 h (minimum 3600)
   binlogFlushSeconds: 60 # binlogs ship at least this often: the most recent data a restore can lose (10-3600)
+  resources: # the backup container on each member
+    cpu: 500m
+    memory: 512Mi
   aws:
     bucket: my-mysql-ha-backup-bucket
     region: us-east-1
@@ -99,13 +100,16 @@ backup:
     schedule: "0 8 * * *"
     keepDays: 7 # point-in-time restore reaches back this far
     maxAgeHours: 36 # delete nothing (and fail) if the newest verified backup is older than this
+    resources:
+      cpu: 100m
+      memory: 128Mi
     aws:
       policyName: my-mysql-ha-cleanup-policy # IAM policy: list + read + delete, no write
       roleName: ""
       assumeRoleArn: ""
 ```
 
-One member backs up at a time: the first ONLINE secondary, or the primary when it is alone. Every member ships its own closed binlogs, so the stream survives a failover. A backup counts only once its `manifest.json` is written. Objects are stored under `PREFIX/LOCATION/full/NAME/` and `PREFIX/LOCATION/binlogs/`.
+One member backs up at a time: the first ONLINE secondary, or the primary when it is alone. Every member ships its own closed binlogs, so the stream survives a failover; binlog storage is therefore about `replicas` times one member's binlogs. A backup counts only once its `manifest.json` is written. Objects are stored under `PREFIX/LOCATION/full/NAME/` and `PREFIX/LOCATION/binlogs/`.
 
 ## Storage setup
 
@@ -132,15 +136,11 @@ One member backs up at a time: the first ONLINE secondary, or the primary when i
 - **Role in another account (`assumeRoleArn`):** the backup container assumes this role for every S3 call and refreshes the credentials itself. The role's trust policy allows the identity's role, `arn:aws:iam::ACCOUNT:role/cpln/ORG/GVC/NAME`, where `NAME` is `status.objectName` in `cpln identity get RELEASE-mysql-ha-identity --gvc GVC -o yaml` and `ACCOUNT` is the cloud account's AWS account. The identity's own policy must also allow `sts:AssumeRole` on the role.
 - **Bucket policy:** a bucket policy in the other account can also grant the identity's role the S3 actions above, with no `assumeRoleArn`.
 
-An identity reports `usable: true` even when the role cannot be assumed. After installing, check what the backup container actually runs as:
+An identity reports `usable: true` even when the role cannot be assumed, so check what the backup container runs as (with `assumeRoleArn`, the role in the other account):
 
 ```bash
-# policyName or roleName
-cpln workload exec RELEASE-mysql-ha --gvc GVC --container backup -- aws sts get-caller-identity
-
-# assumeRoleArn: the ARN printed must be the role in the other account
 cpln workload exec RELEASE-mysql-ha --gvc GVC --container backup -- \
-  bash -c 'HOME=/tmp AWS_CONFIG_FILE=/tmp/aws/config AWS_PROFILE=target aws sts get-caller-identity'
+  bash -c 'HOME=/tmp; [ -f /tmp/aws/config ] && export AWS_CONFIG_FILE=/tmp/aws/config AWS_PROFILE=target; aws sts get-caller-identity'
 ```
 
 ## Restoring to a point in time
@@ -157,7 +157,7 @@ backup:
     targetTime: "2026-12-21 14:30:00" # UTC; empty replays every shipped binlog
 ```
 
-replica-0 restores the newest full backup that finished before `targetTime`, then replays the shipped binlogs up to `targetTime`. The other members then join by clone. Afterwards this release's three secrets apply, not the source release's. Its own backups go to its own prefix, which must differ from `fromPrefix`. Progress appears in the logs of the `backup` and `mysql` containers on replica-0, as lines starting `restore:`.
+replica-0 restores the newest full backup that finished before `targetTime` and replays the shipped binlogs up to it; a gap in the binlogs stops the restore with an error naming it. The other members then join by clone, and this release's own secrets and prefix apply. Progress shows on replica-0 as log lines starting `restore:`. Set `restore.enabled: false` afterwards: a member that later starts with an empty volume while another member is reachable joins by clone instead of restoring.
 
 ## Connecting
 
@@ -173,10 +173,10 @@ replica-0 restores the newest full backup that finished before `targetTime`, the
 
 - **Connect through Router, never to a member.** The members refuse other workloads, and the primary moves on failover.
 - **Every table needs a primary key** under Group Replication. Tables created without one get an invisible `my_row_id` key automatically.
-- **Losing a majority stops writes.** With 3 members, two down means no writes until one returns. A member that returns with a lost or stale volume rejoins by copying a healthy member (clone). Forcing a minority to continue (`cluster.forceQuorumUsingPartitionOf()` in MySQL Shell) is always a manual decision.
+- **Losing a majority stops writes.** With 3 members, two down means no writes until one returns. After a complete outage the cluster restarts by itself once every member is reachable again; a member missing for 10 minutes is named in an `ERROR complete outage` log line. A member that returns with a lost or stale volume rejoins by copying a healthy member (clone). Forcing a minority to continue (`cluster.forceQuorumUsingPartitionOf()` in MySQL Shell) is always a manual decision.
 - **Never turn `multiZone` off once it has been on.** Each volume stays in its zone, so a member whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. Keep it in your values file on every upgrade. To recover, upgrade with it on, then run `cpln workload force-redeployment RELEASE-mysql-ha --gvc GVC`.
 - **Passwords are applied when the cluster is created.** To rotate one, first run `ALTER USER` through Router as root. Then update the secret and run `cpln workload force-redeployment` (a secret change alone redeploys nothing).
-- **Upgrades restart members one at a time, highest index first.** Each restart waits for the previous member to rejoin, and the primary hands its role to a secondary before it stops. A data directory from another MySQL series is refused at boot: that member stays not ready and the rollout stops there, while the others keep serving. To back out, upgrade with the previous image, then restart the refused member with `cpln workload replica stop RELEASE-mysql-ha --gvc GVC --location LOCATION --replica-name RELEASE-mysql-ha-N`. Moving to another series is a restore into a new release.
+- **Upgrades restart members one at a time, highest index first.** Each restart waits for the previous member to rejoin, and the primary hands its role to a secondary before it stops. A data directory from another MySQL series is refused: that member stays not ready and the rollout stops while the others serve. To back out, upgrade with the previous image, then run `cpln workload replica stop RELEASE-mysql-ha --gvc GVC --location LOCATION --replica-name RELEASE-mysql-ha-N`. Moving to another series is a restore into a new release.
 
 ## Links
 

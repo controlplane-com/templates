@@ -369,8 +369,8 @@ steps:
             type: string
             label: Object prefix
             description: Empty means mysql-ha/RELEASE_NAME. Objects go under PREFIX/LOCATION/.
-            pattern: "^(?!/)"
-            patternMessage: Leave out the leading /.
+            pattern: "^(|[^/](.*[^/])?)$"
+            patternMessage: Leave out the leading and trailing /.
           - path: backup.intervalSeconds
             type: integer
             label: Full backup every
@@ -487,8 +487,8 @@ steps:
             label: Source release's prefix
             placeholder: mysql-ha/my-old-release
             required: true
-            pattern: "^(?!/)"
-            patternMessage: Leave out the leading /.
+            pattern: "^(|[^/](.*[^/])?)$"
+            patternMessage: Leave out the leading and trailing /.
           - path: backup.restore.backupName
             type: string
             label: Full backup

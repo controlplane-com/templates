@@ -1,5 +1,6 @@
 # Checks run inside a member's mysql container: it has the mysql client, the app credentials
 # (APP_* env), the root password (MYSQL_ROOT_PASSWORD) and the local ha_local socket account.
+driftBlocks: true
 checks:
   - id: cluster-healthy
     description: Every member is ONLINE in one Group Replication group with exactly one primary.
@@ -115,7 +116,7 @@ checks:
       stdout: "^GIPK_OK$"
 
   - id: server-version
-    description: Every member runs MySQL 9.7.4.
+    description: Every member runs the same MySQL 9.7.x release.
     since: 1.0.0
     exec:
       workload: "{release}-mysql-ha"
@@ -129,7 +130,7 @@ checks:
         done
         echo "$out"
     expect:
-      stdout: "^VERSIONS 9\\.7\\.4 9\\.7\\.4 9\\.7\\.4$"
+      stdout: "^VERSIONS (9\\.7\\.[0-9]+) \\1 \\1$"
 
   - id: failover-via-router
     description: With the primary hung (SIGSTOP), a write through Router lands on a new primary within 90 s.

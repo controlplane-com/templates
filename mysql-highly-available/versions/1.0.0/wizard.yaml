@@ -1,0 +1,515 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: MySQL (highly available)
+# A stateful cluster with no location handling: every extra GVC location would run its own,
+# unconnected cluster.
+gvc:
+  minLocations: 1
+  maxLocations: 1
+
+steps:
+  - id: credentials
+    title: Credentials
+    description: The three prerequisite secrets that hold the application login, the root password and MySQL Router's password.
+    sections:
+      - title: Database secrets
+        docs: "#prerequisites"
+        fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'install'
+            text: >-
+              All three secrets must exist **before** you install. If one is missing, the members wait and
+              `cpln logs` shows nothing at all.
+          - path: credentialsSecretName
+            type: ref
+            label: Application credentials secret
+            required: true
+            description: A dictionary secret with the keys `username`, `password` and `database`.
+            help: >-
+              The primary creates this user and database once, when the cluster is first created. To change
+              the password later, run `ALTER USER` through MySQL Router, then update the secret and force a
+              redeployment.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [dictionary] }
+              mustExist: error
+              allowCreate: true
+              requiredKeys: [username, password, database]
+              create:
+                suggestName: "context.releaseName + '-mysql-ha-credentials'"
+          - path: rootPasswordSecretName
+            type: ref
+            label: Root password secret
+            required: true
+            description: An opaque secret holding only the MySQL root password. The members also use it to manage the cluster.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [opaque] }
+              mustExist: error
+              allowCreate: true
+              create:
+                secretType: opaque
+                encoding: plain
+                suggestName: "context.releaseName + '-mysql-ha-root-password'"
+                hint: "Generate the content with: openssl rand -hex 24"
+          - path: routerPasswordSecretName
+            type: ref
+            label: MySQL Router password secret
+            required: true
+            description: An opaque secret holding the password of MySQL Router's own account, so Router never needs root.
+            ref:
+              kind: secret
+              format: name
+              filter: { secretType: [opaque] }
+              mustExist: error
+              allowCreate: true
+              create:
+                secretType: opaque
+                encoding: plain
+                suggestName: "context.releaseName + '-mysql-ha-router-password'"
+                hint: "Generate the content with: openssl rand -hex 24"
+        rules:
+          - rule: self.credentialsSecretName != '' && self.rootPasswordSecretName != '' && self.routerPasswordSecretName != ''
+            mirrors: mysql-ha.validateCredentials
+            paths: [credentialsSecretName, rootPasswordSecretName, routerPasswordSecretName]
+            message: Name all three secrets; the chart does not render without them.
+          - rule: >-
+              oldSelf == null ||
+              (self.credentialsSecretName == oldSelf.credentialsSecretName &&
+              self.rootPasswordSecretName == oldSelf.rootPasswordSecretName &&
+              self.routerPasswordSecretName == oldSelf.routerPasswordSecretName)
+            severity: info
+            paths: [credentialsSecretName, rootPasswordSecretName, routerPasswordSecretName]
+            message: >-
+              The passwords are applied once, when the cluster is created; pointing at another secret does not
+              change them. Run `ALTER USER` through MySQL Router first so the new secret matches.
+
+  - id: cluster
+    title: Cluster
+    description: The number of Group Replication members, their image and compute, and how they are placed.
+    sections:
+      - fields:
+          - type: note
+            when: context.mode == 'upgrade'
+            text: >-
+              An upgrade that changes the members restarts them one at a time, highest index first, and each
+              waits for the previous one to rejoin. The primary hands its role to a secondary before it stops.
+          - path: replicas
+            type: enum
+            label: Members
+            widget: cards
+            required: true
+            docs: "#configuration"
+            options:
+              - { value: 3, label: "3", description: Keeps accepting writes with one member down. }
+              - { value: 5, label: "5", description: Keeps accepting writes with two members down. }
+              - { value: 7, label: "7", description: Keeps accepting writes with three members down. }
+          - path: image
+            type: string
+            format: image
+            label: MySQL image
+            required: true
+            help: >-
+              Stay on the 9.7 series. A member whose data directory belongs to another series refuses to
+              start; moving to another series is a restore into a new release.
+          - path: resources
+            type: resources
+            label: Resources per member
+            required: true
+            maxRatio: 4
+            cpu: { min: 250m }
+            memory: { min: 1Gi }
+          - path: innodbBufferPoolSize
+            type: string
+            label: InnoDB buffer pool size
+            required: true
+            description: The InnoDB cache of each member. Keep it near 40% of the member's memory.
+            pattern: '^[0-9]+[KMG]$'
+            patternMessage: Use a number followed by K, M or G, such as 768M or 1G.
+          - path: multiZone
+            type: boolean
+            label: Spread members across availability zones
+            description: Never turn it off once it has been on.
+        rules:
+          - rule: self.replicas in [3, 5, 7]
+            mirrors: mysql-ha.validateReplicas
+            paths: [replicas]
+            message: Choose 3, 5 or 7 members.
+          - rule: self.innodbBufferPoolSize.matches('^[0-9]+[KMG]$')
+            mirrors: mysql-ha.validateBufferPool
+            paths: [innodbBufferPoolSize]
+            message: Use a number followed by K, M or G, such as 768M.
+          - rule: oldSelf == null || !oldSelf.multiZone || self.multiZone
+            paths: [multiZone]
+            message: >-
+              Keep this on. The members' volumes are spread across zones, and with it off a member whose
+              volume is in another zone cannot be scheduled and the rollout stops at it.
+          - rule: oldSelf == null || int(self.replicas) >= int(oldSelf.replicas)
+            severity: info
+            paths: [replicas]
+            message: >-
+              Removing members takes the highest-numbered ones out of the cluster; the primary removes them
+              from the cluster metadata. Their volumes stay until you uninstall.
+
+  - id: storage
+    title: Storage
+    description: The volume of each member and its snapshots.
+    sections:
+      - fields:
+          - path: volumeset.capacity
+            type: integer
+            label: Initial capacity per member
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [10, 20, 50, 100, 250, 500]
+            docs: "/reference/volumeset#capacity-and-billing"
+        rules:
+          - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
+            paths: [volumeset.capacity]
+            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volumes.
+      - id: autoscaling
+        title: Grow storage automatically
+        toggle: volumeset.autoscaling.enabled
+        description: >-
+          Grows each member's volume by the scaling factor whenever its free space falls below the threshold,
+          up to the maximum capacity. Data and binlogs grow with every write.
+        docs: "/reference/volumeset#autoscaling"
+        fields:
+          - path: volumeset.autoscaling.maxCapacity
+            type: integer
+            label: Maximum capacity
+            unit: GiB
+            min: 10
+            max: 65536
+            required: true
+            suggestions: [50, 100, 250, 500, 1000]
+          - path: volumeset.autoscaling.minFreePercentage
+            type: integer
+            label: Scale up below this free space
+            unit: "%"
+            min: 1
+            max: 100
+            required: true
+            suggestions: [10, 20, 30]
+          - path: volumeset.autoscaling.scalingFactor
+            type: number
+            label: Scaling factor
+            min: 1.1
+            step: 0.1
+            required: true
+            suggestions:
+              - { value: 1.1, label: "1.1×" }
+              - { value: 1.2, label: "1.2× (default)" }
+              - { value: 1.5, label: "1.5×" }
+              - { value: 2, label: "2×" }
+        rules:
+          - rule: self.volumeset.autoscaling.maxCapacity >= self.volumeset.capacity
+            paths: [volumeset.autoscaling.maxCapacity]
+            message: The maximum capacity must be at least the initial capacity.
+      - id: snapshots
+        title: Volume snapshots
+        description: Snapshots of every member's volume. A final snapshot is taken when the volume set is deleted.
+        docs: "/reference/volumeset#snapshots"
+        fields:
+          - path: volumeset.snapshots.schedule
+            type: string
+            format: cron
+            label: Snapshot schedule (UTC)
+            description: Leave it empty to turn scheduled snapshots off.
+            pattern: '^\s*[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+\s*$'
+            patternMessage: >-
+              Use 5 fields with a single fixed minute, such as `0 3 * * *`. Snapshots cannot run more often
+              than hourly.
+          - path: volumeset.snapshots.retentionDuration
+            type: string
+            label: Keep snapshots for
+            required: true
+            placeholder: 7d
+            pattern: '^\d+(\.\d+)?[dhm]$'
+            patternMessage: Use a number followed by d, h or m, such as 7d or 12h.
+        rules:
+          - rule: >-
+              self.volumeset.snapshots.schedule != null &&
+              (self.volumeset.snapshots.schedule == '' ||
+              self.volumeset.snapshots.schedule.trim().matches('^[0-5]?[0-9] +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+$'))
+            mirrors: mysql-ha.validateSnapshots
+            paths: [volumeset.snapshots.schedule]
+            message: >-
+              Snapshots run at most hourly: use a 5-field schedule with a single fixed minute, or an
+              empty string ("") to turn them off.
+
+  - id: router
+    title: MySQL Router
+    description: >-
+      The endpoint applications connect to: port 3306 reaches the primary, port 3307 the secondaries. The
+      members accept connections only from Router and from each other.
+    sections:
+      - title: Who can connect
+        docs: "#connecting"
+        fields:
+          - path: internalAccess.type
+            type: enum
+            label: Who can connect to Router
+            widget: cards
+            required: true
+            description: Firewall changes take a few minutes to take effect.
+            options:
+              - { value: none, label: None, description: No workload can connect. }
+              - { value: same-gvc, label: Same GVC, description: Any workload in this GVC. }
+              - { value: same-org, label: Same org, description: Any workload in this org. }
+              - { value: workload-list, label: Specific workloads, description: Only the workloads listed below. }
+          - path: internalAccess.workloads
+            type: list
+            label: Allowed workloads
+            when: self.internalAccess.type == 'workload-list'
+            widget: tags
+            item:
+              type: ref
+              ref:
+                kind: workload
+                gvc: any
+                format: relativeLink
+                mustExist: warning
+        rules:
+          - rule: self.internalAccess.type != 'workload-list' || size(self.internalAccess.workloads) > 0
+            mirrors: mysql-ha.validateInternalAccess
+            paths: [internalAccess.workloads]
+            message: Specific workloads needs at least one workload; the chart does not render without one.
+      - title: Router replicas
+        fields:
+          - path: router.replicas
+            type: integer
+            label: Router replicas
+            min: 1
+            max: 10
+            required: true
+            suggestions: [2, 3]
+            description: Two keep the endpoint up while one restarts.
+          - path: router.image
+            type: string
+            format: image
+            label: MySQL Router image
+            required: true
+            advanced: true
+          - path: router.resources
+            type: resources
+            label: Router resources
+            required: true
+            advanced: true
+        rules:
+          - rule: self.router.replicas >= 1
+            mirrors: mysql-ha.validateRouter
+            paths: [router.replicas]
+            message: Run at least one Router replica.
+
+  - id: backup
+    title: Backups
+    description: Full backups and continuous binlogs to Amazon S3, retention cleanup, and point-in-time restore.
+    sections:
+      - id: backup
+        title: Backups to Amazon S3
+        toggle: backup.enabled
+        description: >-
+          Adds a backup container to every member: one member takes Percona XtraBackup full backups, and
+          every member ships its binlogs, so a restore can reach any second since the oldest kept backup. The
+          bucket, the cloud account and the IAM policy (or role) must exist before you turn it on.
+        docs: "#configuration"
+        fields:
+          - path: backup.aws.bucket
+            type: string
+            label: Bucket
+            required: true
+            example: true
+            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+            patternMessage: Use the bucket name only, in lowercase.
+          - path: backup.aws.region
+            type: string
+            label: Bucket region
+            required: true
+            placeholder: us-east-1
+            pattern: '^[a-z]{2}(-[a-z]+)+-\d$'
+            patternMessage: An AWS region code, for example us-east-1.
+          - path: backup.aws.cloudAccountName
+            type: ref
+            label: Cloud account
+            required: true
+            help: "An AWS [cloud account](/guides/create-cloud-account) for the account that holds the bucket or the role."
+            ref:
+              kind: cloudaccount
+              format: name
+              filter: { provider: [aws] }
+              mustExist: error
+          - path: backup.aws.policyName
+            type: string
+            label: IAM policy name
+            example: true
+            description: >-
+              An AWS IAM policy scoped to the backup prefix: write, read and list, no delete. Leave it empty
+              when you use an existing IAM role below.
+          - path: backup.aws.roleName
+            type: string
+            label: Existing IAM role
+            description: >-
+              Use this IAM role instead of the policy. Its trust policy must allow the cloud account's
+              connector role `cpln-ORG`.
+          - path: backup.aws.assumeRoleArn
+            type: string
+            label: Role in another account
+            placeholder: arn:aws:iam::123456789012:role/mysql-backups
+            description: The backup container assumes this role for every S3 call. Leave it empty to write as the identity itself.
+            pattern: '^(|arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)$'
+            patternMessage: Use an IAM role ARN, such as arn:aws:iam::123456789012:role/NAME.
+          - path: backup.aws.prefix
+            type: string
+            label: Object prefix
+            description: Empty means mysql-ha/RELEASE_NAME. Objects go under PREFIX/LOCATION/.
+            pattern: "^(?!/)"
+            patternMessage: Leave out the leading /.
+          - path: backup.intervalSeconds
+            type: integer
+            label: Full backup every
+            unit: s
+            min: 3600
+            required: true
+            suggestions:
+              - { value: 21600, label: "6 h" }
+              - { value: 43200, label: "12 h" }
+              - { value: 86400, label: "24 h (default)" }
+          - path: backup.binlogFlushSeconds
+            type: integer
+            label: Ship binlogs at least every
+            unit: s
+            min: 10
+            max: 3600
+            required: true
+            description: The most recent data a restore can lose.
+            suggestions: [30, 60, 300]
+          - path: backup.image
+            type: string
+            format: image
+            label: Backup image
+            required: true
+            advanced: true
+          - path: backup.resources
+            type: resources
+            label: Backup container resources
+            required: true
+            advanced: true
+        rules:
+          - rule: >-
+              self.backup.aws.bucket != '' && self.backup.aws.region != '' && self.backup.aws.cloudAccountName != '' &&
+              (self.backup.aws.policyName != '' || self.backup.aws.roleName != '') &&
+              (self.backup.aws.assumeRoleArn == '' || self.backup.aws.assumeRoleArn.matches('^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$')) &&
+              self.backup.intervalSeconds >= 3600 && self.backup.binlogFlushSeconds >= 10 && self.backup.binlogFlushSeconds <= 3600
+            mirrors: mysql-ha.validateBackupConfig
+            paths: [backup.aws.policyName, backup.aws.roleName]
+            message: Set the bucket, region and cloud account, and either an IAM policy name or an existing IAM role.
+          - rule: self.backup.aws.policyName == '' || self.backup.aws.roleName == ''
+            severity: info
+            paths: [backup.aws.roleName]
+            message: With an existing IAM role set, the policy name is not used.
+      - id: retention
+        title: Retention cleanup
+        toggle: backup.retention.enabled
+        when: self.backup.enabled
+        description: >-
+          A separate job with its own delete-capable credential removes verified full backups older than the
+          kept days (always keeping the newest) and the binlogs no kept backup needs. Starts as a dry run.
+        fields:
+          - path: backup.retention.dryRun
+            type: boolean
+            label: Dry run (only log what would be deleted)
+          - path: backup.retention.schedule
+            type: string
+            format: cron
+            label: Schedule (UTC)
+            required: true
+          - path: backup.retention.keepDays
+            type: integer
+            label: Keep backups for
+            unit: days
+            min: 1
+            required: true
+            suggestions: [7, 14, 30]
+          - path: backup.retention.maxAgeHours
+            type: integer
+            label: Delete nothing if the newest backup is older than
+            unit: h
+            min: 1
+            required: true
+            suggestions: [36, 72]
+          - path: backup.retention.aws.policyName
+            type: string
+            label: Cleanup IAM policy name
+            example: true
+            description: An AWS IAM policy that lists, reads and deletes under the backup prefix.
+          - path: backup.retention.aws.roleName
+            type: string
+            label: Cleanup existing IAM role
+          - path: backup.retention.aws.assumeRoleArn
+            type: string
+            label: Cleanup role in another account
+            pattern: '^(|arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)$'
+            patternMessage: Use an IAM role ARN, such as arn:aws:iam::123456789012:role/NAME.
+          - path: backup.retention.resources
+            type: resources
+            label: Cleanup job resources
+            required: true
+            advanced: true
+        rules:
+          - rule: >-
+              self.backup.retention.keepDays >= 1 && self.backup.retention.maxAgeHours >= 1 &&
+              (self.backup.retention.aws.policyName != '' || self.backup.retention.aws.roleName != '') &&
+              (self.backup.retention.aws.assumeRoleArn == '' || self.backup.retention.aws.assumeRoleArn.matches('^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$'))
+            mirrors: mysql-ha.validateRetention
+            paths: [backup.retention.aws.policyName, backup.retention.aws.roleName]
+            message: Set a cleanup IAM policy name or an existing IAM role.
+      - id: restore
+        title: Restore from another release's backups
+        toggle: backup.restore.enabled
+        when: self.backup.enabled
+        description: >-
+          Builds this release's cluster from another release's backups in the same bucket, up to a point in
+          time. It applies only when the cluster is first created, so use it on a new release.
+        fields:
+          - type: note
+            severity: warning
+            when: context.mode == 'upgrade'
+            text: A restore applies only when the cluster is first created; turning it on in an existing release does nothing.
+          - path: backup.restore.fromPrefix
+            type: string
+            label: Source release's prefix
+            placeholder: mysql-ha/my-old-release
+            required: true
+            pattern: "^(?!/)"
+            patternMessage: Leave out the leading /.
+          - path: backup.restore.backupName
+            type: string
+            label: Full backup
+            required: true
+            description: LATEST picks the newest full backup that finished before the target time.
+            pattern: '^(LATEST|[0-9]{8}T[0-9]{6}Z)$'
+            patternMessage: Use LATEST or a backup name from the bucket, such as 20261221T030000Z.
+          - path: backup.restore.targetTime
+            type: string
+            label: Restore up to (UTC)
+            placeholder: "2026-12-21 14:30:00"
+            description: Leave it empty to replay every shipped binlog.
+            pattern: '^(|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})$'
+            patternMessage: Use YYYY-MM-DD HH:MM:SS in UTC.
+        rules:
+          - rule: >-
+              !self.backup.restore.enabled ||
+              (self.backup.enabled && self.backup.restore.fromPrefix != '' &&
+              self.backup.restore.fromPrefix != (self.backup.aws.prefix != '' ? self.backup.aws.prefix : 'mysql-ha/' + (context.releaseName != null ? context.releaseName : '')) &&
+              self.backup.restore.targetTime.matches('^(|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})$') &&
+              self.backup.restore.backupName.matches('^(LATEST|[0-9]{8}T[0-9]{6}Z)$'))
+            mirrors: mysql-ha.validateRestore
+            paths: [backup.restore.fromPrefix]
+            message: Set the source release's prefix; it must differ from this release's own backup prefix.

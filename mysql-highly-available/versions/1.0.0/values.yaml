@@ -1,0 +1,90 @@
+# ─── Cluster ──────────────────────────────────────────────────────────────────
+# Install into a GVC with ONE location: every extra location runs a separate, unconnected cluster.
+replicas: 3 # Group Replication members: 3, 5 or 7 (a majority must stay up to accept writes)
+
+image: mysql:9.7.4.1 # MySQL Community 9.7 LTS (includes MySQL Shell); stay on the 9.7 series
+
+resources:
+  minCpu: 250m
+  maxCpu: 1
+  minMemory: 1Gi
+  maxMemory: 2Gi
+
+innodbBufferPoolSize: 768M # InnoDB cache per member; keep it near 40% of resources.maxMemory
+
+multiZone: false # spread members across availability zones; never turn it off once it has been on
+
+# ─── Credentials (prerequisite secrets) ───────────────────────────────────────
+# ALL THREE MUST EXIST BEFORE YOU INSTALL: a missing one stops the deployment with no logs.
+credentialsSecretName: my-mysql-ha-credentials # dictionary: username, password, database (your app's login)
+rootPasswordSecretName: my-mysql-ha-root-password # opaque (encoding: plain): the MySQL root password
+routerPasswordSecretName: my-mysql-ha-router-password # opaque (encoding: plain): MySQL Router's own account
+
+volumeset:
+  capacity: 10 # initial capacity per member in GiB (minimum is 10)
+  autoscaling:
+    enabled: true # grows each member's volume as data and binlogs grow
+    maxCapacity: 100 # Maximum capacity in GiB when autoscaling is enabled
+    minFreePercentage: 10 # Minimum free percentage to trigger scaling when autoscaling is enabled
+    scalingFactor: 1.2 # Scaling factor to determine how much to scale up when autoscaling is triggered
+  snapshots:
+    schedule: "0 3 * * *" # volume snapshots of every member, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d # how long each snapshot is kept
+
+internalAccess: # who may connect to MySQL Router, the endpoint applications use; members accept only this release
+  type: same-gvc # options: none, same-gvc, same-org, workload-list
+  workloads: [] # only used when type is workload-list
+    #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+# ─── MySQL Router (client endpoint: port 3306 read/write, 3307 read-only) ─────
+router:
+  image: container-registry.oracle.com/mysql/community-router:9.7.1 # MySQL Router 9.7
+  replicas: 2
+  resources:
+    cpu: 250m
+    memory: 256Mi
+
+# ─── Backups: XtraBackup full backups + continuous binlogs to Amazon S3 ───────
+backup:
+  enabled: false
+  image: percona/percona-xtrabackup:9.7.2-3 # Percona XtraBackup 9.7 (includes mysqlbinlog and the AWS CLI)
+  intervalSeconds: 86400 # a full backup every 24 h (minimum 3600)
+  binlogFlushSeconds: 60 # binlogs ship at least this often: the most recent data a restore can lose (10-3600)
+  resources: # the backup container on each member
+    cpu: 500m
+    memory: 512Mi
+
+  aws:
+    bucket: my-mysql-ha-backup-bucket
+    region: us-east-1
+    cloudAccountName: my-backup-cloudaccount
+    policyName: my-mysql-ha-backup-policy # IAM policy scoped to the bucket: write + read, no delete (README, Storage setup)
+    roleName: "" # use an existing IAM role instead of policyName (README, Cross-account backups)
+    assumeRoleArn: "" # e.g. arn:aws:iam::123456789012:role/mysql-backups: a role in another account to write as
+    prefix: "" # object prefix; empty means mysql-ha/RELEASE. Objects go under PREFIX/LOCATION/
+
+  # ─── Retention cleanup ──────────────────────────────────────────────
+  # A separate job with its own credential deletes verified full backups older than keepDays
+  # (always keeping the newest) and the binlogs no kept backup needs.
+  retention:
+    enabled: false
+    dryRun: true # true = only log what would be deleted; set false to delete
+    schedule: "0 8 * * *" # daily at 8am UTC
+    keepDays: 7 # point-in-time restore reaches back this far
+    maxAgeHours: 36 # delete nothing (and fail) if the newest verified backup is older than this
+    resources:
+      cpu: 100m
+      memory: 128Mi
+    aws:
+      policyName: my-mysql-ha-cleanup-policy # IAM policy: list + read + delete, no write (README)
+      roleName: "" # use an existing IAM role instead of policyName
+      assumeRoleArn: "" # a role in another account to delete as
+
+  # ─── Restore (point in time) ────────────────────────────────────────
+  # Builds THIS release's cluster from another release's backups. Applies only when the cluster is
+  # first created, so install a NEW release with it (README, Restoring to a point in time).
+  restore:
+    enabled: false
+    fromPrefix: "" # the source release's prefix in the same bucket, e.g. mysql-ha/my-old-release
+    backupName: LATEST # a full backup name from the bucket (e.g. 20261221T030000Z), or LATEST
+    targetTime: "" # UTC "YYYY-MM-DD HH:MM:SS" to stop at; empty replays every shipped binlog

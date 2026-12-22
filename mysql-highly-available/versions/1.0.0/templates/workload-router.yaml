@@ -1,0 +1,95 @@
+{{- include "mysql-ha.validate" . -}}
+{{- define "mysql-ha.routerScript" -}}
+LOC=${CPLN_LOCATION##*/}
+while true; do
+  for j in $(seq 0 $((REPLICAS - 1))); do
+    h="replica-$j.${MEMBER_WORKLOAD}.${LOC}.${CPLN_GVC}.cpln.local"
+    echo "[mysql-ha-router] bootstrapping against $h"
+    rm -rf /tmp/mysqlrouter
+    # bootstrap reads the password twice: for its own connection, then for the keyring
+    if printf '%s\n%s\n' "$ROUTER_PASSWORD" "$ROUTER_PASSWORD" | mysqlrouter --bootstrap "mysqlrouter@$h:3306" \
+        --directory /tmp/mysqlrouter --force --account-create=never --account=mysqlrouter \
+        --conf-bind-address=0.0.0.0 --conf-base-port=3306 --conf-skip-x-protocol --disable-rw-split \
+        --connect-timeout=2 --read-timeout=5 --disable-rest > /tmp/bootstrap.log 2>&1 \
+      && [ -s /tmp/mysqlrouter/mysqlrouter.conf ]; then
+      echo "[mysql-ha-router] bootstrapped against $h; read/write on 3306, read-only on 3307"
+      exec mysqlrouter -c /tmp/mysqlrouter/mysqlrouter.conf
+    fi
+    tail -n 2 /tmp/bootstrap.log
+  done
+  sleep 5
+done
+{{- end }}
+kind: workload
+name: {{ include "mysql-ha.router.name" . }}
+description: MySQL Router (3306 read/write, 3307 read-only)
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+spec:
+  type: standard
+  containers:
+    - name: router
+      image: {{ .Values.router.image | quote }}
+      command: /bin/bash
+      args:
+        - -c
+        - {{ include "mysql-ha.inlineScript" (include "mysql-ha.routerScript" .) | quote }}
+      cpu: {{ .Values.router.resources.cpu | quote }}
+      memory: {{ .Values.router.resources.memory | quote }}
+      inheritEnv: false
+      env:
+        - name: MEMBER_WORKLOAD
+          value: {{ include "mysql-ha.name" . | quote }}
+        - name: REPLICAS
+          value: {{ .Values.replicas | toString | quote }}
+        - name: ROUTER_PASSWORD
+          value: cpln://secret/{{ .Values.routerPasswordSecretName }}.payload
+      ports:
+        - number: 3306
+          protocol: tcp
+        - number: 3307
+          protocol: tcp
+      {{- /* bootstrapped = ready; not a port check, since Router may close 3306 while no primary exists */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/sh
+            - -c
+            - test -s /tmp/mysqlrouter/mysqlrouter.conf
+        failureThreshold: 3
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 3
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ .Values.router.replicas | int }}
+      metric: disabled
+      minScale: {{ .Values.router.replicas | int }}
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR: []
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []
+      {{- end }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.router.name" . }}
+  supportDynamicTags: false

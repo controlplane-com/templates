@@ -1,0 +1,26 @@
+locations: [aws-us-east-1]
+timeoutSeconds: 1200 # three members start one at a time, two of them join by clone
+
+generated:
+  apppw: hex
+  rootpw: hex
+  routerpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.apppw}"
+      database: e2e_app
+  root:
+    type: opaque
+    payload: "{gen.rootpw}"
+  router:
+    type: opaque
+    payload: "{gen.routerpw}"
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+  rootPasswordSecretName: "{secrets.root.name}"
+  routerPasswordSecretName: "{secrets.router.name}"

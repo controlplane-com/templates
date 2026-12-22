@@ -1,0 +1,71 @@
+{{- include "mysql-ha.validate" . -}}
+{{- if include "mysql-ha.cleanup.enabled" . }}
+kind: workload
+name: {{ include "mysql-ha.cleanup.name" . }}
+description: MySQL InnoDB Cluster backup retention cleanup
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+spec:
+  type: cron
+  containers:
+    - name: backup-cleanup
+      image: {{ .Values.backup.image | quote }}
+      command: /bin/bash
+      args:
+        - /scripts/cleanup.sh
+      cpu: {{ .Values.backup.retention.resources.cpu | quote }}
+      memory: {{ .Values.backup.retention.resources.memory | quote }}
+      inheritEnv: false
+      env:
+        {{- if .Values.backup.retention.aws.assumeRoleArn }}
+        - name: ASSUME_ROLE_ARN
+          value: {{ .Values.backup.retention.aws.assumeRoleArn | quote }}
+        {{- end }}
+        - name: AWS_REGION
+          value: {{ .Values.backup.aws.region | quote }}
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.aws.bucket | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ include "mysql-ha.backup.prefix" . | quote }}
+        - name: DRY_RUN
+          value: {{ .Values.backup.retention.dryRun | toString | quote }}
+        - name: KEEP_DAYS
+          value: {{ .Values.backup.retention.keepDays | int | toString | quote }}
+        - name: MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+        - name: MYSQL_HA_RELEASE
+          value: {{ .Release.Name | quote }}
+      volumes:
+        - path: /scripts/cleanup.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "mysql-ha.secret.scripts.name" . }}.cleanup
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: none
+      inboundAllowWorkload: []
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.cleanup.name" . }}
+  job:
+    concurrencyPolicy: Forbid
+    historyLimit: 5
+    restartPolicy: Never
+    schedule: {{ .Values.backup.retention.schedule | quote }}
+  supportDynamicTags: false
+{{- end }}

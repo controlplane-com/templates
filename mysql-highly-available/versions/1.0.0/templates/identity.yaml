@@ -1,0 +1,23 @@
+kind: identity
+name: {{ include "mysql-ha.identity.name" . }}
+description: MySQL InnoDB Cluster members (and the backup container)
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+{{- if .Values.backup.enabled }}
+{{ include "mysql-ha.awsBlock" .Values.backup.aws }}
+{{- end }}
+---
+kind: identity
+name: {{ include "mysql-ha.identity.router.name" . }}
+description: MySQL Router
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+{{- if include "mysql-ha.cleanup.enabled" . }}
+---
+kind: identity
+name: {{ include "mysql-ha.identity.cleanup.name" . }}
+description: MySQL InnoDB Cluster backup retention cleanup
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+{{ include "mysql-ha.awsBlock" (dict "cloudAccountName" .Values.backup.aws.cloudAccountName "roleName" .Values.backup.retention.aws.roleName "policyName" .Values.backup.retention.aws.policyName) }}
+{{- end }}

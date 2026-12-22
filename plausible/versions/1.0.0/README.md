@@ -220,7 +220,7 @@ Use `http://localhost:8000` in step 2, not another host name: Plausible accepts 
 - **Do not change the signing key.** A new `SECRET_KEY_BASE` logs everyone out and breaks two-factor logins for every enrolled user.
 - **A deployment that never starts and shows no logs** is a missing prerequisite secret. Check `cpln workload get-deployments RELEASE_NAME-plausible --gvc GVC_NAME -o yaml`, field `status.versions[].message`. After you create the secret, each paused deployment recovers on its own within about 10 minutes. To skip the wait, run `cpln workload force-redeployment WORKLOAD --gvc GVC_NAME` for every workload whose message names it (`RELEASE_NAME-plausible`, and `RELEASE_NAME-clickhouse-server` for the ClickHouse secret).
 - **A `FATAL` about the location in the Plausible log** means `clickhouse.locations[0].name` is not your GVC's location, or the GVC has more than one location.
-- **Visitor IP and country** come from the leftmost `X-Forwarded-For` entry.
+- **A client can choose the address Plausible sees.** Plausible reads the visitor address from request headers the client controls (the leftmost `X-Forwarded-For` entry, or headers such as `X-Plausible-IP`). Visitor counts and country, site IP block rules and the per-address sign-in limit all rely on that address; the per-account sign-in limit (5 attempts a minute) does not. Use strong passwords and two-factor authentication.
 - **Community Edition** has no funnels, ecommerce revenue goals, SSO or Sites API; those are Plausible Cloud features. The Stats API and shared dashboard links are available.
 
 ## Links

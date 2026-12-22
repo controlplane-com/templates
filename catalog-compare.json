@@ -1121,6 +1121,380 @@
       ]
     },
     {
+      "engine": "glitchtip",
+      "options": [
+        {
+          "id": "glitchtip/ha-database",
+          "template": "glitchtip",
+          "mode": "ha-database",
+          "title": "GlitchTip",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; run replicas 2 or more for the app to survive a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.7,
+            "memoryGiB": 10,
+            "minCpu": 3.85,
+            "minMemoryGiB": 5.875,
+            "storageGiB": 110,
+            "scope": "per GVC location"
+          },
+          "engine": "glitchtip"
+        },
+        {
+          "id": "glitchtip/single-database",
+          "template": "glitchtip",
+          "mode": "single-database",
+          "title": "GlitchTip",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 2.5,
+            "minCpu": 0.85,
+            "minMemoryGiB": 1.25,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "glitchtip"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "glitchtip/ha-database"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "glitchtip/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "glitchtip/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "glitchtip/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "glitchtip/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "glitchtip/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "grafana",
+      "options": [
+        {
+          "id": "grafana/ha-database",
+          "template": "grafana",
+          "mode": "ha-database",
+          "title": "Grafana",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; replicas 2 or more (with redis.enabled) keep the UI up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.7,
+            "memoryGiB": 8.75,
+            "minCpu": 3.7,
+            "minMemoryGiB": 5.25,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "grafana"
+        },
+        {
+          "id": "grafana/single-database",
+          "template": "grafana",
+          "mode": "single-database",
+          "title": "Grafana",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 1.25,
+            "minCpu": 0.7,
+            "minMemoryGiB": 0.625,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "grafana"
+        },
+        {
+          "id": "grafana-multi-location/three-plus-locations",
+          "template": "grafana-multi-location",
+          "mode": "three-plus-locations",
+          "title": "Grafana (multi-location)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "the database fails over to a surviving location; alerts pause if alerting.location is lost (unless alerting HA)"
+          },
+          "locations": 3,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9.1,
+            "memoryGiB": 12.25,
+            "minCpu": 5.6,
+            "minMemoryGiB": 7.25,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "grafana"
+        },
+        {
+          "id": "grafana-multi-location/two-locations",
+          "template": "grafana-multi-location",
+          "mode": "two-locations",
+          "title": "Grafana (multi-location)",
+          "set": {
+            "global.locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "manual",
+            "acrossLocations": "manual",
+            "note": "warm standby; two locations cannot form a quorum, so an operator promotes the surviving database replica"
+          },
+          "locations": 2,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.4,
+            "memoryGiB": 8.5,
+            "minCpu": 3.9,
+            "minMemoryGiB": 5,
+            "storageGiB": 40,
+            "scope": "all 2 locations"
+          },
+          "engine": "grafana"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate database)",
+              "options": [
+                "grafana/ha-database",
+                "grafana/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "grafana-multi-location/three-plus-locations"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "Yes, but an operator may promote a standby by hand",
+              "options": [
+                "grafana-multi-location/two-locations"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "grafana/ha-database",
+                "grafana-multi-location/three-plus-locations",
+                "grafana-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "grafana/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "grafana/ha-database",
+                "grafana-multi-location/three-plus-locations",
+                "grafana-multi-location/two-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "grafana/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "grafana/ha-database",
+                "grafana-multi-location/three-plus-locations"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "grafana/single-database"
+              ]
+            },
+            {
+              "value": "manual",
+              "answer": "An operator promotes a standby",
+              "options": [
+                "grafana-multi-location/two-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "kafka",
       "options": [
         {
@@ -1369,6 +1743,130 @@
               "answer": "Waiting for a restart is fine (minutes of downtime)",
               "options": [
                 "metabase/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "mimir",
+      "options": [
+        {
+          "id": "mimir/single-node",
+          "template": "mimir",
+          "mode": "single-node",
+          "title": "Grafana Mimir",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; samples not yet flushed to the bucket are in its WAL on the volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.5,
+            "minMemoryGiB": 1,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir"
+        },
+        {
+          "id": "mimir/ha-cluster",
+          "template": "mimir",
+          "mode": "ha-cluster",
+          "title": "Grafana Mimir",
+          "set": {
+            "replicas": 3
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "3-way replicated ingest with quorum writes; pushes and queries continue through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 6,
+            "minCpu": 1.5,
+            "minMemoryGiB": 3,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mimir/single-node"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mimir/single-node"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mimir/single-node"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "mimir/ha-cluster"
               ]
             }
           ]

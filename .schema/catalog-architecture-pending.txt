@@ -17,9 +17,6 @@ ess
 fusionauth
 ghost
 gitea
-glitchtip
-grafana-multi-location
-grafana
 guacamole
 hatchet
 hermes-agent
@@ -33,7 +30,6 @@ listmonk
 litellm
 logto
 mattermost
-mimir
 n8n
 nginx
 nocodb
@@ -42,19 +38,15 @@ ollama
 open-webui
 openbao
 openclaw
-otel-collector
 plane
-prometheus
 qscs
 secret-env-var-syncer
 tailscale
 temporal
-thanos
 tooljet
 twenty
 tyk
 unleash
-uptime-kuma
 vaultwarden
 vllm
 wazuh

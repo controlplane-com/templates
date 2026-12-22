@@ -6,12 +6,11 @@ MySQL Community 9.7 LTS as an InnoDB Cluster: three Group Replication members in
 
 - **Members** (`stateful`, 3 replicas by default) run MySQL in single-primary Group Replication. A majority certifies every commit, so a failover loses no acknowledged transaction. Each member has its own volume and its own address, `replica-N.RELEASE-mysql-ha.LOCATION.GVC.cpln.local`. Members accept connections only from each other and from MySQL Router.
 - **MySQL Router** (`standard`, 2 replicas) is the endpoint applications use. Port 3306 always reaches the current primary (reads and writes). Port 3307 reaches the secondaries (read only).
-- **Volume set:** one `ext4` volume per member, with daily snapshots. Each workload's identity can reveal only the secrets it needs.
-- **Optional:** a backup container per member (XtraBackup full backups and binlog shipping to S3), and a retention `cron` with its own delete-capable credential.
+- **Volume set:** one `ext4` volume per member, with daily snapshots. **Optional:** a backup container per member (XtraBackup full backups and binlog shipping to S3) and a retention `cron` with its own delete-capable credential.
 
 ## Prerequisites
 
-**Three secrets must exist BEFORE you install.** If one is missing, the members wait with no logs. The only signal is `secret-does-not-exist` in `cpln workload get-deployments RELEASE-mysql-ha --gvc GVC -o yaml`. The deployment recovers by itself within about 10 minutes of the secret being created.
+**Three secrets must exist BEFORE you install.** A missing one shows only as `secret-does-not-exist` in `cpln workload get-deployments RELEASE-mysql-ha --gvc GVC -o yaml`; the deployment recovers within about 10 minutes of creating it.
 
 ```bash
 # The application's login: the primary creates this user and database once
@@ -57,8 +56,6 @@ volumeset:
   autoscaling:
     enabled: true # grows each member's volume as data and binlogs grow
     maxCapacity: 100
-    minFreePercentage: 10
-    scalingFactor: 1.2
   snapshots:
     schedule: "0 3 * * *" # volume snapshots of every member, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d
@@ -134,7 +131,7 @@ One member backs up at a time: the first ONLINE secondary, or the primary when i
 
 - **Existing role (`roleName`):** the identity uses an existing IAM role in the cloud account's AWS account instead of `policyName`. The role's trust policy must allow `sts:AssumeRole` for the cloud account's connector role, `arn:aws:iam::ACCOUNT:role/cpln-ORG`, with no ExternalId condition.
 - **Role in another account (`assumeRoleArn`):** the backup container assumes this role for every S3 call and refreshes the credentials itself. The role's trust policy allows the identity's role, `arn:aws:iam::ACCOUNT:role/cpln/ORG/GVC/NAME`, where `NAME` is `status.objectName` in `cpln identity get RELEASE-mysql-ha-identity --gvc GVC -o yaml` and `ACCOUNT` is the cloud account's AWS account. The identity's own policy must also allow `sts:AssumeRole` on the role.
-- **Bucket policy:** a bucket policy in the other account can also grant the identity's role the S3 actions above, with no `assumeRoleArn`.
+- **Bucket policy:** a bucket policy in the other account can grant the identity's role the S3 actions above instead.
 
 An identity reports `usable: true` even when the role cannot be assumed, so check what the backup container runs as (with `assumeRoleArn`, the role in the other account):
 
@@ -157,7 +154,7 @@ backup:
     targetTime: "2026-12-21 14:30:00" # UTC; empty replays every shipped binlog
 ```
 
-replica-0 restores the newest full backup that finished before `targetTime` and replays the shipped binlogs up to it; a gap in the binlogs stops the restore with an error naming it. The other members then join by clone, and this release's own secrets and prefix apply. Progress shows on replica-0 as log lines starting `restore:`. Set `restore.enabled: false` afterwards: a member that later starts with an empty volume while another member is reachable joins by clone instead of restoring.
+replica-0 restores the newest full backup that finished before `targetTime` and replays one member's shipped binlogs up to it. A stream with a gap is skipped for another member's; if every stream has one, the restore stops with an error naming the missing transactions. The other members then join by clone, and this release's own secrets and prefix apply. Progress shows on replica-0 as log lines starting `restore:`. Set `restore.enabled: false` afterwards: a member that later starts with an empty volume while another member is reachable joins by clone instead of restoring.
 
 ## Connecting
 

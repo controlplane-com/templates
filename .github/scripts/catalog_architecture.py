@@ -180,7 +180,11 @@ def generate(template, version_dir, entry):
             current = lookup(merged, knob)
             if not isinstance(current, bool):
                 continue
-            flipped, _ = shape(render(version_dir, {**base_set, knob: not current}), template)
+            try:
+                flipped, _ = shape(render(version_dir, {**base_set, knob: not current}), template)
+            except KnobError as e:  # the chart refuses this switch in this mode (e.g. needs more locations)
+                refused.setdefault(knob, []).append(f"mode {mode['name']}: {e}")
+                continue
             for r in flipped.keys() - base.keys():
                 enabled_by[r] = {knob: not current}
                 full_set[knob] = not current

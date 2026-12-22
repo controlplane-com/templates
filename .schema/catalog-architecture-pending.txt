@@ -16,7 +16,6 @@ ess
 fusionauth
 ghost
 gitea
-guacamole
 hermes-agent
 hindsight
 infisical
@@ -28,19 +27,15 @@ listmonk
 litellm
 logto
 mattermost
-nginx
 nocodb
 ollama
 open-webui
 openbao
 openclaw
 plane
-qscs
 secret-env-var-syncer
-tailscale
 tooljet
 twenty
-tyk
 unleash
 vaultwarden
 vllm

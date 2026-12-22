@@ -3347,6 +3347,108 @@
       ]
     },
     {
+      "engine": "qscs",
+      "options": [
+        {
+          "id": "qscs/single-node",
+          "template": "qscs",
+          "mode": "single-node",
+          "title": "QSCS",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one node in initialLocation; while it restarts nothing is served"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 0.5,
+            "minCpu": 0.5,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 10,
+            "scope": "1 location"
+          },
+          "engine": "qscs"
+        },
+        {
+          "id": "qscs/multi-node",
+          "template": "qscs",
+          "mode": "multi-node",
+          "title": "QSCS",
+          "set": {
+            "additionalNodes": [
+              "aws-us-west-2"
+            ]
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the initialLocation node is the master; thin nodes serve their cache and fetch misses through it"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 1,
+            "minCpu": 1,
+            "minMemoryGiB": 1,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "qscs"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "qscs/single-node"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "qscs/multi-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "qscs/single-node"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "qscs/multi-node"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "redis",
       "options": [
         {

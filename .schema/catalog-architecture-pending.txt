@@ -10,13 +10,11 @@ dify
 directus
 docmost
 documenso
-ess
 fusionauth
 ghost
 gitea
 hermes-agent
 hindsight
-infisical
 keycloak
 langflow
 langfuse
@@ -28,10 +26,8 @@ mattermost
 nocodb
 ollama
 open-webui
-openbao
 openclaw
 plane
-secret-env-var-syncer
 tooljet
 twenty
 unleash

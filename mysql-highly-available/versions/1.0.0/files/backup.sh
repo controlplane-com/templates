@@ -105,9 +105,10 @@ restore_replay() {
     || { fail_restore "cannot set gtid_purged on the restored server"; return 1; }
   # Pick ONE binlog stream: the freshest member stream that starts at or before the backup's end
   # and has not already shown a gap (streams with a gap are remembered across retries).
-  local stream="" stream_last=0 u first last
+  local stream="" stream_last=0 u first last seen=0
   touch "$R/bad-streams"
   for u in $(aws s3api list-objects-v2 --bucket "$B" --prefix "$src/$loc/binlogs/" --delimiter / --query 'CommonPrefixes[].Prefix' --output text 2>/dev/null | tr '\t' '\n' | grep -v '^None$'); do
+    seen=$((seen + 1))
     grep -qxF "$u" "$R/bad-streams" && continue
     first=$(s3_keys "$u" | head -1 | awk '{print $1}'); first=${first##*/}; first=${first%%-*}
     last=$(s3_keys "$u" | awk '{print $2}' | sort | tail -1)
@@ -116,8 +117,9 @@ restore_replay() {
     if [ "$first" -le "$end" ] && [ "$last" -gt "$stream_last" ]; then stream=$u; stream_last=$last; fi
   done
   if [ -z "$stream" ]; then
-    if [ "$target" != 0 ]; then fail_restore "no gap-free binlog stream under s3://$B/$src/$loc/binlogs/ covers the backup, so targetTime cannot be reached"; return 1; fi
-    log "WARN restore: no binlog stream covers the backup; the restore stops at the full backup"
+    # Binlogs exist but none is usable: never come up silently missing transactions.
+    if [ "$target" != 0 ] || [ "$seen" -gt 0 ]; then fail_restore "no gap-free binlog stream under s3://$B/$src/$loc/binlogs/ covers the backup"; return 1; fi
+    log "WARN restore: no binlogs were shipped; the restore stops at the full backup"
     touch "$R/replayed"; return 0
   fi
   if [ "$target" != 0 ] && [ "$stream_last" -lt "$target" ]; then

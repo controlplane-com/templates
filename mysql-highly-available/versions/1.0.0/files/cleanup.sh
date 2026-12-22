@@ -29,15 +29,15 @@ del() {
 flush_deletes() {
   [ -s /tmp/delete.list ] || return 0
   split -l 1000 /tmp/delete.list /tmp/delete.part.
-  local f n
+  local f n out
   for f in /tmp/delete.part.*; do
-    n=$(wc -l < "$f")
+    n=$(wc -l < "$f"); out=""
     if jq -R '{Key: .}' "$f" | jq -s '{Objects: ., Quiet: true}' > /tmp/delete.json \
        && out=$(aws s3api delete-objects --bucket "$B" --delete file:///tmp/delete.json --output json) \
        && [ "$(echo "${out:-{\}}" | jq '.Errors // [] | length')" = 0 ]; then
       log "deleted $n object(s)"
     else
-      log "ERROR deleting a batch of $n object(s): $(echo "$out" | jq -c '.Errors[0]' 2>/dev/null)"; rc=1
+      log "ERROR deleting a batch of $n object(s): $(echo "${out:-}" | jq -c '.Errors[0]' 2>/dev/null)"; rc=1
     fi
   done
   rm -f /tmp/delete.part.* /tmp/delete.json

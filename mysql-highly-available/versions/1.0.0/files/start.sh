@@ -288,18 +288,21 @@ reconcile() {
     if [ -n "$prim" ]; then
       # The group connects back to this member through its own address, which works only once
       # the platform sees this replica as ready (ready-anyway, above): wait for that first.
-      # Peers learn that this replica is ready some seconds after it is: require 30 s of steady
-      # reachability, since a join the group cannot complete stalls writes until it times out.
+      # Peers learn that this replica is ready some seconds after it is. $SELF is pinned to this
+      # pod in /etc/hosts, so this is in effect a 30 s settle timer after mysqld answers: a join
+      # the group cannot complete stalls writes until it times out.
       if ! rq "$SELF" "SELECT 1" >/dev/null; then reach_since=0; continue; fi
       [ "$reach_since" = 0 ] && reach_since=$(date +%s)
       [ $(($(date +%s) - reach_since)) -ge 30 ] || continue
       [ $(($(date +%s) - last_add)) -lt "$retry" ] && continue
       last_add=$(date +%s)
-      local inmeta metauuid
+      local inmeta metauuid myuuid
       inmeta=$(rq "$prim" "SELECT COUNT(*) FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
       [ -n "$inmeta" ] || continue   # the primary did not answer (it may be stopping): never guess
       metauuid=$(rq "$prim" "SELECT mysql_server_uuid FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
-      if [ "${inmeta:-0}" -gt 0 ] && [ "$metauuid" != "$(sq "SELECT @@server_uuid")" ]; then
+      myuuid=$(sq "SELECT @@server_uuid")
+      # Either UUID missing means a server did not answer: never remove a registration on a guess.
+      if [ "${inmeta:-0}" -gt 0 ] && [ -n "$metauuid" ] && [ -n "$myuuid" ] && [ "$metauuid" != "$myuuid" ]; then
         # This member came back with a new data directory (lost volume): replace its old registration.
         log "this member's data directory is new: removing its old registration and joining by clone via $prim"
         shell "$prim" "dba.getCluster().removeInstance($(inst "$SELF"),{force:true})" | tail -2

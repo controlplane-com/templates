@@ -4208,6 +4208,132 @@
       ]
     },
     {
+      "engine": "wazuh",
+      "options": [
+        {
+          "id": "wazuh/single-node",
+          "template": "wazuh",
+          "mode": "single-node",
+          "title": "Wazuh",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "a manager or indexer restart pauses processing; agents buffer and resend, so no events are lost"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 5,
+            "memoryGiB": 8.5,
+            "minCpu": 2,
+            "minMemoryGiB": 4.5,
+            "storageGiB": 110,
+            "scope": "per GVC location"
+          },
+          "engine": "wazuh"
+        },
+        {
+          "id": "wazuh/cluster",
+          "template": "wazuh",
+          "mode": "cluster",
+          "title": "Wazuh",
+          "set": {
+            "indexer.replicas": 3,
+            "manager.workers.replicas": 2,
+            "dashboard.replicas": 2
+          },
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the indexer keeps serving with a node down; agents use the workers; the manager master stays single"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 14,
+            "memoryGiB": 22,
+            "minCpu": 5,
+            "minMemoryGiB": 12,
+            "storageGiB": 250,
+            "scope": "per GVC location"
+          },
+          "engine": "wazuh"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "wazuh/single-node"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "wazuh/cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "wazuh/single-node"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "wazuh/cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "wazuh/single-node"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "wazuh/cluster"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "yugabytedb",
       "options": [
         {

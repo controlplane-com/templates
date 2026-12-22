@@ -4,9 +4,7 @@ aegra
 anythingllm
 calcom
 chatwoot
-coraza
 cpln-jenkins
-cpln-trivy
 dbeaver
 dify
 directus
@@ -37,7 +35,5 @@ secret-env-var-syncer
 tooljet
 twenty
 unleash
-vaultwarden
 vllm
-wazuh
 wordpress

@@ -5,7 +5,6 @@ airflow
 anythingllm
 calcom
 chatwoot
-clickhouse
 coraza
 cpln-jenkins
 cpln-trivy
@@ -14,7 +13,6 @@ dify
 directus
 docmost
 documenso
-duckdb
 ess
 fusionauth
 ghost
@@ -35,7 +33,6 @@ listmonk
 litellm
 logto
 mattermost
-metabase
 mimir
 n8n
 nginx
@@ -47,20 +44,15 @@ openbao
 openclaw
 otel-collector
 plane
-plausible
-polaris
 prometheus
 qscs
 secret-env-var-syncer
-spark
 tailscale
 temporal
 thanos
 tooljet
-trino
 twenty
 tyk
-umami
 unleash
 uptime-kuma
 vaultwarden

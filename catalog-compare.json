@@ -419,6 +419,187 @@
       ]
     },
     {
+      "engine": "clickhouse",
+      "options": [
+        {
+          "id": "clickhouse/single-node",
+          "template": "clickhouse",
+          "mode": "single-node",
+          "title": "ClickHouse",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no Keeper and no replica; the platform restarts the server"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 2,
+            "minCpu": 2,
+            "minMemoryGiB": 2,
+            "storageGiB": 10,
+            "scope": "1 location"
+          },
+          "engine": "clickhouse"
+        },
+        {
+          "id": "clickhouse/single-shard-cluster",
+          "template": "clickhouse",
+          "mode": "single-shard-cluster",
+          "title": "ClickHouse",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 3
+              }
+            ]
+          },
+          "writeModel": "multi-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "replicas keep serving a replica loss; the one Keeper member stops inserts and DDL while it is down"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 8,
+            "memoryGiB": 8,
+            "minCpu": 8,
+            "minMemoryGiB": 8,
+            "storageGiB": 40,
+            "scope": "1 location"
+          },
+          "engine": "clickhouse"
+        },
+        {
+          "id": "clickhouse/multi-shard-cluster",
+          "template": "clickhouse",
+          "mode": "multi-shard-cluster",
+          "title": "ClickHouse",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1",
+                "replicas": 1
+              },
+              {
+                "name": "aws-us-west-2",
+                "replicas": 1
+              },
+              {
+                "name": "aws-eu-central-1",
+                "replicas": 1
+              }
+            ]
+          },
+          "writeModel": "distributed",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one shard per location; losing a shard fails every distributed query until it returns. Raise replicas per location"
+          },
+          "locations": 3,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "defaultTotal": {
+            "cpu": 12,
+            "memoryGiB": 12,
+            "minCpu": 12,
+            "minMemoryGiB": 12,
+            "storageGiB": 60,
+            "scope": "all 3 locations"
+          },
+          "engine": "clickhouse"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "clickhouse/single-node"
+              ]
+            },
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "clickhouse/single-shard-cluster"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "clickhouse/multi-shard-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "clickhouse/single-node",
+                "clickhouse/multi-shard-cluster"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "clickhouse/single-shard-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "clickhouse/single-node",
+                "clickhouse/multi-shard-cluster"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "clickhouse/single-shard-cluster"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "cockroachdb",
       "options": [
         {
@@ -1064,6 +1245,137 @@
       ]
     },
     {
+      "engine": "metabase",
+      "options": [
+        {
+          "id": "metabase/ha-database",
+          "template": "metabase",
+          "mode": "ha-database",
+          "title": "Metabase",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; Metabase itself is one replica that the platform restarts"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.7,
+            "memoryGiB": 9.75,
+            "minCpu": 3.7,
+            "minMemoryGiB": 5.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "metabase"
+        },
+        {
+          "id": "metabase/single-database",
+          "template": "metabase",
+          "mode": "single-database",
+          "title": "Metabase",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 2.25,
+            "minCpu": 0.7,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "metabase"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "metabase/ha-database"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "metabase/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "metabase/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "metabase/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "metabase/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "metabase/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "mongodb",
       "options": [
         {
@@ -1613,6 +1925,137 @@
               "answer": "Waiting for a restart is fine (minutes of downtime)",
               "options": [
                 "opensearch/single-node"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "polaris",
+      "options": [
+        {
+          "id": "polaris/single-database",
+          "template": "polaris",
+          "mode": "single-database",
+          "title": "Apache Polaris",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.9,
+            "memoryGiB": 3.5,
+            "minCpu": 0.8,
+            "minMemoryGiB": 1.375,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "polaris"
+        },
+        {
+          "id": "polaris/ha-database",
+          "template": "polaris",
+          "mode": "ha-database",
+          "title": "Apache Polaris",
+          "set": {
+            "postgres.enabled": false,
+            "postgresHA.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; run replicas 2 or more for the server to survive a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.1,
+            "memoryGiB": 10.75,
+            "minCpu": 3.8,
+            "minMemoryGiB": 5.875,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "polaris"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "polaris/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "polaris/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "polaris/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "polaris/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "polaris/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "polaris/ha-database"
               ]
             }
           ]
@@ -2634,6 +3077,137 @@
               "answer": "Yes, automatically",
               "options": [
                 "tidb/three-locations"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "umami",
+      "options": [
+        {
+          "id": "umami/single-database",
+          "template": "umami",
+          "mode": "single-database",
+          "title": "Umami",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 1.5,
+            "memoryGiB": 1.5,
+            "minCpu": 0.35,
+            "minMemoryGiB": 0.75,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "umami"
+        },
+        {
+          "id": "umami/ha-database",
+          "template": "umami",
+          "mode": "ha-database",
+          "title": "Umami",
+          "set": {
+            "postgres.enabled": false,
+            "postgresHA.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; run replicas 2 or more for the app to survive a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.2,
+            "memoryGiB": 8.25,
+            "minCpu": 3.3,
+            "minMemoryGiB": 5,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "umami"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "umami/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "umami/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "umami/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "umami/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "umami/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "umami/ha-database"
               ]
             }
           ]

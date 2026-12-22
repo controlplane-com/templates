@@ -127,7 +127,7 @@ steps:
             type: string
             label: InnoDB buffer pool size
             required: true
-            description: The InnoDB cache of each member. Keep it near 40% of the member's memory.
+            description: The InnoDB cache of each member. Keep it near 40% of the member's memory, and update it whenever you change the memory.
             pattern: '^[0-9]+[KMG]$'
             patternMessage: Use a number followed by K, M or G, such as 768M or 1G.
           - path: multiZone
@@ -311,6 +311,11 @@ steps:
   - id: backup
     title: Backups
     description: Full backups and continuous binlogs to Amazon S3, retention cleanup, and point-in-time restore.
+    rules:
+      - rule: "!self.backup.restore.enabled || self.backup.enabled"
+        mirrors: mysql-ha.validateRestore
+        paths: [backup.enabled]
+        message: Restore is still on. Turn Backups on (the restore reads the same bucket) or turn Restore off.
     sections:
       - id: backup
         title: Backups to Amazon S3
@@ -318,9 +323,14 @@ steps:
         description: >-
           Adds a backup container to every member: one member takes Percona XtraBackup full backups, and
           every member ships its binlogs, so a restore can reach any second since the oldest kept backup. The
-          bucket, the cloud account and the IAM policy (or role) must exist before you turn it on.
+          bucket, the cloud account and the IAM policy must exist before you turn it on.
         docs: "#configuration"
         fields:
+          - type: note
+            severity: warning
+            text: >-
+              Create these first: the S3 bucket, a Control Plane cloud account for its AWS account, and an
+              IAM policy scoped to the backup prefix (the README has the JSON).
           - path: backup.aws.bucket
             type: string
             label: Bucket
@@ -350,21 +360,7 @@ steps:
             label: IAM policy name
             example: true
             description: >-
-              An AWS IAM policy scoped to the backup prefix: write, read and list, no delete. Leave it empty
-              when you use an existing IAM role below.
-          - path: backup.aws.roleName
-            type: string
-            label: Existing IAM role
-            description: >-
-              Use this IAM role instead of the policy. Its trust policy must allow the cloud account's
-              connector role `cpln-ORG`.
-          - path: backup.aws.assumeRoleArn
-            type: string
-            label: Role in another account
-            placeholder: arn:aws:iam::123456789012:role/mysql-backups
-            description: The backup container assumes this role for every S3 call. Leave it empty to write as the identity itself.
-            pattern: '^(|arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)$'
-            patternMessage: Use an IAM role ARN, such as arn:aws:iam::123456789012:role/NAME.
+              An AWS IAM policy scoped to the backup prefix: write, read and list, no delete.
           - path: backup.aws.prefix
             type: string
             label: Object prefix
@@ -404,16 +400,11 @@ steps:
         rules:
           - rule: >-
               self.backup.aws.bucket != '' && self.backup.aws.region != '' && self.backup.aws.cloudAccountName != '' &&
-              (self.backup.aws.policyName != '' || self.backup.aws.roleName != '') &&
-              (self.backup.aws.assumeRoleArn == '' || self.backup.aws.assumeRoleArn.matches('^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$')) &&
+              self.backup.aws.policyName != '' &&
               self.backup.intervalSeconds >= 3600 && self.backup.binlogFlushSeconds >= 10 && self.backup.binlogFlushSeconds <= 3600
             mirrors: mysql-ha.validateBackupConfig
-            paths: [backup.aws.policyName, backup.aws.roleName]
-            message: Set the bucket, region and cloud account, and either an IAM policy name or an existing IAM role.
-          - rule: self.backup.aws.policyName == '' || self.backup.aws.roleName == ''
-            severity: info
-            paths: [backup.aws.roleName]
-            message: With an existing IAM role set, the policy name is not used.
+            paths: [backup.aws.policyName]
+            message: Set the bucket, region, cloud account and IAM policy name.
       - id: retention
         title: Retention cleanup
         toggle: backup.retention.enabled
@@ -449,14 +440,6 @@ steps:
             label: Cleanup IAM policy name
             example: true
             description: An AWS IAM policy that lists, reads and deletes under the backup prefix.
-          - path: backup.retention.aws.roleName
-            type: string
-            label: Cleanup existing IAM role
-          - path: backup.retention.aws.assumeRoleArn
-            type: string
-            label: Cleanup role in another account
-            pattern: '^(|arn:aws[a-z-]*:iam::[0-9]{12}:role/.+)$'
-            patternMessage: Use an IAM role ARN, such as arn:aws:iam::123456789012:role/NAME.
           - path: backup.retention.resources
             type: resources
             label: Cleanup job resources
@@ -465,18 +448,18 @@ steps:
         rules:
           - rule: >-
               self.backup.retention.keepDays >= 1 && self.backup.retention.maxAgeHours >= 1 &&
-              (self.backup.retention.aws.policyName != '' || self.backup.retention.aws.roleName != '') &&
-              (self.backup.retention.aws.assumeRoleArn == '' || self.backup.retention.aws.assumeRoleArn.matches('^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$'))
+              self.backup.retention.aws.policyName != ''
             mirrors: mysql-ha.validateRetention
-            paths: [backup.retention.aws.policyName, backup.retention.aws.roleName]
-            message: Set a cleanup IAM policy name or an existing IAM role.
+            paths: [backup.retention.aws.policyName]
+            message: Set the cleanup IAM policy name.
       - id: restore
         title: Restore from another release's backups
         toggle: backup.restore.enabled
         when: self.backup.enabled
         description: >-
           Builds this release's cluster from another release's backups in the same bucket, up to a point in
-          time. It applies only when the cluster is first created, so use it on a new release.
+          time. It applies only when the cluster is first created, so use it on a new release, and turn
+          Restore off after the cluster first starts.
         fields:
           - type: note
             severity: warning

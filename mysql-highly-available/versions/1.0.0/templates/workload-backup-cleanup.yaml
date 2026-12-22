@@ -16,10 +16,6 @@ spec:
       memory: {{ .Values.backup.retention.resources.memory | quote }}
       inheritEnv: false
       env:
-        {{- if .Values.backup.retention.aws.assumeRoleArn }}
-        - name: ASSUME_ROLE_ARN
-          value: {{ .Values.backup.retention.aws.assumeRoleArn | quote }}
-        {{- end }}
         - name: AWS_REGION
           value: {{ .Values.backup.aws.region | quote }}
         - name: BACKUP_BUCKET

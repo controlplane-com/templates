@@ -19,5 +19,5 @@ name: {{ include "mysql-ha.identity.cleanup.name" . }}
 description: MySQL InnoDB Cluster backup retention cleanup
 gvc: {{ .Values.global.cpln.gvc }}
 tags: {{- include "mysql-ha.tags" . | nindent 2 }}
-{{ include "mysql-ha.awsBlock" (dict "cloudAccountName" .Values.backup.aws.cloudAccountName "roleName" .Values.backup.retention.aws.roleName "policyName" .Values.backup.retention.aws.policyName) }}
+{{ include "mysql-ha.awsBlock" (dict "cloudAccountName" .Values.backup.aws.cloudAccountName "policyName" .Values.backup.retention.aws.policyName) }}
 {{- end }}

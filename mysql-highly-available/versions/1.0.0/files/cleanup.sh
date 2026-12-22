@@ -8,12 +8,6 @@ log() { echo "[mysql-ha-cleanup] $(date -u '+%Y-%m-%dT%H:%M:%SZ') $*"; }
 B=$BACKUP_BUCKET
 P=${BACKUP_PREFIX%/}
 export HOME=/tmp AWS_DEFAULT_REGION=$AWS_REGION
-if [ -n "${ASSUME_ROLE_ARN:-}" ]; then
-  mkdir -p /tmp/aws
-  printf '[default]\nregion = %s\n\n[profile target]\nrole_arn = %s\ncredential_source = Ec2InstanceMetadata\nrole_session_name = mysql-ha-cleanup-%s\nregion = %s\n' \
-    "$AWS_REGION" "$ASSUME_ROLE_ARN" "${MYSQL_HA_RELEASE:-release}" "$AWS_REGION" > /tmp/aws/config
-  export AWS_CONFIG_FILE=/tmp/aws/config AWS_PROFILE=target
-fi
 
 ts_epoch() { date -u -d "${1:0:8} ${1:9:2}:${1:11:2}:${1:13:2}" +%s; }
 s3_keys() { # "Key<TAB>LastModified<TAB>Size" lines

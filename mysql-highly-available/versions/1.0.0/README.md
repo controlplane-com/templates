@@ -88,8 +88,6 @@ backup:
     region: us-east-1
     cloudAccountName: my-backup-cloudaccount
     policyName: my-mysql-ha-backup-policy # IAM policy scoped to the bucket: write + read, no delete
-    roleName: "" # use an existing IAM role instead of policyName (Cross-account backups)
-    assumeRoleArn: "" # a role in another account to write as (Cross-account backups)
     prefix: "" # object prefix; empty means mysql-ha/RELEASE. Objects go under PREFIX/LOCATION/
   retention:
     enabled: false
@@ -102,8 +100,6 @@ backup:
       memory: 128Mi
     aws:
       policyName: my-mysql-ha-cleanup-policy # IAM policy: list + read + delete, no write
-      roleName: ""
-      assumeRoleArn: ""
 ```
 
 One member backs up at a time: the first ONLINE secondary, or the primary when it is alone. Every member ships its own closed binlogs, so the stream survives a failover; binlog storage is therefore about `replicas` times one member's binlogs. A backup counts only once its `manifest.json` is written. Objects are stored under `PREFIX/LOCATION/full/NAME/` and `PREFIX/LOCATION/binlogs/`.
@@ -126,19 +122,6 @@ One member backs up at a time: the first ONLINE secondary, or the primary when i
 ```
 
 3. For retention cleanup, create a second policy (`backup.retention.aws.policyName`) with `s3:ListBucket` (same condition), `s3:GetObject` and `s3:DeleteObject` on the same resources. The cleanup job runs under its own identity, so the members can never delete a backup. If you set `prefix`, use it in place of `mysql-ha` in both policies.
-
-### Cross-account backups
-
-- **Existing role (`roleName`):** the identity uses an existing IAM role in the cloud account's AWS account instead of `policyName`. The role's trust policy must allow `sts:AssumeRole` for the cloud account's connector role, `arn:aws:iam::ACCOUNT:role/cpln-ORG`, with no ExternalId condition.
-- **Role in another account (`assumeRoleArn`):** the backup container assumes this role for every S3 call and refreshes the credentials itself. The role's trust policy allows the identity's role, `arn:aws:iam::ACCOUNT:role/cpln/ORG/GVC/NAME`, where `NAME` is `status.objectName` in `cpln identity get RELEASE-mysql-ha-identity --gvc GVC -o yaml` and `ACCOUNT` is the cloud account's AWS account. The identity's own policy must also allow `sts:AssumeRole` on the role.
-- **Bucket policy:** a bucket policy in the other account can grant the identity's role the S3 actions above instead.
-
-An identity reports `usable: true` even when the role cannot be assumed, so check what the backup container runs as (with `assumeRoleArn`, the role in the other account):
-
-```bash
-cpln workload exec RELEASE-mysql-ha --gvc GVC --container backup -- \
-  bash -c 'HOME=/tmp; [ -f /tmp/aws/config ] && export AWS_CONFIG_FILE=/tmp/aws/config AWS_PROFILE=target; aws sts get-caller-identity'
-```
 
 ## Restoring to a point in time
 

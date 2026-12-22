@@ -25,24 +25,8 @@ umask 077
 } > "$XBCNF"
 umask 027
 
-# The image user's home is not writable; the AWS CLI caches assumed-role credentials there.
+# The image user's home is not writable, and the AWS CLI writes its cache there.
 export HOME=/tmp AWS_DEFAULT_REGION=$AWS_REGION
-if [ -n "${ASSUME_ROLE_ARN:-}" ]; then
-  # Cross-account: the AWS CLI assumes the role with the workload identity's credentials
-  # from the instance metadata endpoint, and refreshes them itself.
-  mkdir -p /tmp/aws
-  cat > /tmp/aws/config <<EOF
-[default]
-region = $AWS_REGION
-
-[profile target]
-role_arn = $ASSUME_ROLE_ARN
-credential_source = Ec2InstanceMetadata
-role_session_name = mysql-ha-${MYSQL_HA_RELEASE:-backup}
-region = $AWS_REGION
-EOF
-  export AWS_CONFIG_FILE=/tmp/aws/config AWS_PROFILE=target
-fi
 
 q() { mysql --defaults-extra-file="$XBCNF" --socket="${2:-$SOCK}" -N -B -e "$1" 2>/dev/null; }
 ts_epoch() { date -u -d "${1:0:8} ${1:9:2}:${1:11:2}:${1:13:2}" +%s; }

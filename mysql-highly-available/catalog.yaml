@@ -34,7 +34,6 @@ keywords:
   - pitr
   - database backups
   - s3 backups
-  - cross-account backups
 
 useCases:
   - Production MySQL database that survives a member or node failure
@@ -95,11 +94,11 @@ prerequisites:
     valuesPath: backup.aws.cloudAccountName
     required: false
     when: backup.enabled
-    description: Control Plane cloud account for the AWS account that holds the bucket, or that holds the role to assume.
+    description: Control Plane cloud account for the AWS account that holds the bucket.
   - kind: other
     valuesPath: backup.aws.policyName
     required: false
-    when: backup.enabled without backup.aws.roleName
+    when: backup.enabled
     description: AWS IAM policy scoped to the backup prefix (write, read and list, no delete); the README has the JSON.
   - kind: other
     valuesPath: backup.retention.aws.policyName

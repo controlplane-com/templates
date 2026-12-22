@@ -131,8 +131,6 @@ this checksum rolls the workloads when a script changes.
 {{- end -}}
 {{- end }}
 
-{{- define "mysql-ha.roleArnPattern" -}}^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+${{- end }}
-
 {{- define "mysql-ha.validateBackupConfig" -}}
 {{- if .Values.backup.enabled -}}
 {{- $a := .Values.backup.aws -}}
@@ -141,11 +139,8 @@ this checksum rolls the workloads when a script changes.
 {{- fail (printf "mysql-highly-available: backup.aws.%s is required when backup.enabled is true" $k) -}}
 {{- end -}}
 {{- end -}}
-{{- if and (not $a.policyName) (not $a.roleName) -}}
-{{- fail "mysql-highly-available: set backup.aws.policyName (a bucket-scoped IAM policy) or backup.aws.roleName (an existing IAM role) when backup.enabled is true" -}}
-{{- end -}}
-{{- if and $a.assumeRoleArn (not (regexMatch (include "mysql-ha.roleArnPattern" .) $a.assumeRoleArn)) -}}
-{{- fail (printf "mysql-highly-available: backup.aws.assumeRoleArn must be an IAM role ARN such as arn:aws:iam::123456789012:role/NAME (got %s)" $a.assumeRoleArn) -}}
+{{- if not $a.policyName -}}
+{{- fail "mysql-highly-available: backup.aws.policyName (a bucket-scoped IAM policy) is required when backup.enabled is true" -}}
 {{- end -}}
 {{- if lt (int .Values.backup.intervalSeconds) 3600 -}}
 {{- fail "mysql-highly-available: backup.intervalSeconds must be at least 3600" -}}
@@ -166,11 +161,8 @@ this checksum rolls the workloads when a script changes.
 {{- if lt (int $r.maxAgeHours) 1 -}}
 {{- fail "mysql-highly-available: backup.retention.maxAgeHours must be at least 1" -}}
 {{- end -}}
-{{- if and (not $r.aws.policyName) (not $r.aws.roleName) -}}
-{{- fail "mysql-highly-available: set backup.retention.aws.policyName or backup.retention.aws.roleName when backup.retention.enabled is true" -}}
-{{- end -}}
-{{- if and $r.aws.assumeRoleArn (not (regexMatch (include "mysql-ha.roleArnPattern" .) $r.aws.assumeRoleArn)) -}}
-{{- fail (printf "mysql-highly-available: backup.retention.aws.assumeRoleArn must be an IAM role ARN (got %s)" $r.aws.assumeRoleArn) -}}
+{{- if not $r.aws.policyName -}}
+{{- fail "mysql-highly-available: backup.retention.aws.policyName is required when backup.retention.enabled is true" -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -201,10 +193,6 @@ this checksum rolls the workloads when a script changes.
 {{- define "mysql-ha.awsBlock" -}}
 aws:
   cloudAccountLink: //cloudaccount/{{ .cloudAccountName }}
-  {{- if .roleName }}
-  roleName: {{ .roleName | quote }}
-  {{- else }}
   policyRefs:
     - {{ .policyName | quote }}
-  {{- end }}
 {{- end }}

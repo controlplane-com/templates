@@ -9,7 +9,7 @@
 ## Common use cases
 - Production MySQL for WordPress, Magento or custom apps that must survive a member failure.
 - Restore to "just before the bad deploy" from continuous binlogs.
-- Backups written to a bucket in a separate AWS account (`backup.aws.assumeRoleArn`) or through a role the user owns (`backup.aws.roleName`).
+- Cross-account backups (a bucket in another AWS account, or an existing IAM role) are planned for a later version.
 
 ## Architecture on cpln
 | resource | purpose |
@@ -24,7 +24,7 @@
 - Measured: unplanned primary loss → new primary through Router in 24 s; a rolling restart hands the primary off first (longest write gap 0.8 s, 0 failed writes of 799).
 
 ## Key knobs (shipped 1.0.0 defaults)
-`replicas` (3; 3/5/7) · `multiZone` (false) · `innodbBufferPoolSize` (768M) · `router.replicas` (2) · `internalAccess` (same-gvc, Router only) · `backup.enabled` (false) / `intervalSeconds` (86400) / `binlogFlushSeconds` (60 = RPO) · `backup.aws.{bucket,region,cloudAccountName,policyName,roleName,assumeRoleArn,prefix}` · `backup.retention.*` (off; `dryRun` true) · `backup.restore.*` (new release only)
+`replicas` (3; 3/5/7) · `multiZone` (false) · `innodbBufferPoolSize` (768M) · `router.replicas` (2) · `internalAccess` (same-gvc, Router only) · `backup.enabled` (false) / `intervalSeconds` (86400) / `binlogFlushSeconds` (60 = RPO) · `backup.aws.{bucket,region,cloudAccountName,policyName,prefix}` · `backup.retention.*` (off; `dryRun` true) · `backup.restore.*` (new release only)
 
 ## Troubleshooting / considerations
 - Three prerequisite secrets (app credentials dictionary, root opaque, router opaque). A missing one shows in `get-deployments … status.versions[].message`.
@@ -37,4 +37,4 @@
 - Restore = new release with `backup.restore.*`; `fromPrefix` must differ from its own prefix. It replays one binlog stream (the freshest that covers the backup) to `targetTime` (UTC), then forms a new cluster and applies this release's passwords.
 - Password rotation: `ALTER USER` through Router, update the secret, then `cpln workload force-redeployment`.
 - Image pins move together (server, Router, XtraBackup 9.7.x). A data directory from another series is held at boot.
-- v1 scope: S3 only (GCS needs gcloud, absent from the XtraBackup image; follow-up). Shipping `roleName`/`assumeRoleArn` waits on held platform-team questions.
+- v1 scope: S3 only (GCS needs gcloud, absent from the XtraBackup image; follow-up). Cross-account backups (`roleName`/`assumeRoleArn`) are planned for a later version.

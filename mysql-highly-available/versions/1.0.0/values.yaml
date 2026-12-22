@@ -59,8 +59,6 @@ backup:
     region: us-east-1
     cloudAccountName: my-backup-cloudaccount
     policyName: my-mysql-ha-backup-policy # IAM policy scoped to the bucket: write + read, no delete (README, Storage setup)
-    roleName: "" # use an existing IAM role instead of policyName (README, Cross-account backups)
-    assumeRoleArn: "" # e.g. arn:aws:iam::123456789012:role/mysql-backups: a role in another account to write as
     prefix: "" # object prefix; empty means mysql-ha/RELEASE. Objects go under PREFIX/LOCATION/
 
   # ─── Retention cleanup ──────────────────────────────────────────────
@@ -77,8 +75,6 @@ backup:
       memory: 128Mi
     aws:
       policyName: my-mysql-ha-cleanup-policy # IAM policy: list + read + delete, no write (README)
-      roleName: "" # use an existing IAM role instead of policyName
-      assumeRoleArn: "" # a role in another account to delete as
 
   # ─── Restore (point in time) ────────────────────────────────────────
   # Builds THIS release's cluster from another release's backups. Applies only when the cluster is

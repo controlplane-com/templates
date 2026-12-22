@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "controlplane-sandbox",
+  "name": "Control Plane Sandboxes",
+  "version": "1.2.1",
+  "description": "Run each Orca workspace in its own Control Plane sandbox, as the identity the orca template creates.",
+  "icon": "assets/icon.png",
+  "homepage": "https://docs.controlplane.com/template-catalog/templates/orca?utm_source=orca-plugin-directory&utm_medium=community-projects&utm_campaign=upstream-orca",
+  "author": { "name": "Control Plane", "url": "https://controlplane.com" },
+  "repository": "https://github.com/controlplane-com/templates",
+  "license": "Apache-2.0",
+  "engines": { "orca": ">=1.4.246" },
+  "contributes": {
+    "vmRecipes": [{ "path": "recipes/controlplane.json" }]
+  }
+}

@@ -48,7 +48,7 @@
 - **Never rotate `SECRET_KEY_BASE`:** it logs everyone out and breaks two-factor (TOTP, time-based one-time codes) for every enrolled user.
 - **No scheduled backup or snapshot of analytics events** (ClickHouse volumeset only). PostgreSQL (accounts, sites, goals) has opt-in scheduled backups via `postgres.backup.*` (aws, gcp, minio). Uninstall deletes both volumes; each keeps one final snapshot for 7 days.
 - **Why one replica:** visitor sessions live in each app replica's memory, and Control Plane does not pin a visitor to one replica, so two or more replicas would split visits and skew bounce rate. A crash is a short outage, and tracker hits in that window are lost.
-- **Visitor IP** comes from the leftmost `X-Forwarded-For` entry; a client can spoof it, which affects unique-visitor counts only.
+- **Client address is client-controlled (all versions):** `PlausibleWeb.RemoteIP` takes the first header present of `x-plausible-ip`, `cf-connecting-ip`, `b-forwarded-for`, leftmost `X-Forwarded-For`, `forwarded`, so any client picks its own address. It feeds unique visitors and country, Shields IP blocks and the per-IP rate limits (`login_ip`, activation, TOTP setup, OAuth authorize); the per-user login limit (5/60 s) still caps guessing one account. A proxy-sidecar fix (rightmost `X-Forwarded-For` → `x-plausible-ip`, strip client copies) was declined 2026-12-21 as low gain; the README Important Notes say it instead.
 - **No email without SMTP:** no invites by email, no password resets, no weekly reports.
 
 - **MaxMind dropped from 1.0.0** (no test key; maintainer ruling 2026-11-09): locations are DB-IP country-level only.

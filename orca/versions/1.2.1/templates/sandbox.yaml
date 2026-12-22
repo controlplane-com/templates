@@ -1,0 +1,20 @@
+{{- if .Values.workspaceSandbox.enabled }}
+{{- $s := .Values.workspaceSandbox }}
+# The identity every Orca workspace sandbox runs as. It lives in the org's sandbox GVC, where every
+# sandbox must run. The Control Plane Orca plugin, run by the Orca desktop app under the user's own cpln
+# login, finds it by the workspace-defaults tag, reads the box size from the tags beside it and creates
+# one dev sandbox per Orca workspace with it, so the chart creates no sandbox and grants nothing to anyone.
+# The identity has no access: grant it (or the one named by workspaceSandbox.identity) what workspace code
+# may reach (README, "Per-workspace sandboxes").
+kind: identity
+name: {{ include "orca.ws.name" . }}
+description: Orca workspace sandboxes (one dev sandbox per Orca workspace runs as this identity)
+gvc: {{ $s.gvc }}
+tags: {{- include "orca.tags" . | nindent 4 }}
+    orca.controlplane.com/workspace-defaults: "true"
+    # The identity the boxes run as: workspaceSandbox.identity when set, else this one.
+    orca.controlplane.com/run-as: {{ $s.identity | default (include "orca.ws.name" .) | quote }}
+    orca.controlplane.com/cpu: {{ $s.cpu | quote }}
+    orca.controlplane.com/memory: {{ $s.memory | quote }}
+    orca.controlplane.com/disk-gb: {{ int $s.diskGb | quote }}
+{{- end }}

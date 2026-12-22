@@ -1362,6 +1362,137 @@
       ]
     },
     {
+      "engine": "nextcloud",
+      "options": [
+        {
+          "id": "nextcloud/single-database",
+          "template": "nextcloud",
+          "mode": "single-database",
+          "title": "Nextcloud",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the web tier can run several replicas, but the database and the shared volume are single copies"
+          },
+          "locations": 1,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 4.2,
+            "memoryGiB": 4.25,
+            "minCpu": 0.93,
+            "minMemoryGiB": 1.875,
+            "storageGiB": 20,
+            "scope": "1 location"
+          },
+          "engine": "nextcloud"
+        },
+        {
+          "id": "nextcloud/ha-database",
+          "template": "nextcloud",
+          "mode": "ha-database",
+          "title": "Nextcloud",
+          "set": {
+            "postgres.enabled": false,
+            "postgresHA.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; run nextcloud.replicas 2 or more for the web tier to survive a replica loss"
+          },
+          "locations": 1,
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 7.9,
+            "memoryGiB": 11,
+            "minCpu": 3.88,
+            "minMemoryGiB": 6.125,
+            "storageGiB": 70,
+            "scope": "1 location"
+          },
+          "engine": "nextcloud"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "nextcloud/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "nextcloud/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "nextcloud/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "nextcloud/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "nextcloud/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "nextcloud/ha-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "opensearch",
       "options": [
         {

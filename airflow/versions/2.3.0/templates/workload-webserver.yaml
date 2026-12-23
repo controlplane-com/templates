@@ -44,7 +44,7 @@ spec:
         - name: AIRFLOW__CELERY__BROKER_URL
           value: redis://{{ include "airflow.redis.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
         - name: AIRFLOW__CELERY__RESULT_BACKEND
-          value: db+postgresql://$(POSTGRES_USERNAME):$(POSTGRES_PASSWORD)@{{ include "airflow.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432/$(POSTGRES_DATABASE)
+          value: db+postgresql+psycopg://$(POSTGRES_USERNAME):$(POSTGRES_PASSWORD)@{{ include "airflow.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432/$(POSTGRES_DATABASE)
         {{- if .Values.gitSync.enabled }}
         - name: AIRFLOW__CORE__DAGS_FOLDER
           value: /opt/airflow/dags-sync/current{{ if .Values.gitSync.subPath }}/{{ .Values.gitSync.subPath }}{{ end }}
@@ -55,12 +55,12 @@ spec:
         - name: AIRFLOW__CORE__EXECUTOR
           value: CeleryExecutor
         - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
-          value: postgresql+psycopg2://$(POSTGRES_USERNAME):$(POSTGRES_PASSWORD)@{{ include "airflow.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432/$(POSTGRES_DATABASE)
+          value: postgresql+psycopg://$(POSTGRES_USERNAME):$(POSTGRES_PASSWORD)@{{ include "airflow.postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local:5432/$(POSTGRES_DATABASE)
         - name: AIRFLOW__LOGGING__REMOTE_LOGGING
           value: 'False'
-        - name: AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL
+        - name: AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL
           value: "{{ .Values.airflow.scheduler.dagDirListInterval }}"
-        - name: AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL
+        - name: AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL
           value: "{{ .Values.airflow.scheduler.minFileProcessInterval }}"
         - name: AIRFLOW_ADMIN_USERNAME
           value: {{ .Values.airflow.admin.username | quote }}

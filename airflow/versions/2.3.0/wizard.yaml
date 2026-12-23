@@ -218,6 +218,13 @@ steps:
             format: image
             label: Worker image
             required: true
+            description: An Airflow image; the workers run `airflow celery worker` from it.
+            rules:
+              - rule: self.airflow.celeryWorker.image == self.airflow.webserver.image
+                severity: warning
+                message: >-
+                  Run the workers on the same Airflow image as the webserver. Workers on another Airflow
+                  version can fail tasks that the API server hands them.
           - path: airflow.celery.workerConcurrency
             type: integer
             label: Tasks per worker

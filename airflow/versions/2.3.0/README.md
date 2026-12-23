@@ -8,7 +8,7 @@ Apache Airflow 3.x with the CeleryExecutor: Redis as the task broker, PostgreSQL
 ## Architecture
 
 - **Airflow Webserver** (`stateful`) — one replica running the API server, scheduler, dag-processor and triggerer; serves the UI and REST API on port 8080.
-- **Celery Workers** (`stateful`) — execute DAG tasks; a fixed replica count, or scaled by KEDA on the Redis queue length.
+- **Celery Workers** (`stateful`) — execute DAG tasks with `airflow celery worker` from the same official Airflow image; a fixed replica count, or scaled by KEDA on the Redis queue length.
 - **Redis** (`stateful`) — Celery broker, on a persistent volumeset.
 - **PostgreSQL** (`stateful`) — Airflow metadata database, on a persistent volumeset. It initializes from your database credentials secret, and the webserver and workers connect with the same secret.
 - **Airflow volumeset** (`shared`) — the Airflow home, mounted by the webserver and every worker so they see the same DAGs and logs.
@@ -129,12 +129,12 @@ render. Deleting a volume set (uninstall) takes a final snapshot whatever the sc
 ```yaml
 airflow:
   webserver:
-    image: apache/airflow:3.0.3
+    image: apache/airflow:3.4.1
     resources:
       cpu: 2000m
       memory: 3Gi
   celeryWorker:
-    image: controlplanecorporation/celery:v1
+    image: apache/airflow:3.4.1     # keep the same Airflow version as the webserver
     replicas: 1                     # fixed worker count; ignored when keda.enabled is true
     resources:
       cpu: 256m
@@ -149,8 +149,8 @@ airflow:
     username: admin                 # its password is `adminPassword` in the secret
 
   scheduler:
-    dagDirListInterval: 10          # how often to rescan the DAG folder (seconds)
-    minFileProcessInterval: 10      # minimum interval between processing a DAG file (seconds)
+    dagDirListInterval: 10          # how often the DAG processor rescans the DAG folder (seconds)
+    minFileProcessInterval: 10      # how often the DAG processor re-parses each DAG file (seconds)
 
   celery:
     workerConcurrency: 1            # tasks each worker runs concurrently
@@ -238,6 +238,15 @@ PostgreSQL keeps the password it was initialized with, and a running workload ke
 3. Right away, redeploy the webserver and the workers: `cpln workload force-redeployment RELEASE_NAME-airflow-webserver RELEASE_NAME-airflow-celery-worker --gvc GVC_NAME`, and wait until `get-deployments` shows a higher version number for each, alone and ready. Do not redeploy the database: PostgreSQL reads the secret only when it is first initialized, so restarting it only adds downtime.
 
 Connections Airflow already has open keep working after `ALTER ROLE`; new ones fail until the redeploy finishes, so rotate in a quiet window. Without step 3 the old password stays in use indefinitely: updating a secret does not restart the workloads that read it.
+
+## Upgrading from 2.2.0
+
+2.3.0 moves Airflow from 3.0.3 to 3.4.1. The values carry over unchanged; check these before you upgrade:
+
+- **The metadata database is migrated on the first start.** The webserver runs `airflow db migrate` before it starts the scheduler, and the upgrade also restarts PostgreSQL, so Airflow is unavailable for a few minutes. There is no way back to 2.2.0 on the migrated database: take a snapshot of the PostgreSQL volume set first (`cpln volumeset snapshot create RELEASE_NAME-airflow-postgres-vs --snapshot-name before-2-3-0 --gvc GVC_NAME --location LOCATION`) and restore it if you need to roll back.
+- **The workers run the official `apache/airflow` image.** Until 2.2.0 they ran a separate image pinned at Airflow 3.0.3. If your values set `airflow.celeryWorker.image`, set it to the same image as `airflow.webserver.image`; if you build your own image, build it from `apache/airflow:3.4.1` and use it for both.
+- **The image runs Python 3.13 on Debian 13** (3.0.3 ran Python 3.12 on Debian 12). Re-check DAGs that depend on packages installed into your own image.
+- **`airflow.scheduler.minFileProcessInterval` now takes effect.** Earlier versions passed it under a name Airflow no longer reads, so each DAG file was re-parsed every 30 seconds whatever the value; now it is re-parsed every `minFileProcessInterval` seconds (default 10). Set it to `30` to keep the earlier parsing load.
 
 ## Upgrading from 2.0.0
 

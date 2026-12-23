@@ -73,3 +73,59 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: celery-task-runs
+    description: >-
+      A DAG dropped into the DAG folder is parsed and its task runs on a Celery worker, which reports the same
+      Airflow version as the API server. From 2.3.0 the workers run the official Airflow image; until 2.2.0
+      they ran a separate worker image pinned at Airflow 3.0.3.
+    since: 2.3.0
+    exec:
+      workload: "{webserver_workload}"
+      container: airflow
+      shell: bash
+      script: |
+        B=http://127.0.0.1:8080
+        cat > /opt/airflow/dags/e2e_celery.py <<'PY'
+        import socket
+        from datetime import datetime
+        from airflow.sdk import dag, task
+
+        @dag(dag_id="e2e_celery", schedule=None, start_date=datetime(2026, 1, 1), catchup=False)
+        def e2e_celery():
+            @task
+            def where():
+                import airflow
+                return "RAN airflow=" + airflow.__version__ + " host=" + socket.gethostname()
+            where()
+
+        e2e_celery()
+        PY
+        sed -i 's/^        //' /opt/airflow/dags/e2e_celery.py
+        SERVER=$(python3 -c 'import airflow; print(airflow.__version__)')
+        tok=$(curl -sS -X POST "$B/auth/token" -H 'Content-Type: application/json' \
+          -d '{"username":"{admin_user}","password":"{admin_password}"}' \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null)
+        [ -n "$tok" ] || { echo "NO TOKEN"; exit 1; }
+        H="Authorization: Bearer $tok"
+        for i in $(seq 1 24); do
+          curl -sfS -o /dev/null -H "$H" "$B/api/v2/dags/e2e_celery" && break; sleep 5
+        done
+        curl -sS -o /dev/null -X PATCH -H "$H" -H 'Content-Type: application/json' "$B/api/v2/dags/e2e_celery" -d '{"is_paused":false}'
+        run=$(curl -sS -X POST -H "$H" -H 'Content-Type: application/json' "$B/api/v2/dags/e2e_celery/dagRuns" \
+          -d '{"logical_date":null}' | python3 -c 'import json,sys,urllib.parse; print(urllib.parse.quote(json.load(sys.stdin)["dag_run_id"], safe=""))')
+        [ -n "$run" ] || { echo "NO RUN"; exit 1; }
+        st=none
+        for i in $(seq 1 36); do
+          st=$(curl -sS -H "$H" "$B/api/v2/dags/e2e_celery/dagRuns/$run" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state"))')
+          case "$st" in success|failed) break;; esac; sleep 5
+        done
+        echo "STATE $st"
+        curl -sS -H "$H" "$B/api/v2/dags/e2e_celery/dagRuns/$run/taskInstances/where/xcomEntries/return_value" \
+          | python3 -c 'import json,sys; v=json.load(sys.stdin).get("value"); print(v if isinstance(v,str) else json.dumps(v))'
+        echo "SERVER $SERVER"
+    expect:
+      stdout: '(?s)^STATE success$.*^"?RAN airflow=(\S+?) host=\S*celery-worker\S*?"?$.*^SERVER \1$'
+    retries: 3
+    retryDelaySeconds: 20
+    timeoutSeconds: 300

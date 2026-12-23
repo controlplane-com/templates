@@ -48,12 +48,12 @@ redis:
 # ─── Apache Airflow ───────────────────────────────────────────────────────────
 airflow:
   webserver:
-    image: apache/airflow:3.0.3
+    image: apache/airflow:3.4.1
     resources:
       cpu: 2000m
       memory: 3Gi
   celeryWorker:
-    image: controlplanecorporation/celery:v1
+    image: apache/airflow:3.4.1 # keep the same Airflow version as the webserver
     replicas: 1 # fixed worker count; ignored when keda.enabled is true
     resources:
       cpu: 256m
@@ -77,8 +77,8 @@ airflow:
     username: admin # its password is `adminPassword` in the secret above
 
   scheduler:
-    dagDirListInterval: 10 # how often to rescan the DAG folder (seconds)
-    minFileProcessInterval: 10 # minimum interval between processing a DAG file (seconds)
+    dagDirListInterval: 10 # how often the DAG processor rescans the DAG folder (seconds)
+    minFileProcessInterval: 10 # how often the DAG processor re-parses each DAG file (seconds)
 
   celery:
     workerConcurrency: 1 # tasks each worker runs concurrently

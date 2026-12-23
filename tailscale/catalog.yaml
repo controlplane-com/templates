@@ -73,5 +73,5 @@ architecture:
     locations: {default: 1}
     defaultTotal: {cpu: 0.6, memoryGiB: 0.25, minCpu: 0.6, minMemoryGiB: 0.25, storageGiB: 0, scope: 1 location}
     workloads:
-      - {role: tailscale, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.125, minCpu: 0.5, minMemoryGiB: 0.125}}
-      - {role: httpbin, type: serverless, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {deployHttpbinExample: true}, enabledByDefault: true}
+      - {role: tailscale, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.125, minCpu: 0.5, minMemoryGiB: 0.125}}
+      - {role: httpbin, type: serverless, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {deployHttpbinExample: true}, enabledByDefault: true}

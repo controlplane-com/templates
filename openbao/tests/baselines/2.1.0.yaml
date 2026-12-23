@@ -1,0 +1,34 @@
+# openbao 2.1.0 — OpenBao 2.7.4; the default install: one server with raft storage and the static auto-unseal seal, the
+# unseal key in a CI-generated opaque prerequisite secret (64 hex characters, the README's
+# `openssl rand -hex 32` shape), private (no public access), default sizes, daily volume snapshots.
+#
+# From 2.0.0 the server is not ready until it is initialized, and the chart does not initialize it. The
+# `phase: setup` check `uninitialized-not-ready` runs `bao operator init` once, as the README tells users
+# to, before the readiness wait, and keeps the root token on the data volume so every later check can log in.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  unseal_a: hex
+  unseal_b: hex
+
+secrets:
+  unseal:
+    type: opaque
+    payload: "{gen.unseal_a}{gen.unseal_b}"
+
+vars:
+  token_file: /openbao/data/.e2e-root-token
+
+values:
+  seal:
+    type: static
+    static:
+      secretName: "{secrets.unseal.name}"
+
+# 2.0.0 is not listed: like 2.1.0 it stays not ready until `bao operator init`, and the runner's
+# upgrade scenario installs the starting version with --wait and runs no `phase: setup` check on it, so
+# it can never reach the upgrade. 1.1.0 (ready while uninitialized, also OpenBao 2.6.1) carries the same
+# 2.6 → 2.7 data upgrade; 2.0.0 → 2.1.0 was proven by hand in the PR's test round.
+upgradeFrom:
+  - version: 1.1.0

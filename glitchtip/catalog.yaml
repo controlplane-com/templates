@@ -170,17 +170,17 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 6.7, memoryGiB: 10, minCpu: 3.85, minMemoryGiB: 5.875, storageGiB: 110, scope: per GVC location}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: glitchtip, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
-      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3, valuesPath: postgresHA.replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
-      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
-      - {role: redis, type: stateful, replicasPerLocation: {default: 2}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
-      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: glitchtip, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
+      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3, valuesPath: postgresHA.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
+      - {role: redis, type: stateful, replicasPerLocation: {default: 2}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
+      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
   single-database:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 2.5, memoryGiB: 2.5, minCpu: 0.85, minMemoryGiB: 1.25, storageGiB: 60, scope: per GVC location}
     workloads:
-      - {role: glitchtip, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
-      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.125, storageGiB: 10}}
-      - {role: redis, type: stateful, replicasPerLocation: {default: 2}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
-      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
+      - {role: glitchtip, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
+      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.125, storageGiB: 10}}
+      - {role: redis, type: stateful, replicasPerLocation: {default: 2}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}
+      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}, enabledBy: {redis.enabled: true}, enabledByDefault: true}

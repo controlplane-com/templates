@@ -142,13 +142,13 @@ architecture:
     locations: {default: 3, valuesPath: global.locations}
     defaultTotal: {cpu: 1.8, memoryGiB: 2.25, minCpu: 1.8, minMemoryGiB: 2.25, storageGiB: 150, scope: all 3 locations}
     workloads:
-      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.replicasPerLocation}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 20}}
-      - {role: sentinel, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.replicasPerLocation}, multiZone: {default: false}, public: {default: false, valuesPath: firewall.externalInboundAllowCIDR}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 20}}
+      - {role: sentinel, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: firewall.externalInboundAllowCIDR}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10}}
       - {role: redis-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
   two-locations:
     locations: {default: 2, valuesPath: global.locations}
     defaultTotal: {cpu: 1.2, memoryGiB: 1.5, minCpu: 1.2, minMemoryGiB: 1.5, storageGiB: 100, scope: all 2 locations}
     workloads:
-      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.replicasPerLocation}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 20}}
-      - {role: sentinel, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.replicasPerLocation}, multiZone: {default: false}, public: {default: false, valuesPath: firewall.externalInboundAllowCIDR}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 20}}
+      - {role: sentinel, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: firewall.externalInboundAllowCIDR}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10}}
       - {role: redis-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}

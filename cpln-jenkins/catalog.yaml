@@ -88,7 +88,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: one controller; the platform restarts it and queued builds wait
-    note: jobs and history live on the controller volume; per-build agents (cloud.cpu, cloud.memory) are not in the totals
+    note: not in the totals, each running build adds one agent of 0.3 CPU and 0.5 GiB by default (cloud.cpu, cloud.memory)
 backups:
   - method: volume-snapshot
     destinations: [platform]
@@ -104,4 +104,4 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: jenkins, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: jenkins, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}

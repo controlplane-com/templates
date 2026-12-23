@@ -111,9 +111,9 @@ architecture:
     locations: {default: 1, valuesPath: locations}
     defaultTotal: {cpu: 0.3, memoryGiB: 0.75, minCpu: 0.3, minMemoryGiB: 0.75, storageGiB: 0, scope: 1 location}
     workloads:
-      - {role: nats, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.25}}
+      - {role: nats, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.25}}
   jetstream:
     locations: {default: 1, valuesPath: locations}
     defaultTotal: {cpu: 0.3, memoryGiB: 0.75, minCpu: 0.3, minMemoryGiB: 0.75, storageGiB: 30, scope: 1 location}
     workloads:
-      - {role: nats, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: nats, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}

@@ -169,16 +169,16 @@ architecture:
     locations: {default: 1}
     defaultTotal: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10, scope: 1 location}
     workloads:
-      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
   single-shard-cluster:
     locations: {default: 1}
     defaultTotal: {cpu: 8, memoryGiB: 8, minCpu: 8, minMemoryGiB: 8, storageGiB: 40, scope: 1 location}
     workloads:
-      - {role: clickhouse-keeper, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: clickhouse-keeper, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
   multi-shard-cluster:
     locations: {default: 3, valuesPath: locations}
     defaultTotal: {cpu: 12, memoryGiB: 12, minCpu: 12, minMemoryGiB: 12, storageGiB: 60, scope: all 3 locations}
     workloads:
-      - {role: clickhouse-keeper, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: clickhouse-keeper, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: clickhouse-server, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2, storageGiB: 10}}

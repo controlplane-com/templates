@@ -144,11 +144,11 @@ architecture:
     locations: {default: 1, valuesPath: locations}
     defaultTotal: {cpu: 9, memoryGiB: 18, minCpu: 9, minMemoryGiB: 18, storageGiB: 90, scope: 1 location}
     workloads:
-      - {role: yugabytedb-master, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: yugabytedb-tserver, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].tserverReplicas'}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 20}}
+      - {role: yugabytedb-master, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: yugabytedb-tserver, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].tserverReplicas'}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 20}}
   three-locations:
     locations: {default: 3}
     defaultTotal: {cpu: 9, memoryGiB: 18, minCpu: 9, minMemoryGiB: 18, storageGiB: 90, scope: all 3 locations}
     workloads:
-      - {role: yugabytedb-master, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: yugabytedb-tserver, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].tserverReplicas'}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 20}}
+      - {role: yugabytedb-master, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: yugabytedb-tserver, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].tserverReplicas'}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 20}}

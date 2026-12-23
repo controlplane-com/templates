@@ -738,6 +738,21 @@ def has_setup(t, scenario, version):
                (not c.get("scenarios") or re.search(c["scenarios"], scenario)) for c in t.checks)
 
 
+def install_ready(t, scenario, version, vfile, timeout_s, ctx, warn=False):
+    """Install `version` and wait until every replica is ready. A chart that is never ready until the user
+    acts (openbao: `bao operator init`) has `phase: setup` checks covering this version and scenario: it is
+    installed as a user would, with no --wait, the setup checks act, and then the readiness wait runs. Used
+    for a fresh install and for an upgrade's starting version alike. Returns (code, output)."""
+    if not has_setup(t, scenario, version):
+        return helm(t, "install", version, vfile, timeout_s)
+    code, out = helm(t, "install", version, vfile, timeout_s, wait=False)
+    if code == 0:
+        run_checks(t, scenario, version, ctx, t.version, warn=warn, phase="setup")
+        if not wait_all_replicas(t, timeout_s):
+            code, out = 1, f"not every replica was ready within {timeout_s}s of the setup checks"
+    return code, out
+
+
 def exec_check(t, c, ctx):
     e = fill(c["exec"], ctx)
     expect = c.get("expect") or {}
@@ -831,16 +846,7 @@ def scenario_fresh(t, timeout_s, variant=None):
         if variant and variant.get("timeoutSeconds"):
             timeout_s = int(variant["timeoutSeconds"])
         t.installed = t.release
-        if has_setup(t, sc, t.version):
-            # A chart that is never ready until the user acts (openbao: `bao operator init`): install as a
-            # user would, with no --wait, run the `phase: setup` checks that act, then wait for readiness.
-            code, out = helm(t, "install", t.version, vfile, timeout_s, wait=False)
-            if code == 0:
-                run_checks(t, sc, t.version, ctx, t.version, phase="setup")
-                if not wait_all_replicas(t, timeout_s):
-                    code, out = 1, f"not every replica was ready within {timeout_s}s of the setup checks"
-        else:
-            code, out = helm(t, "install", t.version, vfile, timeout_s)
+        code, out = install_ready(t, sc, t.version, vfile, timeout_s, ctx)
         if t.record(sc, "install + every workload ready", code == 0,
                     "" if code == 0 else (out.strip()[-500:] + " | " + " | ".join(deployments_summary(t)))[:1500]):
             check_drift(t, sc, t.version, vfile)
@@ -875,9 +881,14 @@ def scenario_upgrade(t, src, timeout_s):
         prepare(t, old_base, ctx, old)
         old_vfile = values_file(old_base, ctx)
         t.installed = t.release
-        code, out = helm(t, "install", old, old_vfile, install_timeout)
-        if t.record(sc, f"install {old} (starting point)", code == 0, "" if code == 0 else out.strip()[-500:]):
-            run_checks(t, sc + f" [before, on {old}]", old, ctx, t.version, warn=True)
+        before = sc + f" [before, on {old}]"
+        # The starting version's own `phase: setup` checks run when they select this step (scenario name
+        # "upgrade OLD → NEW ... [before, on OLD]"), so a version that is not ready until initialized can
+        # be an upgrade source. Like every check on the starting version, they only warn.
+        code, out = install_ready(t, before, old, old_vfile, install_timeout, ctx, warn=True)
+        if t.record(sc, f"install {old} (starting point)", code == 0,
+                    "" if code == 0 else (out.strip()[-500:] + " | " + " | ".join(deployments_summary(t)))[:1500]):
+            run_checks(t, before, old, ctx, t.version, warn=True)
             if mode == "new":
                 # Secrets the new baseline adds are created now; ones it shares keep their values, as a user's would.
                 prepare(t, new_base, ctx, t.version)

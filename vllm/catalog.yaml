@@ -97,7 +97,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: replicas 2 or more, each on its own GPU, keep serving through a restart
-    note: one A10G GPU per replica by default (gpu.model, gpu.quantity; not in the totals); the model caches on a volume
+    note: one A10G GPU per replica by default (gpu.model, gpu.quantity); the model caches on a volume
 backups: []
 knobs:
   - replicas
@@ -106,6 +106,6 @@ knobs:
 architecture:
   stateless:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
-    defaultTotal: {cpu: 6.05, memoryGiB: 16.062, minCpu: 6.05, minMemoryGiB: 16.062, storageGiB: 50, scope: per GVC location}
+    defaultTotal: {cpu: 6.05, memoryGiB: 16.062, minCpu: 6.05, minMemoryGiB: 16.062, storageGiB: 50, gpu: 1, scope: per GVC location}
     workloads:
-      - {role: vllm, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 6.05, memoryGiB: 16.062, minCpu: 6.05, minMemoryGiB: 16.062, storageGiB: 50}}
+      - {role: vllm, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: false, valuesPath: publicAccess.enabled}, perReplica: {cpu: 6.05, memoryGiB: 16.062, minCpu: 6.05, minMemoryGiB: 16.062, storageGiB: 50, gpu: {count: 1, model: a10g}}}

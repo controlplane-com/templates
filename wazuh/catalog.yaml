@@ -120,16 +120,16 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 5, memoryGiB: 8.5, minCpu: 2, minMemoryGiB: 4.5, storageGiB: 110, scope: per GVC location}
     workloads:
-      - {role: wazuh-dashboard, type: standard, replicasPerLocation: {default: 1, valuesPath: dashboard.replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1.5, minCpu: 1, minMemoryGiB: 1.5}}
-      - {role: wazuh-indexer, type: stateful, replicasPerLocation: {default: 1, valuesPath: indexer.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 2, storageGiB: 50}}
-      - {role: wazuh-manager, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 50}}
-      - {role: wazuh-demo-agent, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {demoAgent.enabled: true}, enabledByDefault: false}
+      - {role: wazuh-dashboard, type: standard, replicasPerLocation: {default: 1, valuesPath: dashboard.replicas}, multiZone: {default: false}, public: {default: true, valuesPath: dashboard.publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1.5, minCpu: 1, minMemoryGiB: 1.5}}
+      - {role: wazuh-indexer, type: stateful, replicasPerLocation: {default: 1, valuesPath: indexer.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 2, storageGiB: 50}}
+      - {role: wazuh-manager, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: manager.publicAccess.enabled}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 50}}
+      - {role: wazuh-demo-agent, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {demoAgent.enabled: true}, enabledByDefault: false}
   cluster:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 14, memoryGiB: 22, minCpu: 5, minMemoryGiB: 12, storageGiB: 250, scope: per GVC location}
     workloads:
-      - {role: wazuh-dashboard, type: standard, replicasPerLocation: {default: 2, valuesPath: dashboard.replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1.5, minCpu: 1, minMemoryGiB: 1.5}}
-      - {role: wazuh-indexer, type: stateful, replicasPerLocation: {default: 3, valuesPath: indexer.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 2, storageGiB: 50}}
-      - {role: wazuh-manager, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 50}}
-      - {role: wazuh-worker, type: stateful, replicasPerLocation: {default: 2, valuesPath: manager.workers.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}
-      - {role: wazuh-demo-agent, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {demoAgent.enabled: true}, enabledByDefault: false}
+      - {role: wazuh-dashboard, type: standard, replicasPerLocation: {default: 2, valuesPath: dashboard.replicas}, multiZone: {default: false}, public: {default: true, valuesPath: dashboard.publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1.5, minCpu: 1, minMemoryGiB: 1.5}}
+      - {role: wazuh-indexer, type: stateful, replicasPerLocation: {default: 3, valuesPath: indexer.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 2, storageGiB: 50}}
+      - {role: wazuh-manager, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: manager.publicAccess.enabled}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 50}}
+      - {role: wazuh-worker, type: stateful, replicasPerLocation: {default: 2, valuesPath: manager.workers.replicas}, multiZone: {default: false}, public: {default: true, valuesPath: manager.publicAccess.enabled}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}
+      - {role: wazuh-demo-agent, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {demoAgent.enabled: true}, enabledByDefault: false}

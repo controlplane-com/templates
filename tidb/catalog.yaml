@@ -133,17 +133,17 @@ architecture:
     locations: {default: 1, valuesPath: locations}
     defaultTotal: {cpu: 18, memoryGiB: 30, minCpu: 18, minMemoryGiB: 30, storageGiB: 60, scope: 1 location}
     workloads:
-      - {role: pd, type: stateful, replicasPerLocation: {default: 3, valuesPath: pdReplicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
-      - {role: server, type: standard, replicasPerLocation: {default: 3, valuesPath: 'locations[].serverReplicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2}}
-      - {role: tikv, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].tikvReplicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
-      - {role: proxysql, type: standard, replicasPerLocation: {default: 2, valuesPath: proxysql.replicas}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5}, enabledBy: {proxysql.enabled: true}, enabledByDefault: false}
+      - {role: pd, type: stateful, replicasPerLocation: {default: 3, valuesPath: pdReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
+      - {role: server, type: standard, replicasPerLocation: {default: 3, valuesPath: 'locations[].serverReplicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2}}
+      - {role: tikv, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].tikvReplicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
+      - {role: proxysql, type: standard, replicasPerLocation: {default: 2, valuesPath: proxysql.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5}, enabledBy: {proxysql.enabled: true}, enabledByDefault: false}
       - {role: tidb-db-init, type: cron, perReplica: {cpu: 0.05, memoryGiB: 0.125, minCpu: 0.05, minMemoryGiB: 0.125}, enabledBy: {autoCreateDatabase.deployInitWorkload: true}, enabledByDefault: true}
   three-locations:
     locations: {default: 3, valuesPath: locations}
     defaultTotal: {cpu: 24, memoryGiB: 36, minCpu: 24, minMemoryGiB: 36, storageGiB: 60, scope: all 3 locations}
     workloads:
-      - {role: pd, type: stateful, replicasPerLocation: {default: 1, valuesPath: pdReplicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
-      - {role: server, type: standard, replicasPerLocation: {default: 2, valuesPath: 'locations[].serverReplicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2}}
-      - {role: tikv, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].tikvReplicas'}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
-      - {role: proxysql, type: standard, replicasPerLocation: {default: 2, valuesPath: proxysql.replicas}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5}, enabledBy: {proxysql.enabled: true}, enabledByDefault: false}
+      - {role: pd, type: stateful, replicasPerLocation: {default: 1, valuesPath: pdReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
+      - {role: server, type: standard, replicasPerLocation: {default: 2, valuesPath: 'locations[].serverReplicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 2, minCpu: 2, minMemoryGiB: 2}}
+      - {role: tikv, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].tikvReplicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 2, minMemoryGiB: 4, storageGiB: 10}}
+      - {role: proxysql, type: standard, replicasPerLocation: {default: 2, valuesPath: proxysql.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5}, enabledBy: {proxysql.enabled: true}, enabledByDefault: false}
       - {role: tidb-db-init, type: cron, perReplica: {cpu: 0.05, memoryGiB: 0.125, minCpu: 0.05, minMemoryGiB: 0.125}, enabledBy: {autoCreateDatabase.deployInitWorkload: true}, enabledByDefault: true}

@@ -109,6 +109,6 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 0, scope: per GVC location}
     workloads:
-      - {role: thanos, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
-      - {role: thanos-compact, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 20}, enabledBy: {compactor.enabled: true}, enabledByDefault: false}
-      - {role: thanos-store, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}, enabledBy: {storeGateway.enabled: true}, enabledByDefault: false}
+      - {role: thanos, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
+      - {role: thanos-compact, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 20}, enabledBy: {compactor.enabled: true}, enabledByDefault: false}
+      - {role: thanos-store, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}, enabledBy: {storeGateway.enabled: true}, enabledByDefault: false}

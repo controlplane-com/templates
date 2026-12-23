@@ -1,6 +1,164 @@
 {
-  "description": "Templates grouped by engine, and databases also by the wire protocol they speak (one group per protocol whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most decisive first, every question whose answer changes which option fits, and the options each answer leads to. Before recommending an option, ask the user each deciding question they have not already answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources. When sizing, say these are the template's defaults, not a load-tested production size, and name the setting that scales each workload (the valuesPath on its replicasPerLocation in the template's architecture block); resources are cpu cores and GiB, never prices.",
+  "description": "Templates grouped by engine, and also by the protocol they speak (one group per protocol whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most decisive first, every question whose answer changes which option fits, and the options each answer leads to. Before recommending an option, ask the user each deciding question they have not already answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources. When sizing, say these are the template's defaults, not a load-tested production size, and name the setting that scales each workload (the valuesPath on its replicasPerLocation in the template's architecture block); resources are cpu cores and GiB, never prices. publicByDefault names the workloads reachable from the internet on a default install; the template's architecture block gives each workload's public.valuesPath, the setting that changes it (none means it cannot be made private).",
   "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
+  "survivesLocationLoss": {
+    "description": "Every option, across engines and categories, that keeps serving after a whole location (cloud region) is lost: acrossLocations automatic needs no operator, manual needs one to promote a standby. For a region-outage request, consider every option of the requested category here, then ask what separates them (write model, replication, protocol) before recommending one.",
+    "options": [
+      {
+        "id": "redis-multi-location/three-locations",
+        "engine": "redis",
+        "category": "cache",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "redis-multi-location/two-locations",
+        "engine": "redis",
+        "category": "cache",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "manual",
+        "locations": 2
+      },
+      {
+        "id": "cockroach/three-locations",
+        "engine": "cockroachdb",
+        "category": "database",
+        "writeModel": "distributed",
+        "replication": "consensus",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "etcd-multi-location/three-locations",
+        "engine": "etcd",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "consensus",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "etcd-multi-location/two-locations",
+        "engine": "etcd",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "consensus",
+        "acrossLocations": "manual",
+        "locations": 2
+      },
+      {
+        "id": "mongodb-cluster/three-locations",
+        "engine": "mongodb",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "pgedge/active-active",
+        "engine": "postgresql",
+        "category": "database",
+        "writeModel": "multi-primary",
+        "replication": "last-write-wins",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "postgres-multi-location/three-plus-locations",
+        "engine": "postgresql",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "postgres-multi-location/two-locations",
+        "engine": "postgresql",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "manual",
+        "locations": 2
+      },
+      {
+        "id": "tidb/three-locations",
+        "engine": "tidb",
+        "category": "database",
+        "writeModel": "distributed",
+        "replication": "consensus",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "yugabytedb/three-locations",
+        "engine": "yugabytedb",
+        "category": "database",
+        "writeModel": "distributed",
+        "replication": "consensus",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "zookeeper/global-ensemble",
+        "engine": "zookeeper",
+        "category": "database",
+        "writeModel": "single-primary",
+        "replication": "consensus",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "artemis/two-locations-active-active",
+        "engine": "artemis",
+        "category": "messaging",
+        "writeModel": "multi-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 2
+      },
+      {
+        "id": "artemis/two-locations-active-passive",
+        "engine": "artemis",
+        "category": "messaging",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 2
+      },
+      {
+        "id": "artemis/two-locations-sync-mirror",
+        "engine": "artemis",
+        "category": "messaging",
+        "writeModel": "single-primary",
+        "replication": "sync",
+        "acrossLocations": "automatic",
+        "locations": 2
+      },
+      {
+        "id": "grafana-multi-location/three-plus-locations",
+        "engine": "grafana",
+        "category": "observability",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "automatic",
+        "locations": 3
+      },
+      {
+        "id": "grafana-multi-location/two-locations",
+        "engine": "grafana",
+        "category": "observability",
+        "writeModel": "single-primary",
+        "replication": "async",
+        "acrossLocations": "manual",
+        "locations": 2
+      }
+    ]
+  },
   "groups": [
     {
       "engine": "aegra",
@@ -25,6 +183,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.2,
             "memoryGiB": 2.25,
@@ -33,7 +192,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "aegra"
+          "engine": "aegra",
+          "category": "ai"
         },
         {
           "id": "aegra/ha-database",
@@ -59,6 +219,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.9,
             "memoryGiB": 9,
@@ -67,7 +228,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "aegra"
+          "engine": "aegra",
+          "category": "ai"
         }
       ],
       "decidingQuestions": [
@@ -113,7 +275,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -153,6 +315,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -161,7 +324,8 @@
             "storageGiB": 10,
             "scope": "1 location"
           },
-          "engine": "artemis"
+          "engine": "artemis",
+          "category": "messaging"
         },
         {
           "id": "artemis/replication-pairs",
@@ -183,6 +347,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 7,
@@ -191,7 +356,8 @@
             "storageGiB": 50,
             "scope": "1 location"
           },
-          "engine": "artemis"
+          "engine": "artemis",
+          "category": "messaging"
         },
         {
           "id": "artemis/two-locations-active-passive",
@@ -229,6 +395,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -237,7 +404,8 @@
             "storageGiB": 20,
             "scope": "all 2 locations"
           },
-          "engine": "artemis"
+          "engine": "artemis",
+          "category": "messaging"
         },
         {
           "id": "artemis/two-locations-active-active",
@@ -276,6 +444,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -284,7 +453,8 @@
             "storageGiB": 20,
             "scope": "all 2 locations"
           },
-          "engine": "artemis"
+          "engine": "artemis",
+          "category": "messaging"
         },
         {
           "id": "artemis/two-locations-sync-mirror",
@@ -323,6 +493,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -331,17 +502,18 @@
             "storageGiB": 20,
             "scope": "all 2 locations"
           },
-          "engine": "artemis"
+          "engine": "artemis",
+          "category": "messaging"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "artemis/single-broker",
                 "artemis/replication-pairs"
@@ -418,7 +590,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -464,6 +636,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.1,
             "memoryGiB": 5.125,
@@ -472,7 +645,8 @@
             "storageGiB": 10,
             "scope": "1 location"
           },
-          "engine": "calcom"
+          "engine": "calcom",
+          "category": "apps"
         },
         {
           "id": "calcom/ha-database",
@@ -498,6 +672,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.8,
             "memoryGiB": 11.875,
@@ -506,7 +681,8 @@
             "storageGiB": 60,
             "scope": "1 location"
           },
-          "engine": "calcom"
+          "engine": "calcom",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -552,7 +728,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -594,6 +770,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -602,7 +779,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "cassandra"
+          "engine": "cassandra",
+          "category": "database"
         },
         {
           "id": "cassandra/three-copies",
@@ -626,6 +804,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -634,7 +813,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "cassandra"
+          "engine": "cassandra",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
@@ -660,7 +840,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -703,6 +883,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "chatwoot"
+          ],
           "defaultTotal": {
             "cpu": 7.1,
             "memoryGiB": 12.25,
@@ -711,7 +894,8 @@
             "storageGiB": 80,
             "scope": "per GVC location"
           },
-          "engine": "chatwoot"
+          "engine": "chatwoot",
+          "category": "apps"
         },
         {
           "id": "chatwoot/single-database",
@@ -737,6 +921,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "chatwoot"
+          ],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -745,7 +932,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "chatwoot"
+          "engine": "chatwoot",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -791,7 +979,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -831,6 +1019,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 2,
@@ -839,7 +1028,8 @@
             "storageGiB": 10,
             "scope": "1 location"
           },
-          "engine": "clickhouse"
+          "engine": "clickhouse",
+          "category": "analytics"
         },
         {
           "id": "clickhouse/single-shard-cluster",
@@ -866,6 +1056,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 8,
             "memoryGiB": 8,
@@ -874,7 +1065,8 @@
             "storageGiB": 40,
             "scope": "1 location"
           },
-          "engine": "clickhouse"
+          "engine": "clickhouse",
+          "category": "analytics"
         },
         {
           "id": "clickhouse/multi-shard-cluster",
@@ -909,6 +1101,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 12,
             "memoryGiB": 12,
@@ -917,7 +1110,8 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "clickhouse"
+          "engine": "clickhouse",
+          "category": "analytics"
         }
       ],
       "decidingQuestions": [
@@ -971,7 +1165,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -1014,6 +1208,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.4,
             "memoryGiB": 14,
@@ -1022,7 +1217,8 @@
             "storageGiB": 30,
             "scope": "1 location"
           },
-          "engine": "cockroachdb"
+          "engine": "cockroachdb",
+          "category": "database"
         },
         {
           "id": "cockroach/three-locations",
@@ -1059,6 +1255,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 18,
@@ -1067,17 +1264,18 @@
             "storageGiB": 30,
             "scope": "all 3 locations"
           },
-          "engine": "cockroachdb"
+          "engine": "cockroachdb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "cockroach/one-location"
               ]
@@ -1116,6 +1314,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9.45,
             "memoryGiB": 15.836,
@@ -1124,7 +1323,8 @@
             "storageGiB": 130,
             "scope": "per GVC location"
           },
-          "engine": "debezium"
+          "engine": "debezium",
+          "category": "messaging"
         },
         {
           "id": "debezium-server/connector",
@@ -1143,6 +1343,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -1151,7 +1352,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "debezium"
+          "engine": "debezium",
+          "category": "messaging"
         }
       ],
       "decidingQuestions": [
@@ -1197,7 +1399,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -1260,6 +1462,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "dify"
+          ],
           "defaultTotal": {
             "cpu": 5.85,
             "memoryGiB": 8.125,
@@ -1268,7 +1473,8 @@
             "storageGiB": 40,
             "scope": "per GVC location"
           },
-          "engine": "dify"
+          "engine": "dify",
+          "category": "ai"
         },
         {
           "id": "dify/ha-database",
@@ -1294,6 +1500,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "dify"
+          ],
           "defaultTotal": {
             "cpu": 9.55,
             "memoryGiB": 14.875,
@@ -1302,7 +1511,8 @@
             "storageGiB": 90,
             "scope": "per GVC location"
           },
-          "engine": "dify"
+          "engine": "dify",
+          "category": "ai"
         }
       ],
       "decidingQuestions": [
@@ -1348,7 +1558,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -1391,6 +1601,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "directus"
+          ],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 3,
@@ -1399,7 +1612,8 @@
             "storageGiB": 20,
             "scope": "1 location"
           },
-          "engine": "directus"
+          "engine": "directus",
+          "category": "apps"
         },
         {
           "id": "directus/ha-database",
@@ -1425,6 +1639,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "directus"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 9.75,
@@ -1433,7 +1650,8 @@
             "storageGiB": 70,
             "scope": "1 location"
           },
-          "engine": "directus"
+          "engine": "directus",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -1479,7 +1697,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -1522,6 +1740,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "documenso"
+          ],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 3,
@@ -1530,7 +1751,8 @@
             "storageGiB": 10,
             "scope": "1 location"
           },
-          "engine": "documenso"
+          "engine": "documenso",
+          "category": "apps"
         },
         {
           "id": "documenso/ha-database",
@@ -1556,6 +1778,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "documenso"
+          ],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 9.75,
@@ -1564,7 +1789,8 @@
             "storageGiB": 60,
             "scope": "1 location"
           },
-          "engine": "documenso"
+          "engine": "documenso",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -1610,7 +1836,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -1652,6 +1878,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.5,
             "memoryGiB": 20,
@@ -1660,7 +1887,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "elasticsearch"
+          "engine": "elasticsearch",
+          "category": "search"
         },
         {
           "id": "elasticsearch/single-node",
@@ -1683,6 +1911,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 8,
@@ -1691,7 +1920,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "elasticsearch"
+          "engine": "elasticsearch",
+          "category": "search"
         }
       ],
       "decidingQuestions": [
@@ -1737,7 +1967,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -1777,6 +2007,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -1785,7 +2016,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "etcd"
+          "engine": "etcd",
+          "category": "database"
         },
         {
           "id": "etcd-multi-location/two-locations",
@@ -1804,6 +2036,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -1812,7 +2045,8 @@
             "storageGiB": 20,
             "scope": "all 2 locations"
           },
-          "engine": "etcd"
+          "engine": "etcd",
+          "category": "database"
         },
         {
           "id": "etcd-multi-location/three-locations",
@@ -1844,6 +2078,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.5,
@@ -1852,17 +2087,18 @@
             "storageGiB": 30,
             "scope": "all 3 locations"
           },
-          "engine": "etcd"
+          "engine": "etcd",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "etcd/raft-quorum"
               ]
@@ -1885,7 +2121,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -1929,6 +2165,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "glitchtip"
+          ],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 10,
@@ -1937,7 +2176,8 @@
             "storageGiB": 110,
             "scope": "per GVC location"
           },
-          "engine": "glitchtip"
+          "engine": "glitchtip",
+          "category": "observability"
         },
         {
           "id": "glitchtip/single-database",
@@ -1963,6 +2203,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "glitchtip"
+          ],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 2.5,
@@ -1971,7 +2214,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "glitchtip"
+          "engine": "glitchtip",
+          "category": "observability"
         }
       ],
       "decidingQuestions": [
@@ -2017,7 +2261,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -2060,6 +2304,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -2068,7 +2315,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "grafana"
+          "engine": "grafana",
+          "category": "observability"
         },
         {
           "id": "grafana/single-database",
@@ -2094,6 +2342,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.25,
@@ -2102,7 +2353,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "grafana"
+          "engine": "grafana",
+          "category": "observability"
         },
         {
           "id": "grafana-multi-location/three-plus-locations",
@@ -2124,6 +2376,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 9.1,
             "memoryGiB": 12.25,
@@ -2132,7 +2387,8 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "grafana"
+          "engine": "grafana",
+          "category": "observability"
         },
         {
           "id": "grafana-multi-location/two-locations",
@@ -2166,6 +2422,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 6.4,
             "memoryGiB": 8.5,
@@ -2174,17 +2433,18 @@
             "storageGiB": 40,
             "scope": "all 2 locations"
           },
-          "engine": "grafana"
+          "engine": "grafana",
+          "category": "observability"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "grafana/ha-database",
                 "grafana/single-database"
@@ -2252,7 +2512,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -2303,6 +2563,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "hatchet"
+          ],
           "defaultTotal": {
             "cpu": 6.45,
             "memoryGiB": 9.5,
@@ -2311,7 +2574,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "hatchet"
+          "engine": "hatchet",
+          "category": "workflow"
         },
         {
           "id": "hatchet/single-database",
@@ -2337,6 +2601,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "hatchet"
+          ],
           "defaultTotal": {
             "cpu": 2.75,
             "memoryGiB": 2.75,
@@ -2345,7 +2612,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "hatchet"
+          "engine": "hatchet",
+          "category": "workflow"
         }
       ],
       "decidingQuestions": [
@@ -2391,7 +2659,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -2434,6 +2702,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 5.5,
@@ -2442,7 +2711,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "hindsight"
+          "engine": "hindsight",
+          "category": "ai"
         },
         {
           "id": "hindsight/ha-database",
@@ -2468,6 +2738,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 11.25,
@@ -2476,7 +2747,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "hindsight"
+          "engine": "hindsight",
+          "category": "ai"
         }
       ],
       "decidingQuestions": [
@@ -2522,7 +2794,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -2562,6 +2834,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
           "defaultTotal": {
             "cpu": 5.5,
             "memoryGiB": 10.29,
@@ -2570,7 +2846,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "kafka"
+          "engine": "kafka",
+          "category": "messaging"
         },
         {
           "id": "kafka/single-broker",
@@ -2592,6 +2869,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
           "defaultTotal": {
             "cpu": 2.7,
             "memoryGiB": 5.384,
@@ -2600,7 +2881,8 @@
             "storageGiB": 20,
             "scope": "per GVC location"
           },
-          "engine": "kafka"
+          "engine": "kafka",
+          "category": "messaging"
         }
       ],
       "decidingQuestions": [
@@ -2646,7 +2928,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -2689,6 +2971,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "keycloak"
+          ],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 11.75,
@@ -2697,7 +2982,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "keycloak"
+          "engine": "keycloak",
+          "category": "identity"
         },
         {
           "id": "keycloak/single-database",
@@ -2723,6 +3009,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "keycloak"
+          ],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 4.25,
@@ -2731,7 +3020,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "keycloak"
+          "engine": "keycloak",
+          "category": "identity"
         }
       ],
       "decidingQuestions": [
@@ -2777,7 +3067,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -2820,6 +3110,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "langflow"
+          ],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 4,
@@ -2828,7 +3121,8 @@
             "storageGiB": 20,
             "scope": "per GVC location"
           },
-          "engine": "langflow"
+          "engine": "langflow",
+          "category": "ai"
         },
         {
           "id": "langflow/ha",
@@ -2856,6 +3150,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "langflow"
+          ],
           "defaultTotal": {
             "cpu": 8.9,
             "memoryGiB": 14,
@@ -2864,7 +3161,8 @@
             "storageGiB": 70,
             "scope": "per GVC location"
           },
-          "engine": "langflow"
+          "engine": "langflow",
+          "category": "ai"
         }
       ],
       "decidingQuestions": [
@@ -2910,7 +3208,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -2953,6 +3251,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "listmonk"
+          ],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -2961,7 +3262,8 @@
             "storageGiB": 20,
             "scope": "per GVC location"
           },
-          "engine": "listmonk"
+          "engine": "listmonk",
+          "category": "apps"
         },
         {
           "id": "listmonk/ha-database",
@@ -2987,6 +3289,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "listmonk"
+          ],
           "defaultTotal": {
             "cpu": 5.2,
             "memoryGiB": 8.25,
@@ -2995,7 +3300,8 @@
             "storageGiB": 70,
             "scope": "per GVC location"
           },
-          "engine": "listmonk"
+          "engine": "listmonk",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -3041,7 +3347,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -3084,6 +3390,10 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
+          ],
           "defaultTotal": {
             "cpu": 7.7,
             "memoryGiB": 10.75,
@@ -3092,7 +3402,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "logto"
+          "engine": "logto",
+          "category": "identity"
         },
         {
           "id": "logto/single-database",
@@ -3118,6 +3429,10 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
+          ],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 3.25,
@@ -3126,7 +3441,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "logto"
+          "engine": "logto",
+          "category": "identity"
         }
       ],
       "decidingQuestions": [
@@ -3172,7 +3488,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -3215,6 +3531,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "mattermost"
+          ],
           "defaultTotal": {
             "cpu": 2.1,
             "memoryGiB": 3.062,
@@ -3223,7 +3542,8 @@
             "storageGiB": 30,
             "scope": "1 location"
           },
-          "engine": "mattermost"
+          "engine": "mattermost",
+          "category": "apps"
         },
         {
           "id": "mattermost/ha-database",
@@ -3249,6 +3569,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "mattermost"
+          ],
           "defaultTotal": {
             "cpu": 5.8,
             "memoryGiB": 9.812,
@@ -3257,7 +3580,8 @@
             "storageGiB": 80,
             "scope": "1 location"
           },
-          "engine": "mattermost"
+          "engine": "mattermost",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -3303,7 +3627,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -3346,6 +3670,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "metabase"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 9.75,
@@ -3354,7 +3681,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "metabase"
+          "engine": "metabase",
+          "category": "analytics"
         },
         {
           "id": "metabase/single-database",
@@ -3380,6 +3708,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "metabase"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 2.25,
@@ -3388,7 +3719,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "metabase"
+          "engine": "metabase",
+          "category": "analytics"
         }
       ],
       "decidingQuestions": [
@@ -3434,7 +3766,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -3474,6 +3806,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -3482,7 +3815,8 @@
             "storageGiB": 20,
             "scope": "per GVC location"
           },
-          "engine": "mimir"
+          "engine": "mimir",
+          "category": "observability"
         },
         {
           "id": "mimir/ha-cluster",
@@ -3504,6 +3838,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -3512,7 +3847,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "mimir"
+          "engine": "mimir",
+          "category": "observability"
         }
       ],
       "decidingQuestions": [
@@ -3558,7 +3894,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -3600,6 +3936,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -3608,7 +3945,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "mongodb"
+          "engine": "mongodb",
+          "category": "database"
         },
         {
           "id": "mongodb-cluster/one-location",
@@ -3629,6 +3967,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.2,
             "memoryGiB": 6.25,
@@ -3637,7 +3976,8 @@
             "storageGiB": 30,
             "scope": "1 location"
           },
-          "engine": "mongodb"
+          "engine": "mongodb",
+          "category": "database"
         },
         {
           "id": "mongodb-cluster/three-locations",
@@ -3674,6 +4014,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.6,
             "memoryGiB": 6.75,
@@ -3682,17 +4023,18 @@
             "storageGiB": 30,
             "scope": "all 3 locations"
           },
-          "engine": "mongodb"
+          "engine": "mongodb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "mongodb/single",
                 "mongodb-cluster/one-location"
@@ -3751,7 +4093,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -3795,6 +4137,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "n8n"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -3803,7 +4148,8 @@
             "storageGiB": 70,
             "scope": "per GVC location"
           },
-          "engine": "n8n"
+          "engine": "n8n",
+          "category": "workflow"
         },
         {
           "id": "n8n/single-database",
@@ -3829,6 +4175,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "n8n"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.25,
@@ -3837,7 +4186,8 @@
             "storageGiB": 20,
             "scope": "per GVC location"
           },
-          "engine": "n8n"
+          "engine": "n8n",
+          "category": "workflow"
         }
       ],
       "decidingQuestions": [
@@ -3883,7 +4233,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -3923,6 +4273,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.3,
             "memoryGiB": 0.75,
@@ -3931,7 +4282,8 @@
             "storageGiB": 0,
             "scope": "1 location"
           },
-          "engine": "nats"
+          "engine": "nats",
+          "category": "messaging"
         },
         {
           "id": "nats/jetstream",
@@ -3953,6 +4305,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.3,
             "memoryGiB": 0.75,
@@ -3961,7 +4314,8 @@
             "storageGiB": 30,
             "scope": "1 location"
           },
-          "engine": "nats"
+          "engine": "nats",
+          "category": "messaging"
         }
       ],
       "decidingQuestions": [
@@ -4030,6 +4384,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nextcloud"
+          ],
           "defaultTotal": {
             "cpu": 4.2,
             "memoryGiB": 4.25,
@@ -4038,7 +4395,8 @@
             "storageGiB": 20,
             "scope": "1 location"
           },
-          "engine": "nextcloud"
+          "engine": "nextcloud",
+          "category": "storage"
         },
         {
           "id": "nextcloud/ha-database",
@@ -4064,6 +4422,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nextcloud"
+          ],
           "defaultTotal": {
             "cpu": 7.9,
             "memoryGiB": 11,
@@ -4072,7 +4433,8 @@
             "storageGiB": 70,
             "scope": "1 location"
           },
-          "engine": "nextcloud"
+          "engine": "nextcloud",
+          "category": "storage"
         }
       ],
       "decidingQuestions": [
@@ -4118,7 +4480,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -4161,6 +4523,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nocodb"
+          ],
           "defaultTotal": {
             "cpu": 2.4,
             "memoryGiB": 3.5,
@@ -4169,7 +4534,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "nocodb"
+          "engine": "nocodb",
+          "category": "apps"
         },
         {
           "id": "nocodb/ha-database",
@@ -4195,6 +4561,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nocodb"
+          ],
           "defaultTotal": {
             "cpu": 6.1,
             "memoryGiB": 10.25,
@@ -4203,7 +4572,8 @@
             "storageGiB": 80,
             "scope": "per GVC location"
           },
-          "engine": "nocodb"
+          "engine": "nocodb",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -4249,7 +4619,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -4291,6 +4661,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.25,
             "memoryGiB": 13,
@@ -4299,7 +4670,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "opensearch"
+          "engine": "opensearch",
+          "category": "search"
         },
         {
           "id": "opensearch/single-node",
@@ -4322,6 +4694,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.25,
             "memoryGiB": 5,
@@ -4330,7 +4703,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "opensearch"
+          "engine": "opensearch",
+          "category": "search"
         }
       ],
       "decidingQuestions": [
@@ -4376,7 +4750,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -4419,6 +4793,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 8.625,
@@ -4427,7 +4802,8 @@
             "storageGiB": 40,
             "scope": "1 location"
           },
-          "engine": "plane"
+          "engine": "plane",
+          "category": "apps"
         },
         {
           "id": "plane/ha-database",
@@ -4453,6 +4829,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 10.4,
             "memoryGiB": 15.375,
@@ -4461,7 +4838,8 @@
             "storageGiB": 90,
             "scope": "1 location"
           },
-          "engine": "plane"
+          "engine": "plane",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -4507,7 +4885,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -4550,6 +4928,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.9,
             "memoryGiB": 3.5,
@@ -4558,7 +4937,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "polaris"
+          "engine": "polaris",
+          "category": "analytics"
         },
         {
           "id": "polaris/ha-database",
@@ -4584,6 +4964,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.1,
             "memoryGiB": 10.75,
@@ -4592,7 +4973,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "polaris"
+          "engine": "polaris",
+          "category": "analytics"
         }
       ],
       "decidingQuestions": [
@@ -4638,7 +5020,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -4680,6 +5062,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 21.6,
             "memoryGiB": 37.5,
@@ -4688,7 +5071,8 @@
             "storageGiB": 90,
             "scope": "all 3 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "pgvector/single",
@@ -4710,6 +5094,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -4718,7 +5103,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgis/single",
@@ -4739,6 +5125,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -4747,7 +5134,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres/single",
@@ -4769,6 +5157,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -4777,7 +5166,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-highly-available/async",
@@ -4799,6 +5189,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -4807,7 +5198,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-highly-available/sync",
@@ -4832,6 +5224,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -4840,7 +5233,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-multi-location/three-plus-locations",
@@ -4862,6 +5256,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.1,
             "memoryGiB": 8.25,
@@ -4870,7 +5265,8 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-multi-location/two-locations",
@@ -4904,6 +5300,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -4912,7 +5309,8 @@
             "storageGiB": 40,
             "scope": "all 2 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "supabase/single",
@@ -4933,6 +5331,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 5.75,
@@ -4941,7 +5340,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "timescaledb/single",
@@ -4963,6 +5363,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -4971,7 +5372,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "timescaledb-highly-available/async",
@@ -4993,6 +5395,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -5001,13 +5404,14 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "automatic",
@@ -5019,7 +5423,7 @@
             },
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "pgvector/single",
                 "postgis/single",
@@ -5118,7 +5522,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -5200,6 +5604,9 @@
           "locations": 1,
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [
+            "qscs"
+          ],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -5208,7 +5615,8 @@
             "storageGiB": 10,
             "scope": "1 location"
           },
-          "engine": "qscs"
+          "engine": "qscs",
+          "category": "networking"
         },
         {
           "id": "qscs/multi-node",
@@ -5230,6 +5638,9 @@
           "locations": 2,
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [
+            "qscs"
+          ],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -5238,7 +5649,8 @@
             "storageGiB": 20,
             "scope": "all 2 locations"
           },
-          "engine": "qscs"
+          "engine": "qscs",
+          "category": "networking"
         }
       ],
       "decidingQuestions": [
@@ -5306,6 +5718,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.5,
@@ -5314,7 +5727,8 @@
             "storageGiB": 0,
             "scope": "per GVC location"
           },
-          "engine": "redis"
+          "engine": "redis",
+          "category": "cache"
         },
         {
           "id": "redis/dev",
@@ -5338,6 +5752,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.2,
             "memoryGiB": 0.25,
@@ -5346,7 +5761,8 @@
             "storageGiB": 0,
             "scope": "per GVC location"
           },
-          "engine": "redis"
+          "engine": "redis",
+          "category": "cache"
         },
         {
           "id": "redis-cluster/sharded",
@@ -5367,6 +5783,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.464,
@@ -5375,7 +5792,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "redis"
+          "engine": "redis",
+          "category": "cache"
         },
         {
           "id": "redis-multi-location/three-locations",
@@ -5396,6 +5814,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.8,
             "memoryGiB": 2.25,
@@ -5404,7 +5823,8 @@
             "storageGiB": 150,
             "scope": "all 3 locations"
           },
-          "engine": "redis"
+          "engine": "redis",
+          "category": "cache"
         },
         {
           "id": "redis-multi-location/two-locations",
@@ -5435,6 +5855,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.5,
@@ -5443,17 +5864,18 @@
             "storageGiB": 100,
             "scope": "all 2 locations"
           },
-          "engine": "redis"
+          "engine": "redis",
+          "category": "cache"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "redis/production",
                 "redis/dev",
@@ -5530,7 +5952,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -5573,6 +5995,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 12.25,
@@ -5581,7 +6004,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "redpanda"
+          "engine": "redpanda",
+          "category": "messaging"
         },
         {
           "id": "redpanda/single-broker",
@@ -5603,6 +6027,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.7,
             "memoryGiB": 4.25,
@@ -5611,7 +6036,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "redpanda"
+          "engine": "redpanda",
+          "category": "messaging"
         }
       ],
       "decidingQuestions": [
@@ -5657,7 +6083,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -5700,6 +6126,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.45,
             "memoryGiB": 10.5,
@@ -5708,7 +6135,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "temporal"
+          "engine": "temporal",
+          "category": "workflow"
         },
         {
           "id": "temporal/single-database",
@@ -5734,6 +6162,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.25,
             "memoryGiB": 3,
@@ -5742,7 +6171,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "temporal"
+          "engine": "temporal",
+          "category": "workflow"
         }
       ],
       "decidingQuestions": [
@@ -5788,7 +6218,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -5830,6 +6260,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 18,
             "memoryGiB": 30,
@@ -5838,7 +6269,8 @@
             "storageGiB": 60,
             "scope": "1 location"
           },
-          "engine": "tidb"
+          "engine": "tidb",
+          "category": "database"
         },
         {
           "id": "tidb/three-locations",
@@ -5878,6 +6310,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 24,
             "memoryGiB": 36,
@@ -5886,17 +6319,18 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "tidb"
+          "engine": "tidb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "tidb/one-location"
               ]
@@ -5935,6 +6369,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -5943,7 +6378,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "twenty"
+          "engine": "twenty",
+          "category": "apps"
         },
         {
           "id": "twenty/ha-database",
@@ -5969,6 +6405,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.1,
             "memoryGiB": 12.25,
@@ -5977,7 +6414,8 @@
             "storageGiB": 80,
             "scope": "per GVC location"
           },
-          "engine": "twenty"
+          "engine": "twenty",
+          "category": "apps"
         }
       ],
       "decidingQuestions": [
@@ -6023,7 +6461,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -6066,6 +6504,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "umami"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.5,
@@ -6074,7 +6515,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "umami"
+          "engine": "umami",
+          "category": "analytics"
         },
         {
           "id": "umami/ha-database",
@@ -6100,6 +6542,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "umami"
+          ],
           "defaultTotal": {
             "cpu": 5.2,
             "memoryGiB": 8.25,
@@ -6108,7 +6553,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "umami"
+          "engine": "umami",
+          "category": "analytics"
         }
       ],
       "decidingQuestions": [
@@ -6154,7 +6600,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -6197,6 +6643,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "unleash"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -6205,7 +6654,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "unleash"
+          "engine": "unleash",
+          "category": "developer-tools"
         },
         {
           "id": "unleash/single-database",
@@ -6231,6 +6681,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "unleash"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.25,
@@ -6239,7 +6692,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "unleash"
+          "engine": "unleash",
+          "category": "developer-tools"
         }
       ],
       "decidingQuestions": [
@@ -6285,7 +6739,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
@@ -6325,6 +6779,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "wazuh-dashboard",
+            "wazuh-manager"
+          ],
           "defaultTotal": {
             "cpu": 5,
             "memoryGiB": 8.5,
@@ -6333,7 +6791,8 @@
             "storageGiB": 110,
             "scope": "per GVC location"
           },
-          "engine": "wazuh"
+          "engine": "wazuh",
+          "category": "security"
         },
         {
           "id": "wazuh/cluster",
@@ -6357,6 +6816,11 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "wazuh-dashboard",
+            "wazuh-manager",
+            "wazuh-worker"
+          ],
           "defaultTotal": {
             "cpu": 14,
             "memoryGiB": 22,
@@ -6365,7 +6829,8 @@
             "storageGiB": 250,
             "scope": "per GVC location"
           },
-          "engine": "wazuh"
+          "engine": "wazuh",
+          "category": "security"
         }
       ],
       "decidingQuestions": [
@@ -6411,7 +6876,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -6453,6 +6918,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6461,7 +6927,8 @@
             "storageGiB": 90,
             "scope": "1 location"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         },
         {
           "id": "yugabytedb/three-locations",
@@ -6498,6 +6965,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6506,17 +6974,18 @@
             "storageGiB": 90,
             "scope": "all 3 locations"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "yugabytedb/one-location"
               ]
@@ -6552,6 +7021,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 3,
@@ -6560,7 +7030,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "zookeeper"
+          "engine": "zookeeper",
+          "category": "database"
         },
         {
           "id": "zookeeper/global-ensemble",
@@ -6593,6 +7064,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 3,
@@ -6601,17 +7073,18 @@
             "storageGiB": 30,
             "scope": "all 3 locations"
           },
-          "engine": "zookeeper"
+          "engine": "zookeeper",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "zookeeper/ensemble-per-location"
               ]
@@ -6621,6 +7094,357 @@
               "answer": "Yes, automatically",
               "options": [
                 "zookeeper/global-ensemble"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "amqp",
+      "options": [
+        {
+          "id": "artemis/single-broker",
+          "template": "artemis",
+          "mode": "single-broker",
+          "title": "Apache Artemis",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker; clients are refused until the platform restarts it"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 1,
+            "minMemoryGiB": 2,
+            "storageGiB": 10,
+            "scope": "1 location"
+          },
+          "engine": "artemis",
+          "category": "messaging"
+        },
+        {
+          "id": "artemis/replication-pairs",
+          "template": "artemis",
+          "mode": "replication-pairs",
+          "title": "Apache Artemis",
+          "set": {
+            "replication.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "the backup holds every write before the client is told; ZooKeeper hands the pair to it in seconds"
+          },
+          "locations": 1,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 7,
+            "minCpu": 3.5,
+            "minMemoryGiB": 7,
+            "storageGiB": 50,
+            "scope": "1 location"
+          },
+          "engine": "artemis",
+          "category": "messaging"
+        },
+        {
+          "id": "artemis/two-locations-active-passive",
+          "template": "artemis",
+          "mode": "two-locations-active-passive",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials"
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "the other location opens after mirror.takeoverSeconds; it can lose messages not yet mirrored"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis",
+          "category": "messaging"
+        },
+        {
+          "id": "artemis/two-locations-active-active",
+          "template": "artemis",
+          "mode": "two-locations-active-active",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials",
+            "mirror.mode": "active-active"
+          },
+          "writeModel": "multi-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "clients reconnect to the other location from their failover URL; it can lose messages not yet mirrored"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis",
+          "category": "messaging"
+        },
+        {
+          "id": "artemis/two-locations-sync-mirror",
+          "template": "artemis",
+          "mode": "two-locations-sync-mirror",
+          "title": "Apache Artemis",
+          "set": {
+            "locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "zookeeper.locations": [
+              {
+                "name": "aws-us-east-1"
+              },
+              {
+                "name": "aws-us-east-2"
+              }
+            ],
+            "mirror.credentialsSecretName": "my-artemis-mirror-credentials",
+            "mirror.sync": true
+          },
+          "writeModel": "single-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "automatic",
+            "note": "active-passive; a send returns once the other location holds it"
+          },
+          "locations": 2,
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 2,
+            "minMemoryGiB": 4,
+            "storageGiB": 20,
+            "scope": "all 2 locations"
+          },
+          "engine": "artemis",
+          "category": "messaging"
+        },
+        {
+          "id": "rabbitmq/single-broker",
+          "template": "rabbitmq",
+          "mode": "single-broker",
+          "title": "RabbitMQ",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker; clients reconnect once the platform restarts it on its volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 0.2,
+            "memoryGiB": 0.244,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.244,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "rabbitmq",
+          "category": "messaging"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "failover.acrossLocations",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
+              "options": [
+                "artemis/single-broker",
+                "artemis/replication-pairs",
+                "rabbitmq/single-broker"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Yes, automatically",
+              "options": [
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active",
+                "artemis/two-locations-sync-mirror"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "artemis/single-broker",
+                "rabbitmq/single-broker"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-sync-mirror"
+              ]
+            },
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "artemis/two-locations-active-active"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "artemis/single-broker",
+                "rabbitmq/single-broker"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-sync-mirror"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "artemis/single-broker",
+                "rabbitmq/single-broker"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "artemis/replication-pairs",
+                "artemis/two-locations-active-passive",
+                "artemis/two-locations-active-active",
+                "artemis/two-locations-sync-mirror"
               ]
             }
           ]
@@ -6649,6 +7473,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -6657,7 +7482,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "cassandra"
+          "engine": "cassandra",
+          "category": "database"
         },
         {
           "id": "cassandra/three-copies",
@@ -6681,6 +7507,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -6689,7 +7516,8 @@
             "storageGiB": 30,
             "scope": "per GVC location"
           },
-          "engine": "cassandra"
+          "engine": "cassandra",
+          "category": "database"
         },
         {
           "id": "yugabytedb/one-location",
@@ -6710,6 +7538,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6718,7 +7547,8 @@
             "storageGiB": 90,
             "scope": "1 location"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         },
         {
           "id": "yugabytedb/three-locations",
@@ -6755,6 +7585,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6763,17 +7594,18 @@
             "storageGiB": 90,
             "scope": "all 3 locations"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
                 "cassandra/one-copy",
                 "cassandra/three-copies",
@@ -6819,7 +7651,7 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "none",
@@ -6842,8 +7674,516 @@
       ]
     },
     {
+      "protocol": "elasticsearch-api",
+      "options": [
+        {
+          "id": "elasticsearch/three-plus-nodes",
+          "template": "elasticsearch",
+          "mode": "three-plus-nodes",
+          "title": "Elasticsearch",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a replica shard is promoted; the cluster keeps serving while a majority of nodes is up (3 nodes tolerate 1)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 6.5,
+            "memoryGiB": 20,
+            "minCpu": 3.5,
+            "minMemoryGiB": 8,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "elasticsearch",
+          "category": "search"
+        },
+        {
+          "id": "elasticsearch/single-node",
+          "template": "elasticsearch",
+          "mode": "single-node",
+          "title": "Elasticsearch",
+          "set": {
+            "replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 8,
+            "minCpu": 1.5,
+            "minMemoryGiB": 4,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "elasticsearch",
+          "category": "search"
+        },
+        {
+          "id": "opensearch/three-plus-nodes",
+          "template": "opensearch",
+          "mode": "three-plus-nodes",
+          "title": "OpenSearch",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a replica shard is promoted; the cluster keeps serving while a majority of nodes is up (3 nodes tolerate 1)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3.25,
+            "memoryGiB": 13,
+            "minCpu": 1.75,
+            "minMemoryGiB": 7,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "opensearch",
+          "category": "search"
+        },
+        {
+          "id": "opensearch/single-node",
+          "template": "opensearch",
+          "mode": "single-node",
+          "title": "OpenSearch",
+          "set": {
+            "replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1.25,
+            "memoryGiB": 5,
+            "minCpu": 0.75,
+            "minMemoryGiB": 3,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "opensearch",
+          "category": "search"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "elasticsearch/three-plus-nodes",
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "elasticsearch/single-node",
+                "opensearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "elasticsearch/three-plus-nodes",
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "elasticsearch/single-node",
+                "opensearch/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "elasticsearch/three-plus-nodes",
+                "opensearch/three-plus-nodes"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "elasticsearch/single-node",
+                "opensearch/single-node"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "kafka-api",
+      "options": [
+        {
+          "id": "cdc-pipeline/ha-pipeline",
+          "template": "cdc-pipeline",
+          "mode": "ha-pipeline",
+          "title": "CDC Pipeline (PostgreSQL to Kafka)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a replica and Debezium resumes from its failover slot; Kafka brokers fail over in-sync"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 9.45,
+            "memoryGiB": 15.836,
+            "minCpu": 5.19,
+            "minMemoryGiB": 12.452,
+            "storageGiB": 130,
+            "scope": "per GVC location"
+          },
+          "engine": "debezium",
+          "category": "messaging"
+        },
+        {
+          "id": "kafka/three-plus-brokers",
+          "template": "kafka",
+          "mode": "three-plus-brokers",
+          "title": "Apache Kafka",
+          "writeModel": "distributed",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "in-sync replicas take over partition leadership; each GVC location runs a separate cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
+          "defaultTotal": {
+            "cpu": 5.5,
+            "memoryGiB": 10.29,
+            "minCpu": 2.015,
+            "minMemoryGiB": 8.352,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "kafka",
+          "category": "messaging"
+        },
+        {
+          "id": "kafka/single-broker",
+          "template": "kafka",
+          "mode": "single-broker",
+          "title": "Apache Kafka",
+          "set": {
+            "kafka.replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker and controller; topics are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
+          "defaultTotal": {
+            "cpu": 2.7,
+            "memoryGiB": 5.384,
+            "minCpu": 1.155,
+            "minMemoryGiB": 3.826,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "kafka",
+          "category": "messaging"
+        },
+        {
+          "id": "redpanda/three-plus-brokers",
+          "template": "redpanda",
+          "mode": "three-plus-brokers",
+          "title": "Redpanda",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "each partition's Raft group elects a new leader; each GVC location runs a separate cluster"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 4.7,
+            "memoryGiB": 12.25,
+            "minCpu": 1.55,
+            "minMemoryGiB": 6.062,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "redpanda",
+          "category": "messaging"
+        },
+        {
+          "id": "redpanda/single-broker",
+          "template": "redpanda",
+          "mode": "single-broker",
+          "title": "Redpanda",
+          "set": {
+            "redpanda.replicas": 1
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one broker; topics are unavailable until the platform restarts it"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1.7,
+            "memoryGiB": 4.25,
+            "minCpu": 0.55,
+            "minMemoryGiB": 2.062,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "redpanda",
+          "category": "messaging"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "kafka/three-plus-brokers",
+                "redpanda/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "kafka/single-broker",
+                "redpanda/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "kafka/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "kafka/single-broker",
+                "redpanda/single-broker"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "redpanda/three-plus-brokers"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "cdc-pipeline/ha-pipeline",
+                "kafka/three-plus-brokers",
+                "redpanda/three-plus-brokers"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "kafka/single-broker",
+                "redpanda/single-broker"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "cdc-pipeline/ha-pipeline"
+              ]
+            },
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "kafka/three-plus-brokers",
+                "kafka/single-broker",
+                "redpanda/three-plus-brokers",
+                "redpanda/single-broker"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "protocol": "mysql-wire",
       "options": [
+        {
+          "id": "manticore/galera-cluster",
+          "template": "manticore",
+          "mode": "galera-cluster",
+          "title": "Manticore Search",
+          "writeModel": "multi-primary",
+          "replication": "sync",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "any replica serves reads and writes; the orchestrator's repair action recovers a split brain"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 13.5,
+            "memoryGiB": 26.25,
+            "minCpu": 13.05,
+            "minMemoryGiB": 25.125,
+            "storageGiB": 700,
+            "scope": "per GVC location"
+          },
+          "engine": "manticore",
+          "category": "search"
+        },
         {
           "id": "mariadb/single",
           "template": "mariadb",
@@ -6863,6 +8203,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.25,
             "memoryGiB": 0.258,
@@ -6871,7 +8212,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "mariadb"
+          "engine": "mariadb",
+          "category": "database"
         },
         {
           "id": "mysql/single",
@@ -6892,6 +8234,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.4,
             "memoryGiB": 0.5,
@@ -6900,7 +8243,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "mysql"
+          "engine": "mysql",
+          "category": "database"
         },
         {
           "id": "tidb/one-location",
@@ -6921,6 +8265,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 18,
             "memoryGiB": 30,
@@ -6929,7 +8274,8 @@
             "storageGiB": 60,
             "scope": "1 location"
           },
-          "engine": "tidb"
+          "engine": "tidb",
+          "category": "database"
         },
         {
           "id": "tidb/three-locations",
@@ -6969,6 +8315,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 24,
             "memoryGiB": 36,
@@ -6977,18 +8324,20 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "tidb"
+          "engine": "tidb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
+                "manticore/galera-cluster",
                 "mariadb/single",
                 "mysql/single",
                 "tidb/one-location"
@@ -7007,6 +8356,13 @@
           "field": "writeModel",
           "question": "Must more than one location or node accept writes at the same time?",
           "answers": [
+            {
+              "value": "multi-primary",
+              "answer": "Yes; every location writes locally, and conflicting updates are resolved by the latest write",
+              "options": [
+                "manticore/galera-cluster"
+              ]
+            },
             {
               "value": "single-node",
               "answer": "No; one server is enough",
@@ -7030,6 +8386,13 @@
           "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
           "answers": [
             {
+              "value": "sync",
+              "answer": "No; a commit must wait until a replica has it (synchronous replication)",
+              "options": [
+                "manticore/galera-cluster"
+              ]
+            },
+            {
               "value": "none",
               "answer": "There is no replica: recovery is from backups or snapshots",
               "options": [
@@ -7049,8 +8412,17 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "manticore/galera-cluster",
+                "tidb/one-location",
+                "tidb/three-locations"
+              ]
+            },
             {
               "value": "none",
               "answer": "Waiting for a restart is fine (minutes of downtime)",
@@ -7058,13 +8430,554 @@
                 "mariadb/single",
                 "mysql/single"
               ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "oidc",
+      "options": [
+        {
+          "id": "fusionauth/single-database",
+          "template": "fusionauth",
+          "mode": "single-database",
+          "title": "FusionAuth",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one PostgreSQL; a database restart is a short sign-in outage; the app autoscales from 1 to 3 replicas"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "fusionauth"
+          ],
+          "defaultTotal": {
+            "cpu": 1.012,
+            "memoryGiB": 1.25,
+            "minCpu": 0.712,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "fusionauth",
+          "category": "identity"
+        },
+        {
+          "id": "keycloak/ha-database",
+          "template": "keycloak",
+          "mode": "ha-database",
+          "title": "Keycloak",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Keycloak replicas keep sign-in up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
+          ],
+          "defaultTotal": {
+            "cpu": 6.7,
+            "memoryGiB": 11.75,
+            "minCpu": 4.2,
+            "minMemoryGiB": 6.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak",
+          "category": "identity"
+        },
+        {
+          "id": "keycloak/single-database",
+          "template": "keycloak",
+          "mode": "single-database",
+          "title": "Keycloak",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
+          ],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 4.25,
+            "minCpu": 1.2,
+            "minMemoryGiB": 2.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak",
+          "category": "identity"
+        },
+        {
+          "id": "logto/ha-database",
+          "template": "logto",
+          "mode": "ha-database",
+          "title": "Logto",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Logto replicas keep sign-in up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
+          ],
+          "defaultTotal": {
+            "cpu": 7.7,
+            "memoryGiB": 10.75,
+            "minCpu": 3.95,
+            "minMemoryGiB": 6.25,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "logto",
+          "category": "identity"
+        },
+        {
+          "id": "logto/single-database",
+          "template": "logto",
+          "mode": "single-database",
+          "title": "Logto",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
+          ],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 3.25,
+            "minCpu": 0.95,
+            "minMemoryGiB": 1.625,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "logto",
+          "category": "identity"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database",
+                "logto/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "keycloak/ha-database",
+                "logto/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database",
+                "logto/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "keycloak/ha-database",
+                "logto/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database",
+                "logto/single-database"
+              ]
             },
             {
               "value": "automatic",
               "answer": "Another node takes over automatically",
               "options": [
-                "tidb/one-location",
-                "tidb/three-locations"
+                "keycloak/ha-database",
+                "logto/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "fusionauth/single-database"
+              ]
+            },
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "keycloak/ha-database",
+                "keycloak/single-database",
+                "logto/ha-database",
+                "logto/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "openai-api",
+      "options": [
+        {
+          "id": "hermes-agent/single-node",
+          "template": "hermes-agent",
+          "mode": "single-node",
+          "title": "Hermes Agent",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; the platform restarts it and the agent is unavailable meanwhile"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2,
+            "memoryGiB": 4,
+            "minCpu": 0.5,
+            "minMemoryGiB": 1,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "hermes-agent",
+          "category": "ai"
+        },
+        {
+          "id": "litellm/default",
+          "template": "litellm",
+          "mode": "default",
+          "title": "LiteLLM",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one PostgreSQL; litellm.replicas 2 or more keeps the proxy up; Redis with Sentinel fails over on its own"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "litellm"
+          ],
+          "defaultTotal": {
+            "cpu": 3.2,
+            "memoryGiB": 4.5,
+            "minCpu": 0.98,
+            "minMemoryGiB": 2.25,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "litellm",
+          "category": "ai"
+        },
+        {
+          "id": "ollama/single-node",
+          "template": "ollama",
+          "mode": "single-node",
+          "title": "Ollama",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica on one GPU; the platform restarts it and inference stops meanwhile"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [
+            "ollama"
+          ],
+          "defaultTotal": {
+            "cpu": 6.5,
+            "memoryGiB": 10,
+            "minCpu": 6.5,
+            "minMemoryGiB": 10,
+            "storageGiB": 10,
+            "gpu": 1,
+            "scope": "per GVC location"
+          },
+          "engine": "ollama",
+          "category": "ai"
+        },
+        {
+          "id": "openclaw/single-node",
+          "template": "openclaw",
+          "mode": "single-node",
+          "title": "OpenClaw",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one Gateway replica; the platform restarts it and chat channels pause meanwhile"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 2.1,
+            "memoryGiB": 3.031,
+            "minCpu": 0.525,
+            "minMemoryGiB": 1.031,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "openclaw",
+          "category": "ai"
+        },
+        {
+          "id": "vllm/stateless",
+          "template": "vllm",
+          "mode": "stateless",
+          "title": "vLLM",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "replicas 2 or more, each on its own GPU, keep serving through a restart"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 6.05,
+            "memoryGiB": 16.062,
+            "minCpu": 6.05,
+            "minMemoryGiB": 16.062,
+            "storageGiB": 50,
+            "gpu": 1,
+            "scope": "per GVC location"
+          },
+          "engine": "vllm",
+          "category": "ai"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "hermes-agent/single-node",
+                "litellm/default",
+                "ollama/single-node",
+                "openclaw/single-node"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "vllm/stateless"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "otlp",
+      "options": [
+        {
+          "id": "langfuse/default",
+          "template": "langfuse",
+          "mode": "default",
+          "title": "Langfuse",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "single PostgreSQL, ClickHouse and Redis; the web tier runs 2 replicas, so a web restart is not an outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "langfuse-web"
+          ],
+          "defaultTotal": {
+            "cpu": 5.9,
+            "memoryGiB": 10.5,
+            "minCpu": 2.6,
+            "minMemoryGiB": 5.25,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "langfuse",
+          "category": "ai"
+        },
+        {
+          "id": "otel-collector/stateless",
+          "template": "otel-collector",
+          "mode": "stateless",
+          "title": "OpenTelemetry Collector",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica by default; replicas 2 or more form an HA ingestion pool behind one endpoint"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 0.2,
+            "memoryGiB": 0.25,
+            "minCpu": 0.2,
+            "minMemoryGiB": 0.25,
+            "storageGiB": 0,
+            "scope": "per GVC location"
+          },
+          "engine": "opentelemetry-collector",
+          "category": "observability"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "langfuse/default"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "otel-collector/stateless"
               ]
             }
           ]
@@ -7074,6 +8987,38 @@
     {
       "protocol": "postgres-wire",
       "options": [
+        {
+          "id": "cdc-pipeline/ha-pipeline",
+          "template": "cdc-pipeline",
+          "mode": "ha-pipeline",
+          "title": "CDC Pipeline (PostgreSQL to Kafka)",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a replica and Debezium resumes from its failover slot; Kafka brokers fail over in-sync"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 9.45,
+            "memoryGiB": 15.836,
+            "minCpu": 5.19,
+            "minMemoryGiB": 12.452,
+            "storageGiB": 130,
+            "scope": "per GVC location"
+          },
+          "engine": "debezium",
+          "category": "messaging"
+        },
         {
           "id": "cockroach/one-location",
           "template": "cockroach",
@@ -7093,6 +9038,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.4,
             "memoryGiB": 14,
@@ -7101,7 +9047,8 @@
             "storageGiB": 30,
             "scope": "1 location"
           },
-          "engine": "cockroachdb"
+          "engine": "cockroachdb",
+          "category": "database"
         },
         {
           "id": "cockroach/three-locations",
@@ -7138,6 +9085,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 18,
@@ -7146,7 +9094,8 @@
             "storageGiB": 30,
             "scope": "all 3 locations"
           },
-          "engine": "cockroachdb"
+          "engine": "cockroachdb",
+          "category": "database"
         },
         {
           "id": "pgdog/proxy",
@@ -7163,6 +9112,7 @@
           "locations": "one per GVC location (separate copies)",
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -7171,7 +9121,8 @@
             "storageGiB": 0,
             "scope": "per GVC location"
           },
-          "engine": "pgdog"
+          "engine": "pgdog",
+          "category": "database"
         },
         {
           "id": "pgedge/active-active",
@@ -7192,6 +9143,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 21.6,
             "memoryGiB": 37.5,
@@ -7200,7 +9152,8 @@
             "storageGiB": 90,
             "scope": "all 3 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "pgvector/single",
@@ -7222,6 +9175,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -7230,7 +9184,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgis/single",
@@ -7251,6 +9206,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -7259,7 +9215,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres/single",
@@ -7281,6 +9238,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -7289,7 +9247,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-highly-available/async",
@@ -7311,6 +9270,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -7319,7 +9279,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-highly-available/sync",
@@ -7344,6 +9305,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -7352,7 +9314,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-multi-location/three-plus-locations",
@@ -7374,6 +9337,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.1,
             "memoryGiB": 8.25,
@@ -7382,7 +9346,8 @@
             "storageGiB": 60,
             "scope": "all 3 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "postgres-multi-location/two-locations",
@@ -7416,6 +9381,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -7424,7 +9390,8 @@
             "storageGiB": 40,
             "scope": "all 2 locations"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "supabase/single",
@@ -7445,6 +9412,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 5.75,
@@ -7453,7 +9421,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "timescaledb/single",
@@ -7475,6 +9444,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -7483,7 +9453,8 @@
             "storageGiB": 10,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "timescaledb-highly-available/async",
@@ -7505,6 +9476,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -7513,7 +9485,8 @@
             "storageGiB": 60,
             "scope": "per GVC location"
           },
-          "engine": "postgresql"
+          "engine": "postgresql",
+          "category": "database"
         },
         {
           "id": "yugabytedb/one-location",
@@ -7534,6 +9507,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -7542,7 +9516,8 @@
             "storageGiB": 90,
             "scope": "1 location"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         },
         {
           "id": "yugabytedb/three-locations",
@@ -7579,6 +9554,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -7587,18 +9563,20 @@
             "storageGiB": 90,
             "scope": "all 3 locations"
           },
-          "engine": "yugabytedb"
+          "engine": "yugabytedb",
+          "category": "database"
         }
       ],
       "decidingQuestions": [
         {
           "field": "failover.acrossLocations",
-          "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+          "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
           "answers": [
             {
               "value": "none",
-              "answer": "No; one location is enough (or each location may be a separate database)",
+              "answer": "No; one location is enough (or each location may be a separate copy)",
               "options": [
+                "cdc-pipeline/ha-pipeline",
                 "cockroach/one-location",
                 "pgvector/single",
                 "postgis/single",
@@ -7642,6 +9620,18 @@
           "question": "Must more than one location or node accept writes at the same time?",
           "answers": [
             {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "cdc-pipeline/ha-pipeline",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            },
+            {
               "value": "distributed",
               "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
               "options": [
@@ -7675,17 +9665,6 @@
                 "supabase/single",
                 "timescaledb/single"
               ]
-            },
-            {
-              "value": "single-primary",
-              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
-              "options": [
-                "postgres-highly-available/async",
-                "postgres-highly-available/sync",
-                "postgres-multi-location/three-plus-locations",
-                "postgres-multi-location/two-locations",
-                "timescaledb-highly-available/async"
-              ]
             }
           ]
         },
@@ -7693,6 +9672,17 @@
           "field": "replication",
           "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
           "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "cdc-pipeline/ha-pipeline",
+                "postgres-highly-available/async",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations",
+                "timescaledb-highly-available/async"
+              ]
+            },
             {
               "value": "consensus",
               "answer": "No; a majority acknowledges every write",
@@ -7723,16 +9713,6 @@
               ]
             },
             {
-              "value": "async",
-              "answer": "Yes, that is acceptable (asynchronous replication)",
-              "options": [
-                "postgres-highly-available/async",
-                "postgres-multi-location/three-plus-locations",
-                "postgres-multi-location/two-locations",
-                "timescaledb-highly-available/async"
-              ]
-            },
-            {
               "value": "sync",
               "answer": "No; a commit must wait until a replica has it (synchronous replication)",
               "options": [
@@ -7743,12 +9723,13 @@
         },
         {
           "field": "failover.withinLocation",
-          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
           "answers": [
             {
               "value": "automatic",
               "answer": "Another node takes over automatically",
               "options": [
+                "cdc-pipeline/ha-pipeline",
                 "cockroach/one-location",
                 "cockroach/three-locations",
                 "pgedge/active-active",
@@ -7792,6 +9773,17 @@
           "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
           "answers": [
             {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "cdc-pipeline/ha-pipeline",
+                "postgres-highly-available/async",
+                "postgres-highly-available/sync",
+                "postgres-multi-location/three-plus-locations",
+                "postgres-multi-location/two-locations"
+              ]
+            },
+            {
               "value": false,
               "answer": "Scheduled backups or snapshots are enough",
               "options": [
@@ -7808,15 +9800,689 @@
                 "yugabytedb/one-location",
                 "yugabytedb/three-locations"
               ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "prometheus-remote-write",
+      "options": [
+        {
+          "id": "mimir/single-node",
+          "template": "mimir",
+          "mode": "single-node",
+          "title": "Grafana Mimir",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; samples not yet flushed to the bucket are in its WAL on the volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.5,
+            "minMemoryGiB": 1,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir",
+          "category": "observability"
+        },
+        {
+          "id": "mimir/ha-cluster",
+          "template": "mimir",
+          "mode": "ha-cluster",
+          "title": "Grafana Mimir",
+          "set": {
+            "replicas": 3
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "3-way replicated ingest with quorum writes; pushes and queries continue through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 6,
+            "minCpu": 1.5,
+            "minMemoryGiB": 3,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir",
+          "category": "observability"
+        },
+        {
+          "id": "prometheus/single-node",
+          "template": "prometheus",
+          "mode": "single-node",
+          "title": "Prometheus",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; for HA install the template twice and deduplicate at query time (Thanos)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1.25,
+            "memoryGiB": 2.5,
+            "minCpu": 0.6,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "prometheus",
+          "category": "observability"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "promql",
+      "options": [
+        {
+          "id": "mimir/single-node",
+          "template": "mimir",
+          "mode": "single-node",
+          "title": "Grafana Mimir",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; samples not yet flushed to the bucket are in its WAL on the volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.5,
+            "minMemoryGiB": 1,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir",
+          "category": "observability"
+        },
+        {
+          "id": "mimir/ha-cluster",
+          "template": "mimir",
+          "mode": "ha-cluster",
+          "title": "Grafana Mimir",
+          "set": {
+            "replicas": 3
+          },
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "3-way replicated ingest with quorum writes; pushes and queries continue through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 6,
+            "minCpu": 1.5,
+            "minMemoryGiB": 3,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "mimir",
+          "category": "observability"
+        },
+        {
+          "id": "prometheus/single-node",
+          "template": "prometheus",
+          "mode": "single-node",
+          "title": "Prometheus",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one replica; for HA install the template twice and deduplicate at query time (Thanos)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1.25,
+            "memoryGiB": 2.5,
+            "minCpu": 0.6,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "prometheus",
+          "category": "observability"
+        },
+        {
+          "id": "thanos/query",
+          "template": "thanos",
+          "mode": "query",
+          "title": "Thanos",
+          "writeModel": "none",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one Query replica by default; replicas 2 or more for an HA query tier"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 0.5,
+            "memoryGiB": 1,
+            "minCpu": 0.25,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 0,
+            "scope": "per GVC location"
+          },
+          "engine": "thanos",
+          "category": "observability"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node"
+              ]
+            },
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "It stores no data of its own",
+              "options": [
+                "thanos/query"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node",
+                "thanos/query"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mimir/single-node",
+                "prometheus/single-node",
+                "thanos/query"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "mimir/ha-cluster"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "s3-api",
+      "options": [
+        {
+          "id": "minio/erasure-coded",
+          "template": "minio",
+          "mode": "erasure-coded",
+          "title": "MinIO",
+          "writeModel": "distributed",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "objects are striped with parity across all nodes; it keeps serving with some nodes down (more replicas, more tolerated)"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 12,
+            "memoryGiB": 24,
+            "minCpu": 6,
+            "minMemoryGiB": 12,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "minio",
+          "category": "storage"
+        },
+        {
+          "id": "seaweedfs/single-node",
+          "template": "seaweedfs",
+          "mode": "single-node",
+          "title": "SeaweedFS",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one all-in-one replica by design; a redeploy or reschedule is a full S3 outage until it is back"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "platform"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 1,
+            "memoryGiB": 2,
+            "minCpu": 0.25,
+            "minMemoryGiB": 0.5,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "seaweedfs",
+          "category": "storage"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "distributed",
+              "answer": "Yes, with strong consistency: data is sharded and every write is agreed by consensus",
+              "options": [
+                "minio/erasure-coded"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "seaweedfs/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "minio/erasure-coded"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "seaweedfs/single-node"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "minio/erasure-coded"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "seaweedfs/single-node"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "protocol": "saml",
+      "options": [
+        {
+          "id": "fusionauth/single-database",
+          "template": "fusionauth",
+          "mode": "single-database",
+          "title": "FusionAuth",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "one PostgreSQL; a database restart is a short sign-in outage; the app autoscales from 1 to 3 replicas"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "fusionauth"
+          ],
+          "defaultTotal": {
+            "cpu": 1.012,
+            "memoryGiB": 1.25,
+            "minCpu": 0.712,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "fusionauth",
+          "category": "identity"
+        },
+        {
+          "id": "keycloak/ha-database",
+          "template": "keycloak",
+          "mode": "ha-database",
+          "title": "Keycloak",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Keycloak replicas keep sign-in up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
+          ],
+          "defaultTotal": {
+            "cpu": 6.7,
+            "memoryGiB": 11.75,
+            "minCpu": 4.2,
+            "minMemoryGiB": 6.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak",
+          "category": "identity"
+        },
+        {
+          "id": "keycloak/single-database",
+          "template": "keycloak",
+          "mode": "single-database",
+          "title": "Keycloak",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
+          ],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 4.25,
+            "minCpu": 1.2,
+            "minMemoryGiB": 2.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak",
+          "category": "identity"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "fusionauth/single-database",
+                "keycloak/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "fusionauth/single-database"
+              ]
             },
             {
               "value": true,
               "answer": "Point-in-time recovery is needed",
               "options": [
-                "postgres-highly-available/async",
-                "postgres-highly-available/sync",
-                "postgres-multi-location/three-plus-locations",
-                "postgres-multi-location/two-locations"
+                "keycloak/ha-database",
+                "keycloak/single-database"
               ]
             }
           ]

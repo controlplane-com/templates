@@ -43,7 +43,36 @@ Note this is `get-deployments` — plain `cpln workload get` has no `versions` f
 
 <b>Upgrading from 1.3.x:</b> delete `config.username` and `config.password` from your values and create the secret instead, using the credentials the database <b>already has</b> — they were applied when the data directory was first initialised, and a new value in the secret will not change them. An upgrade that still carries either key is refused at render. If the workload then stays at "transitioning to version …" with "not allowed to reveal the secret" in its deployment status, run <code>cpln workload force-redeployment RELEASE_NAME-mongo --gvc GVC_NAME</code> to resume it.
 
+### Upgrading from 1.5.0
+
+This version moves MongoDB from 8.2.3 to 8.3.18. MongoDB 8.2 reached end of life on 2026-07-31, and 8.3 receives security fixes until 2029-10-31. Versions 1.1.0 to 1.5.0 all run 8.2.3, so the same steps apply to each (1.1.x first needs the move described under Warning). MongoDB 8.3 starts on an 8.2 data directory; the feature compatibility version (FCV) stays at `8.2` until you raise it.
+
+1. Take a backup: a volume snapshot, or a `mongodump` (see Backing Up).
+   ```bash
+   cpln volumeset snapshot create RELEASE_NAME-mongo-vs --snapshot-name before-mongo-8-3 --gvc GVC_NAME
+   ```
+2. Check that the FCV is `8.2`. If it is lower, raise it to `8.2` on 1.5.0 first (step 4 with `"8.2"`).
+   ```bash
+   cpln workload exec RELEASE_NAME-mongo --gvc GVC_NAME --container mongo -- \
+     mongosh --quiet -u USERNAME -p 'PASSWORD' --authenticationDatabase admin \
+     --eval 'db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version'
+   ```
+3. Upgrade the release to this version with the same values. The replica restarts on 8.3.18 with the same data. While the FCV is still `8.2`, upgrading the release back to 1.5.0 returns it to 8.2.3.
+4. Once your applications work on 8.3, raise the FCV. After this, 1.5.0 no longer starts on the data: the container exits with code 62, and upgrading back to this version brings it up again. A later upgrade to MongoDB 9.0 requires FCV `8.3`.
+   ```bash
+   cpln workload exec RELEASE_NAME-mongo --gvc GVC_NAME --container mongo -- \
+     mongosh --quiet -u USERNAME -p 'PASSWORD' --authenticationDatabase admin \
+     --eval 'db.adminCommand({setFeatureCompatibilityVersion: "8.3", confirm: true})'
+   ```
+
+A new install of this version starts at FCV `8.3`.
+
 ### Configuration
+
+**Image** — move one MongoDB release series at a time (8.2 → 8.3 → 9.0), each after setting the FCV:
+```yaml
+image: mongo:8.3.18
+```
 
 **Database credentials** — the name of the secret above:
 ```yaml
@@ -110,7 +139,7 @@ mongodb://USERNAME:PASSWORD@RELEASE_NAME-mongo.GVC_NAME.cpln.local:27017/DATABAS
 
 ### Backing Up
 
-Set `backup.enabled` to `true`, configure your provider, and set your desired schedule. The backup image is compatible with all MongoDB versions.
+Set `backup.enabled` to `true`, configure your provider, and set your desired schedule. The backup image runs MongoDB Database Tools 100.17, which supports MongoDB 8.3.
 
 ```yaml
 backup:

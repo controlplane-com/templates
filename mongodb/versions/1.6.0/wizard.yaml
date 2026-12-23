@@ -114,8 +114,8 @@ steps:
         label: MongoDB image
         required: true
         description: >-
-          MongoDB moves between major versions one at a time, after setting the feature compatibility
-          version, so change it on purpose, after a backup.
+          MongoDB moves one release series at a time (8.2 to 8.3 to 9.0), each after setting the feature
+          compatibility version, so change it on purpose, after a backup.
         docs: "#image-and-resources"
       - path: resources
         type: resources

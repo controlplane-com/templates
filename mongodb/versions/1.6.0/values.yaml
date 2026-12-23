@@ -1,4 +1,4 @@
-image: mongo:8.2.3
+image: mongo:8.3.18
 
 resources:
   minCpu: 200m

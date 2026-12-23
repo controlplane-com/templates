@@ -113,8 +113,9 @@ def shape(docs, template):
             if max(maxs) > min(mins):
                 entry["replicasPerLocation"]["max"] = max(maxs)
             entry["multiZone"] = {"default": bool((opts.get("multiZone") or {}).get("enabled", False))}
-            # reachable from outside the GVC: any external inbound CIDR (0.0.0.0/0 for a public endpoint)
-            entry["public"] = {"default": bool(((spec.get("firewallConfig") or {}).get("external") or {}).get("inboundAllowCIDR"))}
+            # open to the whole internet (0.0.0.0/0); a list of specific addresses is not public
+            cidrs = ((spec.get("firewallConfig") or {}).get("external") or {}).get("inboundAllowCIDR") or []
+            entry["public"] = {"default": "0.0.0.0/0" in cidrs}
             # internal: replicas summed over the listed locations (a count spread unevenly, 2/2/1, keeps min 1)
             entry["_total"] = sum(a.get("minScale", 1) for a in scales)
             entry["_local"] = bool(local)
@@ -166,15 +167,21 @@ def perturb(value, default=None):
 
 def public_switches(values, prefix=""):
     """{dotted path: value that flips it} for every setting that can open or close a workload to the internet: a
-    boolean `publicAccess.enabled` (flipped), or a non-empty inbound/public CIDR list or string (emptied)."""
+    boolean `publicAccess.enabled` (flipped), or an inbound/public CIDR or allowed-IP list or string (emptied when
+    it holds 0.0.0.0/0, else opened to 0.0.0.0/0)."""
     out = {}
     for key, value in (values or {}).items() if isinstance(values, dict) else []:
         path = f"{prefix}{key}"
         low = key.lower()
         if key == "publicAccess" and isinstance(value, dict) and isinstance(value.get("enabled"), bool):
             out[f"{path}.enabled"] = not value["enabled"]
-        elif "cidr" in low and ("inbound" in low or "public" in low) and value and isinstance(value, (list, str)):
-            out[path] = [] if isinstance(value, list) else ""
+        elif (("cidr" in low and ("inbound" in low or "public" in low)) or low.startswith("allowedip")) \
+                and isinstance(value, (list, str)):
+            is_open = "0.0.0.0/0" in (value if isinstance(value, list) else value.split(","))
+            if isinstance(value, list):
+                out[path] = [] if is_open else ["0.0.0.0/0"]
+            else:
+                out[path] = "" if is_open else "0.0.0.0/0"
         elif isinstance(value, dict):
             out.update(public_switches(value, path + "."))
     return out

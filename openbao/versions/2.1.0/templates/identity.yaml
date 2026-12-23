@@ -15,9 +15,11 @@ aws:
 # account alone, and Cloud KMS resources are not a supported binding target.
 # You grant roles/cloudkms.cryptoKeyEncrypterDecrypter + roles/cloudkms.viewer
 # on the ONE key to this identity's service account (README) — key-scoped,
-# never project-wide.
+# never project-wide. The API requires `bindings` (or `serviceAccount`) to be
+# present, so the empty list is sent explicitly.
 gcp:
   cloudAccountLink: //cloudaccount/{{ .Values.seal.gcp.cloudAccountName }}
+  bindings: []
   scopes:
     - https://www.googleapis.com/auth/cloud-platform
 {{- end }}

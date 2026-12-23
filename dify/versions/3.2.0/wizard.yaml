@@ -605,6 +605,7 @@ steps:
             message: List at least one workload, or choose another option.
       - title: Code execution
         docs: "#architecture"
+        when: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.endpoint != ''"
         fields:
           - path: codeExecution.endpoint
             type: string
@@ -620,7 +621,7 @@ steps:
               Anyone who can edit an app can run Python and JavaScript in the sandbox, and that code can open direct
               connections to the internet. The Dify API, web and plugin daemon refuse the sandbox; other services in
               this GVC, including the bundled PostgreSQL and Redis, are guarded only by their passwords. Give
-              accounts only to people you trust.
+              accounts only to people you trust, or turn on the Control Plane sandbox below.
           - path: codeExecution.sandbox.image
             type: string
             format: image

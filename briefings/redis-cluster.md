@@ -104,3 +104,7 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 - **The start script runs `set -f`**: `$AUTH_PARAMS` is unquoted, so without it a password such as `/e*/..` globs
   to a path and the node never passes its health wait (proven locally 10-22).
 - **1.8.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## What 1.8.1 changed
+
+- `backup.schedule` renders quoted (work item 5588). Through 1.8.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.

@@ -4,15 +4,12 @@ aegra
 anythingllm
 calcom
 chatwoot
-cpln-jenkins
-dbeaver
 dify
 directus
 docmost
 documenso
 fusionauth
 ghost
-gitea
 hermes-agent
 hindsight
 keycloak
@@ -30,6 +27,5 @@ openclaw
 plane
 tooljet
 twenty
-unleash
 vllm
 wordpress

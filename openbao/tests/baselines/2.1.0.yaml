@@ -26,5 +26,9 @@ values:
     static:
       secretName: "{secrets.unseal.name}"
 
+# 2.0.0 is not listed: like 2.1.0 it stays not ready until `bao operator init`, and the runner's
+# upgrade scenario installs the starting version with --wait and runs no `phase: setup` check on it, so
+# it can never reach the upgrade. 1.1.0 (ready while uninitialized, also OpenBao 2.6.1) carries the same
+# 2.6 → 2.7 data upgrade; 2.0.0 → 2.1.0 was proven by hand in the PR's test round.
 upgradeFrom:
-  - version: 2.0.0
+  - version: 1.1.0

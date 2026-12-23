@@ -1,28 +1,15 @@
 # Public templates whose catalog.yaml does not yet have engine, modes, knobs and architecture (work item 5964).
 # Remove a name when its entry gains them. Never add one: every new template needs the fields.
-aegra
-anythingllm
 calcom
 chatwoot
-dify
 directus
 docmost
 documenso
 ghost
-hermes-agent
-hindsight
-langflow
-langfuse
-librechat
 listmonk
-litellm
 mattermost
 nocodb
-ollama
-open-webui
-openclaw
 plane
 tooljet
 twenty
-vllm
 wordpress

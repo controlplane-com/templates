@@ -3,6 +3,137 @@
   "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
   "groups": [
     {
+      "engine": "aegra",
+      "options": [
+        {
+          "id": "aegra/single-database",
+          "template": "aegra",
+          "mode": "single-database",
+          "title": "Aegra",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 2.2,
+            "memoryGiB": 2.25,
+            "minCpu": 0.58,
+            "minMemoryGiB": 1.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "aegra"
+        },
+        {
+          "id": "aegra/ha-database",
+          "template": "aegra",
+          "mode": "ha-database",
+          "title": "Aegra",
+          "set": {
+            "postgresHA.enabled": true,
+            "postgres.enabled": false
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; aegra.replicas 2 or more recovers runs through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.9,
+            "memoryGiB": 9,
+            "minCpu": 2.78,
+            "minMemoryGiB": 3.875,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "aegra"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "aegra/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "aegra/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "aegra/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "aegra/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "aegra/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "aegra/ha-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "artemis",
       "options": [
         {
@@ -845,6 +976,137 @@
       ]
     },
     {
+      "engine": "dify",
+      "options": [
+        {
+          "id": "dify/single-database",
+          "template": "dify",
+          "mode": "single-database",
+          "title": "Dify",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 5.85,
+            "memoryGiB": 8.125,
+            "minCpu": 1.38,
+            "minMemoryGiB": 2.843,
+            "storageGiB": 40,
+            "scope": "per GVC location"
+          },
+          "engine": "dify"
+        },
+        {
+          "id": "dify/ha-database",
+          "template": "dify",
+          "mode": "ha-database",
+          "title": "Dify",
+          "set": {
+            "postgresHA.enabled": true,
+            "postgres.enabled": false
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; dify.replicas 2 or more keeps the API up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 9.55,
+            "memoryGiB": 14.875,
+            "minCpu": 3.58,
+            "minMemoryGiB": 5.593,
+            "storageGiB": 90,
+            "scope": "per GVC location"
+          },
+          "engine": "dify"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "dify/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "dify/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "dify/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "dify/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "dify/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "dify/ha-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "elasticsearch",
       "options": [
         {
@@ -1626,6 +1888,137 @@
       ]
     },
     {
+      "engine": "hindsight",
+      "options": [
+        {
+          "id": "hindsight/single-database",
+          "template": "hindsight",
+          "mode": "single-database",
+          "title": "Hindsight",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 5.5,
+            "minCpu": 0.9,
+            "minMemoryGiB": 1.75,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "hindsight"
+        },
+        {
+          "id": "hindsight/ha-database",
+          "template": "hindsight",
+          "mode": "ha-database",
+          "title": "Hindsight",
+          "set": {
+            "postgresHA.enabled": true,
+            "pgvector.enabled": false
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; hindsight.replicas 2 or more keeps the API up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 7.2,
+            "memoryGiB": 11.25,
+            "minCpu": 3.05,
+            "minMemoryGiB": 4.5,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "hindsight"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "hindsight/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "hindsight/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "hindsight/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "hindsight/ha-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "hindsight/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "hindsight/ha-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "kafka",
       "options": [
         {
@@ -1874,6 +2267,139 @@
               "answer": "Waiting for a restart is fine (minutes of downtime)",
               "options": [
                 "keycloak/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "langflow",
+      "options": [
+        {
+          "id": "langflow/single-database",
+          "template": "langflow",
+          "mode": "single-database",
+          "title": "Langflow",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3,
+            "memoryGiB": 4,
+            "minCpu": 0.75,
+            "minMemoryGiB": 1.5,
+            "storageGiB": 20,
+            "scope": "per GVC location"
+          },
+          "engine": "langflow"
+        },
+        {
+          "id": "langflow/ha",
+          "template": "langflow",
+          "mode": "ha",
+          "title": "Langflow",
+          "set": {
+            "postgresHA.enabled": true,
+            "postgres.enabled": false,
+            "langflow.replicas": 2,
+            "redis.enabled": true
+          },
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Langflow replicas share build jobs through Redis"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 8.9,
+            "memoryGiB": 14,
+            "minCpu": 3.53,
+            "minMemoryGiB": 5.375,
+            "storageGiB": 70,
+            "scope": "per GVC location"
+          },
+          "engine": "langflow"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "langflow/single-database"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "langflow/ha"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "langflow/single-database"
+              ]
+            },
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "langflow/ha"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "langflow/single-database"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "langflow/ha"
               ]
             }
           ]

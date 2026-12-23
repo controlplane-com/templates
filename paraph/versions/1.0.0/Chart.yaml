@@ -1,0 +1,16 @@
+apiVersion: v2
+name: paraph
+description: Paraph collaborative Markdown editor with live co-editing, review sign-off and an MCP endpoint
+type: application
+version: 1.0.0
+appVersion: "0.3.4"
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"
+
+annotations:
+  created: "2026-12-23"
+  lastModified: "2026-12-23"
+  createsGvc: false

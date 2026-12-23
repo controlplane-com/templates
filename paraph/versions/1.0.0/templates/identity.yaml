@@ -1,0 +1,5 @@
+kind: identity
+name: {{ include "paraph.identity.name" . }}
+description: Paraph workload identity
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "paraph.tags" . | nindent 4 }}

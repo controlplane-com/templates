@@ -1,0 +1,175 @@
+{{- include "paraph.validate" . }}
+{{- include "paraph.validateOidc" . }}
+{{- include "paraph.validateSmtp" . }}
+{{- $oidc := trim (toString (.Values.oidc.issuerUrl | default "")) }}
+{{- $smtp := trim (toString (.Values.smtp.host | default "")) }}
+kind: workload
+name: {{ include "paraph.name" . }}
+description: Paraph — collaborative Markdown editor
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "paraph.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  identityLink: //identity/{{ include "paraph.identity.name" . }}
+  containers:
+    - name: paraph
+      image: {{ .Values.image }}
+      inheritEnv: false
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      # Swaps in a staged restore, sets the public address, then starts the
+      # server (_script-start.tpl).
+      command: /bin/sh
+      args:
+        - -c
+        - {{ include "paraph.script.start" . | include "paraph.inlineScript" | quote }}
+      env:
+        - name: PARAPH__SERVER__LISTEN
+          value: 0.0.0.0:8080
+        - name: PARAPH__DB__URL
+          value: sqlite:///data/paraph.db?mode=rwc
+        - name: PARAPH__STORAGE__DATA_DIR
+          value: /data/attachments
+        # Requests reach Paraph through the platform's sidecar on loopback, which
+        # appends the caller's address to X-Forwarded-For. Trusting loopback makes
+        # login rate limits and the audit log use that address per caller.
+        - name: PARAPH__SERVER__TRUSTED_PROXIES
+          value: {{ include "paraph.trustedProxies" . | quote }}
+        {{- with include "paraph.publicUrl" . }}
+        # The one address documents open at. Unset for the public default: the
+        # start script then uses the workload's canonical endpoint.
+        - name: PARAPH__APP__PUBLIC_URL
+          value: {{ . | quote }}
+        {{- end }}
+        # Applied on every start: the admin account is created or its password reset.
+        - name: PARAPH__AUTH__LOCAL_ADMIN_EMAIL
+          value: cpln://secret/{{ .Values.admin.secretName }}.email
+        - name: PARAPH__AUTH__LOCAL_ADMIN_PASSWORD
+          value: cpln://secret/{{ .Values.admin.secretName }}.password
+        {{- if $oidc }}
+        # Any PARAPH__OIDC__ variable turns OIDC on, so none is set while it is off.
+        - name: PARAPH__OIDC__ISSUER_URL
+          value: {{ $oidc | quote }}
+        - name: PARAPH__OIDC__CLIENT_ID
+          value: {{ trim (toString .Values.oidc.clientId) | quote }}
+        {{- with include "paraph.oidc.secretName" . }}
+        - name: PARAPH__OIDC__CLIENT_SECRET
+          value: cpln://secret/{{ . }}.payload
+        {{- end }}
+        {{- with .Values.oidc.displayName }}
+        - name: PARAPH__OIDC__DISPLAY_NAME
+          value: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.oidc.scopes }}
+        - name: PARAPH__OIDC__SCOPES
+          value: {{ join "," . | quote }}
+        {{- end }}
+        {{- with .Values.oidc.groupsClaim }}
+        - name: PARAPH__OIDC__GROUPS_CLAIM
+          value: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.oidc.allowedGroups }}
+        - name: PARAPH__OIDC__ALLOWED_GROUPS
+          value: {{ join "," . | quote }}
+        {{- end }}
+        {{- with .Values.oidc.adminGroups }}
+        - name: PARAPH__OIDC__ADMIN_GROUPS
+          value: {{ join "," . | quote }}
+        {{- end }}
+        {{- if .Values.oidc.syncGroupsToTeams }}
+        - name: PARAPH__OIDC__SYNC_GROUPS_TO_TEAMS
+          value: "true"
+        {{- end }}
+        {{- end }}
+        {{- if $smtp }}
+        - name: PARAPH__SMTP__ENABLED
+          value: "true"
+        - name: PARAPH__SMTP__HOST
+          value: {{ $smtp | quote }}
+        - name: PARAPH__SMTP__PORT
+          value: {{ int .Values.smtp.port | quote }}
+        - name: PARAPH__SMTP__FROM
+          value: {{ .Values.smtp.from | quote }}
+        - name: PARAPH__SMTP__TLS_MODE
+          value: {{ .Values.smtp.tlsMode | quote }}
+        {{- with include "paraph.smtp.secretName" . }}
+        - name: PARAPH__SMTP__USERNAME
+          value: cpln://secret/{{ . }}.username
+        - name: PARAPH__SMTP__PASSWORD
+          value: cpln://secret/{{ . }}.password
+        {{- end }}
+        {{- end }}
+        {{- if .Values.webhooks.allowPrivateIps }}
+        - name: PARAPH__WEBHOOKS__ALLOW_PRIVATE_IPS
+          value: "true"
+        {{- end }}
+      ports:
+        - number: 8080
+          protocol: http
+      volumes:
+        - path: /data
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "paraph.volume.name" . }}
+      # Ready once the server answers and its database responds. A replica that
+      # never becomes ready is restarted after about 10 + 30 x 10 = 310 s, which
+      # covers a start that migrates the database.
+      readinessProbe:
+        httpGet:
+          path: /api/v1/health
+          port: 8080
+          scheme: HTTP
+        initialDelaySeconds: 10
+        periodSeconds: 10
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+      # Process-only check, so a slow disk does not get the server restarted.
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: 8080
+          scheme: HTTP
+        initialDelaySeconds: 60
+        periodSeconds: 30
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+  # Exactly one replica, always: Paraph keeps open documents in process memory
+  # and upstream supports no horizontal scaling.
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 300
+  # The image runs as uid/gid 10001 and a volume set mounts root-owned: this
+  # makes /data writable by that group.
+  securityOptions:
+    filesystemGroupId: 10001
+  firewallConfig:
+    external:
+      # Outbound: the OIDC provider, the SMTP relay and webhook targets.
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- if .Values.publicAccess.enabled }}
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      inboundAllowCIDR: []
+      {{- end }}
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- end }}

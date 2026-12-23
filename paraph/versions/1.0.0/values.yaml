@@ -1,0 +1,59 @@
+image: ghcr.io/mr-karan/paraph:v0.3.4
+
+resources:
+  maxCpu: 500m
+  maxMemory: 512Mi
+  minCpu: 125m
+  minMemory: 128Mi
+
+volumeset:
+  capacity: 10 # GiB (minimum 10) — SQLite database and attachments
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
+
+# ─── Admin account ────────────────────────────────────────────────────────────
+admin:
+  # Dictionary secret with the keys `email` and `password`; create it BEFORE you install.
+  # Applied on every start: change the secret and force a redeployment to change the login.
+  secretName: my-paraph-admin
+
+# ─── Single sign-on (OIDC, optional) ──────────────────────────────────────────
+# Other people get an account the first time they sign in through your OIDC provider.
+# The provider must send a verified email (`email_verified: true`).
+oidc:
+  issuerUrl: ""          # e.g. https://auth.example.com/realms/main; "" = OIDC off
+  clientId: ""           # required when issuerUrl is set
+  clientSecretName: ""   # opaque secret holding the client secret (e.g. my-paraph-oidc-secret); "" = public client (PKCE only)
+  displayName: ""        # label on the sign-in button, e.g. Company SSO
+  scopes: []             # extra scopes to request, e.g. [openid, email, profile, groups]
+  groupsClaim: groups    # claim that lists the user's groups; nested paths work (realm_access.roles)
+  allowedGroups: []      # when set, only members of these groups can sign in
+  adminGroups: []        # when set, members become admins and non-members lose admin at each sign-in
+  syncGroupsToTeams: false # update membership of teams bound to provider groups at sign-in
+
+# ─── Email notifications (SMTP, optional) ─────────────────────────────────────
+smtp:
+  host: ""               # e.g. smtp.example.com; "" = no email
+  port: 587
+  tlsMode: starttls      # options: starttls, smtps, none
+  from: ""               # bare address only (paraph@example.com), no display name; required when host is set
+  authSecretName: ""     # dictionary secret with `username` and `password` (e.g. my-paraph-smtp); "" = no authentication
+
+# ─── Webhooks ─────────────────────────────────────────────────────────────────
+webhooks:
+  allowPrivateIps: false # true lets webhooks call private addresses, such as workloads in this GVC
+
+# ─── Access ───────────────────────────────────────────────────────────────────
+publicAccess:
+  enabled: true # editor on the canonical *.cpln.app HTTPS endpoint
+
+customDomain: "" # bare hostname (e.g. docs.example.com); needs publicAccess and a CNAME (see README); "" = off
+
+privateUrl: http://localhost:8080 # address Paraph is opened at while publicAccess is off (the cpln port-forward address)
+
+internalAccess: # internal firewall scope (in-GVC callers, e.g. agents using the MCP endpoint)
+  type: none # options: none, same-gvc, same-org, workload-list
+  workloads: [] # used with workload-list
+  # workloads:
+  #   - //gvc/GVC_NAME/workload/WORKLOAD_NAME

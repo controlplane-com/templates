@@ -1,0 +1,236 @@
+# Feature checks for the paraph template. Each runs after install (and after each upgrade) on every
+# version in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline's vars
+# {admin_email} {admin_password}.
+#
+# Every check runs in the paraph container with curl against the server on 127.0.0.1:8080. The image
+# has no sqlite3, so state is read through the REST API. Notes for anyone adding a check:
+#   - The runner fills every {word} in a script, so curl's -w '%{...}' cannot be used: code() reads the
+#     status from the response headers instead.
+#   - The session cookie is `Secure`, so it is passed by hand in a Cookie header.
+#   - Local sign-in is limited to 10 attempts a minute per address and per email. session() keeps one
+#     session in /tmp and reuses it; only admin-login and wrong-password-refused sign in every time.
+driftBlocks: true
+
+checks:
+  - id: health-version
+    description: >-
+      The server answers its health endpoint with a working database, on SQLite, and reports Paraph
+      0.3.4 (the image this version pins).
+    since: 1.0.0
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        printf 'HEALTH %s\n' "$(curl -s --max-time 10 http://127.0.0.1:8080/api/v1/health)"
+    expect:
+      stdout: '^HEALTH \{"data":\{"status":"ok","version":"0\.3\.4","db":"sqlite"\}\}$'
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: admin-login
+    description: >-
+      The email and password in the admin secret sign in: the login returns 200 with the session
+      cookie, and that session is the instance admin with the secret's email.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        H=$(curl -s --max-time 10 -D - -o /dev/null -X POST $B/api/v1/auth/local/login \
+          -H 'Content-Type: application/json' -d '{"email":"{admin_email}","password":"{admin_password}"}')
+        printf 'LOGIN %s\n' "$(printf '%s\n' "$H" | head -1 | cut -d' ' -f2)"
+        CK=$(printf '%s\n' "$H" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' | head -1)
+        printf 'COOKIE %s\n' "$(printf '%s' "$CK" | cut -d= -f1)"
+        printf '%s' "$CK" > /tmp/e2e-session
+        ME=$(curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/auth/me)
+        printf 'EMAIL %s\n' "$(printf '%s' "$ME" | sed -n 's/.*"email":"\([^"]*\)".*/\1/p')"
+        printf 'ADMIN %s\n' "$(printf '%s' "$ME" | sed -n 's/.*"isInstanceAdmin":\([a-z]*\).*/\1/p')"
+    expect:
+      stdout: '(?s)^LOGIN 200\nCOOKIE __Host-paraph_session\nEMAIL e2e-admin@example\.com\nADMIN true$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: wrong-password-refused
+    description: >-
+      The admin email with a wrong password is refused with INVALID_CREDENTIALS, and the document list
+      refuses a caller with no session.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        code() { curl -s --max-time 10 -o /dev/null -D - "$@" | head -1 | cut -d' ' -f2; }
+        BAD="wrong-$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+        R=$(curl -s --max-time 10 -D - -X POST $B/api/v1/auth/local/login \
+          -H 'Content-Type: application/json' -d '{"email":"{admin_email}","password":"'"$BAD"'"}')
+        printf 'LOGIN %s %s\n' "$(printf '%s\n' "$R" | head -1 | cut -d' ' -f2)" \
+          "$(printf '%s' "$R" | sed -n 's/.*"code":"\([A-Z_]*\)".*/\1/p')"
+        printf 'SET_COOKIE %s\n' "$(printf '%s\n' "$R" | grep -ci '^set-cookie:')"
+        printf 'DOCS_NO_SESSION %s\n' "$(code $B/api/v1/docs)"
+    expect:
+      stdout: '(?s)^LOGIN 401 INVALID_CREDENTIALS\nSET_COOKIE 0\nDOCS_NO_SESSION 401$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: doc-write-read
+    description: >-
+      A document created through the API (titled with this version) is stored in the SQLite database on
+      the volume set and its Markdown reads back.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        session() {
+          CK=$(cat /tmp/e2e-session 2>/dev/null || true)
+          if [ -n "$CK" ] && curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/auth/me | grep -q '"authenticated":true'; then return; fi
+          CK=$(curl -s --max-time 10 -D - -o /dev/null -X POST $B/api/v1/auth/local/login -H 'Content-Type: application/json' \
+            -d '{"email":"{admin_email}","password":"{admin_password}"}' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' | head -1)
+          printf '%s' "$CK" > /tmp/e2e-session
+        }
+        doc_id() {
+          curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/docs | tr '{' '\n' \
+            | sed -n 's/.*"id":"\([0-9a-f-]*\)","slug":"[^"]*","title":"'"$1"'".*/\1/p' | head -1
+        }
+        session
+        ID=$(doc_id 'e2e-{version}')
+        if [ -z "$ID" ]; then
+          curl -s --max-time 10 -o /dev/null -H "Cookie: $CK" -X POST $B/api/v1/docs -H 'Content-Type: application/json' \
+            -d '{"title":"e2e-{version}","markdown":"kept-{version}\n"}'
+          ID=$(doc_id 'e2e-{version}')
+        fi
+        echo 'WANT kept-{version}'
+        printf 'READBACK %s\n' "$(curl -s --max-time 10 -H "Cookie: $CK" "$B/api/v1/docs/$ID/export?format=md" | head -1)"
+    expect:
+      stdout: '(?s)^WANT (kept-[0-9][0-9.]*)\nREADBACK \1$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: data-survives-upgrade
+    description: >-
+      The document the version this scenario installed first wrote is still there with its text. On a
+      fresh install that is the same version; after an upgrade (a restart on a new image) it proves the
+      database on the volume set carried over. Never writes.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        session() {
+          CK=$(cat /tmp/e2e-session 2>/dev/null || true)
+          if [ -n "$CK" ] && curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/auth/me | grep -q '"authenticated":true'; then return; fi
+          CK=$(curl -s --max-time 10 -D - -o /dev/null -X POST $B/api/v1/auth/local/login -H 'Content-Type: application/json' \
+            -d '{"email":"{admin_email}","password":"{admin_password}"}' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' | head -1)
+          printf '%s' "$CK" > /tmp/e2e-session
+        }
+        session
+        ID=$(curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/docs | tr '{' '\n' \
+          | sed -n 's/.*"id":"\([0-9a-f-]*\)","slug":"[^"]*","title":"e2e-{installed_version}".*/\1/p' | head -1)
+        echo 'WANT kept-{installed_version}'
+        printf 'FOUND %s\n' "$(curl -s --max-time 10 -H "Cookie: $CK" "$B/api/v1/docs/$ID/export?format=md" | head -1)"
+    expect:
+      stdout: '(?s)^WANT (kept-[0-9][0-9.]*)\nFOUND \1$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: public-url-derived
+    description: >-
+      With public access on and no custom domain, the start script gave the server the workload's own
+      canonical endpoint as its public address: one https:// scheme, no trailing slash.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        env1() { tr '\0' '\n' </proc/1/environ | sed -n "s/^$1=//p"; }
+        PUB=$(env1 PARAPH__APP__PUBLIC_URL)
+        GE=$(env1 CPLN_GLOBAL_ENDPOINT)
+        printf 'ENDPOINT %s\n' "$GE"
+        printf 'PUBLIC %s\n' "$PUB"
+        [ -n "$PUB" ] && [ "$PUB" = "$(printf '%s' "$GE" | sed 's:/*$::')" ] && echo SAME || echo DIFFERENT
+    expect:
+      stdout: '(?s)^ENDPOINT https://[^\n]+\nPUBLIC https://[a-z0-9.-]+\nSAME$'
+
+  - id: ws-origin-enforced
+    description: >-
+      A document's live-editing socket opens only from the server's public address: the upgrade
+      returns 101 with that Origin and 403 ORIGIN_NOT_ALLOWED with another one.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        session() {
+          CK=$(cat /tmp/e2e-session 2>/dev/null || true)
+          if [ -n "$CK" ] && curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/auth/me | grep -q '"authenticated":true'; then return; fi
+          CK=$(curl -s --max-time 10 -D - -o /dev/null -X POST $B/api/v1/auth/local/login -H 'Content-Type: application/json' \
+            -d '{"email":"{admin_email}","password":"{admin_password}"}' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' | head -1)
+          printf '%s' "$CK" > /tmp/e2e-session
+        }
+        session
+        PUB=$(tr '\0' '\n' </proc/1/environ | sed -n 's/^PARAPH__APP__PUBLIC_URL=//p')
+        ID=$(curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/docs | sed -n 's/.*"id":"\([0-9a-f-]*\)","slug".*/\1/p' | head -1)
+        ws() {
+          curl -s --max-time 4 --http1.1 -D - -H "Cookie: $CK" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H "Origin: $1" \
+            $B/api/v1/docs/$ID/ws
+        }
+        printf 'OWN_ORIGIN %s\n' "$(ws "$PUB" | head -1 | cut -d' ' -f2)"
+        R=$(ws https://not-this.example)
+        printf 'OTHER_ORIGIN %s %s\n' "$(printf '%s\n' "$R" | head -1 | cut -d' ' -f2)" \
+          "$(printf '%s' "$R" | sed -n 's/.*"code":"\([A-Z_]*\)".*/\1/p')"
+    expect:
+      stdout: '(?s)^OWN_ORIGIN 101\nOTHER_ORIGIN 403 ORIGIN_NOT_ALLOWED$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: mcp-guarded
+    description: >-
+      The MCP endpoint refuses a caller with no bearer token, answers `initialize` for a token created
+      through the API, refuses that token with a foreign Origin, accepts only POST, and refuses the
+      token once it is revoked.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        B=http://127.0.0.1:8080
+        code() { curl -s --max-time 10 -o /dev/null -D - "$@" | head -1 | cut -d' ' -f2; }
+        session() {
+          CK=$(cat /tmp/e2e-session 2>/dev/null || true)
+          if [ -n "$CK" ] && curl -s --max-time 10 -H "Cookie: $CK" $B/api/v1/auth/me | grep -q '"authenticated":true'; then return; fi
+          CK=$(curl -s --max-time 10 -D - -o /dev/null -X POST $B/api/v1/auth/local/login -H 'Content-Type: application/json' \
+            -d '{"email":"{admin_email}","password":"{admin_password}"}' | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' | head -1)
+          printf '%s' "$CK" > /tmp/e2e-session
+        }
+        session
+        INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"e2e","version":"0"}}}'
+        mcp() { curl -s --max-time 10 -X POST $B/mcp -H 'Content-Type: application/json' "$@" -d "$INIT"; }
+        printf 'NO_TOKEN %s\n' "$(mcp -o /dev/null -D - | head -1 | cut -d' ' -f2)"
+        T=$(curl -s --max-time 10 -H "Cookie: $CK" -X POST $B/api/v1/tokens -H 'Content-Type: application/json' \
+          -d '{"name":"e2e-check","roleCeiling":"view","expiresInDays":1}')
+        RAW=$(printf '%s' "$T" | sed -n 's/.*"rawToken":"\([^"]*\)".*/\1/p')
+        TID=$(printf '%s' "$T" | sed -n 's/.*"token":.*"id":"\([0-9a-f-]*\)".*/\1/p')
+        printf 'INITIALIZE %s\n' "$(mcp -H "Authorization: Bearer $RAW" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')"
+        printf 'FOREIGN_ORIGIN %s\n' "$(mcp -H "Authorization: Bearer $RAW" -H 'Origin: https://not-this.example' | sed -n 's/.*"code":"\([A-Z_]*\)".*/\1/p')"
+        printf 'GET %s\n' "$(code -H "Authorization: Bearer $RAW" $B/mcp)"
+        curl -s --max-time 10 -o /dev/null -H "Cookie: $CK" -X DELETE "$B/api/v1/tokens/$TID"
+        printf 'REVOKED %s\n' "$(mcp -o /dev/null -D - -H "Authorization: Bearer $RAW" | head -1 | cut -d' ' -f2)"
+    expect:
+      stdout: '(?s)^NO_TOKEN 401\nINITIALIZE 2025-03-26\nFOREIGN_ORIGIN INVALID_ORIGIN\nGET 405\nREVOKED 401$'
+    retries: 4
+    retryDelaySeconds: 20
+
+  - id: oidc-off
+    description: >-
+      With no OIDC issuer set, the chart renders no OIDC setting: the server reports OIDC off and local
+      sign-in on, and its environment holds no PARAPH__OIDC__ variable.
+    exec:
+      workload: "{release}-paraph"
+      container: paraph
+      script: |
+        ME=$(curl -s --max-time 10 http://127.0.0.1:8080/api/v1/auth/me)
+        printf 'OIDC %s\n' "$(printf '%s' "$ME" | sed -n 's/.*"oidcEnabled":\([a-z]*\).*/\1/p')"
+        printf 'LOCAL %s\n' "$(printf '%s' "$ME" | sed -n 's/.*"localAuthEnabled":\([a-z]*\).*/\1/p')"
+        printf 'OIDC_ENV %s\n' "$(tr '\0' '\n' </proc/1/environ | grep -c '^PARAPH__OIDC__')"
+    expect:
+      stdout: '(?s)^OIDC false\nLOCAL true\nOIDC_ENV 0$'

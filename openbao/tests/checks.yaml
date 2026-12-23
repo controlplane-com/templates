@@ -162,3 +162,19 @@ checks:
           || echo "NOT REFUSED: $out"
     expect:
       stdout: '(?s)^probe=200 init=\{"initialized":true\}$.*^REFUSED$'
+
+  # ─── 2.1.0: OpenBao 2.7.4 (security fixes; KMS seals as external plugins) ───
+  - id: server-2-7
+    since: 2.1.0
+    description: >-
+      The running server reports OpenBao 2.7 in its seal status (2.0.0 ran 2.6.1), so an upgrade really
+      replaced the binary and the 2.6 raft data opened under 2.7 (the data-survives-upgrade check proves the
+      data itself). Update the expected line with the next minor bump.
+    exec:
+      workload: "{release}-openbao"
+      container: openbao
+      script: |
+        v=$(wget -T 5 -O - http://127.0.0.1:8200/v1/sys/seal-status 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+        echo "VERSION $v"
+    expect:
+      stdout: '^VERSION 2\.7\.[0-9]+$'

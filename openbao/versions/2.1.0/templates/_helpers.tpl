@@ -71,6 +71,9 @@ Validate configuration — seal mode enum + per-mode required fields, internal a
   {{- if not .Values.seal.aws.policyName -}}
     {{- fail "seal.aws.policyName is required when seal.type is awskms" -}}
   {{- end -}}
+  {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" (toString .Values.seal.aws.pluginImage)) -}}
+    {{- fail "seal.aws.pluginImage must be an OCI image pinned by digest (…@sha256:<64 hex>): OpenBao verifies the seal plugin it downloads against that digest" -}}
+  {{- end -}}
 {{- end -}}
 {{- if eq $seal "gcpckms" -}}
   {{- if not .Values.seal.gcp.project -}}
@@ -87,6 +90,9 @@ Validate configuration — seal mode enum + per-mode required fields, internal a
   {{- end -}}
   {{- if not .Values.seal.gcp.cloudAccountName -}}
     {{- fail "seal.gcp.cloudAccountName is required when seal.type is gcpckms" -}}
+  {{- end -}}
+  {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" (toString .Values.seal.gcp.pluginImage)) -}}
+    {{- fail "seal.gcp.pluginImage must be an OCI image pinned by digest (…@sha256:<64 hex>): OpenBao verifies the seal plugin it downloads against that digest" -}}
   {{- end -}}
 {{- end -}}
 {{- $type := .Values.internalAccess.type -}}

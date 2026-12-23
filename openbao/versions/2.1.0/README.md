@@ -29,7 +29,7 @@ OpenBao is the Linux Foundation's open-source (MPL-2.0) fork of HashiCorp Vault 
 
 ```yaml
 openbao:
-  image: openbao/openbao:2.6.1   # 2.6.x pinned deliberately (2.7 moves KMS seals to external plugins)
+  image: openbao/openbao:2.7.4
   resources:
     minCpu: 250m
     maxCpu: 1000m
@@ -51,6 +51,7 @@ seal:
     region: us-east-1
     cloudAccountName: my-aws-cloud-account
     policyName: my-openbao-kms-policy   # your IAM policy granting Encrypt/Decrypt/DescribeKey on the key
+    pluginImage: ghcr.io/openbao/openbao-plugin-kms-aws:v0.1.1@sha256:24a0a1294385a34224848d0d6ff2c9287f9c9b0ded1de953cc539dc76ced160c   # seal plugin, pinned by digest
 
   gcp:                           # used only with type: gcpckms
     project: my-gcp-project
@@ -58,7 +59,14 @@ seal:
     keyRing: my-openbao-keyring
     cryptoKey: my-openbao-key
     cloudAccountName: my-gcs-cloud-account
+    pluginImage: ghcr.io/openbao/openbao-plugin-kms-gcp:v0.1.1@sha256:8cdd065e849c9e2efa95806292d130b332976761e253a42723289ca6f9be3790   # seal plugin, pinned by digest
 ```
+
+From OpenBao 2.7 the AWS and GCP KMS seals are official external plugins
+([openbao-plugins](https://github.com/openbao/openbao-plugins)). In the KMS modes the server downloads
+the plugin named by `pluginImage` at first boot (outbound HTTPS to `ghcr.io`), keeps it on the data
+volume, and checks it against the image digest on every boot. A `pluginImage` without an
+`@sha256:` digest fails at render. The static seal is built in and downloads nothing.
 
 ### Storage
 
@@ -157,6 +165,12 @@ publicAccess:
   enabled: true
 ```
 
+## Upgrading from 2.0.0
+
+- **Static seal:** nothing to change. The server restarts on OpenBao 2.7.4 and unseals from the same key.
+- **KMS seals:** the restarted server downloads the seal plugin on its first boot (outbound HTTPS to `ghcr.io`) and then unseals with the same key as before. No values change is needed.
+- **`awskms` now checks the key at every boot:** a wrong key or missing permission keeps the server from starting, where 2.0.0 booted and failed only at `bao operator init`.
+
 ## Upgrading from 1.x
 
 An initialized 1.x release keeps its data, keys and root token; nothing to re-run. What changes:
@@ -179,6 +193,7 @@ External clients use `https://` (the platform edge terminates TLS); same-GVC cli
 
 - **Static mode: the unseal-key secret must exist before install and is WRITE-ONCE** — a missing secret wedges the deployment; a lost or changed key makes all stored data unrecoverable. Back the key up securely.
 - **Do not switch `seal.type` after initialization** — the seal wraps the existing data; changing modes requires an OpenBao seal migration, not a values change.
+- **KMS modes fetch the seal plugin from `ghcr.io` on first boot** (cached on the data volume afterwards); keep outbound HTTPS open and `pluginImage` pinned by digest.
 - **`gcpckms` needs its key grant applied after install** (see the setup steps) — the workload crash-loops on `cloudkms.cryptoKeys.get` until then, and `cpln identity get {release}-openbao-identity --gvc {gvc} -o json` shows `status.gcp.usable` for diagnosis.
 - **Data survives restarts and upgrades; uninstall deletes the volumeset** (final snapshot kept 7 days). A reinstall starts uninitialized.
 - **Private by default** — public access needs `initialized: true`, set only after `bao operator init` has run.

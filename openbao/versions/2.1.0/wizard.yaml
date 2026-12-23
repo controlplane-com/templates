@@ -129,8 +129,9 @@ steps:
             severity: warning
             text: >-
               Create the symmetric KMS key and an IAM policy that allows `kms:Encrypt`, `kms:Decrypt` and
-              `kms:DescribeKey` on it **before** you install. A wrong or missing key or policy does not stop
-              the server from booting: it shows only when `bao operator init` fails. See
+              `kms:DescribeKey` on it **before** you install. With a wrong or missing key or policy the server
+              does not start: the seal plugin looks the key up on every boot and the workload restarts until it
+              can. See
               [KMS auto-unseal setup](/template-catalog/templates/openbao#kms-auto-unseal-setup) for the
               policy JSON.
           - path: seal.aws.kmsKeyId
@@ -167,12 +168,26 @@ steps:
               nothing else. The identity carries only this policy.
             pattern: '^[A-Za-z0-9+=,.@_-]+$'
             patternMessage: "Enter the name of your IAM policy, using letters, digits and + = , . @ _ -."
+          - path: seal.aws.pluginImage
+            type: string
+            label: Seal plugin image
+            required: true
+            advanced: true
+            description: >-
+              The official OpenBao AWS KMS seal plugin, pinned by digest. The server downloads it from the
+              registry at first boot and checks it against the digest on every boot.
+            pattern: '@sha256:[a-f0-9]{64}$'
+            patternMessage: Pin the image by digest, ending in @sha256:<64 hex characters>.
         rules:
           # openbao.validate's AWS checks are all "required" (on each field); this restates one for the mirror.
           - rule: self.seal.aws.kmsKeyId != null && self.seal.aws.kmsKeyId != ''
             mirrors: openbao.validate
             paths: [seal.aws.kmsKeyId]
             message: The KMS key is required with AWS KMS.
+          - rule: self.seal.aws.pluginImage != null && self.seal.aws.pluginImage.matches('@sha256:[a-f0-9]{64}$')
+            mirrors: openbao.validate
+            paths: [seal.aws.pluginImage]
+            message: Pin the seal plugin image by digest (@sha256:<64 hex characters>); OpenBao verifies the plugin against it.
           - when: self.seal.aws.kmsKeyId != null && self.seal.aws.kmsKeyId.startsWith('arn:') && size(self.seal.aws.kmsKeyId.split(':')) > 3
             rule: self.seal.aws.kmsKeyId.split(':')[3] == self.seal.aws.region
             severity: warning
@@ -257,12 +272,26 @@ steps:
               format: name
               filter: { provider: [gcp] }
               mustExist: error
+          - path: seal.gcp.pluginImage
+            type: string
+            label: Seal plugin image
+            required: true
+            advanced: true
+            description: >-
+              The official OpenBao GCP Cloud KMS seal plugin, pinned by digest. The server downloads it from the
+              registry at first boot and checks it against the digest on every boot.
+            pattern: '@sha256:[a-f0-9]{64}$'
+            patternMessage: Pin the image by digest, ending in @sha256:<64 hex characters>.
         rules:
           # openbao.validate's GCP checks are all "required" (on each field); this restates one for the mirror.
           - rule: self.seal.gcp.cryptoKey != null && self.seal.gcp.cryptoKey != ''
             mirrors: openbao.validate
             paths: [seal.gcp.cryptoKey]
             message: The crypto key is required with GCP Cloud KMS.
+          - rule: self.seal.gcp.pluginImage != null && self.seal.gcp.pluginImage.matches('@sha256:[a-f0-9]{64}$')
+            mirrors: openbao.validate
+            paths: [seal.gcp.pluginImage]
+            message: Pin the seal plugin image by digest (@sha256:<64 hex characters>); OpenBao verifies the plugin against it.
           - rule: >-
               oldSelf == null || oldSelf.seal.type != 'gcpckms' ||
               (self.seal.gcp.project == oldSelf.seal.gcp.project && self.seal.gcp.region == oldSelf.seal.gcp.region &&
@@ -291,8 +320,8 @@ steps:
             label: OpenBao image
             required: true
             description: >-
-              Pinned to the 2.6 line on purpose: OpenBao 2.7 moved the AWS and GCP KMS seals into external
-              plugins, which this template does not install.
+              The official OpenBao image. In the KMS seal modes the chart installs the seal plugin, which
+              needs OpenBao 2.7 or later.
             docs: "#openbao-server"
           - path: openbao.resources
             type: resources
@@ -304,12 +333,12 @@ steps:
             memory: { min: 32Mi }
         rules:
           - when: self.seal.type != 'static'
-            rule: "!self.openbao.image.matches(':(2[.]([7-9]|[1-9][0-9])|[3-9]|[1-9][0-9])([.-]|$)')"
+            rule: "!self.openbao.image.matches(':(0|1|2[.][0-6])[.]')"
             severity: warning
             paths: [openbao.image]
             message: >-
-              OpenBao 2.7 and later moved the AWS and GCP KMS seals into external plugins that this template does
-              not install, so the server cannot unseal. Keep the image on the 2.6 line.
+              The KMS seal modes install the seal plugin pinned by digest, which OpenBao supports from 2.7. An
+              older image cannot load it, so the server cannot unseal. Use 2.7 or later.
       - id: snapshots
         title: Volume snapshots
         description: >-

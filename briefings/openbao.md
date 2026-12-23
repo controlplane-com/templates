@@ -13,7 +13,7 @@
 ## Architecture on cpln
 | Resource | Purpose |
 |---|---|
-| `{release}-openbao` (stateful, 1 replica, :8200) | `openbao/openbao:2.6.1` — HTTP API + web UI; runs non-root (`uid 100 openbao`, `filesystemGroupId: 1000`) |
+| `{release}-openbao` (stateful, 1 replica, :8200) | `openbao/openbao:2.7.4` — HTTP API + web UI; runs non-root (`uid 100 openbao`, `filesystemGroupId: 1000`) |
 | `{release}-openbao-data` volumeset (10Gi) | raft data (integrated storage) at `/openbao/data`; daily snapshots kept 7 d from 1.1.0 (none were ever taken in 1.0.0), final snapshot on uninstall |
 | `{release}-openbao-config` secret (opaque) | rendered HCL server config, file-mounted |
 | `{release}-openbao-identity` / `-policy` | `reveal` on exactly the config (+ unseal-key secret in static mode); carries the cloud-account link in KMS modes |
@@ -24,7 +24,7 @@
 ## Key knobs
 | Knob | Default | Meaning |
 |---|---|---|
-| `openbao.image` | `openbao/openbao:2.6.1` | 2.6.x pinned deliberately (see 2.7 note below) |
+| `openbao.image` | `openbao/openbao:2.7.4` | KMS modes need 2.7+ (digest-pinned seal plugin) |
 | `openbao.resources.*` | 250m/1000m · 256Mi/1Gi | minCpu:cpu is exactly 4:1 — the platform cap; do not widen |
 | `seal.type` | `static` | auto-unseal mode: `static` \| `awskms` \| `gcpckms` — all three live-verified |
 | `seal.static.secretName` | `my-openbao-unseal-key` | prerequisite opaque secret with a 32-byte key |
@@ -50,7 +50,7 @@ Prerequisite secret (static mode), exact form:
 - **A broken gcpckms config installs "successfully".** The binding/permission failure surfaces asynchronously, so `cpln helm install` reports success while the workload crash-loops. Diagnose with `cpln identity get {release}-openbao-identity --gvc {gvc} -o yaml` → `status.gcp.usable` / `lastError`. Also a behavioral asymmetry worth knowing: in `awskms` a bad key still boots an uninitialized server (from 2.0.0 not ready, as every uninitialized server is) and the failure shows only at `bao operator init`, but `gcpckms` exits at seal configuration.
 - **`awskms` needs no post-install step** — the identity carries `cloudAccountLink` + `policyRefs: [{policyName}]` (`cpln-connector` dropped in 1.1.0, ruling 2026-11-20; the KMS calls are authorized by the key-scoped policy alone) and is usable on first apply. Least privilege confirmed at the AWS layer: the materialized role held exactly `cpln-connector` + the key-scoped customer policy in 1.0.x; 1.1.0 attaches only the customer policy, zero inline policies, no `ReadOnlyAccess`.
 - **Keyless is genuine in both KMS modes** — the container has no `AWS_*`, `GOOGLE_*`, or `GCLOUD_*` variable and no `BAO_UNSEAL_KEY`; init/unseal reach KMS through the cloud-account identity.
-- **Pinned to 2.6.x on purpose**: OpenBao 2.7 moves the built-in KMS seal mechanisms — including AWS auto-unseal — into external plugins. Every KMS-mode boot logs the upstream `Support for this Auto Unseal mechanism has been moved into an external plugin` WARN; harmless on 2.6.1 and the reason for the pin. Never bump to 2.7 without wiring the external seal plugin.
+- **KMS seals are external plugins from 2.1.0 (OpenBao 2.7)**: `awskms`/`gcpckms` render a declarative `plugin "kms" "<seal>"` stanza with the official openbao-plugins OCI image pinned by index digest (`seal.aws.pluginImage` / `seal.gcp.pluginImage`, render fails without `@sha256:`), `plugin_auto_download = true`, `plugin_directory = /openbao/data/plugins`. First boot downloads it from `ghcr.io` (needs outbound HTTPS); later boots log `plugin is cached on disk, skipping download`. The volumeset allows exec. The static seal is built in and unchanged. Bumping the plugin = new digest in values (no image of ours).
 - **Do not switch `seal.type` after initialization** — the seal wraps existing data; changing modes needs an OpenBao seal migration, not a values change.
 - **Uninstall deletes the volumeset** (all stored secrets); the final snapshot (kept `retentionDuration`, 7 d) and, from 1.1.0, the daily ones are the only rollback for an accidental uninstall. A reinstall starts uninitialized.
 - Cosmetic log noise that is not a fault: `raft FSM db file has wider permissions than needed` (setgid volumeset dir), and single-node-raft drain churn (`unlocking HA lock failed: cannot find peer`, `Raft RPC layer closed`) during replica replacement.
@@ -65,3 +65,12 @@ Prerequisite secret (static mode), exact form:
 - Readiness drops `uninitcode=200`: a fresh server is not ready, so it takes no mesh or public traffic until `bao operator init` runs through `cpln workload exec`. New value `initialized: false`; `publicAccess.enabled: true` fails at render unless `initialized: true` (wizard rule mirrors it; a warning-severity rule warns against `initialized: true` on an install).
 - Major version: a public 1.x release must add `initialized: true` or its upgrade fails at render (safe failure). A private or initialized release is otherwise unaffected; a 1.x release that never initialized goes not ready.
 - E2E: a fresh 2.0.0 install cannot become ready without init, so CI needs a pre-ready exec step in the runner (see the PR); checks `uninitialized-not-ready` (before init the service address `{release}-openbao.{gvc}.cpln.local:8200/v1/sys/init` answers nothing for 120 s; after init it answers `{"initialized":true}`) and `reinit-refused` (second `PUT /v1/sys/init` → 400 `Vault is already initialized`). The public+uninitialized render refusal is a render gate, not an E2E row.
+
+## What 2.1.0 changed
+
+- OpenBao 2.6.1 → 2.7.4 (the 2.6 line ended at 2.6.6). Fixes the CRITICAL GHSA-rh46-vc3j-w2w3 (token creation) and GHSA-j6wc-jpvg-xfxq (RCE via raft snapshot-force) plus the 2026-12-17 batch fixed only in 2.7.4 (GHSA-6746-jjxj-w8mv ACL path canonicalization, GHSA-g232-fw5f-824v MySQL `allowAllFiles`, and mediums).
+- KMS modes install the seal plugin (above). Behaviour change: `awskms` now calls `DescribeKey` at seal setup, so a wrong key or policy crash-loops at boot (2.0.0 booted and failed at `bao operator init`); `gcpckms` already behaved that way.
+- `gcpckms` identity renders `bindings: []`: the API now rejects a `gcp` block with neither `bindings` nor `serviceAccount` (`"gcp" must contain at least one of [serviceAccount, bindings]`), which breaks `gcpckms` installs of 1.0.0-2.0.0 at apply. Stored as sent (drift clean).
+- Static mode renders byte-identical apart from the image; a 2.0.0 static release upgrades in place and auto-unseals with its data (E2E `data-survives-upgrade`). New E2E check `server-2-7`.
+- KMS modes were proven live up to the cloud API (no usable keys remained from earlier rounds): awskms plugin authenticated through the cloud account and got `NotFoundException` for a dummy key; gcpckms got `IAM_PERMISSION_DENIED … cloudkms.cryptoKeys.get` before the grant. A real KMS init/unseal and a 2.0.0 → 2.1.0 KMS-mode upgrade were not run.
+

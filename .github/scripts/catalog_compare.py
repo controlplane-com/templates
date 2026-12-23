@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates catalog-compare.json: templates grouped by engine (and databases by wire protocol), with the questions
-that decide between them.
+"""Generates catalog-compare.json: templates grouped by engine and by the protocol they speak, with the questions
+that decide between them, plus one cross-engine list of the options that survive losing a whole location.
 
 Every template whose catalog.yaml has `modes` contributes one option per mode. Options that share an `engine` form a
 group. For each decision field on which a group's options differ, the file lists one fixed question and which options
@@ -25,9 +25,9 @@ OUTPUT = ROOT / "catalog-compare.json"
 QUESTIONS = [
     {
         "field": "failover.acrossLocations",
-        "question": "Must the database keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
+        "question": "Must it keep serving when a whole location (cloud region) is lost, and must that happen without an operator?",
         "answers": {
-            "none": "No; one location is enough (or each location may be a separate database)",
+            "none": "No; one location is enough (or each location may be a separate copy)",
             "manual": "Yes, but an operator may promote a standby by hand",
             "automatic": "Yes, automatically",
             "n/a": "Not applicable",
@@ -57,7 +57,7 @@ QUESTIONS = [
     },
     {
         "field": "failover.withinLocation",
-        "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+        "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
         "answers": {
             "none": "Waiting for a restart is fine (minutes of downtime)",
             "manual": "An operator promotes a standby",
@@ -114,10 +114,12 @@ def build():
         for option in options:
             option["engine"] = entry["engine"]
         groups.setdefault(("engine", entry["engine"]), []).extend(options)
-        # Databases that speak the same wire protocol answer the same request ("distributed SQL with Postgres drivers")
-        if entry.get("category") == "database":
-            for protocol in entry.get("compatibleWith", []):
-                groups.setdefault(("protocol", protocol), []).extend(options)
+        # Templates that speak the same protocol answer the same request ("distributed SQL with Postgres drivers",
+        # "an S3 endpoint"), whatever their engine
+        for option in options:
+            option["category"] = entry.get("category")
+        for protocol in entry.get("compatibleWith", []):
+            groups.setdefault(("protocol", protocol), []).extend(options)
     result = []
     for kind, group in sorted(groups):
         options = groups[(kind, group)]
@@ -137,9 +139,19 @@ def build():
                 answers.append({"value": value, "answer": label, "options": ids})
             questions.append({"field": q["field"], "question": q["question"], "answers": answers})
         result.append({kind: group, "options": options, "decidingQuestions": questions})
+    # One cross-engine view for "keep working if a region goes down": engine groups never put tidb next to pgedge
+    seen, survives = set(), []
+    for options in groups.values():
+        for o in options:
+            if o["id"] in seen or o["failover"]["acrossLocations"] not in ("automatic", "manual"):
+                continue
+            seen.add(o["id"])
+            survives.append({k: o[k] for k in ("id", "engine", "category", "writeModel", "replication")}
+                            | {"acrossLocations": o["failover"]["acrossLocations"], "locations": o["locations"]})
+    survives.sort(key=lambda o: (o["category"] or "", o["id"]))
     return {
         "description": (
-            "Templates grouped by engine, and databases also by the wire protocol they speak (one group per protocol "
+            "Templates grouped by engine, and also by the protocol they speak (one group per protocol "
             "whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most "
             "decisive first, every question whose answer changes which option fits, and the options each answer "
             "leads to. Before recommending an option, ask the user each deciding question they have not already "
@@ -149,6 +161,15 @@ def build():
             "architecture block); resources are cpu cores and GiB, never prices."
         ),
         "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
+        "survivesLocationLoss": {
+            "description": (
+                "Every option, across engines and categories, that keeps serving after a whole location (cloud region) "
+                "is lost: acrossLocations automatic needs no operator, manual needs one to promote a standby. For a "
+                "region-outage request, consider every option of the requested category here, then ask what separates "
+                "them (write model, replication, protocol) before recommending one."
+            ),
+            "options": survives,
+        },
         "groups": result,
     }
 

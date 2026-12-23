@@ -120,9 +120,9 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20, scope: per GVC location}
     workloads:
-      - {role: mimir, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}
+      - {role: mimir, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}
   ha-cluster:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 3, memoryGiB: 6, minCpu: 1.5, minMemoryGiB: 3, storageGiB: 60, scope: per GVC location}
     workloads:
-      - {role: mimir, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}
+      - {role: mimir, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 20}}

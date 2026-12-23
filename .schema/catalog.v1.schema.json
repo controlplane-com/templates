@@ -465,6 +465,21 @@
                   }
                 }
               },
+              "public": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "default"
+                ],
+                "properties": {
+                  "default": {
+                    "type": "boolean"
+                  },
+                  "valuesPath": {
+                    "$ref": "#/$defs/knobPath"
+                  }
+                }
+              },
               "enabledBy": {
                 "type": "object",
                 "minProperties": 1,

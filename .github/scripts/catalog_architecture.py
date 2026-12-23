@@ -113,6 +113,9 @@ def shape(docs, template):
             if max(maxs) > min(mins):
                 entry["replicasPerLocation"]["max"] = max(maxs)
             entry["multiZone"] = {"default": bool((opts.get("multiZone") or {}).get("enabled", False))}
+            # open to the whole internet (0.0.0.0/0); a list of specific addresses is not public
+            cidrs = ((spec.get("firewallConfig") or {}).get("external") or {}).get("inboundAllowCIDR") or []
+            entry["public"] = {"default": "0.0.0.0/0" in cidrs}
             # internal: replicas summed over the listed locations (a count spread unevenly, 2/2/1, keeps min 1)
             entry["_total"] = sum(a.get("minScale", 1) for a in scales)
             entry["_local"] = bool(local)
@@ -162,6 +165,28 @@ def perturb(value, default=None):
     raise KnobError(f"cannot vary a {type(value).__name__} value {value!r}; knobs must be a boolean, an integer or a non-empty list")
 
 
+def public_switches(values, prefix=""):
+    """{dotted path: value that flips it} for every setting that can open or close a workload to the internet: a
+    boolean `publicAccess.enabled` (flipped), or an inbound/public CIDR or allowed-IP list or string (emptied when
+    it holds 0.0.0.0/0, else opened to 0.0.0.0/0)."""
+    out = {}
+    for key, value in (values or {}).items() if isinstance(values, dict) else []:
+        path = f"{prefix}{key}"
+        low = key.lower()
+        if key == "publicAccess" and isinstance(value, dict) and isinstance(value.get("enabled"), bool):
+            out[f"{path}.enabled"] = not value["enabled"]
+        elif (("cidr" in low and ("inbound" in low or "public" in low)) or low.startswith("allowedip")) \
+                and isinstance(value, (list, str)):
+            is_open = "0.0.0.0/0" in (value if isinstance(value, list) else value.split(","))
+            if isinstance(value, list):
+                out[path] = [] if is_open else ["0.0.0.0/0"]
+            else:
+                out[path] = "" if is_open else "0.0.0.0/0"
+        elif isinstance(value, dict):
+            out.update(public_switches(value, path + "."))
+    return out
+
+
 def generate(template, version_dir, entry):
     defaults = load_yaml(version_dir / "values.yaml") or {}
     knobs = entry.get("knobs", [])
@@ -198,6 +223,26 @@ def generate(template, version_dir, entry):
                 enabled_by[r] = {knob: current}
         full, _ = shape(render(version_dir, full_set), template)
         workloads = {**full, **base}
+        # 1b. the switch that makes each workload public or private: any boolean publicAccess.enabled in values.yaml
+        switches = public_switches(merged)
+        for path, new in switches.items():
+            for reference, ref_set in [(base, base_set)] + ([(full, full_set)] if full_set != base_set else []):
+                # alone first; a chart that ties switches together (a public console needs the public API) gets
+                # every switch flipped at once
+                for change in ({path: new}, switches):
+                    try:
+                        flipped, _ = shape(render(version_dir, {**ref_set, **change}), template)
+                        break
+                    except KnobError:
+                        flipped = None
+                if flipped is None:
+                    continue
+                for r, fields in reference.items():
+                    if "public" not in fields:
+                        continue
+                    # a switch that removes a public workload (a public-only console) also takes it off the internet
+                    if (flipped[r]["public"]["default"] != fields["public"]["default"]) if r in flipped else fields["public"]["default"]:
+                        workloads[r]["public"].setdefault("valuesPath", path)
         # 2. every knob must change something; record what it changes. Each knob is varied on the default render
         #    and on the render with every optional workload added, so a knob of an optional workload is seen too.
         references = [(base, base_set)] + ([(full, full_set)] if full_set != base_set else [])

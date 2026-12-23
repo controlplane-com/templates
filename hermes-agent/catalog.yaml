@@ -107,4 +107,4 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: hermes-agent, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: hermes-agent, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: publicAccess.enabled}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}

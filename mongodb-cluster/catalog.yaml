@@ -131,13 +131,13 @@ architecture:
     locations: {default: 1, valuesPath: locations}
     defaultTotal: {cpu: 3.2, memoryGiB: 6.25, minCpu: 3.2, minMemoryGiB: 6.25, storageGiB: 30, scope: 1 location}
     workloads:
-      - {role: mongo, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: mongo, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
       - {role: mongo-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
-      - {role: mongo-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
+      - {role: mongo-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
   three-locations:
     locations: {default: 3, valuesPath: locations}
     defaultTotal: {cpu: 3.6, memoryGiB: 6.75, minCpu: 3.6, minMemoryGiB: 6.75, storageGiB: 30, scope: all 3 locations}
     workloads:
-      - {role: mongo, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: mongo, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
       - {role: mongo-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
-      - {role: mongo-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
+      - {role: mongo-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}

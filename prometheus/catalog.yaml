@@ -124,4 +124,4 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 1.25, memoryGiB: 2.5, minCpu: 0.6, minMemoryGiB: 1.125, storageGiB: 20, scope: per GVC location}
     workloads:
-      - {role: prometheus, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1.25, memoryGiB: 2.5, minCpu: 0.6, minMemoryGiB: 1.125, storageGiB: 20}}
+      - {role: prometheus, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1.25, memoryGiB: 2.5, minCpu: 0.6, minMemoryGiB: 1.125, storageGiB: 20}}

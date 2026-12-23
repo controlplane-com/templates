@@ -111,5 +111,5 @@ architecture:
     locations: {default: 1}
     defaultTotal: {cpu: 1.5, memoryGiB: 2, minCpu: 0.4, minMemoryGiB: 0.75, storageGiB: 20, scope: 1 location}
     workloads:
-      - {role: maria, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.15, minMemoryGiB: 0.25, storageGiB: 10}}
-      - {role: wordpress, type: standard, replicasPerLocation: {default: 1, valuesPath: wordpress.replicas}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
+      - {role: maria, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.15, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: wordpress, type: standard, replicasPerLocation: {default: 1, valuesPath: wordpress.replicas}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}

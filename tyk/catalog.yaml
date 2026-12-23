@@ -111,6 +111,6 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 1.05, memoryGiB: 1.375, minCpu: 0.45, minMemoryGiB: 0.75, storageGiB: 50, scope: per GVC location}
     workloads:
-      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.redis.replicas}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}}
-      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}}
-      - {role: tyk-api-gateway, type: standard, replicasPerLocation: {default: 1, max: 3, valuesPath: autoscaling.minScale}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 0.05, memoryGiB: 0.125, minCpu: 0.05, minMemoryGiB: 0.125}}
+      - {role: redis, type: stateful, replicasPerLocation: {default: 2, valuesPath: redis.redis.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}}
+      - {role: sentinel, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 10}}
+      - {role: tyk-api-gateway, type: standard, replicasPerLocation: {default: 1, max: 3, valuesPath: autoscaling.minScale}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 0.05, memoryGiB: 0.125, minCpu: 0.05, minMemoryGiB: 0.125}}

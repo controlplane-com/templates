@@ -341,12 +341,13 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy ...'}
     defaultTotal: {cpu: 4.7, memoryGiB: 7.75, minCpu: 3.2, minMemoryGiB: 4.75, storageGiB: 60, scope: per GVC location}
     workloads:
-      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
       - {role: pgbouncer, ..., enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
 ```
 
 - `locations.default` is a count when the chart places workloads by `localOptions`, or `gvc` when it runs in every location of the GVC (each a separate copy).
 - `replicasPerLocation`, `multiZone`, `locations` carry the knob that changes them as `valuesPath`; a field without one is fixed.
+- `public` is true when the workload is open to the whole internet (`0.0.0.0/0` in its external inbound CIDRs); a list of specific addresses is not public. Its `valuesPath` is found, not declared: the generator flips every boolean `publicAccess.enabled` in `values.yaml`, and toggles every inbound/public CIDR or allowed-IP list between `0.0.0.0/0` and closed, and records the setting that changes the workload. A public workload with no `valuesPath` cannot be made private.
 - `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the block volume sets it mounts (each counted once, however many containers mount it). A `shared` volume set is one volume per location whatever the replica count, so it is left out of `perReplica` and added to `defaultTotal` once. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). A workload with a GPU gets `perReplica.gpu` (`count` and `model`, `custom` for a BYOK GPU resource), and `defaultTotal.gpu` counts the GPUs of the default install. These are resources, never prices: an agent with pricing applies its own rates.
 - `enabledBy` marks an optional workload and the values that add it; `enabledByDefault` says whether the default install has it.
 

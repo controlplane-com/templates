@@ -82,9 +82,9 @@ architecture:
     locations: {default: 1, valuesPath: additionalNodes}
     defaultTotal: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10, scope: 1 location}
     workloads:
-      - {role: qscs, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: qscs, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: publicCIDRs}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
   multi-node:
     locations: {default: 2}
     defaultTotal: {cpu: 1, memoryGiB: 1, minCpu: 1, minMemoryGiB: 1, storageGiB: 20, scope: all 2 locations}
     workloads:
-      - {role: qscs, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: qscs, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: publicCIDRs}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}

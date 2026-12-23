@@ -101,7 +101,6 @@ checks:
 
         e2e_celery()
         PY
-        sed -i 's/^        //' /opt/airflow/dags/e2e_celery.py
         SERVER=$(python3 -c 'import airflow; print(airflow.__version__)')
         tok=$(curl -sS -X POST "$B/auth/token" -H 'Content-Type: application/json' \
           -d '{"username":"{admin_user}","password":"{admin_password}"}' \

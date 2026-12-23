@@ -2,7 +2,7 @@
 # members, credentials in a prerequisite secret, default sizes. ProxySQL is on: it is the pooler most
 # multi-location installs put in front, and its image carries the MySQL client the checks use.
 #
-# Upgrade source: 2.2.0, the previous version. Customers on 1.x cannot upgrade in place (1.x creates its
+# Upgrade source: 2.2.1, the previous version. Customers on 1.x cannot upgrade in place (1.x creates its
 # own GVC and 2.0.0+ refuses that upgrade by design; the README moves the data to a new release).
 locations: [aws-us-east-1, aws-us-east-2, aws-us-west-2]
 timeoutSeconds: 1500

@@ -107,7 +107,7 @@ steps:
             message: The volume set capacity must be at least 10 GiB.
           - rule: oldSelf == null || oldSelf.volumeset.capacity == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
             paths: [volumeset.capacity]
-            message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.
+            message: Keep the capacity at or above the installed value. This value is the size at creation and does not resize an existing volume; grow one with `cpln volumeset expand`.
       - id: snapshots
         title: Volume snapshots
         description: >-
@@ -217,7 +217,7 @@ steps:
             widget: tags
             unique: true
             advanced: true
-            description: Extra scopes to request, such as groups. Leave it empty for the provider defaults.
+            description: Leave it empty to request openid, email and profile. A list replaces those three, so include them when you add another scope such as groups.
             item:
               type: string
           - path: oidc.groupsClaim

@@ -43,7 +43,7 @@ resources:
   minMemory: 128Mi
 
 volumeset:
-  capacity: 10                # GiB (minimum 10) — SQLite database and attachments
+  capacity: 10                # GiB (minimum 10), the size at creation — SQLite database and attachments
   snapshots:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
@@ -66,7 +66,7 @@ oidc:
   clientId: ""             # required when issuerUrl is set
   clientSecretName: ""     # opaque secret holding the client secret; "" = public client (PKCE only)
   displayName: ""          # label on the sign-in button, e.g. Company SSO
-  scopes: []               # extra scopes to request, e.g. [openid, email, profile, groups]
+  scopes: []               # [] = openid, email, profile; a list replaces those, e.g. [openid, email, profile, groups]
   groupsClaim: groups      # claim that lists the user's groups; nested paths work (realm_access.roles)
   allowedGroups: []        # when set, only members of these groups can sign in
   adminGroups: []          # when set, members become admins and non-members lose admin at each sign-in
@@ -161,9 +161,10 @@ The log line `paraph-start: restored the staged backup` confirms the swap. Once 
 
 - **Documents open at exactly one address**: the custom domain when set, else the `*.cpln.app` endpoint, else `privateUrl`. At any other address the page loads but documents do not open; with a custom domain that includes the `*.cpln.app` endpoint. An MCP client that sends an `Origin` header other than this address is refused.
 - **The admin secret is applied on every start.** To change the admin password (or reset a forgotten one), update the secret and run `cpln workload force-redeployment RELEASE_NAME-paraph --gvc GVC_NAME`. The same command applies a changed OIDC or SMTP secret. Changing `email` adds another admin account rather than renaming the first.
-- **Accounts come only from OIDC.** Paraph has no invitations, sign-up or password reset: without OIDC the admin is the only account (guests can still use share links). The provider must send `email_verified: true`, and the admin secret's address cannot also sign in through OIDC.
+- **Accounts come only from OIDC.** Paraph has no invitations, sign-up or password reset: without OIDC the admin is the only account (guests can still use share links). The provider must send `email_verified: true`, and the admin secret's address cannot also sign in through OIDC. Never set the admin secret's `email` to an address that has already signed in through OIDC: Paraph then stops at start-up until the secret is corrected and the workload redeployed.
 - **Single replica, no clustering.** Upstream supports exactly one instance, so every upgrade or restart is a short interruption; open editors reconnect by themselves.
-- **Turning on OIDC or SMTP with a new secret on a running release** can hold the new revision for up to about 10 minutes while the secret grant takes effect; a forced redeployment after about 5 minutes shortens the wait.
+- **Create an OIDC or SMTP secret before the upgrade that names it.** A revision that references a secret that does not exist yet waits until it does.
+- **Grow the volume with `cpln volumeset expand RELEASE_NAME-paraph-data --gvc GVC_NAME --new-size SIZE_GIB`.** `volumeset.capacity` is the size at creation; raising it on an upgrade does not resize the existing volume.
 - **A newer image can migrate the database one-way.** Take a snapshot before changing `image`: `cpln volumeset snapshot create RELEASE_NAME-paraph-data --gvc GVC_NAME --snapshot-name NAME`.
 
 ## Links

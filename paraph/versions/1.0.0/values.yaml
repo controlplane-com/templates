@@ -7,7 +7,7 @@ resources:
   minMemory: 128Mi
 
 volumeset:
-  capacity: 10 # GiB (minimum 10) — SQLite database and attachments
+  capacity: 10 # GiB (minimum 10), the size at creation — SQLite database and attachments
   snapshots:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
@@ -26,7 +26,7 @@ oidc:
   clientId: ""           # required when issuerUrl is set
   clientSecretName: ""   # opaque secret holding the client secret (e.g. my-paraph-oidc-secret); "" = public client (PKCE only)
   displayName: ""        # label on the sign-in button, e.g. Company SSO
-  scopes: []             # extra scopes to request, e.g. [openid, email, profile, groups]
+  scopes: []             # [] = openid, email, profile; a list replaces those, e.g. [openid, email, profile, groups]
   groupsClaim: groups    # claim that lists the user's groups; nested paths work (realm_access.roles)
   allowedGroups: []      # when set, only members of these groups can sign in
   adminGroups: []        # when set, members become admins and non-members lose admin at each sign-in

@@ -90,7 +90,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: one replica on one GPU; the platform restarts it and inference stops meanwhile
-    note: one NVIDIA T4 GPU (workload.containers.api.gpu; not in the totals); models and Open WebUI data live on one volume
+    note: one NVIDIA T4 GPU (workload.containers.api.gpu); models and Open WebUI data live on one volume
 backups:
   - method: volume-snapshot
     destinations: [platform]
@@ -104,6 +104,6 @@ knobs: []
 architecture:
   single-node:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
-    defaultTotal: {cpu: 6.5, memoryGiB: 10, minCpu: 6.5, minMemoryGiB: 10, storageGiB: 10, scope: per GVC location}
+    defaultTotal: {cpu: 6.5, memoryGiB: 10, minCpu: 6.5, minMemoryGiB: 10, storageGiB: 10, gpu: 1, scope: per GVC location}
     workloads:
-      - {role: ollama, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 6.5, memoryGiB: 10, minCpu: 6.5, minMemoryGiB: 10, storageGiB: 10}}
+      - {role: ollama, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 6.5, memoryGiB: 10, minCpu: 6.5, minMemoryGiB: 10, storageGiB: 10, gpu: {count: 1, model: t4}}}

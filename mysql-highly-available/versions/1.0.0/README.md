@@ -44,6 +44,8 @@ innodbBufferPoolSize: 768M # InnoDB cache per member; keep it near 40% of resour
 multiZone: false # spread members across availability zones; never turn it off once it has been on
 ```
 
+With `multiZone` on, the Console shows each member's zone on the workload's deployments, when the location has more than one zone.
+
 ### Credentials, storage and access
 
 ```yaml
@@ -148,6 +150,8 @@ replica-0 restores the newest full backup that finished before `targetTime` and 
 | Application login | `username` / `password` / `database` from `credentialsSecretName` |
 | Admin login | `root` with the password from `rootPasswordSecretName` |
 | From your machine | `cpln port-forward RELEASE-mysql-ha-router 3306:3306 --gvc GVC`, then `mysql -h 127.0.0.1 -P 3306 -u appuser -p` |
+
+MySQL 9 signs in with `caching_sha2_password`, so a client's first login needs TLS or the server's RSA public key. The Control Plane mesh already encrypts the connection, and Router serves TLS with a self-signed certificate. No certificate or secret is needed: in your driver, turn on TLS without certificate verification (Node.js mysql2: `ssl: { rejectUnauthorized: false }`) or allow public-key retrieval (JDBC: `allowPublicKeyRetrieval=true`). The `mysql` client uses TLS by default.
 
 ## Important Notes
 

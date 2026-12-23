@@ -1,10 +1,10 @@
 {{- include "mysql-ha.validate" . -}}
 {{- define "mysql-ha.routerScript" -}}
 LOC=${CPLN_LOCATION##*/}
+last_log=0
 while true; do
   for j in $(seq 0 $((REPLICAS - 1))); do
     h="replica-$j.${MEMBER_WORKLOAD}.${LOC}.${CPLN_GVC}.cpln.local"
-    echo "[mysql-ha-router] bootstrapping against $h"
     rm -rf /tmp/mysqlrouter
     # bootstrap reads the password twice: for its own connection, then for the keyring
     if printf '%s\n%s\n' "$ROUTER_PASSWORD" "$ROUTER_PASSWORD" | mysqlrouter --bootstrap "mysqlrouter@$h:3306" \
@@ -15,8 +15,13 @@ while true; do
       echo "[mysql-ha-router] bootstrapped against $h; read/write on 3306, read-only on 3307"
       exec mysqlrouter -c /tmp/mysqlrouter/mysqlrouter.conf
     fi
-    tail -n 2 /tmp/bootstrap.log
   done
+  # Normal while the cluster forms and the platform admits this workload: one line every 30 s.
+  now=$(date +%s)
+  if [ $((now - last_log)) -ge 30 ]; then
+    last_log=$now
+    echo "[mysql-ha-router] waiting for the cluster (last attempt: $(grep -v 'enter MySQL password' /tmp/bootstrap.log | grep -m1 -oE 'Error.*' | cut -c1-200))"
+  fi
   sleep 5
 done
 {{- end }}

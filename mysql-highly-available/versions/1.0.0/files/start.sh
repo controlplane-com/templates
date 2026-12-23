@@ -52,8 +52,8 @@ if ! [[ "$IDX" =~ ^[0-9]+$ ]] || [ "$IDX" -ge "$N" ]; then
   hold "mysql-ha: replica index $IDX is not below replicas=$N; this replica should not exist"
 fi
 
-mkdir -p "$RUN" "$BASE"
-chown mysql:mysql "$RUN" "$BASE"
+mkdir -p "$RUN" "$BASE" "$BASE/tmp"
+chown mysql:mysql "$RUN" "$BASE" "$BASE/tmp"
 # State directories the backup container (another uid in the mysql group) writes into.
 mkdir -p "$STATE"; chown mysql:mysql "$STATE"; chmod 2770 "$STATE"
 umask 077
@@ -192,6 +192,8 @@ plugin_load_add=group_replication.so;mysql_clone.so;auth_socket.so
 disabled_storage_engines=MyISAM,BLACKHOLE,FEDERATED,ARCHIVE,MEMORY
 sql_generate_invisible_primary_key=ON
 binlog_expire_logs_seconds=259200
+# sort files of big queries and ALTER TABLE rebuilds go on the volume, not the container's small disk
+tmpdir=$BASE/tmp
 innodb_buffer_pool_size=${INNODB_BUFFER_POOL_SIZE:-768M}
 loose-group_replication_message_cache_size=268435456
 # AdminAPI persists ON once the member is in a cluster (mysqld-auto.cnf wins over this file)
@@ -270,6 +272,11 @@ reconcile() {
     esac
     # Not in a group: a not-ready replica is unreachable, so stay "ready" while the group forms.
     touch /tmp/mysql-ha-ready-anyway
+    # The group connects back to this member through its own address, which works only once the
+    # platform sees this replica as ready (above); peers learn that some seconds later. So a join
+    # waits 30 s from the moment mysqld answers here ($SELF is pinned to this pod in /etc/hosts):
+    # a join the group cannot complete stalls writes until it times out.
+    if rq "$SELF" "SELECT 1" >/dev/null; then [ "$reach_since" = 0 ] && reach_since=$(date +%s); else reach_since=0; fi
     if [ "$(sq "SELECT COUNT(*) FROM performance_schema.clone_status WHERE STATE='In Progress'")" = 1 ]; then continue; fi
     local prim="" reach=0 peers_meta=0 lower_pending=0 j h r p
     for j in $(seq 0 $((N - 1))); do
@@ -286,17 +293,10 @@ reconcile() {
       [ -n "$p" ] && prim=$p
     done
     if [ -n "$prim" ]; then
-      # The group connects back to this member through its own address, which works only once
-      # the platform sees this replica as ready (ready-anyway, above): wait for that first.
-      # Peers learn that this replica is ready some seconds after it is. $SELF is pinned to this
-      # pod in /etc/hosts, so this is in effect a 30 s settle timer after mysqld answers: a join
-      # the group cannot complete stalls writes until it times out.
-      if ! rq "$SELF" "SELECT 1" >/dev/null; then reach_since=0; continue; fi
-      [ "$reach_since" = 0 ] && reach_since=$(date +%s)
-      [ $(($(date +%s) - reach_since)) -ge 30 ] || continue
+      [ "$reach_since" != 0 ] && [ $(($(date +%s) - reach_since)) -ge 30 ] || continue
       [ $(($(date +%s) - last_add)) -lt "$retry" ] && continue
       last_add=$(date +%s)
-      local inmeta metauuid myuuid
+      local inmeta metauuid myuuid out
       inmeta=$(rq "$prim" "SELECT COUNT(*) FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
       [ -n "$inmeta" ] || continue   # the primary did not answer (it may be stopping): never guess
       metauuid=$(rq "$prim" "SELECT mysql_server_uuid FROM mysql_innodb_cluster_metadata.instances WHERE address='${SELF}:3306'")
@@ -317,7 +317,10 @@ reconcile() {
         last_add=0; continue
       else
         log "joining the cluster by clone via $prim"
-        shell "$prim" "dba.getCluster().addInstance($(inst "$SELF"),{recoveryMethod:'clone',recoveryProgress:0})" | tail -5
+        out=$(shell "$prim" "dba.getCluster().addInstance($(inst "$SELF"),{recoveryMethod:'clone',recoveryProgress:0})")
+        printf '%s\n' "$out" | tail -5
+        # Another member's join still holds the cluster lock (its clone restart): try again shortly.
+        if printf '%s' "$out" | grep -q 'MYSQLSH 51500'; then retry=10; log "another member is still joining; retrying in 10 s"; fi
       fi
       continue
     fi

@@ -86,7 +86,7 @@ codeExecution:
     timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
     memoryMb: 256               # per run (128 or more)
     maxConcurrent: 6            # runs at once (1-500); they share the worker's memory
-    scaleToZeroDelay: 900       # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
+    scaleToZeroDelay: 900       # idle seconds before the worker sleeps (30-3600); the first run after it waits a few seconds
     worker:
       cpu: 1000m
       memory: 2Gi

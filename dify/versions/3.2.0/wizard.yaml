@@ -737,7 +737,7 @@ steps:
             max: 3600
             advanced: true
             suggestions: [300, 900, 3600]
-            description: The worker is billed while awake; the first run after it sleeps waits about 30 seconds.
+            description: The worker is billed while awake; the first run after it sleeps waits a few seconds.
           - path: codeExecution.controlPlaneSandbox.worker
             type: resources
             label: Worker resources

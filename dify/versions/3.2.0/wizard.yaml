@@ -697,11 +697,12 @@ steps:
           - path: codeExecution.controlPlaneSandbox.nodeImage
             type: string
             label: JavaScript image
-            suggestions: ["//image/node:20-bookworm-slim"]
+            suggestions: ["node:20-bookworm-slim", "//image/node:20-bookworm-slim"]
             description: >-
-              The Node.js image JavaScript Code nodes run in. With network access Closed it must be in your org's
-              registry (`//image/NAME:TAG`): copy `node:20-bookworm-slim` there once with the commands in the README.
-              Use a Debian-based image; Alpine images do not start. Empty refuses JavaScript Code nodes.
+              The Node.js image JavaScript Code nodes run in. With network access Open, `node:20-bookworm-slim` works
+              as is. With network access Closed it must be in your org's registry (`//image/NAME:TAG`), and today the
+              relay's identity also needs `pull` on all images in the org (see the README). Use a Debian-based image;
+              Alpine images do not start. Empty refuses JavaScript Code nodes.
           - type: note
             severity: warning
             when: self.codeExecution.controlPlaneSandbox.nodeImage == ''

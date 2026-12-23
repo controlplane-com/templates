@@ -130,7 +130,7 @@ def create_session(image):
             continue
         hint = ""
         if status == 403 and "pull" in text:
-            hint = " (the relay needs pull on codeExecution.controlPlaneSandbox.nodeImage; the chart grants it for //image/ images, allow a minute after install)"
+            hint = " (the relay identity needs pull on codeExecution.controlPlaneSandbox.nodeImage; the platform honours only a pull grant on all org images today, see the README, Control Plane sandbox)"
         elif status in (401, 403):
             hint = " (the relay's identity needs connect and view on the sandbox worker; the chart's policy grants them, allow a minute after install)"
         elif status == 429:

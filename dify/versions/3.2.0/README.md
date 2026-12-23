@@ -110,7 +110,7 @@ codeExecution:
     identity: ""                # an identity in the sandbox GVC that sandboxed code runs as; "" = one the template creates, with no access
     runtime: runsc              # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
     egress: closed              # closed (no network from code) or open (internet access from code)
-    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (below); "" = JavaScript is refused
+    nodeImage: ""               # image for JavaScript Code nodes: node:20-bookworm-slim with egress open, or an org-registry image (below); "" = JavaScript is refused
     timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
     memoryMb: 256               # per run (128 or more)
     maxConcurrent: 6            # runs at once (1-500); they share the worker's memory
@@ -125,7 +125,9 @@ cpln rest get /org/ORG_NAME/gvc/-sandbox
 
 **Python, Template Transform and Jinja2 work with nothing else to set up.** Python runs the worker's Python 3.11 with its standard library, plus the Jinja2 that ships with Dify for templates. `requests` and `httpx` are not available; with `egress: open`, use `urllib.request`.
 
-**JavaScript needs a Node.js image in your org's registry.** With `egress: closed` the worker can pull images only from your org's own registry. Copy `node:20-bookworm-slim` there once (Docker required), then set `nodeImage: //image/node:20-bookworm-slim`:
+**JavaScript needs a Node.js image.** The simplest setup is `egress: open` with a public image: set `nodeImage: node:20-bookworm-slim`. Use a Debian-based image: Alpine images do not start. Until `nodeImage` is set, a JavaScript Code node fails with a message pointing here.
+
+With `egress: closed` the worker can pull images only from your org's own registry. Copy `node:20-bookworm-slim` there once (Docker required) and set `nodeImage: //image/node:20-bookworm-slim`:
 
 ```bash
 cpln image docker-login --org ORG_NAME
@@ -134,7 +136,7 @@ docker tag node:20-bookworm-slim ORG_NAME.registry.cpln.io/node:20-bookworm-slim
 docker push ORG_NAME.registry.cpln.io/node:20-bookworm-slim
 ```
 
-With `egress: open`, `nodeImage` can also be a public image such as `node:20-bookworm-slim`. Use a Debian-based image: Alpine images do not start. Until `nodeImage` is set, a JavaScript Code node fails with a message pointing here.
+The template grants the relay's identity (`RELEASE_NAME-dify-sandbox-identity`) `pull` on that one image. The platform does not yet honour a grant on a single image when it starts a sandbox session, so JavaScript runs fail with a `pull` permission error until it does. Python, Template Transform and Jinja2 are not affected. To run JavaScript with egress closed today, grant that identity `pull` on all images in the org; it can then read every private image in your org's registry.
 
 **Scoping what sandboxed code can reach.** By default the template creates an identity for the worker with no access. To let code use a cloud resource, such as reading one bucket, create an identity in the sandbox GVC, give it exactly that access, and name it in `identity`. The template never changes that identity, and uninstalling leaves it in place.
 

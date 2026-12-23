@@ -101,6 +101,7 @@ targetLinks:
 {{- if hasPrefix "//image/" (toString $s.nodeImage) }}
 ---
 # Opening a session on an image from the org's registry needs pull on that image; only the JavaScript image.
+# The platform does not yet honour this single-image grant for sessions (README); kept so it works once it does.
 kind: policy
 name: {{ include "dify.sandboxWorker.imagePolicy.name" . }}
 description: Dify relay may start JavaScript sessions on its Node.js image

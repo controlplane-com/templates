@@ -111,7 +111,7 @@ prerequisites:
     valuesPath: codeExecution.controlPlaneSandbox.nodeImage
     required: false
     when: JavaScript Code nodes run in the Control Plane sandbox
-    description: node:20-bookworm-slim copied once into the org's own registry (docker pull, tag, push), so JavaScript runs with egress closed.
+    description: A Node.js image for JavaScript Code nodes; node:20-bookworm-slim with egress open, or a copy in the org's own registry with egress closed (the relay identity then needs pull on all org images).
   - kind: domain
     valuesPath: dify.publicUrl
     required: false

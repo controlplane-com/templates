@@ -82,7 +82,7 @@ codeExecution:
     identity: ""                # an identity in the sandbox GVC that sandboxed code runs as; "" = one the template creates, with no access
     runtime: runsc              # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
     egress: closed              # closed (no network from code) or open (internet access from code)
-    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (README); "" = JavaScript is refused
+    nodeImage: ""               # image for JavaScript Code nodes: node:20-bookworm-slim with egress open, or an org-registry image (README); "" = JavaScript is refused
     timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
     memoryMb: 256               # per run (128 or more)
     maxConcurrent: 6            # runs at once (1-500); they share the worker's memory

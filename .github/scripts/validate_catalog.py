@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / ".schema" / "catalog.v1.schema.json"
 # Templates not yet given engine/modes/knobs/architecture (work item 5964). Remove a name when its entry gains them;
 # never add one: every new template needs the fields.
-ARCHITECTURE_PENDING = ROOT / ".schema" / "catalog-architecture-pending.txt"
 ARCHITECTURE_FIELDS = ("engine", "modes", "backups", "architecture")
 
 
@@ -111,23 +110,11 @@ def main(only):
         elif target in entries and target not in public:
             fail(name, f"{where}: '{target}' is internal and never shown to users")
 
-    pending = set()
-    if ARCHITECTURE_PENDING.exists():
-        pending = {line.strip() for line in ARCHITECTURE_PENDING.read_text(encoding="utf-8").splitlines()
-                   if line.strip() and not line.startswith("#")}
-    for name in sorted(pending - public):
-        fail(name, f"{ARCHITECTURE_PENDING.relative_to(ROOT)} lists it, but it is not a public template; remove the line")
-
     for name in sorted(public):
         entry = entries[name]
-        has = [f for f in ARCHITECTURE_FIELDS if f in entry]
-        if name in pending:
-            if has:
-                fail(name, f"has {', '.join(has)}; remove it from {ARCHITECTURE_PENDING.relative_to(ROOT)}")
-        else:
-            for field in ARCHITECTURE_FIELDS:
-                if field not in entry:
-                    fail(name, f"{field}: required (CATALOG_AUTHORING.md, section 3)")
+        for field in ARCHITECTURE_FIELDS:
+            if field not in entry:
+                fail(name, f"{field}: required (CATALOG_AUTHORING.md, section 3)")
         modes = [m["name"] for m in entry.get("modes", [])]
         if len(set(modes)) != len(modes):
             fail(name, "modes: names must be unique")

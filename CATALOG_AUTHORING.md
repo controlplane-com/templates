@@ -171,7 +171,7 @@ Search never returns an internal template. Where it appears in the catalog still
 | `knobs` | no | up to 12 values paths that change the architecture (§3.1) |
 | `architecture` | yes* | **generated**, never written by hand (§3.2) |
 
-\* Required for every public template except those still listed in `.schema/catalog-architecture-pending.txt` (the backfill of work item 5964). A new template is never added to that list.
+\* Required for every public template.
 
 ### `title`
 
@@ -510,8 +510,6 @@ python3 .github/scripts/catalog_architecture.py --check  # what CI runs: exit 1 
 python3 .github/scripts/catalog_compare.py --check
 ```
 
-When you add the fields to a template that is still listed in `.schema/catalog-architecture-pending.txt`, delete its line.
-
 Start the file with `# yaml-language-server: $schema=../.schema/catalog.v1.schema.json` and editors with the YAML language server validate it as you type.
 
 CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull request. It checks every template, because entries reference each other:
@@ -520,7 +518,7 @@ CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull
 - every template reference (`family`, `pickInsteadIf`, `related`) exists, is not internal, and is not the template itself; a `family` points at the family's default member;
 - no `alternativeTo` entry is a template name;
 - every `valuesPath` exists in the latest `values.yaml`.
-- every public template not in `.schema/catalog-architecture-pending.txt` has `engine`, `modes`, `backups` and `architecture`, and every listed one has none of them;
+- every public template has `engine`, `modes`, `backups` and `architecture`;
 - `architecture` has one shape per mode, in mode order, and is what the generator produces (it re-renders and proves every knob);
 - `catalog-compare.json` is current.
 

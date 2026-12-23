@@ -177,6 +177,7 @@ External clients use `https://` (the platform edge terminates TLS); same-GVC cli
 
 ## Important Notes
 
+- **New `gcpckms` installs of this version fail**: the Control Plane API now rejects its identity (`"gcp" must contain at least one of [serviceAccount, bindings]`). Install openbao 2.1.0 or later for `gcpckms`.
 - **Static mode: the unseal-key secret must exist before install and is WRITE-ONCE** — a missing secret wedges the deployment; a lost or changed key makes all stored data unrecoverable. Back the key up securely.
 - **Do not switch `seal.type` after initialization** — the seal wraps the existing data; changing modes requires an OpenBao seal migration, not a values change.
 - **`gcpckms` needs its key grant applied after install** (see the setup steps) — the workload crash-loops on `cloudkms.cryptoKeys.get` until then, and `cpln identity get {release}-openbao-identity --gvc {gvc} -o json` shows `status.gcp.usable` for diagnosis.

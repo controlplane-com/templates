@@ -93,6 +93,15 @@ steps:
             suggestions: [10, 20, 50, 100]
             docs: "/reference/volumeset#capacity-and-billing"
           - type: note
+            when: context.mode == 'upgrade'
+            textExpression: >-
+              'This is the size at creation: raising it here does not resize the existing volume. Grow it with `cpln volumeset expand ' +
+              context.releaseName + '-paraph-data --gvc ' +
+              (context.gvc != null ? context.gvc : 'GVC_NAME') + ' --new-size SIZE_GIB`.'
+            text: >-
+              This is the size at creation: raising it here does not resize the existing volume. Grow it with
+              `cpln volumeset expand RELEASE_NAME-paraph-data --gvc GVC_NAME --new-size SIZE_GIB`.
+          - type: note
             textExpression: >-
               'Take a manual snapshot before a risky change, such as a new image: `cpln volumeset snapshot create ' +
               context.releaseName + '-paraph-data --gvc ' +
@@ -143,10 +152,11 @@ steps:
               empty string ("") to turn them off.
 
   - id: signin
-    title: Sign-in
+    title: Sign-in and email
     description: >-
-      How people other than the admin get an account. Paraph has no invitations, sign-up or password
-      reset: accounts are created the first time someone signs in through your OIDC provider.
+      How people other than the admin get an account, and whether Paraph sends email. Paraph has no
+      invitations, sign-up or password reset: accounts are created the first time someone signs in
+      through your OIDC provider. Email carries notifications for mentions and review requests.
     sections:
       - fields:
           - id: oidcMode
@@ -155,6 +165,9 @@ steps:
             label: Single sign-on (OIDC)
             widget: segmented
             required: true
+            description: >-
+              Off: the admin is the only account, and guests can still use share links. Choosing Off
+              clears the issuer, client, client secret and group answers.
             init: "self.oidc.issuerUrl == null || self.oidc.issuerUrl.trim() == '' ? 'off' : 'on'"
             options:
               - value: "off"
@@ -180,8 +193,9 @@ steps:
           - type: note
             text: >-
               Register a client at your provider with the redirect URI
-              `ADDRESS/api/v1/auth/oidc/callback`, where ADDRESS is the address Paraph is opened at (the
-              custom domain, else the *.cpln.app endpoint). The provider must send a verified email
+              `ADDRESS/api/v1/auth/oidc/callback`, where ADDRESS is the address Paraph is opened at: the
+              custom domain if you set one in the Access step, else the *.cpln.app endpoint, which you
+              read after the install and then add at your provider. The provider must send a verified email
               (`email_verified: true`), and the admin secret's address cannot also sign in through OIDC.
           - path: oidc.issuerUrl
             type: string
@@ -230,7 +244,7 @@ steps:
             label: Allowed groups
             widget: tags
             unique: true
-            description: When set, only members of these groups can sign in.
+            description: When set, only members of these groups can sign in. Your provider must send the groups claim, which often needs a `groups` scope (Advanced).
             item:
               type: string
           - path: oidc.adminGroups
@@ -248,6 +262,9 @@ steps:
             advanced: true
             description: Update the membership of teams bound to provider groups at each sign-in.
         rules:
+          - rule: ui.oidcMode != 'on' || self.oidc.issuerUrl.trim() != ''
+            paths: [oidc.issuerUrl]
+            message: Enter the issuer URL, or choose Off above.
           - rule: >-
               self.oidc.issuerUrl.trim() == '' ||
               self.oidc.issuerUrl.trim().matches('^https?://[^\\s]+$')
@@ -280,12 +297,6 @@ steps:
             mirrors: paraph.validateOidc
             paths: [oidc.adminGroups]
             message: Enter one group per entry, with no commas and no empty entries.
-
-  - id: email
-    title: Email
-    description: >-
-      Optional email notifications for mentions and review requests, sent through your SMTP relay.
-    sections:
       - fields:
           - id: emailMode
             virtual: true
@@ -293,6 +304,9 @@ steps:
             label: Email notifications
             widget: segmented
             required: true
+            description: >-
+              Off: Paraph sends no email, and notifications still show inside Paraph. Choosing Off clears
+              the SMTP host and login secret.
             init: "self.smtp.host == null || self.smtp.host.trim() == '' ? 'off' : 'on'"
             options:
               - value: "off"
@@ -345,7 +359,6 @@ steps:
             description: >-
               A dictionary secret with `username` and `password`. Leave it empty for a relay that needs no
               login.
-            docs: "#prerequisites"
             ref:
               kind: secret
               format: name
@@ -356,6 +369,9 @@ steps:
               create:
                 suggestName: "context.releaseName + '-paraph-smtp'"
         rules:
+          - rule: ui.emailMode != 'on' || self.smtp.host.trim() != ''
+            paths: [smtp.host]
+            message: Enter the SMTP host, or choose Off above.
           - rule: self.smtp.host.trim() == '' || self.smtp.from != ''
             mirrors: paraph.validateSmtp
             paths: [smtp.from]
@@ -428,6 +444,10 @@ steps:
             message: >-
               Use an address such as http://localhost:8080: http:// or https://, a host and an optional
               port, with no path.
+          - rule: self.customDomain == '' || self.publicAccess.enabled
+            mirrors: paraph.validate
+            paths: [publicAccess.enabled]
+            message: A custom domain routes public traffic to Paraph. Turn on the public endpoint, or clear the custom domain.
       - title: Custom domain
         docs: "#custom-domain"
         when: self.publicAccess.enabled
@@ -436,8 +456,8 @@ steps:
             text: >-
               Optional: your own hostname for Paraph. It becomes the one address documents open at, so the
               *.cpln.app endpoint stops opening them. The domain must be registered with Control Plane, and
-              the hostname needs a CNAME to the GVC's endpoint; see the README. The platform issues the
-              TLS certificate.
+              the hostname needs a CNAME to `GVC_ALIAS.cpln.app` (`cpln gvc get GVC_NAME -o yaml` shows the
+              alias). The platform issues the TLS certificate; check it with `cpln domain get HOSTNAME`.
           - path: customDomain
             type: string
             label: Custom domain
@@ -450,12 +470,6 @@ steps:
             mirrors: paraph.validate
             paths: [customDomain]
             message: Use a bare lowercase hostname such as docs.example.com, with no scheme, path or port.
-      - fields: []
-        rules:
-          - rule: self.customDomain == '' || self.publicAccess.enabled
-            mirrors: paraph.validate
-            paths: [publicAccess.enabled]
-            message: A custom domain routes public traffic to Paraph. Turn on the public endpoint, or clear the custom domain.
       - title: Internal access
         docs: "#connecting"
         fields:

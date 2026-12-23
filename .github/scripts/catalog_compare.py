@@ -97,6 +97,8 @@ def options_of(name, entry):
             "locations": "one per GVC location (separate copies)" if locations == "gvc" else locations,
             "pointInTimeRestore": any(b["pointInTimeRestore"] for b in entry.get("backups", [])),
             "backupDestinations": sorted({d for b in entry.get("backups", []) for d in b["destinations"]}),
+            "publicByDefault": sorted(w["role"] for w in shape["workloads"]
+                                      if (w.get("public") or {}).get("default") and w.get("enabledByDefault", True)),
             "defaultTotal": shape["defaultTotal"],
         })
     return out
@@ -158,7 +160,9 @@ def build():
             "answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources."
             " When sizing, say these are the template's defaults, not a load-tested production size, and name the "
             "setting that scales each workload (the valuesPath on its replicasPerLocation in the template's "
-            "architecture block); resources are cpu cores and GiB, never prices."
+            "architecture block); resources are cpu cores and GiB, never prices. publicByDefault names the workloads reachable from the internet "
+            "on a default install; the template's architecture block gives each workload's public.valuesPath, the setting "
+            "that changes it (none means it cannot be made private)."
         ),
         "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
         "survivesLocationLoss": {

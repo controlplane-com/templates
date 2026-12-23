@@ -113,6 +113,8 @@ def shape(docs, template):
             if max(maxs) > min(mins):
                 entry["replicasPerLocation"]["max"] = max(maxs)
             entry["multiZone"] = {"default": bool((opts.get("multiZone") or {}).get("enabled", False))}
+            # reachable from outside the GVC: any external inbound CIDR (0.0.0.0/0 for a public endpoint)
+            entry["public"] = {"default": bool(((spec.get("firewallConfig") or {}).get("external") or {}).get("inboundAllowCIDR"))}
             # internal: replicas summed over the listed locations (a count spread unevenly, 2/2/1, keeps min 1)
             entry["_total"] = sum(a.get("minScale", 1) for a in scales)
             entry["_local"] = bool(local)
@@ -162,6 +164,22 @@ def perturb(value, default=None):
     raise KnobError(f"cannot vary a {type(value).__name__} value {value!r}; knobs must be a boolean, an integer or a non-empty list")
 
 
+def public_switches(values, prefix=""):
+    """{dotted path: value that flips it} for every setting that can open or close a workload to the internet: a
+    boolean `publicAccess.enabled` (flipped), or a non-empty inbound/public CIDR list or string (emptied)."""
+    out = {}
+    for key, value in (values or {}).items() if isinstance(values, dict) else []:
+        path = f"{prefix}{key}"
+        low = key.lower()
+        if key == "publicAccess" and isinstance(value, dict) and isinstance(value.get("enabled"), bool):
+            out[f"{path}.enabled"] = not value["enabled"]
+        elif "cidr" in low and ("inbound" in low or "public" in low) and value and isinstance(value, (list, str)):
+            out[path] = [] if isinstance(value, list) else ""
+        elif isinstance(value, dict):
+            out.update(public_switches(value, path + "."))
+    return out
+
+
 def generate(template, version_dir, entry):
     defaults = load_yaml(version_dir / "values.yaml") or {}
     knobs = entry.get("knobs", [])
@@ -198,6 +216,26 @@ def generate(template, version_dir, entry):
                 enabled_by[r] = {knob: current}
         full, _ = shape(render(version_dir, full_set), template)
         workloads = {**full, **base}
+        # 1b. the switch that makes each workload public or private: any boolean publicAccess.enabled in values.yaml
+        switches = public_switches(merged)
+        for path, new in switches.items():
+            for reference, ref_set in [(base, base_set)] + ([(full, full_set)] if full_set != base_set else []):
+                # alone first; a chart that ties switches together (a public console needs the public API) gets
+                # every switch flipped at once
+                for change in ({path: new}, switches):
+                    try:
+                        flipped, _ = shape(render(version_dir, {**ref_set, **change}), template)
+                        break
+                    except KnobError:
+                        flipped = None
+                if flipped is None:
+                    continue
+                for r, fields in reference.items():
+                    if "public" not in fields:
+                        continue
+                    # a switch that removes a public workload (a public-only console) also takes it off the internet
+                    if (flipped[r]["public"]["default"] != fields["public"]["default"]) if r in flipped else fields["public"]["default"]:
+                        workloads[r]["public"].setdefault("valuesPath", path)
         # 2. every knob must change something; record what it changes. Each knob is varied on the default render
         #    and on the render with every optional workload added, so a knob of an optional workload is seen too.
         references = [(base, base_set)] + ([(full, full_set)] if full_set != base_set else [])

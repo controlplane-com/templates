@@ -58,7 +58,9 @@ admin:
 
 ### Single sign-on (OIDC)
 
-Register a client at your provider with the redirect URI `ADDRESS/api/v1/auth/oidc/callback`, where `ADDRESS` is the address Paraph is opened at (see Connecting). People get an account the first time they sign in.
+Register a client at your provider with the redirect URI `ADDRESS/api/v1/auth/oidc/callback`, where `ADDRESS` is the address Paraph is opened at (see Connecting); after adding a custom domain, register the callback for that address too. People get an account the first time they sign in, so a document can be shared with someone only after their first sign-in.
+
+Group settings need the provider to send the claim in the ID token: with Keycloak, add a Group Membership mapper (claim `groups`) and request the `groups` scope; with Logto, use `scopes: [openid, email, profile, roles]` and `groupsClaim: roles`.
 
 ```yaml
 oidc:
@@ -162,6 +164,7 @@ The log line `paraph-start: restored the staged backup` confirms the swap. Once 
 - **Documents open at exactly one address**: the custom domain when set, else the `*.cpln.app` endpoint, else `privateUrl`. At any other address the page loads but documents do not open; with a custom domain that includes the `*.cpln.app` endpoint. An MCP client that sends an `Origin` header other than this address is refused.
 - **The admin secret is applied on every start.** To change the admin password (or reset a forgotten one), update the secret and run `cpln workload force-redeployment RELEASE_NAME-paraph --gvc GVC_NAME`. The same command applies a changed OIDC or SMTP secret. Changing `email` adds another admin account rather than renaming the first.
 - **Accounts come only from OIDC.** Paraph has no invitations, sign-up or password reset: without OIDC the admin is the only account (guests can still use share links). The provider must send `email_verified: true`, and the admin secret's address cannot also sign in through OIDC. Never set the admin secret's `email` to an address that has already signed in through OIDC: Paraph then stops at start-up until the secret is corrected and the workload redeployed.
+- **Disabling a user at the provider does not end their Paraph session.** It stops the next sign-in only; also revoke the user's sessions in Paraph under Admin → Users & Sessions. A change to `adminGroups` membership likewise applies at the next sign-in.
 - **Single replica, no clustering.** Upstream supports exactly one instance, so every upgrade or restart is a short interruption; open editors reconnect by themselves.
 - **Create an OIDC or SMTP secret before the upgrade that names it.** A revision that references a secret that does not exist yet waits until it does.
 - **Grow the volume with `cpln volumeset expand RELEASE_NAME-paraph-data --gvc GVC_NAME --new-size SIZE_GIB`.** `volumeset.capacity` is the size at creation; raising it on an upgrade does not resize the existing volume.

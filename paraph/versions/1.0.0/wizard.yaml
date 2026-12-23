@@ -447,7 +447,7 @@ steps:
           - rule: self.customDomain == '' || self.publicAccess.enabled
             mirrors: paraph.validate
             paths: [publicAccess.enabled]
-            message: A custom domain routes public traffic to Paraph. Turn on the public endpoint, or clear the custom domain.
+            message: A custom domain routes public traffic to Paraph. Turn on the public endpoint; to remove the custom domain, turn it on and clear the field first.
       - title: Custom domain
         docs: "#custom-domain"
         when: self.publicAccess.enabled

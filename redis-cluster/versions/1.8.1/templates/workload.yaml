@@ -96,9 +96,9 @@ spec:
     replicaDirect: true
   rolloutOptions:
     maxSurgeReplicas: 25%
-    maxUnavailableReplicas: "1"
     minReadySeconds: 0
     scalingPolicy: OrderedReady
+    terminationGracePeriodSeconds: 90
   securityOptions:
     filesystemGroupId: 1001
   supportDynamicTags: false

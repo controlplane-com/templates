@@ -107,4 +107,5 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 
 ## What 1.8.1 changed
 
-- `backup.schedule` renders quoted (work item 5588). Through 1.8.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.
+- `backup.schedule` renders quoted (work item 5588). Through 1.8.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked.
+- Drift fix found in the 1.8.1 live round: the workload no longer sends `rolloutOptions.maxUnavailableReplicas` (the API drops it on `stateful`) and declares `terminationGracePeriodSeconds: 90` (the API backfills it). Stored spec unchanged; drift-diff clean.

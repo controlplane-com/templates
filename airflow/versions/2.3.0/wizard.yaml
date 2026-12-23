@@ -240,8 +240,8 @@ steps:
             memory: { min: 32Mi }
           - type: note
             text: >-
-              Avoid wide simultaneous task fan-outs, or stagger task submission: a race in the worker image's
-              Redis transport can drop tasks without any error in the UI.
+              If tasks of a wide fan-out never start, stagger task submission: a race in Celery's Redis
+              transport can drop tasks without any error in the UI.
       - id: keda
         title: KEDA autoscaling
         toggle: keda.enabled

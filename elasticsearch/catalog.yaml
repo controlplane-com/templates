@@ -130,13 +130,13 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 6.5, memoryGiB: 20, minCpu: 3.5, minMemoryGiB: 8, storageGiB: 30, scope: per GVC location}
     workloads:
-      - {role: elasticsearch, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone.enabled}, perReplica: {cpu: 2, memoryGiB: 6, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: backup-setup, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
-      - {role: kibana, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 2}, enabledBy: {kibana.enabled: true}, enabledByDefault: true}
+      - {role: elasticsearch, type: stateful, replicasPerLocation: {default: 3, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone.enabled}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 6, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: backup-setup, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
+      - {role: kibana, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 2}, enabledBy: {kibana.enabled: true}, enabledByDefault: true}
   single-node:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 2.5, memoryGiB: 8, minCpu: 1.5, minMemoryGiB: 4, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: elasticsearch, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone.enabled}, perReplica: {cpu: 2, memoryGiB: 6, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
-      - {role: backup-setup, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
-      - {role: kibana, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 2}, enabledBy: {kibana.enabled: true}, enabledByDefault: true}
+      - {role: elasticsearch, type: stateful, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false, valuesPath: multiZone.enabled}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 6, minCpu: 1, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: backup-setup, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
+      - {role: kibana, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 2}, enabledBy: {kibana.enabled: true}, enabledByDefault: true}

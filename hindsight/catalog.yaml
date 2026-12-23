@@ -173,17 +173,17 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 3.5, memoryGiB: 5.5, minCpu: 0.9, minMemoryGiB: 1.75, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: hindsight, type: standard, replicasPerLocation: {default: 1, valuesPath: hindsight.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}}
-      - {role: pgvector, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.3, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: hindsight-ui, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25}, enabledBy: {ui.enabled: true}, enabledByDefault: true}
-      - {role: hindsight-worker, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}, enabledBy: {worker.enabled: true}, enabledByDefault: false}
+      - {role: hindsight, type: standard, replicasPerLocation: {default: 1, valuesPath: hindsight.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}}
+      - {role: pgvector, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.3, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: hindsight-ui, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25}, enabledBy: {ui.enabled: true}, enabledByDefault: true}
+      - {role: hindsight-worker, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}, enabledBy: {worker.enabled: true}, enabledByDefault: false}
   ha-database:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 7.2, memoryGiB: 11.25, minCpu: 3.05, minMemoryGiB: 4.5, storageGiB: 60, scope: per GVC location}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: hindsight, type: standard, replicasPerLocation: {default: 1, valuesPath: hindsight.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}}
-      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
-      - {role: hindsight-ui, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25}, enabledBy: {ui.enabled: true}, enabledByDefault: true}
-      - {role: hindsight-worker, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}, enabledBy: {worker.enabled: true}, enabledByDefault: false}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: hindsight, type: standard, replicasPerLocation: {default: 1, valuesPath: hindsight.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}}
+      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
+      - {role: hindsight-ui, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25}, enabledBy: {ui.enabled: true}, enabledByDefault: true}
+      - {role: hindsight-worker, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 0.5, minMemoryGiB: 1}, enabledBy: {worker.enabled: true}, enabledByDefault: false}

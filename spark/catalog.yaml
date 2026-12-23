@@ -97,7 +97,7 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC, one copy per location'}
     defaultTotal: {cpu: 3, memoryGiB: 5, minCpu: 0.75, minMemoryGiB: 1.5, storageGiB: 0, scope: per GVC location}
     workloads:
-      - {role: spark-master, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
-      - {role: spark-worker, type: standard, replicasPerLocation: {default: 1, valuesPath: workers.replicas}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1}}
-      - {role: spark-connect, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {connect.enabled: true}, enabledByDefault: false}
-      - {role: spark-history, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {historyServer.enabled: true}, enabledByDefault: false}
+      - {role: spark-master, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}}
+      - {role: spark-worker, type: standard, replicasPerLocation: {default: 1, valuesPath: workers.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1}}
+      - {role: spark-connect, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {connect.enabled: true}, enabledByDefault: false}
+      - {role: spark-history, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5}, enabledBy: {historyServer.enabled: true}, enabledByDefault: false}

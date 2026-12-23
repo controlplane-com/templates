@@ -211,15 +211,15 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 2.4, memoryGiB: 3.5, minCpu: 0.6, minMemoryGiB: 1.25, storageGiB: 30, scope: per GVC location}
     workloads:
-      - {role: nocodb, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: nocodb-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.4, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}
-      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: nocodb, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: nocodb-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.4, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
   ha-database:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 6.1, memoryGiB: 10.25, minCpu: 3.55, minMemoryGiB: 5.5, storageGiB: 80, scope: per GVC location}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: nocodb, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: nocodb-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.4, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}
-      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
-      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: nocodb, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: nocodb-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.4, memoryGiB: 0.5, minCpu: 0.1, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: postgres-ha, type: stateful, replicasPerLocation: {default: 3}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: postgres-ha-proxy, type: standard, replicasPerLocation: {default: 2}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}

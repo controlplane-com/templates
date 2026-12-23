@@ -156,15 +156,15 @@ architecture:
     locations: {default: 3, valuesPath: global.locations}
     defaultTotal: {cpu: 5.1, memoryGiB: 8.25, minCpu: 3.6, minMemoryGiB: 5.25, storageGiB: 60, scope: all 3 locations}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: postgres, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'global.locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
-      - {role: postgres-pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.125, minCpu: 0.2, minMemoryGiB: 0.125}, enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
-      - {role: postgres-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: postgres, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'global.locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: postgres-pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.125, minCpu: 0.2, minMemoryGiB: 0.125}, enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
+      - {role: postgres-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
   two-locations:
     locations: {default: 2, valuesPath: global.locations}
     defaultTotal: {cpu: 3.4, memoryGiB: 5.5, minCpu: 2.4, minMemoryGiB: 3.5, storageGiB: 40, scope: all 2 locations}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: postgres, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'global.locations[].replicas'}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
-      - {role: postgres-pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.125, minCpu: 0.2, minMemoryGiB: 0.125}, enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
-      - {role: postgres-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: postgres, type: stateful, replicasPerLocation: {default: 1, valuesPath: 'global.locations[].replicas'}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: postgres-pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.125, minCpu: 0.2, minMemoryGiB: 0.125}, enabledBy: {pgbouncer.enabled: true}, enabledByDefault: false}
+      - {role: postgres-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {proxy.enabled: true}, enabledByDefault: true}

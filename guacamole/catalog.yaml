@@ -104,5 +104,5 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 3.1, memoryGiB: 4.125, minCpu: 0.95, minMemoryGiB: 1.875, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: guacamole, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2.1, memoryGiB: 3.125, minCpu: 0.7, minMemoryGiB: 1.375}}
-      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: guacamole, type: standard, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: publicAccess.enabled}, perReplica: {cpu: 2.1, memoryGiB: 3.125, minCpu: 0.7, minMemoryGiB: 1.375}}
+      - {role: postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}

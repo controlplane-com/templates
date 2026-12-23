@@ -1,5 +1,5 @@
 {
-  "description": "Templates grouped by engine, and also by the protocol they speak (one group per protocol whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most decisive first, every question whose answer changes which option fits, and the options each answer leads to. Before recommending an option, ask the user each deciding question they have not already answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources. When sizing, say these are the template's defaults, not a load-tested production size, and name the setting that scales each workload (the valuesPath on its replicasPerLocation in the template's architecture block); resources are cpu cores and GiB, never prices.",
+  "description": "Templates grouped by engine, and also by the protocol they speak (one group per protocol whose members run more than one engine). Each option is one template in one mode. decidingQuestions lists, most decisive first, every question whose answer changes which option fits, and the options each answer leads to. Before recommending an option, ask the user each deciding question they have not already answered, explaining what each answer costs or risks; defaultTotal gives each option's default resources. When sizing, say these are the template's defaults, not a load-tested production size, and name the setting that scales each workload (the valuesPath on its replicasPerLocation in the template's architecture block); resources are cpu cores and GiB, never prices. publicByDefault names the workloads reachable from the internet on a default install; the template's architecture block gives each workload's public.valuesPath, the setting that changes it (none means it cannot be made private).",
   "generatedBy": ".github/scripts/catalog_compare.py from every catalog.yaml with modes; do not edit (CI fails on drift)",
   "survivesLocationLoss": {
     "description": "Every option, across engines and categories, that keeps serving after a whole location (cloud region) is lost: acrossLocations automatic needs no operator, manual needs one to promote a standby. For a region-outage request, consider every option of the requested category here, then ask what separates them (write model, replication, protocol) before recommending one.",
@@ -183,6 +183,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.2,
             "memoryGiB": 2.25,
@@ -218,6 +219,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.9,
             "memoryGiB": 9,
@@ -313,6 +315,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -344,6 +347,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 7,
@@ -391,6 +395,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -439,6 +444,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -487,6 +493,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -629,6 +636,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.1,
             "memoryGiB": 5.125,
@@ -664,6 +672,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.8,
             "memoryGiB": 11.875,
@@ -761,6 +770,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -794,6 +804,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -872,6 +883,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "chatwoot"
+          ],
           "defaultTotal": {
             "cpu": 7.1,
             "memoryGiB": 12.25,
@@ -906,6 +920,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "chatwoot"
           ],
           "defaultTotal": {
             "cpu": 3.4,
@@ -1002,6 +1019,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 2,
@@ -1038,6 +1056,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 8,
             "memoryGiB": 8,
@@ -1082,6 +1101,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 12,
             "memoryGiB": 12,
@@ -1188,6 +1208,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.4,
             "memoryGiB": 14,
@@ -1234,6 +1255,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 18,
@@ -1292,6 +1314,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9.45,
             "memoryGiB": 15.836,
@@ -1320,6 +1343,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -1438,6 +1462,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "dify"
+          ],
           "defaultTotal": {
             "cpu": 5.85,
             "memoryGiB": 8.125,
@@ -1472,6 +1499,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "dify"
           ],
           "defaultTotal": {
             "cpu": 9.55,
@@ -1571,6 +1601,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "directus"
+          ],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 3,
@@ -1605,6 +1638,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "directus"
           ],
           "defaultTotal": {
             "cpu": 5.7,
@@ -1704,6 +1740,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "documenso"
+          ],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 3,
@@ -1738,6 +1777,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "documenso"
           ],
           "defaultTotal": {
             "cpu": 6.7,
@@ -1836,6 +1878,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.5,
             "memoryGiB": 20,
@@ -1868,6 +1911,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 8,
@@ -1963,6 +2007,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -1991,6 +2036,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -2032,6 +2078,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.5,
@@ -2118,6 +2165,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "glitchtip"
+          ],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 10,
@@ -2152,6 +2202,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "glitchtip"
           ],
           "defaultTotal": {
             "cpu": 2.5,
@@ -2251,6 +2304,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -2286,6 +2342,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "grafana"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.25,
@@ -2316,6 +2375,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "grafana"
           ],
           "defaultTotal": {
             "cpu": 9.1,
@@ -2359,6 +2421,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "grafana"
           ],
           "defaultTotal": {
             "cpu": 6.4,
@@ -2498,6 +2563,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "hatchet"
+          ],
           "defaultTotal": {
             "cpu": 6.45,
             "memoryGiB": 9.5,
@@ -2532,6 +2600,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "hatchet"
           ],
           "defaultTotal": {
             "cpu": 2.75,
@@ -2631,6 +2702,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 5.5,
@@ -2666,6 +2738,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 11.25,
@@ -2761,6 +2834,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
           "defaultTotal": {
             "cpu": 5.5,
             "memoryGiB": 10.29,
@@ -2791,6 +2868,10 @@
           "pointInTimeRestore": false,
           "backupDestinations": [
             "platform"
+          ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
           ],
           "defaultTotal": {
             "cpu": 2.7,
@@ -2890,6 +2971,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "keycloak"
+          ],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 11.75,
@@ -2924,6 +3008,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
           ],
           "defaultTotal": {
             "cpu": 2.5,
@@ -3023,6 +3110,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "langflow"
+          ],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 4,
@@ -3059,6 +3149,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "langflow"
           ],
           "defaultTotal": {
             "cpu": 8.9,
@@ -3158,6 +3251,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "listmonk"
+          ],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -3192,6 +3288,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "listmonk"
           ],
           "defaultTotal": {
             "cpu": 5.2,
@@ -3291,6 +3390,10 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
+          ],
           "defaultTotal": {
             "cpu": 7.7,
             "memoryGiB": 10.75,
@@ -3325,6 +3428,10 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
           ],
           "defaultTotal": {
             "cpu": 3.5,
@@ -3424,6 +3531,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "mattermost"
+          ],
           "defaultTotal": {
             "cpu": 2.1,
             "memoryGiB": 3.062,
@@ -3458,6 +3568,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "mattermost"
           ],
           "defaultTotal": {
             "cpu": 5.8,
@@ -3557,6 +3670,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "metabase"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 9.75,
@@ -3591,6 +3707,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "metabase"
           ],
           "defaultTotal": {
             "cpu": 1.5,
@@ -3687,6 +3806,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -3718,6 +3838,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -3815,6 +3936,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -3845,6 +3967,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.2,
             "memoryGiB": 6.25,
@@ -3891,6 +4014,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.6,
             "memoryGiB": 6.75,
@@ -4013,6 +4137,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "n8n"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -4047,6 +4174,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "n8n"
           ],
           "defaultTotal": {
             "cpu": 1.5,
@@ -4143,6 +4273,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.3,
             "memoryGiB": 0.75,
@@ -4174,6 +4305,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.3,
             "memoryGiB": 0.75,
@@ -4252,6 +4384,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nextcloud"
+          ],
           "defaultTotal": {
             "cpu": 4.2,
             "memoryGiB": 4.25,
@@ -4286,6 +4421,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "nextcloud"
           ],
           "defaultTotal": {
             "cpu": 7.9,
@@ -4385,6 +4523,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "nocodb"
+          ],
           "defaultTotal": {
             "cpu": 2.4,
             "memoryGiB": 3.5,
@@ -4419,6 +4560,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "nocodb"
           ],
           "defaultTotal": {
             "cpu": 6.1,
@@ -4517,6 +4661,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.25,
             "memoryGiB": 13,
@@ -4549,6 +4694,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.25,
             "memoryGiB": 5,
@@ -4647,6 +4793,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.7,
             "memoryGiB": 8.625,
@@ -4682,6 +4829,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 10.4,
             "memoryGiB": 15.375,
@@ -4780,6 +4928,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.9,
             "memoryGiB": 3.5,
@@ -4815,6 +4964,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.1,
             "memoryGiB": 10.75,
@@ -4912,6 +5062,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 21.6,
             "memoryGiB": 37.5,
@@ -4943,6 +5094,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -4973,6 +5125,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -5004,6 +5157,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -5035,6 +5189,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -5069,6 +5224,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -5100,6 +5256,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.1,
             "memoryGiB": 8.25,
@@ -5143,6 +5300,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -5173,6 +5331,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 5.75,
@@ -5204,6 +5363,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -5235,6 +5395,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -5443,6 +5604,9 @@
           "locations": 1,
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [
+            "qscs"
+          ],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.5,
@@ -5474,6 +5638,9 @@
           "locations": 2,
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [
+            "qscs"
+          ],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 1,
@@ -5551,6 +5718,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.5,
@@ -5584,6 +5752,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.2,
             "memoryGiB": 0.25,
@@ -5614,6 +5783,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.464,
@@ -5644,6 +5814,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.8,
             "memoryGiB": 2.25,
@@ -5684,6 +5855,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.2,
             "memoryGiB": 1.5,
@@ -5823,6 +5995,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 12.25,
@@ -5854,6 +6027,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.7,
             "memoryGiB": 4.25,
@@ -5952,6 +6126,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.45,
             "memoryGiB": 10.5,
@@ -5987,6 +6162,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.25,
             "memoryGiB": 3,
@@ -6084,6 +6260,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 18,
             "memoryGiB": 30,
@@ -6133,6 +6310,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 24,
             "memoryGiB": 36,
@@ -6191,6 +6369,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -6226,6 +6405,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.1,
             "memoryGiB": 12.25,
@@ -6324,6 +6504,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "umami"
+          ],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 1.5,
@@ -6358,6 +6541,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "umami"
           ],
           "defaultTotal": {
             "cpu": 5.2,
@@ -6457,6 +6643,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "unleash"
+          ],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 8.75,
@@ -6491,6 +6680,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "unleash"
           ],
           "defaultTotal": {
             "cpu": 1.5,
@@ -6587,6 +6779,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "wazuh-dashboard",
+            "wazuh-manager"
+          ],
           "defaultTotal": {
             "cpu": 5,
             "memoryGiB": 8.5,
@@ -6619,6 +6815,11 @@
           "pointInTimeRestore": false,
           "backupDestinations": [
             "platform"
+          ],
+          "publicByDefault": [
+            "wazuh-dashboard",
+            "wazuh-manager",
+            "wazuh-worker"
           ],
           "defaultTotal": {
             "cpu": 14,
@@ -6717,6 +6918,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6763,6 +6965,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -6818,6 +7021,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 3,
@@ -6860,6 +7064,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.5,
             "memoryGiB": 3,
@@ -6915,6 +7120,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -6946,6 +7152,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.5,
             "memoryGiB": 7,
@@ -6993,6 +7200,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -7041,6 +7249,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -7089,6 +7298,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -7117,6 +7327,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.2,
             "memoryGiB": 0.244,
@@ -7262,6 +7473,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -7295,6 +7507,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 12,
@@ -7325,6 +7538,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -7371,6 +7585,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -7480,6 +7695,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.5,
             "memoryGiB": 20,
@@ -7512,6 +7728,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 8,
@@ -7542,6 +7759,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.25,
             "memoryGiB": 13,
@@ -7574,6 +7792,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.25,
             "memoryGiB": 5,
@@ -7678,6 +7897,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9.45,
             "memoryGiB": 15.836,
@@ -7705,6 +7925,10 @@
           "pointInTimeRestore": false,
           "backupDestinations": [
             "platform"
+          ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
           ],
           "defaultTotal": {
             "cpu": 5.5,
@@ -7737,6 +7961,10 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [
+            "kafbat-ui",
+            "rest-proxy"
+          ],
           "defaultTotal": {
             "cpu": 2.7,
             "memoryGiB": 5.384,
@@ -7765,6 +7993,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 12.25,
@@ -7796,6 +8025,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.7,
             "memoryGiB": 4.25,
@@ -7942,6 +8172,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 13.5,
             "memoryGiB": 26.25,
@@ -7972,6 +8203,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.25,
             "memoryGiB": 0.258,
@@ -8002,6 +8234,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.4,
             "memoryGiB": 0.5,
@@ -8032,6 +8265,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 18,
             "memoryGiB": 30,
@@ -8081,6 +8315,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 24,
             "memoryGiB": 36,
@@ -8223,6 +8458,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "fusionauth"
+          ],
           "defaultTotal": {
             "cpu": 1.012,
             "memoryGiB": 1.25,
@@ -8253,6 +8491,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
           ],
           "defaultTotal": {
             "cpu": 6.7,
@@ -8289,6 +8530,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "keycloak"
+          ],
           "defaultTotal": {
             "cpu": 2.5,
             "memoryGiB": 4.25,
@@ -8319,6 +8563,10 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
           ],
           "defaultTotal": {
             "cpu": 7.7,
@@ -8354,6 +8602,10 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "logto",
+            "logto-admin"
           ],
           "defaultTotal": {
             "cpu": 3.5,
@@ -8482,6 +8734,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2,
             "memoryGiB": 4,
@@ -8513,6 +8766,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "litellm"
+          ],
           "defaultTotal": {
             "cpu": 3.2,
             "memoryGiB": 4.5,
@@ -8540,6 +8796,9 @@
           "pointInTimeRestore": false,
           "backupDestinations": [
             "platform"
+          ],
+          "publicByDefault": [
+            "ollama"
           ],
           "defaultTotal": {
             "cpu": 6.5,
@@ -8570,6 +8829,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 2.1,
             "memoryGiB": 3.031,
@@ -8596,6 +8856,7 @@
           "locations": "one per GVC location (separate copies)",
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.05,
             "memoryGiB": 16.062,
@@ -8658,6 +8919,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "langfuse-web"
+          ],
           "defaultTotal": {
             "cpu": 5.9,
             "memoryGiB": 10.5,
@@ -8684,6 +8948,7 @@
           "locations": "one per GVC location (separate copies)",
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.2,
             "memoryGiB": 0.25,
@@ -8742,6 +9007,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9.45,
             "memoryGiB": 15.836,
@@ -8772,6 +9038,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 6.4,
             "memoryGiB": 14,
@@ -8818,6 +9085,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 7.2,
             "memoryGiB": 18,
@@ -8844,6 +9112,7 @@
           "locations": "one per GVC location (separate copies)",
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -8874,6 +9143,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 21.6,
             "memoryGiB": 37.5,
@@ -8905,6 +9175,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -8935,6 +9206,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -8966,6 +9238,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 0.25,
@@ -8997,6 +9270,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -9031,6 +9305,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -9062,6 +9337,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.1,
             "memoryGiB": 8.25,
@@ -9105,6 +9381,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3.4,
             "memoryGiB": 5.5,
@@ -9135,6 +9412,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 5.7,
             "memoryGiB": 5.75,
@@ -9166,6 +9444,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -9197,6 +9476,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 4.7,
             "memoryGiB": 7.75,
@@ -9227,6 +9507,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -9273,6 +9554,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 9,
             "memoryGiB": 18,
@@ -9543,6 +9825,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -9574,6 +9857,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -9605,6 +9889,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.25,
             "memoryGiB": 2.5,
@@ -9703,6 +9988,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -9734,6 +10020,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 3,
             "memoryGiB": 6,
@@ -9765,6 +10052,7 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1.25,
             "memoryGiB": 2.5,
@@ -9791,6 +10079,7 @@
           "locations": "one per GVC location (separate copies)",
           "pointInTimeRestore": false,
           "backupDestinations": [],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.5,
             "memoryGiB": 1,
@@ -9898,6 +10187,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 12,
             "memoryGiB": 24,
@@ -9926,6 +10216,7 @@
           "backupDestinations": [
             "platform"
           ],
+          "publicByDefault": [],
           "defaultTotal": {
             "cpu": 1,
             "memoryGiB": 2,
@@ -10024,6 +10315,9 @@
             "platform",
             "s3"
           ],
+          "publicByDefault": [
+            "fusionauth"
+          ],
           "defaultTotal": {
             "cpu": 1.012,
             "memoryGiB": 1.25,
@@ -10054,6 +10348,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
           ],
           "defaultTotal": {
             "cpu": 6.7,
@@ -10089,6 +10386,9 @@
             "minio",
             "platform",
             "s3"
+          ],
+          "publicByDefault": [
+            "keycloak"
           ],
           "defaultTotal": {
             "cpu": 2.5,

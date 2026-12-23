@@ -87,4 +87,4 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 2, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: neo4j, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 2, storageGiB: 10}}
+      - {role: neo4j, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 2, minCpu: 0.25, minMemoryGiB: 2, storageGiB: 10}}

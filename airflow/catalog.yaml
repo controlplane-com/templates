@@ -112,7 +112,7 @@ architecture:
     locations: {default: 1}
     defaultTotal: {cpu: 3.006, memoryGiB: 5, minCpu: 2.756, minMemoryGiB: 4.5, storageGiB: 30, scope: 1 location}
     workloads:
-      - {role: airflow-celery-worker, type: stateful, replicasPerLocation: {default: 1, valuesPath: airflow.celeryWorker.replicas}, multiZone: {default: false}, perReplica: {cpu: 0.256, memoryGiB: 0.5, minCpu: 0.256, minMemoryGiB: 0.5}}
-      - {role: airflow-postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: airflow-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
-      - {role: airflow-webserver, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 2, minMemoryGiB: 3}}
+      - {role: airflow-celery-worker, type: stateful, replicasPerLocation: {default: 1, valuesPath: airflow.celeryWorker.replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.256, memoryGiB: 0.5, minCpu: 0.256, minMemoryGiB: 0.5}}
+      - {role: airflow-postgres, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: airflow-redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.5, minCpu: 0.25, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: airflow-webserver, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 3, minCpu: 2, minMemoryGiB: 3}}

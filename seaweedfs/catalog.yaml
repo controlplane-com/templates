@@ -31,6 +31,7 @@ useCases:
   - S3-compatible backup target for databases and other templates
   - Object storage for long-term Prometheus metrics with Thanos or Mimir
   - Store app uploads and files behind an S3 API in the same GVC
+  - Public S3 endpoint that browsers or mobile apps upload files to directly
   - Light S3 endpoint for development and testing
   - Bucket storage for Parquet files and lakehouse tables
 
@@ -100,6 +101,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: one all-in-one replica by design; a redeploy or reschedule is a full S3 outage until it is back
+    note: the only catalog S3 option that can be public (publicAccess.enabled); minio stays inside the GVC
 backups:
   - method: volume-snapshot
     destinations: [platform]

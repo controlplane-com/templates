@@ -58,7 +58,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: one replica by default; raise autoscaling.minScale to 2 or more so a replica loss is not an outage
-    note: keeps no data; routes paths to workloads in the same GVC
+    note: keeps no data; always public (no switch to make it private), so a WAF placed in front of it can be bypassed
 backups: []
 knobs:
   - autoscaling.minScale

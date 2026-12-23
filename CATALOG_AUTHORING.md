@@ -171,7 +171,7 @@ Search never returns an internal template. Where it appears in the catalog still
 | `knobs` | no | up to 12 values paths that change the architecture (§3.1) |
 | `architecture` | yes* | **generated**, never written by hand (§3.2) |
 
-\* Required for every public template except those still listed in `.schema/catalog-architecture-pending.txt` (the backfill of work item 5964). A new template is never added to that list.
+\* Required for every public template.
 
 ### `title`
 
@@ -347,7 +347,7 @@ architecture:
 
 - `locations.default` is a count when the chart places workloads by `localOptions`, or `gvc` when it runs in every location of the GVC (each a separate copy).
 - `replicasPerLocation`, `multiZone`, `locations` carry the knob that changes them as `valuesPath`; a field without one is fixed.
-- `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the block volume sets it mounts (each counted once, however many containers mount it). A `shared` volume set is one volume per location whatever the replica count, so it is left out of `perReplica` and added to `defaultTotal` once. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). These are resources, never prices: an agent with pricing applies its own rates.
+- `perReplica` is the default cpu (cores) and memory of one replica summed over its containers (`minCpu`/`minMemoryGiB` = what it reserves), plus the block volume sets it mounts (each counted once, however many containers mount it). A `shared` volume set is one volume per location whatever the replica count, so it is left out of `perReplica` and added to `defaultTotal` once. `defaultTotal` sums the default install at minimum replicas (cron workloads excluded). A workload with a GPU gets `perReplica.gpu` (`count` and `model`, `custom` for a BYOK GPU resource), and `defaultTotal.gpu` counts the GPUs of the default install. These are resources, never prices: an agent with pricing applies its own rates.
 - `enabledBy` marks an optional workload and the values that add it; `enabledByDefault` says whether the default install has it.
 
 `.github/scripts/catalog_compare.py` then writes `catalog-compare.json` at the repo root from every entry with `modes` (§5).
@@ -456,7 +456,7 @@ How `pickInsteadIf` is indexed: each `need` counts as text of the template it po
 
 What appears in results: `title`, `summary`, `useCases`, `alternativeTo`, `compatibleWith`, `topology`, `prerequisites`, `pickInsteadIf`, `related` and the family's variants. Search returns these to agents verbatim, so write them to stand alone.
 
-**`catalog-compare.json`** (generated, repo root) groups every mode of every entry with `modes` by `engine`, and databases also by wire protocol (`compatibleWith`) when the protocol spans more than one engine. For each group it lists `decidingQuestions`: one fixed question per field on which the options differ (cross-location failover, write model, replication, in-location failover, point-in-time restore), most decisive first, with the options each answer leads to, plus each option's `defaultTotal`. It exists so an agent asks the question that separates the candidates ("must more than one region accept writes?") before recommending one. The question wording lives in the generator, once per field; never per template.
+**`catalog-compare.json`** (generated, repo root) groups every mode of every entry with `modes` by `engine`, and also by protocol (`compatibleWith`, any category) when the protocol spans more than one engine. For each group it lists `decidingQuestions`: one fixed question per field on which the options differ (cross-location failover, write model, replication, in-location failover, point-in-time restore), most decisive first, with the options each answer leads to, plus each option's `defaultTotal`. It exists so an agent asks the question that separates the candidates ("must more than one region accept writes?") before recommending one. The question wording lives in the generator, once per field; never per template. `survivesLocationLoss` lists, across engines and categories, every option whose `failover.acrossLocations` is `automatic` or `manual`, because engine groups never put `tidb` next to `pgedge` for a region-outage request.
 
 ---
 
@@ -510,8 +510,6 @@ python3 .github/scripts/catalog_architecture.py --check  # what CI runs: exit 1 
 python3 .github/scripts/catalog_compare.py --check
 ```
 
-When you add the fields to a template that is still listed in `.schema/catalog-architecture-pending.txt`, delete its line.
-
 Start the file with `# yaml-language-server: $schema=../.schema/catalog.v1.schema.json` and editors with the YAML language server validate it as you type.
 
 CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull request. It checks every template, because entries reference each other:
@@ -520,7 +518,7 @@ CI (`.github/workflows/validate-catalog.yml`) runs the same script on every pull
 - every template reference (`family`, `pickInsteadIf`, `related`) exists, is not internal, and is not the template itself; a `family` points at the family's default member;
 - no `alternativeTo` entry is a template name;
 - every `valuesPath` exists in the latest `values.yaml`.
-- every public template not in `.schema/catalog-architecture-pending.txt` has `engine`, `modes`, `backups` and `architecture`, and every listed one has none of them;
+- every public template has `engine`, `modes`, `backups` and `architecture`;
 - `architecture` has one shape per mode, in mode order, and is what the generator produces (it re-renders and proves every knob);
 - `catalog-compare.json` is current.
 

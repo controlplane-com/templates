@@ -130,6 +130,12 @@ def shape(docs, template):
         entry["perReplica"] = {"cpu": tidy(cpu), "memoryGiB": tidy(memory), "minCpu": tidy(min_cpu), "minMemoryGiB": tidy(min_memory)}
         if storage:
             entry["perReplica"]["storageGiB"] = tidy(storage)
+        # GPUs: the built-in form names a model (nvidia.model); a custom resource (BYOK nodes) has none
+        gpus = [(c.get("gpu") or {}) for c in containers]
+        gpu_count = sum(int((g.get("nvidia") or g.get("custom") or {}).get("quantity", 1)) for g in gpus if g.get("nvidia") or g.get("custom"))
+        if gpu_count:
+            models = sorted({(g.get("nvidia") or {}).get("model") or "custom" for g in gpus if g.get("nvidia") or g.get("custom")})
+            entry["perReplica"]["gpu"] = {"count": gpu_count, "model": ", ".join(models)}
         locations.update(lo.get("location") for lo in local)
         result[role(w["name"], template)] = entry
     return result, (len(locations) if locations else "gvc")
@@ -261,6 +267,8 @@ def generate(template, version_dir, entry):
                 total[key] += per.get(key, 0) * n
             total["minCpu"] += per["minCpu"] * n
             total["minMemoryGiB"] += per["minMemoryGiB"] * n
+            if "gpu" in per:
+                total["gpu"] = total.get("gpu", 0) + per["gpu"]["count"] * n
         total["storageGiB"] += sum(shared_total.values()) * (1 if locations == "gvc" else locations)
         out["defaultTotal"] = {key: tidy(value) for key, value in total.items()}
         out["defaultTotal"]["scope"] = "per GVC location" if locations == "gvc" else (f"all {locations} locations" if locations > 1 else "1 location")

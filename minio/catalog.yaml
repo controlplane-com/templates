@@ -52,7 +52,7 @@ compatibleWith: [s3-api]
 pickInsteadIf:
   - need: a light single-node S3 endpoint for development or small backups
     template: seaweedfs
-  - need: an S3 API reachable from the public internet
+  - need: an S3 API reachable from the public internet, such as browsers or mobile apps uploading files directly
     template: seaweedfs
   - need: SFTP access for users or partners, with files stored in a bucket
     template: sftpgo
@@ -99,7 +99,7 @@ modes:
       withinLocation: automatic
       acrossLocations: none
       note: objects are striped with parity across all nodes; it keeps serving with some nodes down (more replicas, more tolerated)
-    note: the replica count is fixed at install; changing it later is not an online operation
+    note: S3 is reachable inside the GVC only, never publicly; the replica count is fixed at install (not an online change)
 backups:
   - method: volume-snapshot
     destinations: [platform]

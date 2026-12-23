@@ -395,12 +395,17 @@
               "type": "number",
               "minimum": 0
             },
+            "gpu": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "GPUs the default install starts; present only when a workload has one."
+            },
             "scope": {
               "type": "string",
               "maxLength": 40
             }
           },
-          "description": "The default install's cpu (cores), memory and volume capacity: every workload it starts, at minimum replicas, cron workloads excluded. scope says whether it is the whole install or one GVC location. cpu and memory are the container limits, minCpu and minMemoryGiB the reserved minimums (equal when none is set); before any autoscaling; not a price."
+          "description": "The default install's cpu (cores), memory, volume capacity and GPUs: every workload it starts, at minimum replicas, cron workloads excluded. scope says whether it is the whole install or one GVC location. cpu and memory are the container limits, minCpu and minMemoryGiB the reserved minimums (equal when none is set); before any autoscaling; not a price."
         },
         "workloads": {
           "type": "array",
@@ -497,6 +502,25 @@
                   "minMemoryGiB": {
                     "type": "number",
                     "minimum": 0
+                  },
+                  "gpu": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "count",
+                      "model"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "model": {
+                        "type": "string",
+                        "maxLength": 40,
+                        "description": "GPU model (t4, a10g, ...); custom for a BYOK GPU resource."
+                      }
+                    }
                   }
                 },
                 "description": "Default cpu (cores) and memory of one replica, summed over its containers, plus the volume set capacity it mounts. minCpu and minMemoryGiB are what it reserves; equal to cpu and memoryGiB when no minimum is set."

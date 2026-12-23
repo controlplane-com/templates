@@ -1,3 +1,4 @@
+{{- include "nginx.validate" . -}}
 kind: workload
 name: {{ include "nginx.name" . }}
 gvc: {{ .Values.global.cpln.gvc }}
@@ -21,8 +22,22 @@ spec:
     timeoutSeconds: {{ .Values.proxyWorkload.timeoutSeconds }}
   firewallConfig:
     external:
+      {{- if .Values.publicAccess.enabled }}
       inboundAllowCIDR:
         - 0.0.0.0/0
+      {{- else }}
+      inboundAllowCIDR: []
+      {{- end }}
+    internal:
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      {{- if eq .Values.internalAccess.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      inboundAllowWorkload: []
+      {{- end }}
   containers:
     - name: nginx
       image: {{ .Values.proxyWorkload.image }}

@@ -56,3 +56,16 @@ Common labels
 app.cpln.io/name: {{ .Release.Name }}
 app.cpln.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+Refuse settings the platform or the proxy cannot honour.
+*/}}
+{{- define "nginx.validate" -}}
+{{- $types := list "none" "same-gvc" "same-org" "workload-list" -}}
+{{- if not (has .Values.internalAccess.type $types) -}}
+{{- fail (printf "nginx: internalAccess.type must be one of none, same-gvc, same-org, workload-list (got %q)" (toString .Values.internalAccess.type)) -}}
+{{- end -}}
+{{- if and (eq .Values.internalAccess.type "workload-list") (empty .Values.internalAccess.workloads) -}}
+{{- fail "nginx: internalAccess.type workload-list needs at least one entry in internalAccess.workloads (//gvc/GVC_NAME/workload/WORKLOAD_NAME)" -}}
+{{- end -}}
+{{- end -}}

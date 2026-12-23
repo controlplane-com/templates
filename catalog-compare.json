@@ -1750,6 +1750,268 @@
       ]
     },
     {
+      "engine": "keycloak",
+      "options": [
+        {
+          "id": "keycloak/ha-database",
+          "template": "keycloak",
+          "mode": "ha-database",
+          "title": "Keycloak",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Keycloak replicas keep sign-in up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 6.7,
+            "memoryGiB": 11.75,
+            "minCpu": 4.2,
+            "minMemoryGiB": 6.75,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak"
+        },
+        {
+          "id": "keycloak/single-database",
+          "template": "keycloak",
+          "mode": "single-database",
+          "title": "Keycloak",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 2.5,
+            "memoryGiB": 4.25,
+            "minCpu": 1.2,
+            "minMemoryGiB": 2.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "keycloak"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "keycloak/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "keycloak/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "keycloak/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "keycloak/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "engine": "logto",
+      "options": [
+        {
+          "id": "logto/ha-database",
+          "template": "logto",
+          "mode": "ha-database",
+          "title": "Logto",
+          "writeModel": "single-primary",
+          "replication": "async",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "Patroni promotes a database replica; two Logto replicas keep sign-in up through a replica loss"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 7.7,
+            "memoryGiB": 10.75,
+            "minCpu": 3.95,
+            "minMemoryGiB": 6.25,
+            "storageGiB": 60,
+            "scope": "per GVC location"
+          },
+          "engine": "logto"
+        },
+        {
+          "id": "logto/single-database",
+          "template": "logto",
+          "mode": "single-database",
+          "title": "Logto",
+          "set": {
+            "postgresHA.enabled": false,
+            "postgres.enabled": true
+          },
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "the platform restarts the single database; a restart is a short outage"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "gcs",
+            "minio",
+            "platform",
+            "s3"
+          ],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 3.25,
+            "minCpu": 0.95,
+            "minMemoryGiB": 1.625,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "logto"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "logto/ha-database"
+              ]
+            },
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "logto/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "async",
+              "answer": "Yes, that is acceptable (asynchronous replication)",
+              "options": [
+                "logto/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "logto/single-database"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one database node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "logto/ha-database"
+              ]
+            },
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "logto/single-database"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "metabase",
       "options": [
         {

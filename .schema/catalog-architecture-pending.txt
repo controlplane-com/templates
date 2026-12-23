@@ -8,17 +8,14 @@ dify
 directus
 docmost
 documenso
-fusionauth
 ghost
 hermes-agent
 hindsight
-keycloak
 langflow
 langfuse
 librechat
 listmonk
 litellm
-logto
 mattermost
 nocodb
 ollama

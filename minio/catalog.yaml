@@ -99,7 +99,7 @@ modes:
       withinLocation: automatic
       acrossLocations: none
       note: objects are striped with parity across all nodes; it keeps serving with some nodes down (more replicas, more tolerated)
-    note: the replica count is fixed at install; changing it later is not an online operation
+    note: S3 is reachable inside the GVC only, never publicly; the replica count is fixed at install (not an online change)
 backups:
   - method: volume-snapshot
     destinations: [platform]

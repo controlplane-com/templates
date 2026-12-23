@@ -88,7 +88,7 @@ modes:
       withinLocation: none
       acrossLocations: none
       note: one controller; the platform restarts it and queued builds wait
-    note: jobs and history live on the controller volume; per-build agents (cloud.cpu, cloud.memory) are not in the totals
+    note: not in the totals, each running build adds one agent of 0.3 CPU and 0.5 GiB by default (cloud.cpu, cloud.memory)
 backups:
   - method: volume-snapshot
     destinations: [platform]

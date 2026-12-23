@@ -98,4 +98,20 @@ bindings:
 targetKind: workload
 targetLinks:
   - //gvc/{{ $s.gvc }}/workload/{{ include "dify.sandboxWorker.name" . }}
+{{- if hasPrefix "//image/" (toString $s.nodeImage) }}
+---
+# Opening a session on an image from the org's registry needs pull on that image; only the JavaScript image.
+kind: policy
+name: {{ include "dify.sandboxWorker.imagePolicy.name" . }}
+description: Dify relay may start JavaScript sessions on its Node.js image
+tags: {{- include "dify.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - pull
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "dify.sandbox.identity.name" . }}
+targetKind: image
+targetLinks:
+  - {{ $s.nodeImage }}
+{{- end }}
 {{- end }}

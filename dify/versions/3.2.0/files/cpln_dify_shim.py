@@ -114,7 +114,10 @@ def create_session(image):
                 continue
             raise SessionError("cpln sandbox: could not reach the Control Plane API: %s" % exc)
         if status == 201:
-            s = json.loads(text)
+            try:
+                s = json.loads(text)
+            except ValueError:
+                raise SessionError("cpln sandbox: session create returned a body that is not JSON")
             if not all(s.get(k) for k in ("name", "token", "endpoint", "workspace")):
                 raise SessionError("cpln sandbox: session create returned no name, token, endpoint or workspace")
             return s
@@ -126,7 +129,9 @@ def create_session(image):
             time.sleep(pause)
             continue
         hint = ""
-        if status in (401, 403):
+        if status == 403 and "pull" in text:
+            hint = " (the relay needs pull on codeExecution.controlPlaneSandbox.nodeImage; the chart grants it for //image/ images, allow a minute after install)"
+        elif status in (401, 403):
             hint = " (the relay's identity needs connect and view on the sandbox worker; the chart's policy grants them, allow a minute after install)"
         elif status == 429:
             hint = " (every slot is busy; raise codeExecution.controlPlaneSandbox.maxConcurrent and worker.memory)"
@@ -188,7 +193,7 @@ def execute(language, code):
         resp = conn.getresponse()
         if resp.status != 200:
             raise SessionError("cpln sandbox: process start answered HTTP %d: %r" % (resp.status, resp.read()[:300]))
-        out, err, n_out, n_err = [], [], 0, 0
+        out, err = bytearray(), bytearray()  # raw bytes: a UTF-8 character can span two chunks
         exit_code, ended, over = None, False, False
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -196,17 +201,15 @@ def execute(language, code):
                 continue
             event = json.loads(line[5:])
             if event.get("event") == "data":
-                chunk = base64.b64decode(event.get("b64", "")).decode("utf-8", "replace")
+                chunk = base64.b64decode(event.get("b64", ""))
                 if event.get("channel") == "stderr":
-                    n_err += len(chunk)
-                    if n_err <= MAX_STDERR:
-                        err.append(chunk)
+                    if len(err) < MAX_STDERR:
+                        err += chunk[:MAX_STDERR - len(err)]
                 else:
-                    n_out += len(chunk)
-                    if n_out > MAX_STDOUT:
+                    if len(out) + len(chunk) > MAX_STDOUT:
                         over = True
                         break
-                    out.append(chunk)
+                    out += chunk
             elif event.get("event") == "end":
                 exit_code, ended = event.get("exitCode"), True
                 break
@@ -215,18 +218,21 @@ def execute(language, code):
             return "", "error: output exceeded 2 MiB\n"
         if not ended and elapsed < TIMEOUT:
             raise SessionError("cpln sandbox: the worker closed the run before it finished; try again")
-        stderr = "".join(err)
+        stdout = out.decode("utf-8", "replace")
+        stderr = err.decode("utf-8", "replace")
+        if exit_code is None and elapsed < TIMEOUT:
+            raise SessionError("cpln sandbox: the run ended without an exit code: %s" % stderr[-300:])
         if exit_code is None or (exit_code < 0 and elapsed >= TIMEOUT) or (exit_code == EXIT_KILLED and elapsed >= TIMEOUT):
-            return "".join(out), ("error: timeout\n[cpln sandbox] stopped after %d seconds "
+            return stdout, ("error: timeout\n[cpln sandbox] stopped after %d seconds "
                                   "(codeExecution.controlPlaneSandbox.timeoutSeconds)\n" % TIMEOUT)
         if (exit_code == 128 and "WaitPID" in stderr) or exit_code == EXIT_KILLED:
-            return "".join(out), ("error: [cpln sandbox] stopped: more than %d MB of memory "
+            return stdout, ("error: [cpln sandbox] stopped: more than %d MB of memory "
                                   "(codeExecution.controlPlaneSandbox.memoryMb)\n" % MEMORY_MB)
         if exit_code != 0:
             if stderr and not stderr.endswith("\n"):
                 stderr += "\n"
             stderr += "error: exit status %d\n" % exit_code
-        return "".join(out), stderr
+        return stdout, stderr
     except (OSError, http.client.HTTPException, ValueError) as exc:
         raise SessionError("cpln sandbox: %s" % exc)
     finally:
@@ -243,12 +249,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # one line per run is logged instead
         pass
 
-    def reply(self, status, obj=None):
+    def reply(self, status, obj=None, close=False):
+        if close:
+            self.close_connection = True
         data = b"" if obj is None else json.dumps(obj).encode()
         self.send_response(status)
         if obj is not None:
             self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if close:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
 
@@ -272,15 +282,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         if not path.startswith("/v1/sandbox/"):
-            return self.reply(404, {"code": -404, "message": "not found", "data": None})
+            return self.reply(404, {"code": -404, "message": "not found", "data": None}, close=True)
         if not self.authorized():
-            return self.reply(401)
+            return self.reply(401, close=True)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if length < 0 or length > MAX_BODY:
-            return self.reply(400, {"code": -400, "message": "invalid request", "data": None})
+            return self.reply(400, {"code": -400, "message": "invalid request", "data": None}, close=True)
         raw = self.rfile.read(length)
         if path == "/v1/sandbox/dependencies/update":
             return self.reply(200, {"code": 0, "message": "success", "data": {}})

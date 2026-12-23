@@ -106,11 +106,11 @@ codeExecution:
   endpoint: ""                  # must stay "" with the Control Plane sandbox
   controlPlaneSandbox:
     enabled: true
-    gvc: ""                     # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name (may be this GVC)
+    gvc: SANDBOX_GVC_NAME       # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name (may be this GVC)
     identity: ""                # an identity in the sandbox GVC that sandboxed code runs as; "" = one the template creates, with no access
     runtime: runsc              # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
     egress: closed              # closed (no network from code) or open (internet access from code)
-    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (README); "" = JavaScript is refused
+    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (below); "" = JavaScript is refused
     timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
     memoryMb: 256               # per run (128 or more)
     maxConcurrent: 6            # runs at once (1-500); they share the worker's memory
@@ -368,7 +368,7 @@ Dify builds every link, cookie and webhook from the public URL, and the login wo
 - Never rotate `secretKey` (it signs every login and shared link) and never delete the file storage volume (it holds the keys that decrypt the model provider credentials saved in Dify).
 - Anyone who can edit an app can run Python and JavaScript in the bundled code sandbox, and that code can open direct connections to the internet. The Dify API, web and plugin daemon refuse the sandbox; other services in this GVC, including the bundled PostgreSQL and Redis, are guarded only by their passwords. Give accounts only to people you trust.
 - **With the Control Plane sandbox on**, code runs in the sandbox GVC instead: with `egress: closed` it reaches no network at all, and from a sandbox GVC other than Dify's it cannot reach the bundled PostgreSQL or Redis even with `egress: open`. The SSRF proxy does not apply to sandboxed code. Network access is only as closed as the sandbox GVC: hostnames other workloads there are allowed to reach are reachable from sandboxed code too. A change of `egress` takes a few minutes to reach the worker.
-- Turning the Control Plane sandbox on or off replaces the code sandbox workload in place and restarts the API, worker and scheduler once. Turning it off deletes the worker, its identity and its state volume. The first run after the worker starts or wakes waits about 30 seconds; if the worker stays `Initializing` for more than 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-dify-sandbox-worker --gvc SANDBOX_GVC`.
+- Turning the Control Plane sandbox on or off replaces the code sandbox workload in place and restarts the API, worker and scheduler once. Turning it off deletes the worker, its state volume and the identity the template created for it (a named `identity` stays). The first run after the worker starts or wakes waits about 30 seconds; if the worker stays `Initializing` for more than 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-dify-sandbox-worker --gvc SANDBOX_GVC`.
 - With the SSRF proxy on, HTTP Request nodes, tools and Python HTTP calls in Code nodes (`requests`) go through it and cannot call services inside the GVC (`*.cpln.local`). JavaScript code gets no proxy. Model-provider plugins run in the plugin daemon, not through the proxy, so the Ollama, vLLM and LiteLLM providers can use in-GVC URLs.
 - Plugins install from the Dify marketplace or an uploaded package, and only signed plugins are accepted.
 - Six failed logins lock an email out for 24 hours. To clear it: `cpln workload exec RELEASE_NAME-redis --gvc GVC_NAME --container redis -- sh -c 'REDISCLI_AUTH="$CUSTOM_REDIS_PASSWORD" redis-cli DEL login_error_rate_limit:USER_EMAIL'`.

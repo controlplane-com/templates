@@ -70,6 +70,10 @@
 {{- printf "%s-dify-sandbox-worker-policy" .Release.Name }}
 {{- end }}
 
+{{- define "dify.sandboxWorker.imagePolicy.name" -}}
+{{- printf "%s-dify-sandbox-image-policy" .Release.Name }}
+{{- end }}
+
 {{- define "dify.sandboxWorker.identityName" -}}
 {{- .Values.codeExecution.controlPlaneSandbox.identity | default (include "dify.sandboxWorker.name" .) }}
 {{- end }}

@@ -756,7 +756,7 @@ steps:
             when: context.mode == 'upgrade' && oldSelf != null && oldSelf.codeExecution.controlPlaneSandbox.enabled != self.codeExecution.controlPlaneSandbox.enabled
             text: >-
               The code sandbox workload is replaced in place, and the API, worker and scheduler restart once.
-              Turning it off deletes the worker, its identity and its state volume.
+              Turning it off deletes the worker, its state volume and the identity the template created for it.
           - type: note
             severity: info
             when: >-

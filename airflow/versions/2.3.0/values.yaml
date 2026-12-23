@@ -78,7 +78,7 @@ airflow:
 
   scheduler:
     dagDirListInterval: 10 # how often the DAG processor rescans the DAG folder (seconds)
-    minFileProcessInterval: 10 # how often the DAG processor re-parses each DAG file (seconds)
+    minFileProcessInterval: 30 # how often the DAG processor re-parses each DAG file (seconds)
 
   celery:
     workerConcurrency: 1 # tasks each worker runs concurrently

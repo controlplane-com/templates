@@ -150,7 +150,7 @@ airflow:
 
   scheduler:
     dagDirListInterval: 10          # how often the DAG processor rescans the DAG folder (seconds)
-    minFileProcessInterval: 10      # how often the DAG processor re-parses each DAG file (seconds)
+    minFileProcessInterval: 30      # how often the DAG processor re-parses each DAG file (seconds)
 
   celery:
     workerConcurrency: 1            # tasks each worker runs concurrently
@@ -246,7 +246,7 @@ Connections Airflow already has open keep working after `ALTER ROLE`; new ones f
 - **The metadata database is migrated on the first start.** The webserver runs `airflow db migrate` before it starts the scheduler, and the upgrade also restarts PostgreSQL, so Airflow is unavailable for a few minutes. There is no way back to 2.2.0 on the migrated database: take a snapshot of the PostgreSQL volume set first (`cpln volumeset snapshot create RELEASE_NAME-airflow-postgres-vs --snapshot-name before-2-3-0 --gvc GVC_NAME --location LOCATION`) and restore it if you need to roll back.
 - **The workers run the official `apache/airflow` image.** Until 2.2.0 they ran a separate image pinned at Airflow 3.0.3. If your values set `airflow.celeryWorker.image`, set it to the same image as `airflow.webserver.image`; if you build your own image, build it from `apache/airflow:3.4.1` and use it for both.
 - **The image runs Python 3.13 on Debian 13** (3.0.3 ran Python 3.12 on Debian 12). Re-check DAGs that depend on packages installed into your own image.
-- **`airflow.scheduler.minFileProcessInterval` now takes effect.** Earlier versions passed it under a name Airflow no longer reads, so each DAG file was re-parsed every 30 seconds whatever the value; now it is re-parsed every `minFileProcessInterval` seconds (default 10). Set it to `30` to keep the earlier parsing load.
+- **`airflow.scheduler.minFileProcessInterval` now takes effect.** Earlier versions passed it under a name Airflow no longer reads, so each DAG file was re-parsed every 30 seconds whatever the value. The default is now 30, which keeps that parsing load; a value you set yourself now changes it.
 
 ## Upgrading from 2.0.0
 

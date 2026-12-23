@@ -180,3 +180,7 @@ the **Sentinel** password alone is safe — no vote at all. Documented in the RE
 - **Open, pre-existing:** the backup cron sets `REDIS_HOST` to the load-balanced service name, so a snapshot lands on a non-deterministic replica rather than the master. Untested (no bucket in the round) and unresolved.
 - **Restore is documented as UNVERIFIED, deliberately.** The chart ships `appendonly yes`, so Redis loads `appendonlydir/` and ignores `dump.rdb` — the restore this template documented before 2.2.0 silently did nothing. The README now says the RDB path needs AOF disabled for the load and re-enabled after, and states plainly that the sequence has not been verified against this template. Do not replace that with a plausible-looking procedure; verify it or leave it flagged.
 - **3.1.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## What 4.0.1 changed
+
+- `backup.schedule` renders quoted (work item 5588). Through 4.0.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.

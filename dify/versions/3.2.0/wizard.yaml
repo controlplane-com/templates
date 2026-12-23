@@ -378,7 +378,8 @@ steps:
             max: 3
             suggestions: [1, 2, 3]
             description: >-
-              Replicas of the gateway, web, API, code sandbox and SSRF proxy. 2, with 2 workers and highly available
+              Replicas of the gateway, web, API, code sandbox (or its Control Plane sandbox relay) and SSRF proxy. 2,
+              with 2 workers and highly available
               PostgreSQL, keeps Dify up through upgrades.
           - path: worker.replicas
             type: integer
@@ -483,7 +484,9 @@ steps:
               'ALLOW_REGISTER', 'ALLOW_CREATE_WORKSPACE', 'ENABLE_COLLABORATION_MODE',
               'RESPECT_XFORWARD_HEADERS_ENABLED', 'CONSOLE_API_URL', 'CONSOLE_WEB_URL', 'SERVICE_API_URL',
               'APP_WEB_URL', 'FILES_URL', 'TRIGGER_URL', 'ENDPOINT_URL_TEMPLATE', 'DIFY_PORT', 'DIFY_BIND_ADDRESS',
-              'SERVER_WORKER_AMOUNT', 'SERVER_WORKER_CLASS', 'GUNICORN_TIMEOUT', 'CELERY_WORKER_AMOUNT']))
+              'SERVER_WORKER_AMOUNT', 'SERVER_WORKER_CLASS', 'GUNICORN_TIMEOUT', 'CELERY_WORKER_AMOUNT',
+              'DIFY_SBX_GVC', 'DIFY_SBX_WORKER', 'DIFY_SBX_RUNTIME', 'DIFY_SBX_NODE_IMAGE', 'DIFY_SBX_TIMEOUT',
+              'DIFY_SBX_MEMORY_MB', 'DIFY_SBX_MAX_CONCURRENT']))
             mirrors: dify.validateEnvNames
             paths: [dify.extraEnv]
             message: >-
@@ -494,6 +497,14 @@ steps:
             mirrors: dify.validateEnvNames
             paths: [dify.extraEnv]
             message: Names starting with CPLN_ are reserved by Control Plane.
+          - rule: >-
+              !self.codeExecution.controlPlaneSandbox.enabled ||
+              self.dify.extraEnv.all(e, e.name.upperAscii() != 'CODE_EXECUTION_READ_TIMEOUT')
+            mirrors: dify.validateEnvNames
+            paths: [dify.extraEnv]
+            message: >-
+              With the Control Plane sandbox on, the chart sets CODE_EXECUTION_READ_TIMEOUT (the time limit per run
+              plus 150 seconds); remove it from the extra variables.
           - rule: self.dify.extraEnv.all(e, e.name == '' || e.name.matches('^[A-Za-z_][A-Za-z0-9_]*$'))
             mirrors: dify.validateEnvNames
             paths: [dify.extraEnv]
@@ -598,12 +609,13 @@ steps:
           - path: codeExecution.endpoint
             type: string
             label: External code executor URL
+            when: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.endpoint != ''"
             description: >-
               Empty runs the bundled dify-sandbox workload. Set the http(s):// URL of your own sandbox-compatible
               executor to run Code nodes there instead; it must accept the key in the code sandbox key secret.
           - type: note
             severity: warning
-            when: self.codeExecution.endpoint == ''
+            when: "self.codeExecution.endpoint == '' && !self.codeExecution.controlPlaneSandbox.enabled"
             text: >-
               Anyone who can edit an app can run Python and JavaScript in the sandbox, and that code can open direct
               connections to the internet. The Dify API, web and plugin daemon refuse the sandbox; other services in
@@ -615,18 +627,197 @@ steps:
             label: Sandbox image
             required: true
             advanced: true
-            when: self.codeExecution.endpoint == ''
+            when: "self.codeExecution.endpoint == '' && !self.codeExecution.controlPlaneSandbox.enabled"
           - path: codeExecution.sandbox.resources
             type: resources
             label: Sandbox resources
             required: true
-            when: self.codeExecution.endpoint == ''
+            when: "self.codeExecution.endpoint == '' && !self.codeExecution.controlPlaneSandbox.enabled"
             description: Per replica.
         rules:
           - rule: self.codeExecution.endpoint == '' || self.codeExecution.endpoint.matches('^https?://[^/\\s]+')
             mirrors: dify.validateCodeExecution
             paths: [codeExecution.endpoint]
             message: Leave it empty for the bundled sandbox, or use an http(s):// URL.
+      - id: cpln-sandbox
+        title: Control Plane sandbox
+        toggle: codeExecution.controlPlaneSandbox.enabled
+        docs: "#control-plane-sandbox"
+        description: >-
+          Runs every Code node, Template Transform and Jinja2 template in its own Control Plane sandbox session
+          instead of the bundled sandbox, so that code never runs next to Dify, its database or its Redis. The
+          template creates the worker in your org's sandbox GVC; each run waits about 1 to 3 seconds for its session.
+        fields:
+          - path: codeExecution.controlPlaneSandbox.gvc
+            type: string
+            label: Sandbox GVC
+            required: true
+            pattern: '^[a-z][a-z0-9-]*$'
+            patternMessage: Use the GVC name only, lowercase letters, digits and dashes.
+            description: >-
+              Your org's sandbox GVC, where every sandbox runs, on the sandbox location (currently
+              `oci-us-ashburn-1`). Dify can run in it or in another GVC. `cpln rest get /org/ORG_NAME/gvc/-sandbox`
+              prints its name.
+          - path: codeExecution.controlPlaneSandbox.identity
+            type: string
+            label: Sandbox identity
+            pattern: '^[a-z][a-z0-9-]*[a-z0-9]$'
+            patternMessage: Use the identity's name only, lowercase letters, digits and dashes.
+            description: >-
+              An identity in the sandbox GVC for the worker to run as, so sandboxed code gets its cloud and network
+              access and nothing more. Empty, the template creates an identity with no access.
+          - path: codeExecution.controlPlaneSandbox.runtime
+            type: enum
+            label: Isolation
+            required: true
+            widget: cards
+            options:
+              - value: runsc
+                label: gVisor (runsc)
+                description: Each run gets its own kernel, separating different users' code on the shared worker.
+              - value: runc
+                label: Container (runc)
+                description: Faster; runs share the worker's kernel.
+          - path: codeExecution.controlPlaneSandbox.egress
+            type: enum
+            label: Network access
+            required: true
+            widget: cards
+            options:
+              - value: closed
+                label: Closed
+                description: Code cannot reach the network. Python has its standard library only.
+              - value: open
+                label: Open
+                description: Code can reach the internet directly. The SSRF proxy does not apply to it.
+          - type: note
+            severity: info
+            when: context.mode == 'upgrade' && oldSelf != null && oldSelf.codeExecution.controlPlaneSandbox.enabled && oldSelf.codeExecution.controlPlaneSandbox.egress != self.codeExecution.controlPlaneSandbox.egress
+            text: A change of network access takes a few minutes to apply to the worker.
+          - path: codeExecution.controlPlaneSandbox.nodeImage
+            type: string
+            label: JavaScript image
+            suggestions: ["//image/node:20-bookworm-slim"]
+            description: >-
+              The Node.js image JavaScript Code nodes run in. With network access Closed it must be in your org's
+              registry (`//image/NAME:TAG`): copy `node:20-bookworm-slim` there once with the commands in the README.
+              Use a Debian-based image; Alpine images do not start. Empty refuses JavaScript Code nodes.
+          - type: note
+            severity: warning
+            when: self.codeExecution.controlPlaneSandbox.nodeImage == ''
+            text: JavaScript Code nodes fail until you set a JavaScript image. Python, Template Transform and Jinja2 work without one.
+          - path: codeExecution.controlPlaneSandbox.timeoutSeconds
+            type: integer
+            label: Time limit per run (seconds)
+            required: true
+            min: 1
+            max: 300
+            suggestions: [15, 30, 60]
+            description: Waking an idle worker is not counted.
+          - path: codeExecution.controlPlaneSandbox.memoryMb
+            type: integer
+            label: Memory per run (MB)
+            required: true
+            min: 128
+            suggestions: [256, 512, 1024]
+          - path: codeExecution.controlPlaneSandbox.maxConcurrent
+            type: integer
+            label: Runs at once
+            required: true
+            min: 1
+            max: 500
+            suggestions: [4, 6, 10]
+            description: They share the worker's memory, so size the worker for this many runs plus 256 MiB.
+          - path: codeExecution.controlPlaneSandbox.scaleToZeroDelay
+            type: integer
+            label: Idle time before the worker sleeps (seconds)
+            required: true
+            min: 30
+            max: 3600
+            advanced: true
+            suggestions: [300, 900, 3600]
+            description: The worker is billed while awake; the first run after it sleeps waits about 30 seconds.
+          - path: codeExecution.controlPlaneSandbox.worker
+            type: resources
+            label: Worker resources
+            required: true
+            advanced: true
+            description: One worker holds every run at once.
+            cpu: { min: 250m }
+            memory: { min: 512Mi }
+          - path: codeExecution.controlPlaneSandbox.shim.resources
+            type: resources
+            label: Relay resources
+            required: true
+            advanced: true
+            description: Per replica of the relay that passes Dify's runs to the worker.
+          - type: note
+            severity: info
+            when: context.mode == 'upgrade' && oldSelf != null && oldSelf.codeExecution.controlPlaneSandbox.enabled != self.codeExecution.controlPlaneSandbox.enabled
+            text: >-
+              The code sandbox workload is replaced in place, and the API, worker and scheduler restart once.
+              Turning it off deletes the worker, its identity and its state volume.
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && oldSelf != null && oldSelf.codeExecution.controlPlaneSandbox.enabled &&
+              (oldSelf.codeExecution.controlPlaneSandbox.gvc != self.codeExecution.controlPlaneSandbox.gvc ||
+              oldSelf.codeExecution.controlPlaneSandbox.identity != self.codeExecution.controlPlaneSandbox.identity)
+            text: The worker is recreated, and the first run afterwards waits for it to start.
+        rules:
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.endpoint == ''"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.endpoint]
+            message: The Control Plane sandbox replaces the bundled sandbox; clear the external code executor URL.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.gvc != ''"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.gvc]
+            message: Name your org's sandbox GVC.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.identity == '' || self.codeExecution.controlPlaneSandbox.identity.matches('^[a-z][a-z0-9-]*[a-z0-9]$')"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.identity]
+            message: Name an identity in the sandbox GVC, not a link.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.runtime in ['runsc', 'runc']"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.runtime]
+            message: Choose gVisor or Container.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.egress in ['closed', 'open']"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.egress]
+            message: Choose Closed or Open.
+          - rule: >-
+              !self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.nodeImage == '' ||
+              self.codeExecution.controlPlaneSandbox.egress == 'open' ||
+              self.codeExecution.controlPlaneSandbox.nodeImage.startsWith('//image/')
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.nodeImage]
+            message: >-
+              With network access Closed the worker can pull only from your org's registry: use //image/NAME:TAG
+              after copying the image there (README), or set network access to Open.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || (self.codeExecution.controlPlaneSandbox.timeoutSeconds >= 1 && self.codeExecution.controlPlaneSandbox.timeoutSeconds <= 300)"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.timeoutSeconds]
+            message: Use between 1 and 300 seconds.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || self.codeExecution.controlPlaneSandbox.memoryMb >= 128"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.memoryMb]
+            message: Use at least 128 MB.
+          - rule: >-
+              !self.codeExecution.controlPlaneSandbox.enabled ||
+              (self.codeExecution.controlPlaneSandbox.memoryMb + 256) * 1048576 <= memoryBytes(self.codeExecution.controlPlaneSandbox.worker.memory)
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.memoryMb]
+            message: >-
+              A run's memory plus 256 MB must fit in the worker's memory, which the worker keeps for itself; raise the
+              worker's memory (Advanced) or lower this.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || (self.codeExecution.controlPlaneSandbox.maxConcurrent >= 1 && self.codeExecution.controlPlaneSandbox.maxConcurrent <= 500)"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.maxConcurrent]
+            message: Use between 1 and 500 runs.
+          - rule: "!self.codeExecution.controlPlaneSandbox.enabled || (self.codeExecution.controlPlaneSandbox.scaleToZeroDelay >= 30 && self.codeExecution.controlPlaneSandbox.scaleToZeroDelay <= 3600)"
+            mirrors: dify.validateControlPlaneSandbox
+            paths: [codeExecution.controlPlaneSandbox.scaleToZeroDelay]
+            message: Use between 30 and 3600 seconds.
       - id: ssrf
         title: SSRF proxy
         toggle: ssrfProxy.enabled

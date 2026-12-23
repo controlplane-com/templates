@@ -74,6 +74,28 @@ codeExecution:
       maxCpu: 500m
       minMemory: 128Mi
       maxMemory: 512Mi
+  # Runs every Code-node, Template Transform and Jinja2 execution in a Control Plane sandbox session instead of
+  # the bundled dify-sandbox; the template creates the worker in your org's sandbox GVC (README, "Control Plane sandbox").
+  controlPlaneSandbox:
+    enabled: false              # needs codeExecution.endpoint: ""
+    gvc: ""                     # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name (may be this GVC)
+    identity: ""                # an identity in the sandbox GVC that sandboxed code runs as; "" = one the template creates, with no access
+    runtime: runsc              # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
+    egress: closed              # closed (no network from code) or open (internet access from code)
+    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (README); "" = JavaScript is refused
+    timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
+    memoryMb: 256               # per run (128 or more)
+    maxConcurrent: 6            # runs at once (1-500); they share the worker's memory
+    scaleToZeroDelay: 900       # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
+    worker:
+      cpu: 1000m
+      memory: 2Gi
+    shim:                       # the {release}-dify-sandbox workload that relays Dify's calls (dify.replicas replicas)
+      resources:
+        minCpu: 50m
+        maxCpu: 500m
+        minMemory: 64Mi
+        maxMemory: 256Mi
 
 # ─── SSRF proxy (keeps flows' HTTP requests off private and in-GVC addresses) ─
 ssrfProxy:

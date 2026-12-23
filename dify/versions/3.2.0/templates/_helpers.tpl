@@ -57,6 +57,28 @@
 {{- printf "%s-dify-sandbox-policy" .Release.Name }}
 {{- end }}
 
+{{/* Control Plane sandbox mode: the worker in the org's sandbox GVC, and the policy letting the relay use it. */}}
+{{- define "dify.cplnSandbox.enabled" -}}
+{{- if and .Values.codeExecution.controlPlaneSandbox.enabled (not .Values.codeExecution.endpoint) -}}true{{- end -}}
+{{- end }}
+
+{{- define "dify.sandboxWorker.name" -}}
+{{- printf "%s-dify-sandbox-worker" .Release.Name }}
+{{- end }}
+
+{{- define "dify.sandboxWorker.policy.name" -}}
+{{- printf "%s-dify-sandbox-worker-policy" .Release.Name }}
+{{- end }}
+
+{{- define "dify.sandboxWorker.identityName" -}}
+{{- .Values.codeExecution.controlPlaneSandbox.identity | default (include "dify.sandboxWorker.name" .) }}
+{{- end }}
+
+{{/* Dify's read timeout for the code executor in this mode: a run plus a cold worker wake (the default 60 s is too short). */}}
+{{- define "dify.cplnSandbox.readTimeout" -}}
+{{- add (int .Values.codeExecution.controlPlaneSandbox.timeoutSeconds) 150 }}
+{{- end }}
+
 {{/* In-GVC address of a workload of this release: {{ include "dify.fqdn" (list . "dify.api.name") }} */}}
 {{- define "dify.fqdn" -}}
 {{- $root := index . 0 -}}
@@ -207,6 +229,11 @@ assembled from $(REDIS_PASSWORD) by the platform at container start, never at re
   value: {{ include "dify.codeExecution.url" . | quote }}
 - name: CODE_EXECUTION_API_KEY
   value: 'cpln://secret/{{ .Values.codeExecution.apiKeySecretName }}.payload'
+{{- if include "dify.cplnSandbox.enabled" . }}
+# Room for the Control Plane sandbox relay to wake a sleeping worker before the run (codeExecution.controlPlaneSandbox).
+- name: CODE_EXECUTION_READ_TIMEOUT
+  value: {{ include "dify.cplnSandbox.readTimeout" . | quote }}
+{{- end }}
 - name: PLUGIN_DAEMON_URL
   value: {{ include "dify.plugin.url" . | quote }}
 - name: PLUGIN_DAEMON_KEY
@@ -490,7 +517,7 @@ Env names the chart renders itself. Refused in dify.extraEnv, with the CPLN_ pre
 extra workspaces and the collaboration tier stay off: those names are on this list.
 */}}
 {{- define "dify.reservedEnv" -}}
-MODE MIGRATION_ENABLED DEPLOY_ENV SECRET_KEY INIT_PASSWORD DB_TYPE DB_HOST DB_PORT DB_USERNAME DB_PASSWORD DB_DATABASE SQLALCHEMY_POOL_PRE_PING VECTOR_STORE PGVECTOR_HOST PGVECTOR_PORT PGVECTOR_USER PGVECTOR_PASSWORD PGVECTOR_DATABASE PGVECTOR_MIN_CONNECTION PGVECTOR_MAX_CONNECTION REDIS_HOST REDIS_PORT REDIS_PASSWORD REDIS_DB CELERY_BROKER_URL STORAGE_TYPE OPENDAL_SCHEME OPENDAL_FS_ROOT CODE_EXECUTION_ENDPOINT CODE_EXECUTION_API_KEY PLUGIN_DAEMON_URL PLUGIN_DAEMON_KEY INNER_API_KEY_FOR_PLUGIN INTERNAL_FILES_URL SSRF_PROXY_HTTP_URL SSRF_PROXY_HTTPS_URL ALLOW_REGISTER ALLOW_CREATE_WORKSPACE ENABLE_COLLABORATION_MODE RESPECT_XFORWARD_HEADERS_ENABLED CONSOLE_API_URL CONSOLE_WEB_URL SERVICE_API_URL APP_WEB_URL FILES_URL TRIGGER_URL ENDPOINT_URL_TEMPLATE DIFY_PORT DIFY_BIND_ADDRESS SERVER_WORKER_AMOUNT SERVER_WORKER_CLASS GUNICORN_TIMEOUT CELERY_WORKER_AMOUNT
+MODE MIGRATION_ENABLED DEPLOY_ENV SECRET_KEY INIT_PASSWORD DB_TYPE DB_HOST DB_PORT DB_USERNAME DB_PASSWORD DB_DATABASE SQLALCHEMY_POOL_PRE_PING VECTOR_STORE PGVECTOR_HOST PGVECTOR_PORT PGVECTOR_USER PGVECTOR_PASSWORD PGVECTOR_DATABASE PGVECTOR_MIN_CONNECTION PGVECTOR_MAX_CONNECTION REDIS_HOST REDIS_PORT REDIS_PASSWORD REDIS_DB CELERY_BROKER_URL STORAGE_TYPE OPENDAL_SCHEME OPENDAL_FS_ROOT CODE_EXECUTION_ENDPOINT CODE_EXECUTION_API_KEY PLUGIN_DAEMON_URL PLUGIN_DAEMON_KEY INNER_API_KEY_FOR_PLUGIN INTERNAL_FILES_URL SSRF_PROXY_HTTP_URL SSRF_PROXY_HTTPS_URL ALLOW_REGISTER ALLOW_CREATE_WORKSPACE ENABLE_COLLABORATION_MODE RESPECT_XFORWARD_HEADERS_ENABLED CONSOLE_API_URL CONSOLE_WEB_URL SERVICE_API_URL APP_WEB_URL FILES_URL TRIGGER_URL ENDPOINT_URL_TEMPLATE DIFY_PORT DIFY_BIND_ADDRESS SERVER_WORKER_AMOUNT SERVER_WORKER_CLASS GUNICORN_TIMEOUT CELERY_WORKER_AMOUNT DIFY_SBX_GVC DIFY_SBX_WORKER DIFY_SBX_RUNTIME DIFY_SBX_NODE_IMAGE DIFY_SBX_TIMEOUT DIFY_SBX_MEMORY_MB DIFY_SBX_MAX_CONCURRENT
 {{- end }}
 
 
@@ -503,6 +530,7 @@ MODE MIGRATION_ENABLED DEPLOY_ENV SECRET_KEY INIT_PASSWORD DB_TYPE DB_HOST DB_PO
 {{- include "dify.validateVolumesets" . -}}
 {{- include "dify.validatePublicUrl" . -}}
 {{- include "dify.validateCodeExecution" . -}}
+{{- include "dify.validateControlPlaneSandbox" . -}}
 {{- include "dify.validateSecrets" . -}}
 {{- include "dify.validateInternalAccess" . -}}
 {{- include "dify.validateEnvNames" . -}}
@@ -569,6 +597,53 @@ MODE MIGRATION_ENABLED DEPLOY_ENV SECRET_KEY INIT_PASSWORD DB_TYPE DB_HOST DB_PO
 {{- end -}}
 {{- end }}
 
+{{- define "dify.validateControlPlaneSandbox" -}}
+{{- $s := .Values.codeExecution.controlPlaneSandbox -}}
+{{- if $s.enabled -}}
+{{- if .Values.codeExecution.endpoint -}}
+{{- fail "dify: codeExecution.controlPlaneSandbox.enabled needs codeExecution.endpoint: \"\" — the Control Plane sandbox replaces the bundled sandbox, not an external executor. Clear one of the two." -}}
+{{- end -}}
+{{- if not $s.gvc -}}
+{{- fail "dify: codeExecution.controlPlaneSandbox.gvc is required when codeExecution.controlPlaneSandbox.enabled is true — the name of your org's sandbox GVC (cpln rest get /org/ORG_NAME/gvc/-sandbox prints it). See Control Plane sandbox in the README." -}}
+{{- end -}}
+{{- if and $s.identity (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" (toString $s.identity))) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.identity %q must be the name of an identity in the sandbox GVC (lowercase letters, digits and dashes), not a link" (toString $s.identity)) -}}
+{{- end -}}
+{{- if not (has (toString $s.runtime) (list "runsc" "runc")) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.runtime must be runsc or runc (got %q)" (toString $s.runtime)) -}}
+{{- end -}}
+{{- if not (has (toString $s.egress) (list "closed" "open")) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.egress must be closed or open (got %q)" (toString $s.egress)) -}}
+{{- end -}}
+{{- if and $s.nodeImage (ne (toString $s.egress) "open") (not (hasPrefix "//image/" (toString $s.nodeImage))) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.nodeImage %q must be in your org's registry (//image/NAME:TAG) while egress is closed — the worker pulls other registries through the code's firewall, so every JavaScript run would fail with \"image pull failed\". Copy the image into your registry (README, Control Plane sandbox) or set egress: open." (toString $s.nodeImage)) -}}
+{{- end -}}
+{{- $t := int $s.timeoutSeconds -}}
+{{- if or (lt $t 1) (gt $t 300) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.timeoutSeconds must be between 1 and 300 (got %v)" $s.timeoutSeconds) -}}
+{{- end -}}
+{{- if lt (int $s.memoryMb) 128 -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.memoryMb must be at least 128 (got %v)" $s.memoryMb) -}}
+{{- end -}}
+{{- $wm := toString $s.worker.memory -}}
+{{- $wmMi := 0 -}}
+{{- if regexMatch "^[0-9]+Gi$" $wm -}}{{- $wmMi = mul (int (trimSuffix "Gi" $wm)) 1024 -}}
+{{- else if regexMatch "^[0-9]+Mi$" $wm -}}{{- $wmMi = int (trimSuffix "Mi" $wm) -}}
+{{- end -}}
+{{- if and (gt $wmMi 0) (gt (add (int $s.memoryMb) 256) $wmMi) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.memoryMb (%v) plus 256 must fit in codeExecution.controlPlaneSandbox.worker.memory (%s) — the worker keeps that much for itself, so every run would be refused. Raise worker.memory or lower memoryMb." $s.memoryMb $wm) -}}
+{{- end -}}
+{{- $c := int $s.maxConcurrent -}}
+{{- if or (lt $c 1) (gt $c 500) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.maxConcurrent must be between 1 and 500 (got %v)" $s.maxConcurrent) -}}
+{{- end -}}
+{{- $z := int $s.scaleToZeroDelay -}}
+{{- if or (lt $z 30) (gt $z 3600) -}}
+{{- fail (printf "dify: codeExecution.controlPlaneSandbox.scaleToZeroDelay must be between 30 and 3600 seconds (got %v)" $s.scaleToZeroDelay) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "dify.validateSecrets" -}}
 {{- if not .Values.dify.secretName -}}
 {{- fail "dify: dify.secretName is required — the name of your pre-created `dictionary` secret holding secretKey, initPassword, pluginDaemonKey and pluginInnerApiKey. See Prerequisites in the README." -}}
@@ -601,6 +676,9 @@ MODE MIGRATION_ENABLED DEPLOY_ENV SECRET_KEY INIT_PASSWORD DB_TYPE DB_HOST DB_PO
 {{- end -}}
 {{- if has (upper $n) $reserved -}}
 {{- fail (printf "dify: env var %s is set by the chart and cannot be overridden in dify.extraEnv" $n) -}}
+{{- end -}}
+{{- if and $.Values.codeExecution.controlPlaneSandbox.enabled (eq (upper $n) "CODE_EXECUTION_READ_TIMEOUT") -}}
+{{- fail "dify: env var CODE_EXECUTION_READ_TIMEOUT is set by the chart while codeExecution.controlPlaneSandbox.enabled is true (timeoutSeconds + 150) and cannot be overridden in dify.extraEnv" -}}
 {{- end -}}
 {{- if hasPrefix "CPLN_" (upper $n) -}}
 {{- fail (printf "dify: env var names starting with CPLN_ are reserved by Control Plane (%s)" $n) -}}

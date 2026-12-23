@@ -10,6 +10,7 @@ This app deploys [Dify](https://dify.ai), an open-source builder for LLM applica
 - **Worker** (`RELEASE_NAME-dify-worker`) and **scheduler** (`RELEASE_NAME-dify-beat`): Celery processes that index documents and run asynchronous and periodic tasks. The scheduler always runs exactly one replica.
 - **Plugin daemon** (`RELEASE_NAME-dify-plugin-daemon`): installs and runs model-provider and tool plugins, one stateful replica with its own volume (`RELEASE_NAME-dify-plugins`) and its own `dify_plugin` database.
 - **Code sandbox** (`RELEASE_NAME-dify-sandbox`): runs the Python and JavaScript of Code and Template nodes. Omitted when `codeExecution.endpoint` points at your own executor.
+- **Control Plane sandbox (optional)**: with `codeExecution.controlPlaneSandbox.enabled`, `RELEASE_NAME-dify-sandbox` becomes a small relay (Python bundled in the chart, on the Dify API image). For every run it opens a session on a worker sandbox (`RELEASE_NAME-dify-sandbox-worker`) that the template creates in your org's sandbox GVC, runs the code there and deletes the session. The relay's identity may open sessions on that worker only.
 - **SSRF proxy** (`RELEASE_NAME-dify-ssrf-proxy`): squid on port 3128. HTTP Request nodes, tools and Python HTTP calls in Code nodes go through it, and it refuses private, link-local and in-GVC addresses.
 - **File storage** (`RELEASE_NAME-dify-storage`): a shared volume that the API and worker mount at `/app/api/storage`.
 - **PostgreSQL**: the `postgres` template with the pgvector image (default; PostgreSQL 19 with pgvector 0.8.7), or `postgres-highly-available` (PostgreSQL 18 for a new cluster: 3 Patroni replicas, etcd and an HAProxy leader endpoint that Dify connects through; the members and etcd accept connections only from the release's own workloads). It holds apps, users, conversations and knowledge-base vectors. The single instance refuses to start on a data directory from another PostgreSQL major version and leaves it untouched (see [Upgrading from 1.x](#upgrading-from-1x)).
@@ -52,7 +53,7 @@ Secret names are org-wide, so give each release its own secrets. A value with ot
 
 **If a secret the release names does not exist at install time, the deployment waits silently**: `cpln logs` returns nothing. The only signal is `status.versions[].message` in `cpln workload get-deployments RELEASE_NAME-dify-api --gvc GVC_NAME -o yaml`. Create the secret and the deployment recovers by itself within about 10 minutes. To recover at once, run `cpln workload force-redeployment` on each Dify workload.
 
-**Optional**: backups need a bucket and a Control Plane cloud account, set up as in the [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) template; on AWS also a bucket-scoped IAM policy. A custom domain needs a domain routed to the `RELEASE_NAME-dify` workload.
+**Optional**: backups need a bucket and a Control Plane cloud account, set up as in the [postgres](https://docs.controlplane.com/template-catalog/templates/postgres) template; on AWS also a bucket-scoped IAM policy. A custom domain needs a domain routed to the `RELEASE_NAME-dify` workload. The Control Plane sandbox needs your org's sandbox GVC; see [Control Plane sandbox](#control-plane-sandbox).
 
 ## Configuration
 
@@ -95,6 +96,49 @@ internalAccess:                 # who in Control Plane may reach the gateway (th
   type: same-gvc                # none | same-gvc | same-org | workload-list
   workloads: []                 # used only with workload-list
 ```
+
+### Control Plane sandbox
+
+Runs every Code node, Template Transform and Jinja2 template (including Jinja2 prompts) in its own sandbox session, away from Dify, its database and its Redis. Each run waits about 1 to 3 seconds for its session.
+
+```yaml
+codeExecution:
+  endpoint: ""                  # must stay "" with the Control Plane sandbox
+  controlPlaneSandbox:
+    enabled: true
+    gvc: ""                     # your org's sandbox GVC; `cpln rest get /org/ORG_NAME/gvc/-sandbox` prints its name (may be this GVC)
+    identity: ""                # an identity in the sandbox GVC that sandboxed code runs as; "" = one the template creates, with no access
+    runtime: runsc              # runsc (gVisor: each run gets its own kernel) or runc (faster, shares the worker's kernel)
+    egress: closed              # closed (no network from code) or open (internet access from code)
+    nodeImage: ""               # image for JavaScript Code nodes, e.g. //image/node:20-bookworm-slim after a one-time copy into your org's registry (README); "" = JavaScript is refused
+    timeoutSeconds: 15          # per run (1-300); waking an idle worker is not counted
+    memoryMb: 256               # per run (128 or more)
+    maxConcurrent: 6            # runs at once (1-500); they share the worker's memory
+    scaleToZeroDelay: 900       # idle seconds before the worker sleeps (30-3600); the first run after it waits ~30 s
+```
+
+Every sandbox in an org lives in the org's sandbox GVC, placed on the sandbox location (currently `oci-us-ashburn-1`); your org needs that location enabled. Dify can run in that GVC or in another one. Find it and set `gvc` to the `name` it prints:
+
+```bash
+cpln rest get /org/ORG_NAME/gvc/-sandbox
+```
+
+**Python, Template Transform and Jinja2 work with nothing else to set up.** Python runs the worker's Python 3.11 with its standard library, plus the Jinja2 that ships with Dify for templates. `requests` and `httpx` are not available; with `egress: open`, use `urllib.request`.
+
+**JavaScript needs a Node.js image in your org's registry.** With `egress: closed` the worker can pull images only from your org's own registry. Copy `node:20-bookworm-slim` there once (Docker required), then set `nodeImage: //image/node:20-bookworm-slim`:
+
+```bash
+cpln image docker-login --org ORG_NAME
+docker pull --platform linux/amd64 node:20-bookworm-slim
+docker tag node:20-bookworm-slim ORG_NAME.registry.cpln.io/node:20-bookworm-slim
+docker push ORG_NAME.registry.cpln.io/node:20-bookworm-slim
+```
+
+With `egress: open`, `nodeImage` can also be a public image such as `node:20-bookworm-slim`. Use a Debian-based image: Alpine images do not start. Until `nodeImage` is set, a JavaScript Code node fails with a message pointing here.
+
+**Scoping what sandboxed code can reach.** By default the template creates an identity for the worker with no access. To let code use a cloud resource, such as reading one bucket, create an identity in the sandbox GVC, give it exactly that access, and name it in `identity`. The template never changes that identity, and uninstalling leaves it in place.
+
+The worker (`worker.cpu`, `worker.memory`, default 1 CPU and 2 GiB) holds every run at once: `memoryMb` plus 256 must fit in its memory. The relay follows `dify.replicas`; its resources are under `codeExecution.controlPlaneSandbox.shim.resources`. The worker is billed while awake. See [Sandboxes](https://docs.controlplane.com/concepts/sandbox).
 
 ### Database and Redis
 
@@ -322,7 +366,9 @@ Dify builds every link, cookie and webhook from the public URL, and the login wo
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes** of the highly available database (in highly available mode), kept 7 days; its database volumes already snapshot daily. Set `postgresHA.etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - The Dify licence allows one workspace per install, not a multi-tenant service, and forbids removing or changing the Dify logo and copyright in the console. The chart turns off self sign-up and creating more workspaces; invite members from Settings → Members.
 - Never rotate `secretKey` (it signs every login and shared link) and never delete the file storage volume (it holds the keys that decrypt the model provider credentials saved in Dify).
-- Anyone who can edit an app can run Python and JavaScript in the code sandbox, and that code can open direct connections to the internet. The Dify API, web and plugin daemon refuse the sandbox; other services in this GVC, including the bundled PostgreSQL and Redis, are guarded only by their passwords. Give accounts only to people you trust.
+- Anyone who can edit an app can run Python and JavaScript in the bundled code sandbox, and that code can open direct connections to the internet. The Dify API, web and plugin daemon refuse the sandbox; other services in this GVC, including the bundled PostgreSQL and Redis, are guarded only by their passwords. Give accounts only to people you trust.
+- **With the Control Plane sandbox on**, code runs in the sandbox GVC instead: with `egress: closed` it reaches no network at all, and from a sandbox GVC other than Dify's it cannot reach the bundled PostgreSQL or Redis even with `egress: open`. The SSRF proxy does not apply to sandboxed code. Network access is only as closed as the sandbox GVC: hostnames other workloads there are allowed to reach are reachable from sandboxed code too. A change of `egress` takes a few minutes to reach the worker.
+- Turning the Control Plane sandbox on or off replaces the code sandbox workload in place and restarts the API, worker and scheduler once. Turning it off deletes the worker, its identity and its state volume. The first run after the worker starts or wakes waits about 30 seconds; if the worker stays `Initializing` for more than 5 minutes, run `cpln workload force-redeployment RELEASE_NAME-dify-sandbox-worker --gvc SANDBOX_GVC`.
 - With the SSRF proxy on, HTTP Request nodes, tools and Python HTTP calls in Code nodes (`requests`) go through it and cannot call services inside the GVC (`*.cpln.local`). JavaScript code gets no proxy. Model-provider plugins run in the plugin daemon, not through the proxy, so the Ollama, vLLM and LiteLLM providers can use in-GVC URLs.
 - Plugins install from the Dify marketplace or an uploaded package, and only signed plugins are accepted.
 - Six failed logins lock an email out for 24 hours. To clear it: `cpln workload exec RELEASE_NAME-redis --gvc GVC_NAME --container redis -- sh -c 'REDISCLI_AUTH="$CUSTOM_REDIS_PASSWORD" redis-cli DEL login_error_rate_limit:USER_EMAIL'`.

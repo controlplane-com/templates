@@ -1,4 +1,85 @@
 {{- if not .Values.codeExecution.endpoint }}
+{{- if include "dify.cplnSandbox.enabled" . }}
+{{- $s := .Values.codeExecution.controlPlaneSandbox }}
+kind: workload
+name: {{ include "dify.sandbox.name" . }}
+description: Dify code executor relay (runs each Code-node and template run in a Control Plane sandbox session)
+gvc: {{ .Values.global.cpln.gvc }}
+tags: {{- include "dify.tags" . | nindent 4 }}
+spec:
+  type: standard
+  identityLink: //identity/{{ include "dify.sandbox.identity.name" . }}
+  containers:
+    - name: shim
+      image: {{ .Values.dify.apiImage }}
+      inheritEnv: false
+      minCpu: {{ $s.shim.resources.minCpu | quote }}
+      minMemory: {{ $s.shim.resources.minMemory | quote }}
+      cpu: {{ $s.shim.resources.maxCpu | quote }}
+      memory: {{ $s.shim.resources.maxMemory | quote }}
+      command: python3
+      args:
+        - -c
+        - {{ include "dify.inlineScript" (.Files.Get "files/cpln_dify_shim.py") | quote }}
+      env:
+        - name: API_KEY
+          value: 'cpln://secret/{{ .Values.codeExecution.apiKeySecretName }}.payload'
+        - name: DIFY_SBX_GVC
+          value: {{ $s.gvc | quote }}
+        - name: DIFY_SBX_WORKER
+          value: {{ include "dify.sandboxWorker.name" . | quote }}
+        - name: DIFY_SBX_RUNTIME
+          value: {{ $s.runtime | quote }}
+        - name: DIFY_SBX_NODE_IMAGE
+          value: {{ $s.nodeImage | quote }}
+        - name: DIFY_SBX_TIMEOUT
+          value: {{ int $s.timeoutSeconds | quote }}
+        - name: DIFY_SBX_MEMORY_MB
+          value: {{ int $s.memoryMb | quote }}
+        - name: DIFY_SBX_MAX_CONCURRENT
+          value: {{ int $s.maxConcurrent | quote }}
+      ports:
+        - number: 8194
+          protocol: http
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8194
+          scheme: HTTP
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 8194
+          scheme: HTTP
+        initialDelaySeconds: 60
+        periodSeconds: 30
+        failureThreshold: 3
+        successThreshold: 1
+        timeoutSeconds: 5
+  defaultOptions:
+    {{- include "dify.defaultOptions" (dict "replicas" .Values.dify.replicas "timeout" (include "dify.cplnSandbox.readTimeout" . | int)) | nindent 4 }}
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      # The Control Plane API and the worker's session endpoint (its address is not fixed). Code never runs here.
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        - {{ include "dify.link" (list . "dify.api.name") }}
+        - {{ include "dify.link" (list . "dify.worker.name") }}
+  rolloutOptions:
+    {{- include "dify.rolloutOptions" . | nindent 4 }}
+{{- else }}
 kind: workload
 name: {{ include "dify.sandbox.name" . }}
 description: Dify code sandbox (runs Code-node Python and JavaScript in a seccomp jail)
@@ -80,4 +161,5 @@ spec:
         - {{ include "dify.link" (list . "dify.worker.name") }}
   rolloutOptions:
     {{- include "dify.rolloutOptions" . | nindent 4 }}
+{{- end }}
 {{- end }}

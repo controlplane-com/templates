@@ -3,6 +3,15 @@ Dify {{ .Chart.Version }} is deploying as {{ include "dify.name" . }} in GVC {{ 
   Status:   cpln workload get-deployments {{ include "dify.api.name" . }} --gvc {{ .Values.global.cpln.gvc }}
   Endpoint: cpln workload get {{ include "dify.name" . }} --gvc {{ .Values.global.cpln.gvc }} -o yaml (status.canonicalEndpoint)
   Database: {{ include "dify.db.host" . }}:5432
+{{- if include "dify.cplnSandbox.enabled" . }}
+
+Code runs in Control Plane sandbox sessions on {{ include "dify.sandboxWorker.name" . }} in GVC {{ .Values.codeExecution.controlPlaneSandbox.gvc }}.
+The first Code-node run waits for the worker to start (about 30 s, a few minutes on a new worker):
+  cpln workload get-deployments {{ include "dify.sandboxWorker.name" . }} --gvc {{ .Values.codeExecution.controlPlaneSandbox.gvc }}
+{{- if not .Values.codeExecution.controlPlaneSandbox.nodeImage }}
+JavaScript Code nodes are refused until codeExecution.controlPlaneSandbox.nodeImage is set (README, "Control Plane sandbox").
+{{- end }}
+{{- end }}
 {{- if .Values.postgres.enabled }}
 {{- $image := toString (dig "image" "" .Values.postgres) }}
 {{- if regexMatch "-pg18([^0-9]|$)" $image }}

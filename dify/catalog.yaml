@@ -10,7 +10,7 @@ summary: >-
   Dify LLM app builder for chatbots, agents and visual workflows with RAG knowledge bases, published as web apps or
   called through a REST API. Deploys the web console, API, worker, scheduler, plugin daemon, code sandbox and SSRF
   proxy behind one gateway, on a bundled PostgreSQL with pgvector and Redis; HA PostgreSQL and up to three replicas
-  are optional. One workspace per install with the Dify logo kept, as its licence requires. Pick it to build LLM apps in a browser.
+  and running Code nodes in Control Plane sandbox sessions are optional. One workspace per install with the Dify logo kept, as its licence requires. Pick it to build LLM apps in a browser.
 
 keywords:
   - llm app builder
@@ -33,6 +33,7 @@ keywords:
   - mcp server
   - llm plugins
   - code sandbox
+  - sandboxed code execution
   - openai
   - anthropic
   - ollama
@@ -88,7 +89,7 @@ prerequisites:
     secretType: opaque
     valuesPath: codeExecution.apiKeySecretName
     required: true
-    description: The key Dify and the code sandbox (or your own executor) share. A missing secret leaves the deployment waiting with no logs.
+    description: The key Dify and the code sandbox, the Control Plane sandbox relay or your own executor share. A missing secret leaves the deployment waiting with no logs.
   - kind: secret
     secretType: dictionary
     keys: [username, password, database]
@@ -101,6 +102,16 @@ prerequisites:
     valuesPath: redis.redis.auth.fromSecret.name
     required: true
     description: Letters-and-digits password the bundled Redis requires and Dify connects with. A missing secret leaves the deployment waiting with no logs.
+  - kind: other
+    valuesPath: codeExecution.controlPlaneSandbox.gvc
+    required: false
+    when: codeExecution.controlPlaneSandbox.enabled
+    description: The org's sandbox GVC (on oci-us-ashburn-1 today; an org gets it with its first sandbox), where the template creates its worker.
+  - kind: other
+    valuesPath: codeExecution.controlPlaneSandbox.nodeImage
+    required: false
+    when: JavaScript Code nodes run in the Control Plane sandbox
+    description: node:20-bookworm-slim copied once into the org's own registry (docker pull, tag, push), so JavaScript runs with egress closed.
   - kind: domain
     valuesPath: dify.publicUrl
     required: false

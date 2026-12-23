@@ -41,7 +41,7 @@ spec:
     {{- include "dify.defaultOptions" (dict "replicas" .Values.dify.replicas "timeout" 300) | nindent 4 }}
   firewallConfig:
     {{- $from := list "dify.api.name" "dify.worker.name" }}
-    {{- if not .Values.codeExecution.endpoint }}
+    {{- if and (not .Values.codeExecution.endpoint) (not (include "dify.cplnSandbox.enabled" .)) }}
     {{- $from = append $from "dify.sandbox.name" }}
     {{- end }}
     {{- include "dify.backendFirewall" (dict "root" . "from" $from) | nindent 4 }}

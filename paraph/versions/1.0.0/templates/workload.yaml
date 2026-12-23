@@ -33,7 +33,7 @@ spec:
         - name: PARAPH__STORAGE__DATA_DIR
           value: /data/attachments
         # Requests reach Paraph through the platform's sidecar on loopback, which
-        # appends the caller's address to X-Forwarded-For. Trusting loopback makes
+        # appends the caller's address to X-Forwarded-For. Trusting that one sidecar address makes
         # login rate limits and the audit log use that address per caller.
         - name: PARAPH__SERVER__TRUSTED_PROXIES
           value: {{ include "paraph.trustedProxies" . | quote }}

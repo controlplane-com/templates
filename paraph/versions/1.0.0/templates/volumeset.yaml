@@ -11,6 +11,6 @@ spec:
   snapshots:
     createFinalSnapshot: true
     retentionDuration: {{ .Values.volumeset.snapshots.retentionDuration | quote }}
-    {{- if .Values.volumeset.snapshots.schedule }}
-    schedule: {{ .Values.volumeset.snapshots.schedule | quote }}
+    {{- with trim (toString (.Values.volumeset.snapshots.schedule | default "")) }}
+    schedule: {{ . | quote }}
     {{- end }}

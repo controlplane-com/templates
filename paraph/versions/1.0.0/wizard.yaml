@@ -13,7 +13,7 @@ steps:
     title: Admin account
     description: >-
       The Paraph admin login. It comes from a secret, so the instance is never open for anyone to claim.
-      Other people sign in through your OIDC provider (next steps).
+      Other people can sign in through your OIDC provider when you turn on OIDC in a later step.
     sections:
       - fields:
           - type: note
@@ -205,6 +205,7 @@ steps:
               mustExist: error
               allowCreate: true
               create:
+                encoding: plain
                 suggestName: "context.releaseName + '-paraph-oidc-secret'"
           - path: oidc.displayName
             type: string
@@ -421,7 +422,7 @@ steps:
               The address Paraph is opened at while public access is off. Change it only to forward
               another local port; `localhost` and `127.0.0.1` are different addresses.
         rules:
-          - rule: self.privateUrl.matches('^https?://[^\\s/]+/?$')
+          - rule: self.publicAccess.enabled || self.privateUrl.matches('^https?://[^\\s/]+/?$')
             mirrors: paraph.validate
             paths: [privateUrl]
             message: >-

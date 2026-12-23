@@ -96,7 +96,7 @@ collapses $$ in args, so every $ is doubled and reaches the shell unchanged.
 {{- if and .Values.customDomain (not .Values.publicAccess.enabled) -}}
 {{- fail "paraph: customDomain requires publicAccess.enabled: the domain routes public traffic to Paraph" -}}
 {{- end -}}
-{{- if not (regexMatch "^https?://[^\\s/]+/?$" (toString (.Values.privateUrl | default ""))) -}}
+{{- if and (not .Values.publicAccess.enabled) (not (regexMatch "^https?://[^\\s/]+/?$" (toString (.Values.privateUrl | default "")))) -}}
 {{- fail (printf "paraph: privateUrl %q must be an address such as http://localhost:8080: http:// or https://, a host and an optional port, with no path and no spaces" (toString (.Values.privateUrl | default ""))) -}}
 {{- end -}}
 {{- end }}

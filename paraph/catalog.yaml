@@ -10,8 +10,8 @@ summary: >-
   Paraph, a collaborative Markdown editor with live co-editing, suggestions, comments, review
   sign-off, version history and an MCP endpoint that lets AI agents read documents and propose
   edits. One server keeps its SQLite database and attachments on a persistent volume with daily
-  snapshots. The admin login comes from a secret; other people sign in through your OIDC provider.
-  Email notifications and a custom domain are optional. Pick it to write and review design docs and
+  snapshots. The admin login comes from a secret and other people sign in through your OIDC provider;
+  email notifications and a custom domain are optional. Pick it to write and review design docs and
   RFCs with tracked changes; it has no clustering, so a restart is a short interruption.
 
 keywords:
@@ -84,7 +84,6 @@ prerequisites:
     when: customDomain is set
     description: Your own hostname for Paraph, with a CNAME to the GVC's endpoint; the chart creates the Control Plane domain and the platform issues the certificate.
   - kind: other
-    valuesPath: oidc.issuerUrl
     required: false
     when: oidc.issuerUrl is set
     description: An OIDC client registered at your provider with the redirect URI ADDRESS/api/v1/auth/oidc/callback, where ADDRESS is the address Paraph is opened at. The provider must send a verified email.

@@ -31,7 +31,7 @@ volumeset:
     schedule: "0 3 * * *" # volume snapshots of every member, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d # how long each snapshot is kept
 
-internalAccess: # who may connect to MySQL Router, the endpoint applications use; members accept only this release
+internalAccess: # who may connect to MySQL Router (the endpoint applications use) and to the members
   type: same-gvc # options: none, same-gvc, same-org, workload-list
   workloads: [] # only used when type is workload-list
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME

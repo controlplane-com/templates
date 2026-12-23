@@ -248,14 +248,14 @@ steps:
     title: MySQL Router
     description: >-
       The endpoint applications connect to: port 3306 reaches the primary, port 3307 the secondaries. The
-      members accept connections only from Router and from each other.
+      members accept the same workloads as Router.
     sections:
       - title: Who can connect
         docs: "#connecting"
         fields:
           - path: internalAccess.type
             type: enum
-            label: Who can connect to Router
+            label: Who can connect
             widget: cards
             required: true
             description: Firewall changes take a few minutes to take effect.

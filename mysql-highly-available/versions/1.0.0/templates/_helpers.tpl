@@ -40,6 +40,10 @@
 {{- printf "%s-mysql-ha-router-policy" .Release.Name }}
 {{- end }}
 
+{{- define "mysql-ha.policy.volume.name" -}}
+{{- printf "%s-mysql-ha-volume-policy" .Release.Name }}
+{{- end }}
+
 {{- define "mysql-ha.policy.cleanup.name" -}}
 {{- printf "%s-mysql-ha-cleanup-policy" .Release.Name }}
 {{- end }}

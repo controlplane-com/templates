@@ -38,6 +38,10 @@ spec:
           value: {{ .Values.replicas | toString | quote }}
         - name: ROUTER_PASSWORD
           value: cpln://secret/{{ .Values.routerPasswordSecretName }}.payload
+        - name: VOLUMESET
+          value: {{ include "mysql-ha.volume.name" . | quote }}
+        - name: VOLUME_MAX_GIB
+          value: {{ ternary .Values.volumeset.autoscaling.maxCapacity 0 .Values.volumeset.autoscaling.enabled | toString | quote }}
       ports:
         - number: 3306
           protocol: tcp
@@ -157,11 +161,25 @@ spec:
       outboundAllowHostname: []
       outboundBlockedCIDR: []
     internal:
-      {{- /* members accept only each other and MySQL Router; applications connect through Router */}}
+      {{- /*
+        Members accept the same workloads as MySQL Router (internalAccess), plus each other and Router.
+        A workload list admits a newly created workload only after a platform delay of minutes, which
+        holds Router back on a fresh install; same-gvc and same-org take effect at once.
+      */}}
+      {{- if or (eq .Values.internalAccess.type "same-gvc") (eq .Values.internalAccess.type "same-org") }}
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      inboundAllowWorkload: []
+      {{- else }}
       inboundAllowType: workload-list
       inboundAllowWorkload:
         - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "mysql-ha.name" . }}
         - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "mysql-ha.router.name" . }}
+        {{- if eq .Values.internalAccess.type "workload-list" }}
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
   identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.name" . }}
   loadBalancer:
     direct:

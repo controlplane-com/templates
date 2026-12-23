@@ -194,6 +194,10 @@ sql_generate_invisible_primary_key=ON
 binlog_expire_logs_seconds=259200
 # sort files of big queries and ALTER TABLE rebuilds go on the volume, not the container's small disk
 tmpdir=$BASE/tmp
+# 1 GiB of redo: the 100 MB default stalls write-heavy loads on checkpoints
+innodb_redo_log_capacity=1G
+# zstd-compressed transactions in binlogs, Group Replication traffic and shipped binlogs
+binlog_transaction_compression=ON
 innodb_buffer_pool_size=${INNODB_BUFFER_POOL_SIZE:-768M}
 loose-group_replication_message_cache_size=268435456
 # AdminAPI persists ON once the member is in a cluster (mysqld-auto.cnf wins over this file)
@@ -244,6 +248,62 @@ SQL
   [ "$ok" = 1 ] && echo "$now" > /tmp/mysql-ha-hk
 }
 
+# ── Volume: grow this member's volume before a clone, and warn before it fills ──
+GIB=1073741824
+vol_bytes() { df -B1 --output="$1" "$BASE" | tail -1 | tr -d ' '; }   # size | avail | used
+expand_volume() { # $1 = new capacity in GiB; the identity holds exec.expandVolume on this volume set only
+  local code
+  code=$(curl -s -m 30 -o /tmp/mysql-ha-expand.out -w '%{http_code}' -X POST \
+    "${CPLN_ENDPOINT:-http://api.cpln.io}/org/${CPLN_ORG}/gvc/${CPLN_GVC}/volumeset/${VOLUMESET}/-command" \
+    -H "Authorization: ${CPLN_TOKEN}" -H 'Content-Type: application/json' \
+    -d "{\"type\":\"expandVolume\",\"spec\":{\"location\":\"$LOC\",\"volumeIndex\":$IDX,\"newStorageCapacity\":$1}}")
+  [ "${code:0:1}" = 2 ] && return 0
+  log "WARN volume expansion to $1 GiB was refused (HTTP $code): $(head -c 300 /tmp/mysql-ha-expand.out)"; return 1
+}
+# A new volume starts at volumeset.capacity, so a member that joins by clone after the data has
+# grown past it would run out of space mid-clone (autoscaling reacts too slowly for a clone).
+# Returns 1 while the volume is too small: the join waits for it to be grown.
+EXPAND_AT=0
+clone_space_ok() { # $1 = donor
+  local need avail size target now max=${VOLUME_MAX_GIB:-0}
+  need=$(rq "$1" "SELECT COALESCE(SUM(FILE_SIZE),0) + @@innodb_redo_log_capacity FROM information_schema.INNODB_TABLESPACES")
+  [ -n "$need" ] || return 0
+  need=$(( need + need / 4 + GIB ))   # 25 % and 1 GiB of headroom
+  avail=$(vol_bytes avail); size=$(vol_bytes size)
+  [ "$avail" -ge "$need" ] && return 0
+  target=$(( (size - avail + need + GIB - 1) / GIB + 1 ))   # +1 GiB for file system overhead
+  now=$(date +%s)
+  [ $((now - EXPAND_AT)) -lt 600 ] && return 1   # an expansion is in progress
+  EXPAND_AT=$now
+  if [ "$max" = 0 ]; then
+    log "ERROR this member needs about $((target)) GiB to join by clone and its volume has $((avail / GIB)) GiB free; volume autoscaling is off: expand it with cpln volumeset expand $VOLUMESET --location $LOC --volume-index $IDX --new-size $target (README, Important Notes)"
+    return 1
+  fi
+  if [ "$target" -gt "$max" ]; then
+    log "WARN this member needs about $target GiB to join by clone; growing its volume to volumeset.autoscaling.maxCapacity ($max GiB) only"
+    target=$max
+  fi
+  if [ $(( (size + GIB - 1) / GIB )) -ge "$target" ]; then
+    log "ERROR this member needs more than volumeset.autoscaling.maxCapacity ($max GiB) to join by clone: raise it (README, Important Notes)"
+    return 1
+  fi
+  log "growing this member's volume to $target GiB before joining by clone ($((avail / GIB)) GiB free, about $((need / GIB)) GiB needed)"
+  expand_volume "$target"
+  return 1
+}
+DISK_AT=0
+disk_check() {
+  local now size used pct cap max=${VOLUME_MAX_GIB:-0}
+  now=$(date +%s); [ $((now - DISK_AT)) -ge 600 ] || return 0
+  size=$(vol_bytes size); used=$(vol_bytes used); [ -n "$size" ] && [ "$size" -gt 0 ] || return 0
+  pct=$((used * 100 / size)); cap=$((size * 105 / 100 / GIB))   # the file system is a few % smaller than the volume
+  if [ "$pct" -ge 95 ]; then
+    DISK_AT=$now; log "ERROR volume ${pct}% full ($((used / GIB)) of $((size / GIB)) GiB): a full disk stops this member, and every member holds the same data (README, Important Notes)"
+  elif [ "$pct" -ge 80 ] && { [ "$max" = 0 ] || [ "$cap" -ge "$max" ]; }; then
+    DISK_AT=$now; log "WARN volume ${pct}% full ($((used / GIB)) of $((size / GIB)) GiB) and autoscaling cannot grow it further: raise volumeset.autoscaling.maxCapacity (README, Important Notes)"
+  fi
+}
+
 reconcile() {
   local last_add=0 retry=20 reach_since=0 outage_since=0 outage_last_log=0
   while true; do
@@ -251,6 +311,7 @@ reconcile() {
     pin_self
     sq "SELECT 1" >/dev/null || continue
     rm -f /tmp/mysql-ha-starting
+    disk_check
     local st role meta
     st=$(sq "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@server_uuid")
     role=$(sq "SELECT MEMBER_ROLE FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@server_uuid")
@@ -316,6 +377,7 @@ reconcile() {
       elif [ "$lower_pending" = 1 ]; then
         last_add=0; continue
       else
+        clone_space_ok "$prim" || { last_add=0; continue; }
         log "joining the cluster by clone via $prim"
         out=$(shell "$prim" "dba.getCluster().addInstance($(inst "$SELF"),{recoveryMethod:'clone',recoveryProgress:0})")
         printf '%s\n' "$out" | tail -5

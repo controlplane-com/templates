@@ -111,18 +111,17 @@ restore_replay() {
   fi
   log "restore: replaying binlogs from ${stream%/}"
   rm -rf "$R/binlogs"; mkdir -p "$R/binlogs"
-  local files=() key lm fe f prev stop=()
+  local n=0 key lm fe f prev stop=()
   [ "$target" != 0 ] && stop=(--stop-datetime="$RESTORE_TARGET_TIME")
+  # One file at a time (download, check, replay, delete): the volume never holds the whole window.
+  # Before each file, everything it says came before it (its Previous_gtids) must already be
+  # applied; otherwise transactions are missing between the backup and this file.
   while read -r key lm; do
     f=${key##*/}; fe=${f%%-*}
     [ "$(iso_epoch "$lm")" -ge $((start - 3600)) ] || continue
     [ "$target" != 0 ] && [ "$fe" -gt "$target" ] && continue
-    aws s3 cp "s3://$B/$key" - 2>/dev/null | zstd -q -dc > "$R/binlogs/${f%.zst}" || { fail_restore "download of $key failed"; return 1; }
-    files+=("$R/binlogs/${f%.zst}")
-  done < <(s3_keys "$stream")
-  # Replay file by file. Before each file, everything it says came before it (its Previous_gtids)
-  # must already be applied; otherwise transactions are missing between the backup and this file.
-  for f in "${files[@]}"; do
+    f="$R/binlogs/${f%.zst}"
+    aws s3 cp "s3://$B/$key" - 2>/dev/null | zstd -q -dc > "$f" || { fail_restore "download of $key failed"; return 1; }
     prev=$(prev_gtids "$f")
     if [ "$(q "SELECT GTID_SUBSET('$prev', @@gtid_executed)" "$rsock")" != 1 ]; then
       echo "$stream" >> "$R/bad-streams"
@@ -132,8 +131,9 @@ restore_replay() {
     TZ=UTC mysqlbinlog "${stop[@]}" "$f" | mysql --defaults-extra-file="$XBCNF" --socket="$rsock"
     local st=("${PIPESTATUS[@]}")
     [ "${st[*]}" = "0 0" ] || { fail_restore "binlog replay of ${f##*/} failed (status ${st[*]})"; return 1; }
-  done
-  log "restore: replayed ${#files[@]} binlog file(s); GTID set now $(q "SELECT @@gtid_executed" "$rsock" | tr -d '\n ')"
+    rm -f "$f"; n=$((n + 1))
+  done < <(s3_keys "$stream")
+  log "restore: replayed $n binlog file(s); GTID set now $(q "SELECT @@gtid_executed" "$rsock" | tr -d '\n ')"
   rm -rf "$R/binlogs"
   touch "$R/replayed"
 }

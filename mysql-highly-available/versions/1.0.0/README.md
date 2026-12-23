@@ -4,7 +4,7 @@ MySQL Community 9.7 LTS as an InnoDB Cluster: three Group Replication members in
 
 ## Architecture
 
-- **Members** (`stateful`, 3 replicas by default) run MySQL in single-primary Group Replication. A majority certifies every commit, so a failover loses no acknowledged transaction. Each member has its own volume and its own address, `replica-N.RELEASE-mysql-ha.LOCATION.GVC.cpln.local`. Members accept connections only from each other and from MySQL Router.
+- **Members** (`stateful`, 3 replicas by default) run MySQL in single-primary Group Replication. A majority certifies every commit, so a failover loses no acknowledged transaction. Each member has its own volume and its own address, `replica-N.RELEASE-mysql-ha.LOCATION.GVC.cpln.local`. Members accept connections from each other, from MySQL Router and from the workloads `internalAccess` allows.
 - **MySQL Router** (`standard`, 2 replicas) is the endpoint applications use. Port 3306 always reaches the current primary (reads and writes). Port 3307 reaches the secondaries (read only).
 - **Volume set:** one `ext4` volume per member, with daily snapshots. **Optional:** a backup container per member (XtraBackup full backups and binlog shipping to S3) and a retention `cron` with its own delete-capable credential.
 
@@ -62,7 +62,7 @@ volumeset:
     schedule: "0 3 * * *" # volume snapshots of every member, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d
 
-internalAccess: # who may connect to MySQL Router; members accept only this release
+internalAccess: # who may connect to MySQL Router and the members (applications use Router)
   type: same-gvc # options: none, same-gvc, same-org, workload-list
   workloads: [] # only used when type is workload-list
 
@@ -73,6 +73,8 @@ router:
     cpu: 250m
     memory: 256Mi
 ```
+
+With `workload-list` or `none`, the platform takes a few minutes to admit a newly created workload, so after a fresh install Router starts serving a few minutes later.
 
 ### Backups (Amazon S3)
 
@@ -155,10 +157,13 @@ MySQL 9 signs in with `caching_sha2_password`, so a client's first login needs T
 
 ## Important Notes
 
-- **Connect through Router, never to a member.** The members refuse other workloads, and the primary moves on failover.
+- **Connect through Router, never to a member.** The primary moves on failover, and Router follows it.
 - **Every table needs a primary key** under Group Replication. Tables created without one get an invisible `my_row_id` key automatically.
 - **Losing a majority stops writes.** With 3 members, two down means no writes until one returns. After a complete outage the cluster restarts by itself once every member is reachable again; after 10 minutes an `ERROR complete outage` log line reports how many members are missing. A member that returns with a lost or stale volume rejoins by copying a healthy member (clone). Forcing a minority to continue (`cluster.forceQuorumUsingPartitionOf()` in MySQL Shell) is always a manual decision.
 - **Never turn `multiZone` off once it has been on.** Each volume stays in its zone, so a member whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. Keep it in your values file on every upgrade. To recover, upgrade with it on, then run `cpln workload force-redeployment RELEASE-mysql-ha --gvc GVC`.
+- **Members fill their disks together.** Every member holds the same data, so a full disk stops the whole cluster. Members log a `WARN` at 80% full once autoscaling cannot grow the volume further, and an `ERROR` at 95%: raise `volumeset.autoscaling.maxCapacity` before then. MySQL reuses the space of deleted rows but never returns it, and volumes never shrink; `OPTIMIZE TABLE` compacts a table.
+- **A new or replaced member grows its own volume before it copies the data.** New volumes start at `volumeset.capacity`, so before joining by clone a member expands its volume to fit the cluster's data, up to `maxCapacity`. With autoscaling off it logs the `cpln volumeset expand` command to run instead. A volume can be expanded at most 4 times in 24 hours.
+- **Uninstalling keeps a final snapshot of every volume,** billed until its `retentionDuration` ends.
 - **Passwords are applied when the cluster is created.** To rotate one, first run `ALTER USER` through Router as root. Then update the secret and run `cpln workload force-redeployment` (a secret change alone redeploys nothing).
 - **Upgrades restart members one at a time, highest index first.** Each restart waits for the previous member to rejoin, and the primary hands its role to a secondary before it stops. A data directory from another MySQL series is refused: that member stays not ready and the rollout stops while the others serve. To back out, upgrade with the previous image, then run `cpln workload replica stop RELEASE-mysql-ha --gvc GVC --location LOCATION --replica-name RELEASE-mysql-ha-N`. Moving to another series is a restore into a new release.
 

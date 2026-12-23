@@ -28,7 +28,8 @@
 
 ## Troubleshooting / considerations
 - Three prerequisite secrets (app credentials dictionary, root opaque, router opaque). A missing one shows in `get-deployments … status.versions[].message`.
-- Apps connect to the Router, never the members; the members' firewall admits only the release itself.
+- Apps connect to the Router, never the members; the members' firewall follows `internalAccess` (plus the release itself). `workload-list`/`none` delay Router's first start by a few minutes (platform admits new workloads slowly).
+- Members grow their own volume before a clone (`exec.expandVolume` policy on the volume set) and log WARN/ERROR as the disk fills; redo 1 GiB and binlog compression on.
 - `mysqlsh` must be run with `--defaults-file` pointing at the root option file: without it it auto-connects to `/etc/my.cnf`'s socket as OS root and fails before running anything (cost one test round).
 - Backup sidecar runs as uid 1001 while mysqld is 999: `filesystemGroupId: 999` makes the data files group-readable. The AWS CLI needs `HOME=/tmp` (the image's home is not writable; assumed-role credentials are cached there).
 - A backup counts only once its non-empty `manifest.json` is written last; restore and cleanup both ignore anything else. Orphaned full-backup objects without a manifest are never deleted by the cleanup job.

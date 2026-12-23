@@ -3,12 +3,12 @@ name: postgis
 description: Single-replica PostgreSQL 19 with PostGIS for spatial data, with optional backups
 
 type: application
-version: 2.0.0
+version: 2.0.1
 appVersion: "19-3.7"
 
 annotations:
   created: "2024-11-19"
-  lastModified: "2026-12-11"
+  lastModified: "2026-12-23"
   createsGvc: false
 
 dependencies:

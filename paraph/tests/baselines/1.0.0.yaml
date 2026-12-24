@@ -1,0 +1,23 @@
+# paraph 1.0.0 — the default install: one Paraph replica on its volume set with daily snapshots, one
+# location, public access on. The admin login comes from a prerequisite dictionary secret CI creates.
+# OIDC and SMTP stay off: each needs an external service the suite does not deploy.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  adminpw: hex
+
+secrets:
+  admin:
+    type: dictionary
+    entries:
+      email: e2e-admin@example.com
+      password: "{gen.adminpw}"
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "{gen.adminpw}"
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"

@@ -1,0 +1,16 @@
+{{- include "paraph.validateSnapshots" . }}
+kind: volumeset
+name: {{ include "paraph.volume.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+description: Paraph data directory (SQLite database and attachments)
+tags: {{- include "paraph.tags" . | nindent 4 }}
+spec:
+  fileSystemType: ext4
+  initialCapacity: {{ .Values.volumeset.capacity }}
+  performanceClass: general-purpose-ssd
+  snapshots:
+    createFinalSnapshot: true
+    retentionDuration: {{ .Values.volumeset.snapshots.retentionDuration | quote }}
+    {{- with trim (toString (.Values.volumeset.snapshots.schedule | default "")) }}
+    schedule: {{ . | quote }}
+    {{- end }}

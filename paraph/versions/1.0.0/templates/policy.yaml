@@ -1,0 +1,18 @@
+kind: policy
+name: {{ include "paraph.policy.name" . }}
+description: Lets the Paraph workload read its admin secret, and the OIDC client secret and SMTP login secret when set
+tags: {{- include "paraph.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "paraph.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.admin.secretName }}
+  {{- if include "paraph.oidc.secretName" . }}
+  - //secret/{{ include "paraph.oidc.secretName" . }}
+  {{- end }}
+  {{- if include "paraph.smtp.secretName" . }}
+  - //secret/{{ include "paraph.smtp.secretName" . }}
+  {{- end }}

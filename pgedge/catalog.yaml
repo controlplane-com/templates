@@ -127,6 +127,6 @@ architecture:
     locations: {default: 3, valuesPath: locations}
     defaultTotal: {cpu: 21.6, memoryGiB: 37.5, minCpu: 8.1, minMemoryGiB: 10.5, storageGiB: 90, scope: all 3 locations}
     workloads:
-      - {role: pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 0.5, memoryGiB: 0.125, minCpu: 0.5, minMemoryGiB: 0.125}}
-      - {role: pgedge, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
-      - {role: pgedge-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}
+      - {role: pgbouncer, type: standard, replicasPerLocation: {default: 2, max: 4, valuesPath: pgbouncer.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.125, minCpu: 0.5, minMemoryGiB: 0.125}}
+      - {role: pgedge, type: stateful, replicasPerLocation: {default: 3, valuesPath: 'locations[].replicas'}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 2, memoryGiB: 4, minCpu: 0.5, minMemoryGiB: 1, storageGiB: 10}}
+      - {role: pgedge-proxy, type: standard, replicasPerLocation: {default: 2, valuesPath: proxy.minReplicas}, multiZone: {default: false, valuesPath: multiZone}, public: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}}

@@ -183,6 +183,29 @@ with `then.set` and continues like any upgrade: every replica ready, drift, then
 
 A check that only holds on a fresh install (the new major version, for one) takes `scenarios: "^install "`.
 
+### Charts that need a step before they are ready
+
+Some charts never become ready until the user does something once, such as `bao operator init` for
+openbao 2.0.0 and later. A `phase: setup` check does that step: the runner installs without `--wait`, runs
+the setup checks, and only then waits for every replica. This happens on a fresh install and also on the
+starting install of an upgrade scenario, so such a version can be listed in `upgradeFrom`.
+
+On the starting install the scenario name is `upgrade OLD → NEW … [before, on OLD]`. A setup check runs
+there only when its version range includes `OLD` and its `scenarios` (if set) matches that name. As with
+every check on the starting version, its failures only warn, but a starting install that never becomes
+ready skips the rest of the scenario. To run a setup check on both fresh installs and upgrade starting
+points:
+
+```yaml
+  - id: init-once
+    since: 2.0.0
+    phase: setup
+    scenarios: "^install |\\[before, on "
+```
+
+A setup check should be idempotent (do the step only when it has not been done yet), because the runner
+retries it.
+
 An `upgradeFrom` entry marked `knownIssue` records an upgrade path that is known to be broken in a shipped
 version. Its failures warn with the note, except a leak on uninstall, which still fails. Keep a working
 upgrade source next to it, so an upgrade regression still blocks, and remove the entry with the fix.
@@ -228,7 +251,10 @@ checks:
     phase: refused                  # optional: run ONLY in a refused upgrade's held step (default: ready,
                                     # every other step), or setup: run right after a no-wait install,
                                     # BEFORE the readiness wait, for a chart that is never ready until the
-                                    # user acts (openbao's `bao operator init`); use with `scenarios`
+                                    # user acts (openbao's `bao operator init`); use with `scenarios`.
+                                    # It runs on a fresh install and, when its `scenarios` selects it,
+                                    # on an upgrade's starting install (see "Charts that need a step
+                                    # before they are ready")
     scenarios: "^install "          # optional: regex on the scenario name; run only where it matches
                                     # (variant scenarios also start "install ": use "\\[NAME\\]")
     knownIssue:                     # optional: a failure warns instead of blocking

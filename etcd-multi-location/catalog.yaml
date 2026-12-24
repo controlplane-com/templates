@@ -94,9 +94,9 @@ architecture:
     locations: {default: 2, valuesPath: global.locations}
     defaultTotal: {cpu: 1, memoryGiB: 1, minCpu: 1, minMemoryGiB: 1, storageGiB: 20, scope: all 2 locations}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
   three-locations:
     locations: {default: 3, valuesPath: global.locations}
     defaultTotal: {cpu: 1.5, memoryGiB: 1.5, minCpu: 1.5, minMemoryGiB: 1.5, storageGiB: 30, scope: all 3 locations}
     workloads:
-      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}
+      - {role: etcd, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.5, minMemoryGiB: 0.5, storageGiB: 10}}

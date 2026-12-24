@@ -111,5 +111,5 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 0.25, memoryGiB: 0.258, minCpu: 0.1, minMemoryGiB: 0.125, storageGiB: 10, scope: per GVC location}
     workloads:
-      - {role: maria, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.258, minCpu: 0.1, minMemoryGiB: 0.125, storageGiB: 10}}
-      - {role: phpmyadmin, type: serverless, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {phpMyAdmin.enabled: true}, enabledByDefault: false}
+      - {role: maria, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.25, memoryGiB: 0.258, minCpu: 0.1, minMemoryGiB: 0.125, storageGiB: 10}}
+      - {role: phpmyadmin, type: serverless, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false, valuesPath: phpMyAdmin.publicAccess.enabled}, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {phpMyAdmin.enabled: true}, enabledByDefault: false}

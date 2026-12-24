@@ -114,4 +114,4 @@ architecture:
     locations: {default: 1}
     defaultTotal: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.25, storageGiB: 10, scope: 1 location}
     workloads:
-      - {role: node-red, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: node-red, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: true, valuesPath: publicAccess.enabled}, perReplica: {cpu: 1, memoryGiB: 1, minCpu: 0.25, minMemoryGiB: 0.25, storageGiB: 10}}

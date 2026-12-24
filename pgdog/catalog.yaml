@@ -100,4 +100,4 @@ architecture:
     locations: {default: gvc, note: 'runs in every location of the GVC, one copy per location'}
     defaultTotal: {cpu: 0.5, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.125, storageGiB: 0, scope: per GVC location}
     workloads:
-      - {role: pgdog, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.125}}
+      - {role: pgdog, type: standard, replicasPerLocation: {default: 1, valuesPath: replicas}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.25, minCpu: 0.1, minMemoryGiB: 0.125}}

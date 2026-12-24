@@ -190,7 +190,7 @@ spec:
     minReadySeconds: 0
     {{- /* members start together (the reconciler forms the group and serialises joins); updates still roll one member at a time */}}
     scalingPolicy: Parallel
-    terminationGracePeriodSeconds: 90
+    terminationGracePeriodSeconds: 150
   {{- /* the mysql group can read the data directory: the backup container runs as another user in it */}}
   securityOptions:
     filesystemGroupId: 999

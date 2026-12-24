@@ -423,15 +423,18 @@ reconcile() {
 
 wait_for_peers() {
   # Planned stop: give members that are still rejoining (an earlier step of the same rollout)
-  # up to 30 s to come back ONLINE, so a rolling restart never takes two members out at once.
+  # up to 90 s to come back ONLINE, so a rolling restart never takes two members out at once.
+  # A rejoin takes about 45 s after the new pod starts (the 30 s settle plus the join), and the
+  # platform may stop the next member before that, e.g. when a second rollout follows the first.
+  # 90 s + switchover (20 s) + shutdown fit in terminationGracePeriodSeconds (150).
   local i total online
-  for i in $(seq 1 15); do
+  for i in $(seq 1 45); do
     total=$(sq "SELECT address FROM mysql_innodb_cluster_metadata.instances" | grep -oE '^replica-[0-9]+' \
       | cut -d- -f2 | awk -v n="$N" '$1 < n' | wc -l)   # members a scale-down removes do not count
     online=$(sq "SELECT COUNT(*) FROM performance_schema.replication_group_members WHERE MEMBER_STATE='ONLINE'")
     [ -n "$total" ] && [ -n "$online" ] && [ "$online" -ge "$total" ] && return 0
     [ "$(sq "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID=@@server_uuid")" = ONLINE ] || return 0
-    [ "$i" = 1 ] && log "SIGTERM: waiting up to 30 s for $((total - online)) member(s) to come back ONLINE"
+    [ "$i" = 1 ] && log "SIGTERM: waiting up to 90 s for $((total - online)) member(s) to come back ONLINE"
     sleep 2
   done
   log "WARN stopping while $((total - online)) member(s) are not ONLINE"

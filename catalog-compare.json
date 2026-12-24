@@ -4115,6 +4115,154 @@
       ]
     },
     {
+      "engine": "mysql",
+      "options": [
+        {
+          "id": "mysql/single",
+          "template": "mysql",
+          "mode": "single",
+          "title": "MySQL",
+          "writeModel": "single-node",
+          "replication": "none",
+          "failover": {
+            "withinLocation": "none",
+            "acrossLocations": "none",
+            "note": "no standby; the server is down until the platform restarts it on the same volume"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": false,
+          "backupDestinations": [
+            "gcs",
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 0.4,
+            "memoryGiB": 0.5,
+            "minCpu": 0.1,
+            "minMemoryGiB": 0.125,
+            "storageGiB": 10,
+            "scope": "per GVC location"
+          },
+          "engine": "mysql",
+          "category": "database"
+        },
+        {
+          "id": "mysql-highly-available/single-primary",
+          "template": "mysql-highly-available",
+          "mode": "single-primary",
+          "title": "MySQL (highly available)",
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a majority certifies each commit, so a failover loses no acknowledged write; Router follows the new primary"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 6.5,
+            "minCpu": 1.25,
+            "minMemoryGiB": 3.5,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "mysql",
+          "category": "database"
+        }
+      ],
+      "decidingQuestions": [
+        {
+          "field": "writeModel",
+          "question": "Must more than one location or node accept writes at the same time?",
+          "answers": [
+            {
+              "value": "single-node",
+              "answer": "No; one server is enough",
+              "options": [
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "mysql-highly-available/single-primary"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "replication",
+          "question": "If the serving node fails, may the last few seconds of writes already acknowledged to the client be lost?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "There is no replica: recovery is from backups or snapshots",
+              "options": [
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "consensus",
+              "answer": "No; a majority acknowledges every write",
+              "options": [
+                "mysql-highly-available/single-primary"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "failover.withinLocation",
+          "question": "If one node fails, must another take over automatically, or can it wait for the platform to restart it?",
+          "answers": [
+            {
+              "value": "none",
+              "answer": "Waiting for a restart is fine (minutes of downtime)",
+              "options": [
+                "mysql/single"
+              ]
+            },
+            {
+              "value": "automatic",
+              "answer": "Another node takes over automatically",
+              "options": [
+                "mysql-highly-available/single-primary"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "mysql/single"
+              ]
+            },
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "mysql-highly-available/single-primary"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "engine": "n8n",
       "options": [
         {
@@ -8247,6 +8395,36 @@
           "category": "database"
         },
         {
+          "id": "mysql-highly-available/single-primary",
+          "template": "mysql-highly-available",
+          "mode": "single-primary",
+          "title": "MySQL (highly available)",
+          "writeModel": "single-primary",
+          "replication": "consensus",
+          "failover": {
+            "withinLocation": "automatic",
+            "acrossLocations": "none",
+            "note": "a majority certifies each commit, so a failover loses no acknowledged write; Router follows the new primary"
+          },
+          "locations": "one per GVC location (separate copies)",
+          "pointInTimeRestore": true,
+          "backupDestinations": [
+            "platform",
+            "s3"
+          ],
+          "publicByDefault": [],
+          "defaultTotal": {
+            "cpu": 3.5,
+            "memoryGiB": 6.5,
+            "minCpu": 1.25,
+            "minMemoryGiB": 3.5,
+            "storageGiB": 30,
+            "scope": "per GVC location"
+          },
+          "engine": "mysql",
+          "category": "database"
+        },
+        {
           "id": "tidb/one-location",
           "template": "tidb",
           "mode": "one-location",
@@ -8340,6 +8518,7 @@
                 "manticore/galera-cluster",
                 "mariadb/single",
                 "mysql/single",
+                "mysql-highly-available/single-primary",
                 "tidb/one-location"
               ]
             },
@@ -8369,6 +8548,13 @@
               "options": [
                 "mariadb/single",
                 "mysql/single"
+              ]
+            },
+            {
+              "value": "single-primary",
+              "answer": "No; one writable primary with standby replicas is enough (writes from far away travel to it)",
+              "options": [
+                "mysql-highly-available/single-primary"
               ]
             },
             {
@@ -8404,6 +8590,7 @@
               "value": "consensus",
               "answer": "No; a majority acknowledges every write",
               "options": [
+                "mysql-highly-available/single-primary",
                 "tidb/one-location",
                 "tidb/three-locations"
               ]
@@ -8419,6 +8606,7 @@
               "answer": "Another node takes over automatically",
               "options": [
                 "manticore/galera-cluster",
+                "mysql-highly-available/single-primary",
                 "tidb/one-location",
                 "tidb/three-locations"
               ]
@@ -8429,6 +8617,30 @@
               "options": [
                 "mariadb/single",
                 "mysql/single"
+              ]
+            }
+          ]
+        },
+        {
+          "field": "pointInTimeRestore",
+          "question": "Do you need to restore to an exact moment (point-in-time recovery), or are scheduled backups enough?",
+          "answers": [
+            {
+              "value": false,
+              "answer": "Scheduled backups or snapshots are enough",
+              "options": [
+                "manticore/galera-cluster",
+                "mariadb/single",
+                "mysql/single",
+                "tidb/one-location",
+                "tidb/three-locations"
+              ]
+            },
+            {
+              "value": true,
+              "answer": "Point-in-time recovery is needed",
+              "options": [
+                "mysql-highly-available/single-primary"
               ]
             }
           ]

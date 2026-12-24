@@ -1,0 +1,197 @@
+{{- include "mysql-ha.validate" . -}}
+kind: workload
+name: {{ include "mysql-ha.name" . }}
+description: MySQL InnoDB Cluster members (Group Replication)
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+spec:
+  type: stateful
+  containers:
+    - name: mysql
+      image: {{ .Values.image | quote }}
+      command: /bin/bash
+      args:
+        - /scripts/start.sh
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      inheritEnv: false
+      {{- /* sorted by name, as the API stores them */}}
+      env:
+        - name: APP_DATABASE
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.database
+        - name: APP_PASSWORD
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.password
+        - name: APP_USERNAME
+          value: cpln://secret/{{ .Values.credentialsSecretName }}.username
+        - name: INNODB_BUFFER_POOL_SIZE
+          value: {{ .Values.innodbBufferPoolSize | toString | quote }}
+        - name: MYSQL_HA_RELEASE
+          value: {{ .Release.Name | quote }}
+        - name: MYSQL_HA_RESTORE
+          value: {{ .Values.backup.restore.enabled | toString | quote }}
+        - name: MYSQL_HA_SCRIPTS_CHECKSUM
+          value: {{ include "mysql-ha.scriptsChecksum" . | quote }}
+        - name: MYSQL_ROOT_PASSWORD
+          value: cpln://secret/{{ .Values.rootPasswordSecretName }}.payload
+        - name: REPLICAS
+          value: {{ .Values.replicas | toString | quote }}
+        - name: ROUTER_PASSWORD
+          value: cpln://secret/{{ .Values.routerPasswordSecretName }}.payload
+        - name: VOLUMESET
+          value: {{ include "mysql-ha.volume.name" . | quote }}
+        - name: VOLUME_MAX_GIB
+          value: {{ ternary .Values.volumeset.autoscaling.maxCapacity 0 .Values.volumeset.autoscaling.enabled | toString | quote }}
+      ports:
+        - number: 3306
+          protocol: tcp
+      {{- /*
+        Readiness: ONLINE in the group, or "ready anyway" while no group exists, a member joins by
+        clone or a restore runs (a not-ready replica is unreachable, and peers must reach it).
+        A held member (series guard) prints the guard and fails, so a refused image stops the
+        rollout at that member. Implied startup kill: 10 + 30 x 15 = 460 s.
+      */}}
+      readinessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - /scripts/ready.sh
+        failureThreshold: 3
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        successThreshold: 1
+        timeoutSeconds: 5
+      {{- /* Liveness restarts a hung or wiped member (about 60 s); held and starting members pass. */}}
+      livenessProbe:
+        exec:
+          command:
+            - /bin/bash
+            - /scripts/live.sh
+        failureThreshold: 6
+        initialDelaySeconds: 60
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 5
+      volumes:
+        - path: /scripts/live.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "mysql-ha.secret.scripts.name" . }}.live
+        - path: /scripts/ready.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "mysql-ha.secret.scripts.name" . }}.ready
+        - path: /scripts/start.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "mysql-ha.secret.scripts.name" . }}.start
+        - path: /var/lib/mysql-ha
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "mysql-ha.volume.name" . }}
+        {{- /* the server socket, shared with the backup container */}}
+        - path: /var/run/mysqld
+          recoveryPolicy: retain
+          uri: scratch://run
+    {{- if .Values.backup.enabled }}
+    - name: backup
+      image: {{ .Values.backup.image | quote }}
+      command: /bin/bash
+      args:
+        - /scripts/backup.sh
+      cpu: {{ .Values.backup.resources.cpu | quote }}
+      memory: {{ .Values.backup.resources.memory | quote }}
+      inheritEnv: false
+      env:
+        - name: AWS_REGION
+          value: {{ .Values.backup.aws.region | quote }}
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.aws.bucket | quote }}
+        - name: BACKUP_INTERVAL_SECONDS
+          value: {{ .Values.backup.intervalSeconds | int | toString | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ include "mysql-ha.backup.prefix" . | quote }}
+        - name: BINLOG_FLUSH_SECONDS
+          value: {{ .Values.backup.binlogFlushSeconds | int | toString | quote }}
+        - name: MYSQL_HA_RELEASE
+          value: {{ .Release.Name | quote }}
+        - name: MYSQL_ROOT_PASSWORD
+          value: cpln://secret/{{ .Values.rootPasswordSecretName }}.payload
+        {{- if .Values.backup.restore.enabled }}
+        - name: RESTORE_BACKUP_NAME
+          value: {{ .Values.backup.restore.backupName | quote }}
+        - name: RESTORE_FROM_PREFIX
+          value: {{ trimAll "/" .Values.backup.restore.fromPrefix | quote }}
+        {{- if .Values.backup.restore.targetTime }}
+        - name: RESTORE_TARGET_TIME
+          value: {{ .Values.backup.restore.targetTime | quote }}
+        {{- end }}
+        {{- end }}
+      volumes:
+        - path: /scripts/backup.sh
+          recoveryPolicy: retain
+          uri: cpln://secret/{{ include "mysql-ha.secret.scripts.name" . }}.backup
+        - path: /var/lib/mysql-ha
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "mysql-ha.volume.name" . }}
+        - path: /var/run/mysqld
+          recoveryPolicy: retain
+          uri: scratch://run
+    {{- end }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: {{ .Values.replicas | int }}
+      metric: disabled
+      minScale: {{ .Values.replicas | int }}
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      {{- if .Values.backup.enabled }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      outboundAllowCIDR: []
+      {{- end }}
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+    internal:
+      {{- /*
+        Members accept the same workloads as MySQL Router (internalAccess), plus each other and Router.
+        A workload list admits a newly created workload only after a platform delay of minutes, which
+        holds Router back on a fresh install; same-gvc and same-org take effect at once.
+      */}}
+      {{- if or (eq .Values.internalAccess.type "same-gvc") (eq .Values.internalAccess.type "same-org") }}
+      inboundAllowType: {{ .Values.internalAccess.type }}
+      inboundAllowWorkload: []
+      {{- else }}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "mysql-ha.name" . }}
+        - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "mysql-ha.router.name" . }}
+        {{- if eq .Values.internalAccess.type "workload-list" }}
+        {{- range .Values.internalAccess.workloads }}
+        - {{ . }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.name" . }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true
+  rolloutOptions:
+    minReadySeconds: 0
+    {{- /* members start together (the reconciler forms the group and serialises joins); updates still roll one member at a time */}}
+    scalingPolicy: Parallel
+    terminationGracePeriodSeconds: 150
+  {{- /* the mysql group can read the data directory: the backup container runs as another user in it */}}
+  securityOptions:
+    filesystemGroupId: 999
+  supportDynamicTags: false

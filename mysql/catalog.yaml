@@ -40,6 +40,8 @@ alternativeTo:
 compatibleWith: [mysql-wire]
 
 pickInsteadIf:
+  - need: MySQL with automatic failover and point-in-time restore
+    template: mysql-highly-available
   - need: MySQL-compatible SQL that scales out across nodes and survives losing one
     template: tidb
   - need: MariaDB server, the community-developed fork of MySQL

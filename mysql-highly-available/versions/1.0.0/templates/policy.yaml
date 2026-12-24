@@ -1,0 +1,57 @@
+kind: policy
+name: {{ include "mysql-ha.policy.name" . }}
+description: MySQL InnoDB Cluster members may reveal their credentials and scripts
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.credentialsSecretName }}
+  - //secret/{{ .Values.rootPasswordSecretName }}
+  - //secret/{{ .Values.routerPasswordSecretName }}
+  - //secret/{{ include "mysql-ha.secret.scripts.name" . }}
+---
+kind: policy
+name: {{ include "mysql-ha.policy.volume.name" . }}
+description: MySQL InnoDB Cluster members may grow their own volumes before a clone
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - exec.expandVolume
+      - view # the expandVolume command reads the volume set first
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.name" . }}
+targetKind: volumeset
+targetLinks:
+  - //gvc/{{ .Values.global.cpln.gvc }}/volumeset/{{ include "mysql-ha.volume.name" . }}
+---
+kind: policy
+name: {{ include "mysql-ha.policy.router.name" . }}
+description: MySQL Router may reveal its own account password
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.router.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.routerPasswordSecretName }}
+{{- if include "mysql-ha.cleanup.enabled" . }}
+---
+kind: policy
+name: {{ include "mysql-ha.policy.cleanup.name" . }}
+description: MySQL InnoDB Cluster cleanup job may reveal its script
+tags: {{- include "mysql-ha.tags" . | nindent 2 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "mysql-ha.identity.cleanup.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ include "mysql-ha.secret.scripts.name" . }}
+{{- end }}

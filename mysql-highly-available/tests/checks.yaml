@@ -1,0 +1,195 @@
+# Checks run inside a member's mysql container: it has the mysql client, the app credentials
+# (APP_* env), the root password (MYSQL_ROOT_PASSWORD) and the local ha_local socket account.
+driftBlocks: true
+checks:
+  - id: cluster-healthy
+    description: Every member is ONLINE in one Group Replication group with exactly one primary.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        mysql -S /var/run/mysqld/mysqld.sock -u ha_local -N -B -e "SELECT CONCAT('MEMBERS ', COUNT(*), ' ONLINE ', SUM(MEMBER_STATE='ONLINE'), ' PRIMARY ', SUM(MEMBER_ROLE='PRIMARY')) FROM performance_schema.replication_group_members"
+    expect:
+      stdout: "^MEMBERS 3 ONLINE 3 PRIMARY 1$"
+    retries: 20
+    retryDelaySeconds: 15
+
+  - id: write-read-via-router
+    description: The app user writes and reads back a row through MySQL Router's read/write port.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        umask 077; printf '[client]\nuser=%s\npassword="%s"\n' "$APP_USERNAME" "$APP_PASSWORD" > /tmp/e2e-app.cnf
+        M="e2e-$(date +%s)-$RANDOM"
+        mysql --defaults-extra-file=/tmp/e2e-app.cnf -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306 "$APP_DATABASE" -N -B -e "
+          CREATE TABLE IF NOT EXISTS e2e_rows (id BIGINT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(64), ver VARCHAR(16));
+          INSERT INTO e2e_rows (v, ver) VALUES ('$M', '{version}');
+          SELECT CONCAT('READ ', v) FROM e2e_rows WHERE v='$M';"
+    expect:
+      stdout: "^READ e2e-"
+    retries: 10
+    retryDelaySeconds: 15
+
+  - id: rejects-bad-password
+    description: A wrong password is refused through MySQL Router.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        umask 077; printf '[client]\nuser=%s\npassword="wrong-%s"\n' "$APP_USERNAME" "$RANDOM" > /tmp/e2e-bad.cnf
+        mysql --defaults-extra-file=/tmp/e2e-bad.cnf -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306 -e "SELECT 1" 2>&1
+        echo "EXIT=$?"
+    expect:
+      stdout: "Access denied"
+      notStdout: "^EXIT=0$"
+
+  - id: root-login-via-router
+    description: The root password from the root secret logs in through MySQL Router.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306 -N -B -e "SELECT CONCAT('ROOT ', CURRENT_USER())"
+    expect:
+      stdout: "^ROOT root@"
+
+  - id: replicated-to-all-members
+    description: A row written through Router is read back from every member directly.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        M="rep-$(date +%s)-$RANDOM"
+        R="mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -N -B"
+        $R -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306 -e "CREATE DATABASE IF NOT EXISTS e2e; CREATE TABLE IF NOT EXISTS e2e.rep (id BIGINT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(64)); INSERT INTO e2e.rep (v) VALUES ('$M')"
+        sleep 3
+        n=0
+        for i in 0 1 2; do
+          c=$($R -h replica-$i.{release}-mysql-ha.{locations.0}.{gvc}.cpln.local -P 3306 -e "SELECT COUNT(*) FROM e2e.rep WHERE v='$M'")
+          [ "$c" = 1 ] && n=$((n + 1))
+        done
+        echo "REPLICATED $n"
+    expect:
+      stdout: "^REPLICATED 3$"
+    retries: 5
+
+  - id: ro-port-serves-secondary
+    description: Router's read-only port lands on a secondary, which refuses writes.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        R="mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -N -B -h {release}-mysql-ha-router.{gvc}.cpln.local"
+        prim=$($R -P 3306 -e "SELECT @@report_host")
+        ro=$($R -P 3307 -e "SELECT @@report_host")
+        err=$($R -P 3307 -e "CREATE DATABASE IF NOT EXISTS e2e; CREATE TABLE IF NOT EXISTS e2e.ro (id INT PRIMARY KEY); INSERT INTO e2e.ro VALUES (1)" 2>&1)
+        echo "primary=$prim ro=$ro"
+        if [ -n "$ro" ] && [ "$ro" != "$prim" ] && echo "$err" | grep -q 'super-read-only'; then echo "RO_OK secondary=$ro"; fi
+    expect:
+      stdout: "^RO_OK secondary=replica-[0-9]"
+
+  - id: table-without-pk-works
+    description: A table created without a primary key gets an invisible one and accepts writes.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        R="mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -N -B -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306"
+        $R -e "CREATE DATABASE IF NOT EXISTS e2e; CREATE TABLE IF NOT EXISTS e2e.nopk (v INT); INSERT INTO e2e.nopk VALUES (1)" || exit 1
+        $R -e "SHOW CREATE TABLE e2e.nopk" | grep -q my_row_id && echo GIPK_OK
+    expect:
+      stdout: "^GIPK_OK$"
+
+  - id: server-version
+    description: Every member runs the same MySQL 9.7.x release.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        out=VERSIONS
+        for i in 0 1 2; do
+          v=$(mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -N -B -h replica-$i.{release}-mysql-ha.{locations.0}.{gvc}.cpln.local -P 3306 -e "SELECT VERSION()")
+          out="$out $v"
+        done
+        echo "$out"
+    expect:
+      stdout: "^VERSIONS (9\\.7\\.[0-9]+) \\1 \\1$"
+
+  - id: failover-via-router
+    description: With the primary hung (SIGSTOP), a write through Router lands on a new primary within 90 s.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      replica: "{release}-mysql-ha-0"
+      shell: bash
+      script: |
+        L="mysql -S /var/run/mysqld/mysqld.sock -u ha_local -N -B"
+        R="mysql --defaults-extra-file=/tmp/mysql-ha-root.cnf -N -B --connect-timeout=3 -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306"
+        $L -e "SELECT group_replication_set_as_primary(@@server_uuid)" >/dev/null
+        sleep 3
+        [ "$($R -e "SELECT @@report_host")" = "$($L -e "SELECT @@report_host")" ] || { echo "replica-0 is not the primary"; exit 1; }
+        $R -e "CREATE DATABASE IF NOT EXISTS e2e; CREATE TABLE IF NOT EXISTS e2e.fo (id BIGINT AUTO_INCREMENT PRIMARY KEY, v VARCHAR(32)); INSERT INTO e2e.fo (v) VALUES ('before')" || exit 1
+        pid=$(cat /var/run/mysqld/mysqld.pid)
+        t0=$(date +%s); kill -STOP "$pid"
+        ok=""
+        while [ $(($(date +%s) - t0)) -lt 90 ]; do
+          if $R -e "INSERT INTO e2e.fo (v) VALUES ('after')" 2>/dev/null; then ok=$(($(date +%s) - t0)); break; fi
+          sleep 1
+        done
+        np=$($R -e "SELECT @@report_host" 2>/dev/null)
+        kill -CONT "$pid"
+        [ -n "$ok" ] && echo "FAILOVER_OK seconds=$ok new_primary=$np"
+    expect:
+      stdout: "^FAILOVER_OK seconds=[0-9]+ new_primary=replica-[12]\\."
+    retries: 2
+    timeoutSeconds: 240
+
+  - id: rejoined-after-failover
+    description: After the failover the old primary rejoins and holds the row written while it was hung.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      replica: "{release}-mysql-ha-0"
+      shell: bash
+      script: |
+        L="mysql -S /var/run/mysqld/mysqld.sock -u ha_local -N -B"
+        $L -e "SELECT CONCAT('MEMBERS ', COUNT(*), ' ONLINE ', SUM(MEMBER_STATE='ONLINE'), ' PRIMARY ', SUM(MEMBER_ROLE='PRIMARY')) FROM performance_schema.replication_group_members"
+        $L -e "SELECT CONCAT('AFTER_ROWS ', COUNT(*)) FROM e2e.fo WHERE v='after'"
+    expect:
+      stdout: "(?s)^MEMBERS 3 ONLINE 3 PRIMARY 1$.*^AFTER_ROWS [1-9][0-9]*$"
+    retries: 20
+    retryDelaySeconds: 15
+
+  - id: data-survives-upgrade
+    description: The row written on the installed version is still readable.
+    since: 1.0.0
+    exec:
+      workload: "{release}-mysql-ha"
+      container: mysql
+      shell: bash
+      script: |
+        umask 077; printf '[client]\nuser=%s\npassword="%s"\n' "$APP_USERNAME" "$APP_PASSWORD" > /tmp/e2e-app.cnf
+        n=$(mysql --defaults-extra-file=/tmp/e2e-app.cnf -h {release}-mysql-ha-router.{gvc}.cpln.local -P 3306 "$APP_DATABASE" -N -B -e "SELECT COUNT(*) FROM e2e_rows WHERE ver='{installed_version}'")
+        [ "${n:-0}" -ge 1 ] && echo PERSISTED
+    expect:
+      stdout: "^PERSISTED$"
+    retries: 5

@@ -60,7 +60,7 @@ admin:
 
 Register a client at your provider with the redirect URI `ADDRESS/api/v1/auth/oidc/callback`, where `ADDRESS` is the address Paraph is opened at (see Connecting); after adding a custom domain, register the callback for that address too. People get an account the first time they sign in, so a document can be shared with someone only after their first sign-in.
 
-Group settings need the provider to send the claim in the ID token: with Keycloak, add a Group Membership mapper (claim `groups`) and request the `groups` scope; with Logto, use `scopes: [openid, email, profile, roles]` and `groupsClaim: roles`.
+Group settings need the provider to send the claim in the ID token: with Keycloak, add a Group Membership mapper (claim `groups`) and request the `groups` scope; with Logto, use `scopes: [openid, email, profile, roles]` and `groupsClaim: roles`. With Google Workspace, use `issuerUrl: https://accounts.google.com` and a Web application OAuth client; Google sends no groups, so leave the group settings empty.
 
 ```yaml
 oidc:

@@ -1,0 +1,118 @@
+{{- if include "dify.cplnSandbox.enabled" . }}
+{{- $s := .Values.codeExecution.controlPlaneSandbox }}
+# The worker runs in the org's sandbox GVC, not the install GVC: every sandbox must live there.
+{{- if not $s.identity }}
+kind: identity
+name: {{ include "dify.sandboxWorker.name" . }}
+description: Dify code sandbox worker (keeps the worker out of the org's unbound sandbox pool)
+gvc: {{ $s.gvc }}
+tags: {{- include "dify.tags" . | nindent 4 }}
+---
+{{- end }}
+kind: workload
+name: {{ include "dify.sandboxWorker.name" . }}
+description: Dify code sandbox worker (Code-node and template runs happen in its sessions)
+gvc: {{ $s.gvc }}
+tags: {{- include "dify.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  identityLink: //gvc/{{ $s.gvc }}/identity/{{ include "dify.sandboxWorker.identityName" . }}
+  containers:
+    - name: dev
+      image: build.cpln.io/public/agentbox-base:v1
+      cpu: {{ $s.worker.cpu | quote }}
+      memory: {{ $s.worker.memory | quote }}
+      # Filled in by the platform for every worker sandbox; declared so the stored spec matches the chart.
+      # DEVBOXD_TOKEN (from the server-generated spec.sandbox.token) is left to the server.
+      env:
+        - name: APP_PORT
+          value: "8080"
+        - name: DEVBOXD_MAX_SESSIONS
+          value: {{ int $s.maxConcurrent | quote }}
+      ports:
+        - number: 49983
+          protocol: http
+      metrics:
+        path: /metrics
+        port: 49984
+      readinessProbe:
+        httpGet:
+          path: /_health
+          port: 49983
+          scheme: HTTP
+        initialDelaySeconds: 1
+        periodSeconds: 5
+        failureThreshold: 20
+        successThreshold: 1
+        timeoutSeconds: 1
+      volumes:
+        - path: /home/devuser
+          uri: cpln://volumeset/{{ include "dify.sandboxWorker.name" . }}-state
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: concurrency
+      minScale: 1
+      scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
+      target: 95
+    capacityAI: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      # Inbound: the worker API is reachable only with the session token the relay gets per run.
+      inboundAllowCIDR:
+        - 0.0.0.0/0
+      inboundBlockedCIDR: []
+      {{- if eq $s.egress "open" }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else }}
+      outboundAllowCIDR: []
+      {{- end }}
+      outboundAllowHostname: []
+      outboundBlockedCIDR: []
+  sandbox:
+    type: worker
+    appPort: 8080
+    scaleToZeroDelay: {{ int $s.scaleToZeroDelay }}
+    volume:
+      initialCapacity: 10
+    scaling:
+      maxSessions: {{ int $s.maxConcurrent }}
+      minWorkers: 1
+      maxWorkers: 1
+      idleDeleteDelay: 300
+---
+# The relay ({release}-dify-sandbox) may open, use and delete sessions on exactly this worker; nothing else in the sandbox GVC.
+kind: policy
+name: {{ include "dify.sandboxWorker.policy.name" . }}
+description: Dify relay sessions on its code sandbox worker
+tags: {{- include "dify.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - connect
+      - view
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "dify.sandbox.identity.name" . }}
+targetKind: workload
+targetLinks:
+  - //gvc/{{ $s.gvc }}/workload/{{ include "dify.sandboxWorker.name" . }}
+{{- if hasPrefix "//image/" (toString $s.nodeImage) }}
+---
+# Opening a session on an image from the org's registry needs pull on that image; only the JavaScript image.
+# The platform does not yet honour this single-image grant for sessions (README); kept so it works once it does.
+kind: policy
+name: {{ include "dify.sandboxWorker.imagePolicy.name" . }}
+description: Dify relay may start JavaScript sessions on its Node.js image
+tags: {{- include "dify.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - pull
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "dify.sandbox.identity.name" . }}
+targetKind: image
+targetLinks:
+  - {{ $s.nodeImage }}
+{{- end }}
+{{- end }}

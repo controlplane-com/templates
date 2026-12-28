@@ -1,4 +1,4 @@
-# mongodb-cluster 2.1.0 — the default install: three members in one location (the smallest shape that
+# mongodb-cluster 2.1.1 — the default install: three members in one location (the smallest shape that
 # survives losing a member), HAProxy in front, credentials and keyfile in prerequisite secrets, default sizes.
 locations: [aws-us-east-1]
 timeoutSeconds: 900

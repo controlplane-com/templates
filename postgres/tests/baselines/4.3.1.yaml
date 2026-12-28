@@ -1,4 +1,4 @@
-# postgres 4.3.0 — the recommended install: credentials in a prerequisite secret.
+# postgres 4.3.1 — the recommended install: credentials in a prerequisite secret.
 # Prod shape for this template (one instance on a volumeset, one location) at its default size.
 locations: [aws-us-east-1]
 timeoutSeconds: 600

@@ -1,4 +1,4 @@
-# supabase 2.0.0 — the default shape at the chart's default sizes, with sign-up at its new default (off).
+# supabase 2.0.1 — the default shape at the chart's default sizes, with sign-up at its new default (off).
 # Storage uses the local volume backend: the default AWS S3 backend needs a cloud account and a bucket CI does
 # not have. Postgres, Kong, PostgREST, Auth, Realtime, Storage and Studio all run; PgBouncer and backups stay
 # off as shipped. The JWT set (signing secret plus anon and service_role keys signed by it) and every other

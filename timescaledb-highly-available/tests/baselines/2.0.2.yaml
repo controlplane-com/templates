@@ -1,4 +1,4 @@
-# timescaledb-highly-available 2.0.1 — the recommended install: credentials in a prerequisite secret.
+# timescaledb-highly-available 2.0.2 — the recommended install: credentials in a prerequisite secret.
 # Prod shape for this template (three Patroni members, three etcd members, two HAProxy replicas, one
 # location) at its default size.
 locations: [aws-us-east-1]

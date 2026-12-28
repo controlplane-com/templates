@@ -1,4 +1,4 @@
-# postgres-multi-location 3.0.1 — production shape at the smallest size that runs: three nearby locations
+# postgres-multi-location 3.0.2 — production shape at the smallest size that runs: three nearby locations
 # (three is what gives automatic failover), one Patroni member and one etcd member per location, HAProxy
 # 2 per location, the credentials in a prerequisite secret. Cross-location checks move a handful of rows.
 locations: [aws-us-east-1, aws-us-east-2, aws-us-west-2]

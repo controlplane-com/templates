@@ -1,4 +1,4 @@
-# cockroach 3.0.0 — the default install: three nodes in one location (CockroachDB's replication factor is 3),
+# cockroach 3.0.1 — the default install: three nodes in one location (CockroachDB's replication factor is 3),
 # PgBouncer in front, default sizes. PgBouncer now asks for a password, so the run creates the users
 # secret: a dictionary whose key is the database user and whose value is its (random) password, plus
 # two keys PgBouncer must refuse.

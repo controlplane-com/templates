@@ -88,3 +88,7 @@ database.
 `data-survives-upgrade`, `pgvector-0-8-7-available`, `every-patroni-member-on-0-8`, `ha-postgres-major`,
 `slot-on-leader-synced-to-replicas`; since 3.0.0 `patroni-rest-write-needs-auth`,
 `database-internals-closed-to-other-workloads` and `jmx-unreachable-from-gvc`.
+
+## 3.0.2 (2026-12-28, work item 5729)
+
+Image-only patch from 3.0.1: HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place. The bundled `postgres-highly-available` subchart stays at its pinned version; only the proxy image is overridden here.

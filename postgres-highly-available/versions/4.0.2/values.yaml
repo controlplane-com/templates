@@ -84,7 +84,7 @@ etcd:
 
 pgbouncer:
   enabled: false
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # number of real Postgres connections PgBouncer maintains per pod
   maxClientConn: 1000    # maximum number of client connections PgBouncer accepts per pod
@@ -98,7 +98,7 @@ pgbouncer:
 
 proxy: # HA Proxy endpoint to write to leader replica. Automatically enabled when pgbouncer is enabled.
   enabled: true
-  image: haproxy:2.9
+  image: haproxy:3.0.33
   resources:
     cpu: 100m
     memory: 128Mi

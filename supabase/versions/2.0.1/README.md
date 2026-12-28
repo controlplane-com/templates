@@ -326,7 +326,7 @@ the `serviceRoleKey`. Leave it empty unless you have a reason, and never set `0.
 ```yaml
 pgbouncer:
   enabled: false
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction  # session | transaction | statement
   defaultPoolSize: 25
   maxClientConn: 1000

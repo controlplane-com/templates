@@ -453,6 +453,7 @@ checks:
       The running Keycloak is 26.8.2 (security fixes, among them CVE-2026-112208): the last schema migration it
       recorded in the HA database names 26.8.2. A 26.8.1 server records 26.8.1, so this fails on 3.2.0.
     since: 3.3.0
+    until: 3.3.0
     scenarios: "^(?!.*\\[single\\])"
     exec:
       workload: "{release}-postgres-ha"
@@ -464,5 +465,25 @@ checks:
           -c "select 'KC ' || version from migration_model order by update_time desc, version desc limit 1" 2>&1
     expect:
       stdout: "^KC 26\\.8\\.2$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: server-version-26-8-4
+    description: >-
+      The running Keycloak is 26.8.4 (security fixes, among them CVE-2026-127227, account takeover through
+      identity brokering): the last schema migration it recorded in the HA database names 26.8.4. A 26.8.2
+      server records 26.8.2, so this fails on 3.3.0.
+    since: 3.4.0
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        export PGPASSWORD='{pg_password}'
+        psql -h {release}-postgres-ha-proxy.{gvc}.cpln.local -U {pg_user} -d {pg_db} -qtA \
+          -c "select 'KC ' || version from migration_model order by update_time desc, version desc limit 1" 2>&1
+    expect:
+      stdout: "^KC 26\\.8\\.4$"
     retries: 8
     retryDelaySeconds: 15

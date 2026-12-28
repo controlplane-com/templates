@@ -125,7 +125,7 @@ the endpoint your applications connect to, reading the same credentials secret a
 ```yaml
 pgbouncer:
   enabled: false
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction # session, transaction, statement; in transaction mode session GUCs LEAK between clients
   defaultPoolSize: 25   # number of real Postgres connections PgBouncer maintains
   maxClientConn: 1000   # maximum number of client connections PgBouncer accepts

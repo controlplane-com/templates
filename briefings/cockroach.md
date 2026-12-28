@@ -73,3 +73,7 @@ region, and multi-region deployments needing a single logical database rather th
 - **Env vars are `CRDB_`, not `COCKROACH_`.** The cockroach binary maps `COCKROACH_<FLAG>` onto its own flag defaults, so that namespace belongs to it. (Measured: unknown `COCKROACH_*` names are currently ignored without complaint — but the collision risk is free to avoid.) `CPLN_*` is rejected outright by the API at apply time.
 - **The GVC read is bounded with `timeout`, not curl's `--retry`.** Measured in this image against an unroutable address: `--max-time 10 --retry 3 --retry-delay 2` cost **46 s per call**, because `--max-time` is per attempt. The shipped form (3 shell retries of `timeout 8 curl --max-time 6`) completes the whole guard in ~22 s worst case and still starts the node with a warning.
 - **2.1.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## 3.0.1 (2026-12-28, work item 5729)
+
+Image-only patch from 3.0.0: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1). No value or template changes; upgrades in place.

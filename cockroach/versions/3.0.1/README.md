@@ -215,7 +215,7 @@ at render, because no client could then reach the nodes.
 pgbouncer:
   enabled: true
   usersSecretName: my-cockroach-users  # dictionary: SQL user -> password; required while enabled
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # real CockroachDB connections per PgBouncer pod
   maxClientConn: 250     # max app connections per PgBouncer pod

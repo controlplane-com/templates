@@ -56,7 +56,7 @@ pgbouncer:
   # If the secret is missing, PgBouncer never starts. Create it with:
   #   cpln secret create-dictionary --name my-cockroach-users --entry myuser="$(openssl rand -hex 24)"
   usersSecretName: my-cockroach-users
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction  # options: session, transaction, statement
   defaultPoolSize: 25    # number of real CockroachDB connections PgBouncer maintains per pod
   maxClientConn: 250     # maximum number of client connections PgBouncer accepts per pod

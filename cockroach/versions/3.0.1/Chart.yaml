@@ -3,12 +3,12 @@ name: cockroach
 description: CockroachDB distributed SQL database with PostgreSQL wire compatibility and multi-location survivability
 
 type: application
-version: 3.0.0
+version: 3.0.1
 appVersion: "25.4.0"
 
 annotations:
   created: "2025-08-25"
-  lastModified: "2026-12-07"
+  lastModified: "2026-12-28"
   createsGvc: false
 
 dependencies:

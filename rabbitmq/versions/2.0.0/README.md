@@ -4,7 +4,7 @@ RabbitMQ is a message broker that queues, routes and delivers messages between y
 
 ## Architecture
 
-- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:3.13.7-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
+- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:4.2.9-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
 - **Volume set** — persistent storage mounted at `/var/lib/rabbitmq` holding the message store, queue definitions, the user database and the Erlang cookie.
 - **Config secret** — an `opaque` secret rendered into `/etc/rabbitmq/rabbitmq.conf` carrying the AMQP listener port.
 - **Identity + policy** — a workload identity granted `reveal` on exactly the config secret and your credentials secret, and nothing else.
@@ -34,7 +34,7 @@ credentialsSecretName: my-rabbitmq-credentials  # dictionary secret with `userna
 **Image**:
 ```yaml
 image:
-  repository: rabbitmq:3.13.7-management
+  repository: rabbitmq:4.2.9-management
 ```
 
 **Resources** — CPU and memory limits for the broker:
@@ -96,6 +96,26 @@ cpln port-forward RELEASE_NAME-rabbitmq 15672:15672 --gvc GVC_NAME
 
 ## Upgrading
 
+**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The values are unchanged and queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again, so snapshot the volume before you upgrade:
+
+```bash
+cpln volumeset snapshot create RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0
+cpln volumeset snapshot get RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME
+```
+
+Wait until its stage is `Completed`, then upgrade. To go back, find the revision to return to with `cpln helm history RELEASE_NAME --gvc GVC_NAME`, then stop the workload, restore the snapshot and roll back:
+
+```bash
+cpln workload stop RELEASE_NAME-rabbitmq --gvc GVC_NAME
+cpln volumeset snapshot restore RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0 --location LOCATION_NAME --volume-index 0
+cpln helm rollback RELEASE_NAME REVISION --gvc GVC_NAME
+```
+
+What changes for clients and scripts in RabbitMQ 4.x:
+- Non-durable (transient) queues that are not exclusive are deprecated; they still work in 4.2 and, as before, are gone after a restart. Declare queues durable, or use quorum queues.
+- Classic queue mirroring is removed (it never applied to this single-node broker).
+- The image's `rabbitmqadmin` is version 2, with a new command syntax (`rabbitmqadmin --non-interactive -u USERNAME -p PASSWORD list queues`); scripts written for the old Python `rabbitmqadmin` need updating. `rabbitmqctl` and `rabbitmq-diagnostics` are unchanged.
+
 **From 1.1.x:** 1.2.0 takes the default user from the credentials secret instead of `rabbitmq_conf.default_user`/`default_pass`, replaces the `firewall` block with `internalAccess.type`, and removes `diskCapacity` (it was never read). Drop those keys from your values, or the upgrade is refused before anything changes.
 
 1. Read the user the broker already has, because the upgrade rewrites the secret that holds it (`default_user` and `default_pass` lines):
@@ -121,6 +141,7 @@ cpln port-forward RELEASE_NAME-rabbitmq 15672:15672 --gvc GVC_NAME
 - A change to `internalAccess.type` takes up to a couple of minutes to propagate — re-test before concluding it did not apply.
 - Single node, single replica: an upgrade or a reschedule is a short outage for every connected client, so give your producers and consumers a reconnect policy.
 - Queue data lives on the volume set and survives redeploys; `cpln helm uninstall` deletes it.
+- Every stable feature flag is enabled each time the node starts, so a node upgraded from an earlier release series matches a new one and the next series can start on it.
 - **Do not `helm upgrade` from 1.0.0.** 1.1.0 renamed the workload and volume set (`RELEASE_NAME` → `RELEASE_NAME-rabbitmq` and `RELEASE_NAME-rabbitmq-vs`), so an in-place upgrade starts the broker on a new, empty volume and removes the old one, with every queued message. Install a new release of this version instead, move producers and consumers over once the old queues have drained, then remove the old release.
 - **Upgrading from 1.2.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
 

@@ -29,6 +29,25 @@ spec:
         - name: {{ $key }}
           value: {{ $value | quote }}
       {{- end }}
+      {{- /*
+      An upgraded node keeps the feature flags it had: RabbitMQ never turns on a new
+      release's flags by itself, and the next release series refuses to start until
+      they are on. Once the node answers, this enables every stable flag, as a fresh
+      node already has; RabbitMQ logs each flag it enables. The hook waits for the
+      node (it boots alongside) and always exits 0, so a failure never kills the
+      container; readiness is probed once the hook returns.
+      */}}
+      lifecycle:
+        postStart:
+          exec:
+            command:
+              - /bin/bash
+              - -c
+              - >-
+                for i in {1..120}; do
+                if rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then
+                rabbitmqctl -q enable_feature_flag all >/dev/null 2>&1; exit 0; fi;
+                sleep 5; done; exit 0
       readinessProbe:
         failureThreshold: 10
         initialDelaySeconds: 15

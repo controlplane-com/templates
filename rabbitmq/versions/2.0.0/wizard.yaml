@@ -127,6 +127,14 @@ steps:
                 message: >-
                   A new image restarts the broker, a short outage for every connected client. Export the
                   definitions with rabbitmqctl export_definitions first, so you can recreate the topology.
+              - rule: >-
+                  oldSelf == null || !oldSelf.image.repository.startsWith('rabbitmq:3.') ||
+                  self.image.repository.startsWith('rabbitmq:3.')
+                severity: info
+                message: >-
+                  RabbitMQ 3.13 to 4.2 is one-way: once the upgraded node runs, the data cannot run on 3.13
+                  again. Take a volume snapshot first; the README's "Upgrading" section has the commands to
+                  snapshot and to roll back.
           - path: cpu
             type: quantity
             quantity: cpu

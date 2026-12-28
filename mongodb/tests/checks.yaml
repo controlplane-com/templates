@@ -62,3 +62,41 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: server-version-and-fcv
+    since: 1.6.0
+    description: >-
+      The server runs MongoDB 8.3.18. A fresh install starts at FCV 8.3. After an upgrade from an 8.2 version
+      the FCV is still 8.2, and the README's setFeatureCompatibilityVersion step raises it to 8.3. Not on
+      upgrades from 1.1.x or older, which start on a new, empty volume (the 1.2.0 rename).
+    scenarios: "^(install |upgrade 1\\.[2-9]\\.)"
+    exec:
+      workload: "{mongo_workload}"
+      container: mongo
+      shell: bash
+      script: |
+        H=$(hostname -i | awk '{print $1}')
+        mongosh --quiet "mongodb://{mongo_user}:{mongo_password}@$H:27017/admin?authSource=admin" --eval "
+          const fcv = () => db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version;
+          const marker = db.getSiblingDB('e2e').fcv;
+          print('VERSION ' + db.version());
+          const before = fcv();
+          const fresh = '{installed_version}' === '{version}';
+          let ok;
+          if (fresh) {
+            ok = before === '8.3' && marker.countDocuments() === 0;
+          } else if (before === '8.2') {
+            marker.insertOne({raisedFrom: before});
+            const r = db.adminCommand({setFeatureCompatibilityVersion: '8.3', confirm: true});
+            ok = r.ok === 1;
+          } else {
+            ok = before === '8.3' && marker.countDocuments({raisedFrom: '8.2'}) >= 1;
+          }
+          print('FCV_BEFORE ' + before);
+          print('FCV_AFTER ' + fcv());
+          print(ok ? 'PATH OK' : 'PATH WRONG');
+        "
+    expect:
+      stdout: "(?s)^VERSION 8\\.3\\.18$.*^FCV_AFTER 8\\.3$.*^PATH OK$"
+    retries: 4
+    retryDelaySeconds: 15

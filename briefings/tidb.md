@@ -182,3 +182,7 @@
 - Spec/reports: archived under `.pipeline-archive/tidb/`. Adjacent: `mysql` (single-instance MySQL), `cockroach` (other distributed SQL, and the closest reference for this conversion).
 - **`aws::ReadOnlyAccess` was removed from the backup identity in 1.8.1.** It granted read on every bucket in the account and no write actions. The documented IAM policy was widened to ten actions at the same time; an upgrading user must update their IAM policy first.
 - **`cpln-connector` removed from the backup identity in 2.2.1** (work item 5619): it let a workload attach any policy to its own org-tagged AWS role. The identity carries only the user's bucket-scoped policy; an upgrade drops it from the existing identity with no action needed.
+
+## What 2.2.2 changed
+
+- `backup.schedule` renders quoted (work item 5588). Through 2.2.1 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.

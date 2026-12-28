@@ -65,3 +65,7 @@ the app wants spatial types and indexes alongside ordinary relational tables.
   `timeoutSeconds`, the full firewall lists. `inboundAllowWorkload` now renders only for same-gvc/workload-list.
 - CI: 1.5.0 refused, then `majorUpgrade` (`upgraded-in-place`); 1.4.1 refused, then pinned; `fresh-is-19`,
   `guard-passes`, `guard-holds`.
+
+## What 2.0.1 changed
+
+- `backup.schedule` renders quoted (work item 5588). Through 2.0.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.

@@ -119,7 +119,7 @@ extra to configure.
 ```yaml
 pgbouncer:
   enabled: false
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction # options: session, transaction, statement
   defaultPoolSize: 25   # number of real Postgres connections PgBouncer maintains
   maxClientConn: 1000   # maximum number of client connections PgBouncer accepts

@@ -258,7 +258,7 @@ takes a final snapshot whatever the schedule.
 ```yaml
 proxy:
   enabled: true # automatically enabled when pgbouncer.enabled is true
-  image: haproxy:2.9
+  image: haproxy:3.0.33
   resources:
     cpu: 100m
     memory: 128Mi
@@ -275,7 +275,7 @@ runs as one tier per location just like the proxy — an app connects to the poo
 ```yaml
 pgbouncer:
   enabled: false
-  image: edoburu/pgbouncer:v1.25.1-p0
+  image: edoburu/pgbouncer:v1.25.2-p0
   poolMode: transaction # options: session, transaction, statement
   defaultPoolSize: 25 # real Postgres connections PgBouncer keeps per replica
   maxClientConn: 1000 # client connections PgBouncer accepts per replica

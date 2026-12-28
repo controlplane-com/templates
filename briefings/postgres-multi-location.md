@@ -56,7 +56,7 @@
 | `volumeset.capacity` / `.autoscaling.*` | `10` GiB / off | Data volume |
 | `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | Scheduled volume snapshots; `""` = off (2.1.0) |
 | `internalAccess.type` / `.workloads` | `same-gvc` / `[]` | Who may connect to the **proxy and PgBouncer** (3.0.0). The Patroni members admit only the release's own workloads while either is on; with both off the members are the entry point and keep `internalAccess`. Under `workload-list` the chart appends its own workloads — list only clients |
-| `proxy.enabled` … `.maxReplicas` | `true` / `haproxy:2.9` / `100m`+`128Mi` / `2` / `2` | HAProxy tier **per location**; force-enabled when pgbouncer is on |
+| `proxy.enabled` … `.maxReplicas` | `true` / `haproxy:3.0.33` / `100m`+`128Mi` / `2` / `2` | HAProxy tier **per location**; force-enabled when pgbouncer is on |
 | `pgbouncer.enabled` / `.poolMode` / `.defaultPoolSize` / `.maxClientConn` / `.maxDbConnections` | `false` / `transaction` / `25` / `1000` / `100` | Pooler tier per location, `200m`+`128Mi`, 2–4 replicas |
 | `backup.enabled` / `.mode` / `.location` | `false` / `logical` / `aws-us-east-1` | `logical` = nightly cron, `wal-g` = sidecar. `location` is **logical-only** |
 | `backup.provider` + `.aws` / `.gcp` / `.minio` | `aws` | `minio.credentialsSecretName` is a second required prerequisite secret (`accessKey`, `secretKey`) |
@@ -125,7 +125,7 @@
   - **Readiness must NOT be `/healthz` :8404** (false with no routable leader): tried first; the platform
     restarted proxy replicas after every leaderless window (1, 3, 1 replicas in three runs) while clients
     were still routed to them.
-  - HAProxy 2.9 starts every server as UP until its first check (≤ 3 s). Never observed to misroute a
+  - HAProxy (3.0) starts every server as UP until its first check (≤ 3 s). Never observed to misroute a
     write; `init-state down` (HAProxy 3.1+) would close it.
 - **An upgrade can LOSE acknowledged writes (pre-existing, work item 5396).** All members restart together,
   so the leader has no caught-up replica for its switchover; whichever member returns first is promoted,
@@ -431,3 +431,7 @@ The bundled etcd subchart must be pinned to **1.0.1 or later** (2.0.0 as of this
 - **2.1.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
 
 - **etcd volume snapshots (2.2.0, work item 5219):** the etcd-multi-location subchart moves 2.0.0 → 2.1.0, whose volume set renders `snapshots` with a daily `0 3 * * *` schedule, 7d retention and a final snapshot (through 2.0.0 none was ever taken). Exposed as `etcd.volumeset.snapshots.schedule` (`""` = off) + `retentionDuration` in values, README and the wizard (advanced; the subchart enforces at most hourly at render).
+
+## 3.0.2 (2026-12-28, work item 5729)
+
+Image-only patch from 3.0.1: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1); HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.

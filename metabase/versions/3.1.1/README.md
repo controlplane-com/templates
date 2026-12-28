@@ -71,7 +71,7 @@ For optional database backups: a bucket and access setup for one of the supporte
 ### Metabase
 
 ```yaml
-image: metabase/metabase:v0.63.1.3
+image: metabase/metabase:v0.63.22.5
 
 resources:
   maxCpu: 1000m

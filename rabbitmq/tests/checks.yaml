@@ -69,36 +69,6 @@ checks:
       stdout: "401|Access refused|not_authorised"
       notStdout: "^EXIT=0$"
 
-  - id: data-survives-upgrade
-    description: >-
-      The message left on the version this scenario installed first is still queued. On a fresh install
-      that is the same version; after an upgrade it proves the durable queue and its message carried over.
-    exec:
-      workload: "{rmq_workload}"
-      container: rabbitmq
-      shell: bash
-      script: |
-        n=$(rabbitmqctl -q list_queues name messages 2>/tmp/e2e.err | awk '$1=="e2e-{installed_version}"{print $2}')
-        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (messages on e2e-{installed_version}: ${n:-none}) $(cat /tmp/e2e.err)"
-    expect:
-      stdout: "^PERSISTED$"
-    retries: 6
-    retryDelaySeconds: 20
-
-  - id: pinned-version
-    description: The broker runs the pinned RabbitMQ release, 3.13.7, not whatever a floating tag points to.
-    since: 1.4.0
-    until: 1.4.0
-    exec:
-      workload: "{rmq_workload}"
-      container: rabbitmq
-      shell: bash
-      script: rabbitmq-diagnostics -q server_version
-    expect:
-      stdout: "^3\\.13\\.7$"
-    retries: 6
-    retryDelaySeconds: 15
-
   # 2.0.0 runs RabbitMQ 4.2, whose image ships rabbitmqadmin v2 (new command syntax) and no python3.
   - id: publish-consume-v2
     description: A persistent message published to a durable queue is consumed back unchanged (rabbitmqadmin v2).
@@ -148,6 +118,36 @@ checks:
     expect:
       stdout: "Not_Authorized|401"
       notStdout: "e2e-rw"
+
+  - id: data-survives-upgrade
+    description: >-
+      The message left on the version this scenario installed first is still queued. On a fresh install
+      that is the same version; after an upgrade it proves the durable queue and its message carried over.
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        n=$(rabbitmqctl -q list_queues name messages 2>/tmp/e2e.err | awk '$1=="e2e-{installed_version}"{print $2}')
+        [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (messages on e2e-{installed_version}: ${n:-none}) $(cat /tmp/e2e.err)"
+    expect:
+      stdout: "^PERSISTED$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: pinned-version
+    description: The broker runs the pinned RabbitMQ release, 3.13.7, not whatever a floating tag points to.
+    since: 1.4.0
+    until: 1.4.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: rabbitmq-diagnostics -q server_version
+    expect:
+      stdout: "^3\\.13\\.7$"
+    retries: 6
+    retryDelaySeconds: 15
 
   - id: rabbitmq-4-2-9
     description: >-

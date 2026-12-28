@@ -88,11 +88,11 @@ steps:
               - rule: >-
                   !self.image.startsWith('quay.io/keycloak/keycloak:') ||
                   !self.image.substring(size('quay.io/keycloak/keycloak:')).matches('^[0-9]+[.][0-9]+[.][0-9]+') ||
-                  semverCompare(self.image.substring(size('quay.io/keycloak/keycloak:')).split('-')[0], '26.7.2') >= 0
+                  semverCompare(self.image.substring(size('quay.io/keycloak/keycloak:')).split('-')[0], '26.8.3') >= 0
                 mirrors: keycloak.validateImage
                 message: >-
-                  Keycloak before 26.7.2 is open to an unauthenticated account takeover (CVE-2026-18963). Use
-                  quay.io/keycloak/keycloak:26.8.2.
+                  Keycloak before 26.8.3 lets a user of any trusted identity provider log in as any local user,
+                  admins included (CVE-2026-127227). Use quay.io/keycloak/keycloak:26.8.4.
           - path: replicas
             type: integer
             label: Replicas
@@ -494,6 +494,19 @@ yamlOnly:
 # that data: keep the installed image instead. Claims the postgres import's own image migration (the import excludes
 # `image` and binds it in Database server), so the note names this chart's README section.
 migrations:
+  # 3.4.0 raises the image floor to 26.8.3 (CVE-2026-127227). A release that stored an official tag below it
+  # (every release installed through the wizard stores image) is moved to the new default; other tags are kept.
+  - fromVersions: "<3.4.0"
+    to: image
+    valueExpr: >-
+      has(self.image) && self.image.startsWith('quay.io/keycloak/keycloak:') &&
+      self.image.substring(size('quay.io/keycloak/keycloak:')).matches('^[0-9]+[.][0-9]+[.][0-9]+') &&
+      semverCompare(self.image.substring(size('quay.io/keycloak/keycloak:')).split('-')[0], '26.8.3') < 0 ?
+      'quay.io/keycloak/keycloak:26.8.4' : self.image
+    note: >-
+      An official Keycloak image before 26.8.3 moves to quay.io/keycloak/keycloak:26.8.4, because older images let
+      a user of any trusted identity provider log in as any local user (CVE-2026-127227); any other image is kept.
+      After the upgrade, sign out all active sessions in each realm.
   - fromVersions: ">=1.0.0 <2.0.0"
     to: postgres.image
     valueExpr: "has(self.postgres.image) ? self.postgres.image : 'postgres:18'"

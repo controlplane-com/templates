@@ -148,20 +148,22 @@ full URL. The character set is also what keeps the value safe to write into the 
 Common tags
 */}}
 {{/*
-Keycloak before 26.7.2 is open to an unauthenticated account takeover through the
-reset-credentials flow (CVE-2026-18963). Releases installed with 1.5.0 or earlier often
-carry `image: quay.io/keycloak/keycloak:26.6.3` in their stored values (the Console wizard
-writes it), so an upgrade that reuses those values would move the chart to 1.5.1 while
-still running the vulnerable image. Refuse an official image older than the fix. Tags this
-cannot read as a version (latest, digests, other registries) are left to the user.
+Keycloak before 26.8.3 is open to account takeover through identity brokering: a user with
+an account at any identity provider the realm trusts can log in as any local user, admins
+included, without their password or MFA (CVE-2026-127227, critical). Older floors: 26.7.2
+for the reset-credentials takeover (CVE-2026-18963). Releases installed through the Console
+wizard carry `image` in their stored values, so an upgrade that reuses those values would
+move the chart forward while still running the vulnerable image. Refuse an official image
+older than the fix. Tags this cannot read as a version (latest, digests, other registries)
+are left to the user.
 */}}
 {{- define "keycloak.validateImage" -}}
 {{- $image := .Values.image | default "" | toString -}}
 {{- $prefix := "quay.io/keycloak/keycloak:" -}}
 {{- if hasPrefix $prefix $image -}}
 {{- $ver := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (trimPrefix $prefix $image) -}}
-{{- if and $ver (semverCompare "<26.7.2" $ver) -}}
-{{- fail (printf "keycloak: image %s is open to CVE-2026-18963 (unauthenticated account takeover, fixed in Keycloak 26.7.2). Set image to quay.io/keycloak/keycloak:26.8.2, or remove `image` from your values to use the chart default." $image) -}}
+{{- if and $ver (semverCompare "<26.8.3" $ver) -}}
+{{- fail (printf "keycloak: image %s is open to CVE-2026-127227 (account takeover through identity brokering, fixed in Keycloak 26.8.3). Set image to quay.io/keycloak/keycloak:26.8.4, or remove `image` from your values to use the chart default." $image) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

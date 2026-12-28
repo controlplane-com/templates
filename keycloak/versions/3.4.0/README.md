@@ -63,7 +63,7 @@ Optional: a cloud account + bucket if you enable the Postgres backup pass-throug
 ### Keycloak Settings
 
 ```yaml
-image: quay.io/keycloak/keycloak:26.8.2
+image: quay.io/keycloak/keycloak:26.8.4
 
 replicas: 2          # 2+ = clustered, zero-downtime restarts; 1 = dev mode
 
@@ -180,6 +180,17 @@ Applications inside the GVC can keep fetching the discovery document, tokens and
 | In-GVC (internal) | `http://RELEASE_NAME-keycloak.GVC_NAME.cpln.local:8080` (discovery, token and key endpoints; the issuer is still `hostname`) |
 | Admin credentials | `username` / `password` from your `admin.secretName` secret — `cpln secret reveal my-keycloak-admin -o yaml` |
 | Database credentials | the `username` / `password` / `database` keys of your secret named by `postgresHA.config.credentialsSecretName` (HA path) or `postgres.config.credentialsSecretName` (single-instance path) — `cpln secret reveal SECRET_NAME -o yaml` |
+
+## Upgrading from 3.3.0
+
+3.4.0 moves Keycloak from 26.8.2 to 26.8.4, two patch releases with security fixes. The most serious,
+CVE-2026-127227 (critical), lets a user with an account at any identity provider the realm trusts log in as
+any local user, realm administrators included, without their password or MFA. No values change: upgrade
+with the values you already use. If your values set `image`, change it to `quay.io/keycloak/keycloak:26.8.4`
+or remove it; the chart now refuses an official Keycloak image older than 26.8.3.
+
+After upgrading, sign every user out so no session opened before the fix survives: in the Admin Console,
+open each realm's **Sessions** page and choose **Sign out all active sessions**.
 
 ## Upgrading from 3.2.0
 

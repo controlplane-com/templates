@@ -51,3 +51,7 @@ Three-layer defence, per the standing ruling:
 - A test round still owes: both prerequisite secrets resolving at boot, the keyfile guard firing on a bad value, replica-set formation, failover, the proxy path, both backup modes, the `workload-list` path, an undeclared GVC location genuinely reading `deactivated because maxScale is set to 0`, the refused-upgrade row, and the no-op `helm upgrade` drift gate.
 - **2.1.0:** volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Earlier versions rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`mongo-cluster.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply. E2E tests onboarded (`replica-set-formed`, `write-read-via-proxy`, `rejects-bad-password`, `data-survives-upgrade`; upgrade from 2.0.0), so CI now covers replica-set formation and the proxy path.
 - **2.1.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## 2.1.1 (2026-12-28, work item 5729)
+
+Image-only patch from 2.1.0: HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.

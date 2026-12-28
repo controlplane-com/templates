@@ -134,7 +134,7 @@ Only the primary accepts writes. The proxy gives clients one stable address and 
 ```yaml
 proxy:
   enabled: true
-  image: haproxy:2.9
+  image: haproxy:3.0.33
   resources:
     cpu: 100m
     memory: 128Mi

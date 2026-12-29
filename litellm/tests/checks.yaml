@@ -200,3 +200,33 @@ checks:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set postgres\\.image=postgres:18"
     retries: 8
     retryDelaySeconds: 15
+
+  - id: ui-login-page
+    description: The Admin UI login page is served by the proxy.
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import urllib.request
+        r = urllib.request.urlopen("http://127.0.0.1:4000/ui/login/", timeout=20)
+        print("UI %d %s" % (r.status, "LITELLM" if "LiteLLM" in r.read().decode() else "OTHER"))
+        EOF
+    expect:
+      stdout: "^UI 200 LITELLM$"
+    retries: 5
+    retryDelaySeconds: 15
+
+  - id: refuses-example-master-key
+    description: >-
+      A second proxy process started in the same container with LITELLM_MASTER_KEY=sk-1234 (LiteLLM's
+      documented example key) refuses to start, as the 2.3.0 README says.
+    since: 2.3.0
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        env -u DATABASE_URL LITELLM_MASTER_KEY=sk-1234 timeout 90 litellm --port 4999 2>&1 | tail -20
+    expect:
+      stdout: "refused to start: the master key is a publicly known default"
+

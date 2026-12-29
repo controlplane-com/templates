@@ -396,3 +396,59 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  - id: api-token-and-row-survive
+    description: >-
+      An API token minted on the first version that runs this check still reads that version's row after an
+      upgrade (2026.12 re-hashes stored tokens), and a bogus token is refused. The token is kept on the
+      NocoDB data volume between versions.
+    since: 4.1.0
+    scenarios: "^(?!.*\\[ha\\])"
+    exec:
+      workload: "{release}-nocodb"
+      container: nocodb
+      script: |
+        cat > /tmp/e2e-tok.js <<'JS'
+        const fs = require("fs"), U = "http://127.0.0.1:8080", F = "/usr/app/data/e2e-token.json";
+        const call = async (p, h, b) => {
+          const r = await fetch(U + p, { method: b ? "POST" : "GET", headers: Object.assign({ "Content-Type": "application/json" }, h), body: b && JSON.stringify(b) });
+          return [r.status, await r.json().catch(() => ( {} ))];
+        };
+        (async () => {
+          if (!fs.existsSync(F)) {
+            const [, s] = await call("/api/v1/auth/user/signin", {}, { email: "{admin_email}", password: "{admin_password}" });
+            const a = { "xc-auth": s.token };
+            const [, base] = await call("/api/v2/meta/bases/", a, { title: "tok-{version}" });
+            const [, t] = await call("/api/v2/meta/bases/" + base.id + "/tables", a, { title: "items", table_name: "items", columns: [ { title: "Name", column_name: "name", uidt: "SingleLineText", pv: true } ] });
+            await call("/api/v2/tables/" + t.id + "/records", a, { Name: "row-{version}" });
+            const [, k] = await call("/api/v1/tokens", a, { description: "e2e" });
+            fs.writeFileSync(F, JSON.stringify( { table: t.id, token: k.token, made: "{version}" } ));
+          }
+          const c = JSON.parse(fs.readFileSync(F, "utf8"));
+          const [code, rows] = await call("/api/v2/tables/" + c.table + "/records", { "xc-token": c.token });
+          const [bad] = await call("/api/v2/tables/" + c.table + "/records", { "xc-token": "e2e-bogus" });
+          console.log("TOKEN " + code + " " + (rows.list || []).map((x) => x.Name).join(",") + " MADE " + c.made + " BOGUS " + bad);
+        })().catch((e) => console.log("ERR " + e.message));
+        JS
+        node /tmp/e2e-tok.js
+    expect:
+      stdout: "^TOKEN 200 row-(\\S+) MADE \\1 BOGUS 401$"
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: api-tokens-hashed
+    description: >-
+      No API token is stored in clear text (2026.12 hashes them, including tokens made before the upgrade);
+      checked in the single-instance database.
+    since: 4.2.0
+    scenarios: "^(?!.*\\[ha\\])"
+    exec:
+      workload: "{release}-postgres"
+      container: postgresql
+      script: |
+        psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 'TOKENS=' || (count(*) > 0) || ' CLEAR=' || count(*) FILTER (WHERE token NOT LIKE 'sha256:%') FROM nc_api_tokens"
+    expect:
+      stdout: "^TOKENS=true CLEAR=0$"
+    retries: 6
+    retryDelaySeconds: 15
+

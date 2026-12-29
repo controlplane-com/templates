@@ -56,9 +56,8 @@ steps:
           change the roles in Cassandra. `superuserPassword` is still read at every start (node 0's start
           check and the JMX password file) and by every repair and backup run, so rotate a password inside
           Cassandra first, then update the secret and force a redeployment of the nodes (see
-          [Rotating credentials](#rotating-credentials)). The first-boot script writes the keyspace into
-          CQL unquoted and the username and passwords inside single quotes, so use a keyspace of letters,
-          digits and underscores that starts with a letter, and no `'` in the other three values.
+          [Rotating credentials](#rotating-credentials)). The keyspace takes letters, digits and underscores
+          (Cassandra's naming rule) and is created in lowercase.
         docs: "#credentials"
         ref:
           kind: secret

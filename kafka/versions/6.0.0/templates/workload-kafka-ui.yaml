@@ -61,7 +61,7 @@ spec:
             org.apache.kafka.common.security.plain.PlainLoginModule required username="{{ $listener.sasl.admin.username }}" password="{{ $listener.sasl.admin.password }}";
   {{- end }}
 {{- end }}
-      image: 'provectuslabs/kafka-ui:latest'
+      image: {{ .Values.kafka_ui.image | default "provectuslabs/kafka-ui:v0.7.2" | quote }}
       inheritEnv: false
       memory: {{ .Values.kafka_ui.memory }}
       ports:

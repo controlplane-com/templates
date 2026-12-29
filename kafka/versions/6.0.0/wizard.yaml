@@ -11,6 +11,15 @@ steps:
     description: The Kafka brokers in KRaft mode, their image and compute.
     sections:
       - fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '6.0.0') < 0
+            text: >-
+              This upgrade moves the brokers from Kafka 3.9 to 4.4, one at a time, with their data. Clients older than
+              2.1 and MirrorMaker 1 stop working on Kafka 4. The metadata version stays at 3.9, so you can still upgrade
+              back to 5.0.0 until you finalise it with `kafka-features.sh upgrade --release-version 4.4` (README:
+              Upgrading from 5.x); after that 5.0.0 no longer starts on the data.
           - path: kafka.name
             type: string
             label: Broker workload name
@@ -27,7 +36,7 @@ steps:
             rules:
               - rule: "!self.kafka.image.contains('bitnami')"
                 mirrors: kafka.validateKafkaImage
-                message: Bitnami images are not supported; use an Apache Kafka image such as apache/kafka:3.9.1.
+                message: Bitnami images are not supported; use an Apache Kafka image such as apache/kafka:4.4.0.
           - path: kafka.replicas
             type: integer
             label: Brokers
@@ -1001,6 +1010,15 @@ steps:
           - type: note
             severity: info
             when: >-
+              context.mode == 'upgrade' && self.kafka_connectors != null &&
+              self.kafka_connectors.exists(c, has(c.image) && c.image != null && string(c.image).matches('(^|/)apache/kafka:3\\.'))
+            text: >-
+              A Kafka Connect group runs the image set in its entry, so a group on `apache/kafka:3.x` stays on it and keeps
+              working against the Kafka 4.4 brokers. To move it, set `apache/kafka:4.4.0` and use plugin artifacts built
+              for Kafka 4.
+          - type: note
+            severity: info
+            when: >-
               self.kafka_connectors != null &&
               self.kafka_connectors.exists(c, !has(c.rest_auth_secret) || c.rest_auth_secret == null || c.rest_auth_secret == '')
             text: >-
@@ -1023,7 +1041,7 @@ steps:
             itemLabel: item.name
             newItem:
               name: connect
-              image: apache/kafka:3.9.1
+              image: apache/kafka:4.4.0
               replicas: 1
               cpu: 1000m
               memory: 2000Mi
@@ -1247,7 +1265,7 @@ steps:
                 - rule: item.image == null || !item.image.contains('bitnami')
                   mirrors: kafka.validateImage
                   paths: [image]
-                  message: Bitnami images are not supported; use an Apache Kafka image such as apache/kafka:3.9.1.
+                  message: Bitnami images are not supported; use an Apache Kafka image such as apache/kafka:4.4.0.
                 - rule: >-
                     item.plugins_wait_timeout_action == null || item.plugins_wait_timeout_action == '' ||
                     item.plugins_wait_timeout_action in ['start', 'restart']

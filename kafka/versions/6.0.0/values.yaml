@@ -1,6 +1,6 @@
 kafka:
   name: cluster
-  image: apache/kafka:3.9.1
+  image: apache/kafka:4.4.0
   suspend: false
   deletionProtection: false
   replicas: 3 # must not be 2
@@ -217,7 +217,7 @@ kafbat_ui:
   enabled: true
   deletionProtection: false
   name: kafbat-ui
-  image: ghcr.io/kafbat/kafka-ui
+  image: ghcr.io/kafbat/kafka-ui:v1.5.1
   cpu: 300m
   memory: 1000Mi
   minCpu: 100m
@@ -237,7 +237,7 @@ kafbat_ui:
 
 # kafka_connectors:
 #   - name: cluster
-#     image: apache/kafka:3.9.1
+#     image: apache/kafka:4.4.0
 #     # tags:
 #     #   cpln/largeDisk: 'true'
 #     multiZone: true
@@ -533,7 +533,7 @@ kafka_rest_proxy:
 
 kafka_client:
   name: client
-  image: apache/kafka:3.9.1
+  image: apache/kafka:4.4.0
   cpu: 500m
   memory: 1000Mi
   # To disable all traffic, comment out the corresponding rule. Docs: https://docs.controlplane.com/concepts/security#firewall
@@ -547,7 +547,7 @@ kafka_client:
 kafka_ui:
   enabled: false
   name: ui
-  image: provectuslabs/kafka-ui:latest
+  image: provectuslabs/kafka-ui:v0.7.2 # The last release (2024); the project is unmaintained
   cpu: 200m
   memory: 600Mi
   listener: client

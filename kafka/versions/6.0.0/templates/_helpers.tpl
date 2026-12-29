@@ -1937,6 +1937,22 @@ SETUP_PID=$!
 if [[ -f /opt/kafka/config/connect-log4j.properties ]]; then
   sed '/^log4j\.rootLogger=/s/, *connectAppender//' /opt/kafka/config/connect-log4j.properties > /opt/kafka/config/connect-log4j-updated.properties
   export KAFKA_LOG4J_OPTS="${KAFKA_LOG4J_OPTS:--Dlog4j.configuration=file:/opt/kafka/config/connect-log4j-updated.properties}"
+elif [[ -f /opt/kafka/config/connect-log4j2.yaml ]]; then
+  # Kafka 4.x (log4j2): the stock connect-log4j2.yaml writes connect.log the same way.
+  cat > /opt/kafka/config/connect-log4j2-stdout.yaml <<'EOF'
+Configuration:
+  Appenders:
+    Console:
+      name: STDOUT
+      PatternLayout:
+        pattern: "[%d] %p %X{connector.context}%m (%c:%L)%n"
+  Loggers:
+    Root:
+      level: INFO
+      AppenderRef:
+        - ref: STDOUT
+EOF
+  export KAFKA_LOG4J_OPTS="${KAFKA_LOG4J_OPTS:--Dlog4j2.configurationFile=file:/opt/kafka/config/connect-log4j2-stdout.yaml}"
 fi
 
 # Start Kafka Connect in the foreground

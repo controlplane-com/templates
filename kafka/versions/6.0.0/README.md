@@ -154,7 +154,7 @@ printf '%s' 'THE_KEYSTORE_PASSWORD' | cpln secret create-opaque --name my-keysto
 - **Kafka prints the resolved value of every setting that is not a password type in the worker log** (for example `client.id`, or a connector's own string settings such as `source.cluster.alias`), so anyone who can read the workload's logs sees it. Use placeholders only in password settings (`sasl.jaas.config`, `*.password`).
 - **Connectors cannot load config providers of their own.** The workers start with `-Dorg.apache.kafka.automatic.config.providers=none`, so a connector config that declares `config.providers` for the clients it configures (`producer.override.*`, `consumer.override.*`, `admin.override.*`, or MirrorMaker's `source.*` and `target.*`) fails with `… is not allowed`. The worker's own providers (`dir`, and any you list in `connector_properties`) keep working.
 - The `dir` provider reads only under `/opt/kafka/secrets` (`allowed.paths`); the chart sets it and refuses `config.providers.dir.*` in `connector_properties`. A `FileConfigProvider` or `DirectoryConfigProvider` you add yourself, with or without `secrets`, is limited to `/opt/kafka/secrets` and the `extraVolumes` paths, and `config.providers.*.param.allowed.paths` is refused.
-- `allowed.paths` needs Kafka 3.8 or later (`apache/kafka:3.9.1` is). With `secrets`, an image whose tag shows an older version is refused when you install or upgrade. Whatever the tag, a worker with `secrets` or a file or directory config provider reads the version from its `kafka-clients` jar at start and stops with `FATAL` if it is older than 3.8 or cannot be read, before the worker starts.
+- `allowed.paths` needs Kafka 3.8 or later (`apache/kafka:4.4.0` is). With `secrets`, an image whose tag shows an older version is refused when you install or upgrade. Whatever the tag, a worker with `secrets` or a file or directory config provider reads the version from its `kafka-clients` jar at start and stops with `FATAL` if it is older than 3.8 or cannot be read, before the worker starts.
 - Worker property names cannot hold spaces, `\`, `=` or `:`, and values cannot hold a line break, a `\u` escape, a `\` next to `${` (`$\{`, `\{`) or a trailing `\` (nor any `\` in a `config.providers*` value): the worker reads its properties file with Java's escape rules, so these would reach it as a different property. They are refused for every Kafka Connect group.
 - A connector that derives a value from a secret may store the derived value in its task config.
 
@@ -230,7 +230,7 @@ You can connect to Kafka from the same GVC in which it's deployed using the foll
 
 1. To activate the Kafka client, make sure `kafka_client` is uncommented in your values file, then upgrade the release with it:
    ```bash
-   cpln helm upgrade RELEASE_NAME ./kafka/versions/5.0.0 --gvc GVC_NAME --dependency-update -f values.yaml
+   cpln helm upgrade RELEASE_NAME ./kafka/versions/6.0.0 --gvc GVC_NAME --dependency-update -f values.yaml
    ```
 
 2. To connect to the `kafka-client` workload, navigate through the UI to the appropriate GVC and select the `kafka-client` workload. In the workload details, find and use the **Connect** feature to establish a connection, which can be done either via the UI or by utilizing the CLI command provided there.
@@ -247,10 +247,10 @@ sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"admin\" password=\"THE_CLIENT_ADMIN_PASSWORD\";" > ./client.properties
 
 # Produce messages to the 'controlplane' topic
-kafka-console-producer.sh --bootstrap-server {kafka-cluster-workload-name}.{gvc}.cpln.local:9092 --topic controlplane --producer.config ./client.properties
+kafka-console-producer.sh --bootstrap-server {kafka-cluster-workload-name}.{gvc}.cpln.local:9092 --topic controlplane --command-config ./client.properties
 
 # Consume messages from the 'controlplane' topic
-kafka-console-consumer.sh --bootstrap-server {kafka-cluster-workload-name}.{gvc}.cpln.local:9092 --topic controlplane --from-beginning --consumer.config ./client.properties
+kafka-console-consumer.sh --bootstrap-server {kafka-cluster-workload-name}.{gvc}.cpln.local:9092 --topic controlplane --from-beginning --command-config ./client.properties
 ```
 
 ### Public Listener Domain Configuration
@@ -448,7 +448,7 @@ You can now add custom tags to the kafka-connector workload by specifying a `tag
 ```yaml
 kafka_connectors:
   - name: cluster
-    image: apache/kafka:3.9.1
+    image: apache/kafka:4.4.0
     tags:
       cpln/largeDisk: 'true'
     # ... rest of config
@@ -500,6 +500,25 @@ kafka_connectors:
   ```
 - Rolling back to 4.2.x works and connectors keep running, but 4.2.x writes its `<plugin>/<plugin>.jar` files again beside the 4.3.0 directories (both load in one classloader) and its 60-second startup race returns. Upgrading to 4.3.0 again retires those files.
 
+### Upgrading from 5.x (Kafka 3.9 to 4.4)
+
+6.0.0 runs Apache Kafka 4.4.0 and keeps every key and default of 5.0.0. Apache Kafka supports this rolling upgrade from any KRaft cluster on 3.3.x to 3.9.x ([upgrade notes](https://kafka.apache.org/documentation/#upgrade)); every 4.x and 5.x release of this chart runs 3.9.1. The data, topics and consumer group offsets stay on the volume sets.
+
+1. **Check your clients and connectors first.** Kafka 4 removed the protocol versions of clients older than 2.1, MirrorMaker 1, and the Kafka Connect APIs deprecated in 3.x (for example `whitelist`/`blacklist` in `ReplaceField`, and the `SinkTask`/`SourceTask` methods listed in the upgrade notes). MirrorMaker 2 connectors keep working.
+2. **Move each Kafka Connect group to Kafka 4.** A group runs the `image` in its entry, so set `image: apache/kafka:4.4.0` and use plugin artifacts built for Kafka 4 (for example `connect-file-4.4.0.jar`). A group you leave on `apache/kafka:3.9.1` keeps working against the 4.4 brokers.
+3. **Upgrade the release** with your values file. The brokers restart one at a time, highest replica first, each on Kafka 4.4 with the cluster's data.
+4. **Check the brokers report Kafka 4.4** and the metadata version is still 3.9. While it is, upgrading the release back to 5.0.0 returns the brokers to 3.9.1 with the same data. Run this in the client workload (`kafka_client`), with the `client.properties` from [Test Kafka Cluster with Kafka Client](#test-kafka-cluster-with-kafka-client):
+   ```bash
+   /opt/kafka/bin/kafka-features.sh --bootstrap-server RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092 --command-config ./client.properties describe
+   ```
+   `metadata.version` shows `SupportedMaxVersion: 4.4-IV2` and `FinalizedVersionLevel: 3.9-IV0`.
+5. **Once everything works on 4.4, finalise the upgrade.** After this, 5.0.0 (Kafka 3.9.1) no longer starts on the cluster's data, and upgrading the release to 6.0.0 again brings it back:
+   ```bash
+   /opt/kafka/bin/kafka-features.sh --bootstrap-server RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092 --command-config ./client.properties upgrade --release-version 4.4
+   ```
+
+The chart never raises the metadata version itself. A new install of 6.0.0 starts at `4.4-IV2`.
+
 ### Upgrading from 4.x
 
 5.0.0 keeps every key and default of 4.x and refuses the passwords this chart has published as examples (`your-admin-password`, `your-user-password`, `your-public-user-password`, `your-inter-broker-password`, `your-controller-password`, `your-password`, `tgtgtg`, `HfcgCHp32e`, `ayd8iJwqXe`, `fkor3Dro52oodA`, `password213`, `password214`, `adminPassword`, and this README's `THE_…_PASSWORD` placeholders). `cpln helm upgrade` does not reuse earlier values, so check what your values file sets:
@@ -532,9 +551,11 @@ kafka_connectors:
 
 ### Broker and Kafka Connect Logs
 
-For official `apache/kafka:3.x.y` images the chart sets `KAFKA_LOG4J_ROOT_LOGLEVEL=INFO`. The main broker log then goes to stdout only (`cpln logs`), instead of also to `/opt/kafka/logs/server.log`. That copy was never deleted and eventually filled the container's ephemeral storage. The small controller, state-change, request, log-cleaner and authorizer logs and the size-capped GC log still go to `/opt/kafka/logs`, as before. To use a different level, set a non-empty `KAFKA_LOG4J_ROOT_LOGLEVEL` in `kafka.env`, on 3.x images only: on a 4.x image this variable removes every output from the root logger, including stdout.
+On Kafka 4.x images (the default) the brokers start with a log4j2 configuration that writes only to stdout (`cpln logs`). The image's stock configuration also writes `server.log`, `controller.log`, `state-change.log` and other files under `/opt/kafka/logs`, rotated every hour and never deleted, which fills the container's ephemeral storage. Only the size-capped GC log stays in `/opt/kafka/logs`. Do not set `KAFKA_LOG4J_ROOT_LOGLEVEL` in `kafka.env` on a 4.x image: it removes every output from the root logger, including stdout.
 
-Kafka Connect workers on `apache/kafka:3.x` images (4.4.1) drop `connectAppender` from the root logger of `connect-log4j.properties`, so the worker log goes to stdout only, instead of also to `/opt/kafka/logs/connect.log`, which was never deleted and filled the container's ephemeral storage.
+Kafka Connect workers do the same: on 4.x images they start with a stdout-only `connect-log4j2-stdout.yaml`, instead of the stock configuration that also writes `/opt/kafka/logs/connect.log`. A `KAFKA_LOG4J_OPTS` you set in a group's `env` replaces it.
+
+On `apache/kafka:3.x.y` images (a Connect group or `kafka.image` you kept on 3.x) the chart keeps its 5.x behaviour: `KAFKA_LOG4J_ROOT_LOGLEVEL=INFO` on the brokers, and Connect drops `connectAppender` from a copy of `connect-log4j.properties`.
 
 ### Release Notes
 See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/RELEASES.md)
@@ -545,7 +566,8 @@ See [RELEASES.md](https://github.com/controlplane-com/templates/blob/main/kafka/
 - **`kafka.replicas` sets the cluster size, and the first nodes take the controller role.** Shrinking a running cluster below the controller quorum will make it unavailable.
 - **The default broker passwords are published examples, not placeholders**: they work, for anyone. A new cluster refuses to start on them, and a running one logs a WARNING until you change them. Set `kafka.credentialsSecretName` to keep your own passwords out of the Helm release.
 - **A changed password in a credentials secret takes effect only after `cpln workload force-redeployment`** of the workloads that read it.
-- **The Kafbat UI image is unpinned** (`:latest`), so a redeploy may pick up a newer build. The REST Proxy is pinned to `confluentinc/cp-kafka-rest:8.4.1` (4.6.0).
+- **Raise `metadata.version` only when you no longer need to go back** (see [Upgrading from 5.x](#upgrading-from-5x-kafka-39-to-44)): after it, a release on 5.x no longer starts on the cluster's data.
+- **Images are pinned:** Kafka `apache/kafka:4.4.0`, Kafbat UI `ghcr.io/kafbat/kafka-ui:v1.5.1` (6.0.0; it was unpinned), REST Proxy `confluentinc/cp-kafka-rest:8.4.1`. A Kafka Connect group runs the `image` set in its entry.
 - **The REST Proxy runs Jetty 12**, whose JAAS login modules are in `org.eclipse.jetty.security.jaas.spi`. A JAAS file that still names the Jetty 9 package `org.eclipse.jetty.jaas.spi` (values from 4.1.0 and older) is rewritten to it when the proxy starts, in `jaas_conf` and in `jaas_conf_secret` alike.
 - **Replication factor is derived from `kafka.replicas`** unless you override it in `extra_configurations`. A single-broker cluster cannot replicate, so topics created there survive nothing.
 - **Broker JMX listens on loopback only (4.6.0).** It has no authentication, so only the containers of the same broker replica (the bundled exporter among them) reach port 5557; read the JMX exporter's metrics on port 5556.

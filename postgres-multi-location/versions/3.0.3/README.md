@@ -67,6 +67,10 @@ With N locations you survive `floor((N-1)/2)` losses, so an even count buys noth
 count below it. Two locations cannot form a symmetric quorum, which is why that topology is a warm
 standby rather than an automatic-failover cluster.
 
+## Upgrading from 3.0.2
+
+3.0.3 moves the database image to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and the backup image to `postgres-backup:17.2.0`. PostgreSQL, Patroni and your data are unchanged. The upgrade restarts the Patroni members, which interrupts writes in every location and can lose the last writes acknowledged before it, so pause writes first. If your values pin `image` to `0.8`, change it to `0.8.1` or remove it.
+
 ## Upgrading from 2.x
 
 3.0.0 locks down the cluster's internals. `helm upgrade` in place; there is nothing to add to your values.
@@ -134,7 +138,7 @@ global:
     - name: aws-us-west-2
       replicas: 1
   # delete global.gvc entirely; the chart refuses to render while it is present
-# image: delete it, or set controlplanecorporation/patroni-postgres:0.8 (the chart refuses 0.7 and earlier)
+# image: delete it, or set controlplanecorporation/patroni-postgres:0.8.1 (the chart refuses 0.7 and earlier)
 ```
 
 Keep every other key as it is, including `postgres.credentialsSecretName`, and keep the location list
@@ -197,7 +201,7 @@ global:
 ### PostgreSQL / Patroni
 
 ```yaml
-image: controlplanecorporation/patroni-postgres:0.8
+image: controlplanecorporation/patroni-postgres:0.8.1
 
 resources:
   minCpu: 500m

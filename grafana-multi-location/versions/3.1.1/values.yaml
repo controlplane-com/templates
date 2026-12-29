@@ -189,6 +189,7 @@ postgresML:
   # Preferred location for the database primary. Keep it aligned with
   # alerting.location so the hot path has no cross-region hop. With alerting HA
   # on, this also decides which Grafana location runs the schema migrations.
+  image: controlplanecorporation/patroni-postgres:0.8.1 # Patroni + PostgreSQL 17 image of the database members
   primaryLocation: aws-us-east-1
 
   resources:

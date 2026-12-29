@@ -99,4 +99,4 @@ Render: **19** documents HA off, **29** HA on at 3 locations; **no `kind: gvc`**
 
 ## 3.1.1 (2026-12-29, work item 6103)
 
-Image-only patch from 3.1.0: backup image `postgres-backup 17.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.
+Image-only patch from 3.1.0: backup image `postgres-backup 17.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Database image `postgresML.image` moves to `controlplanecorporation/patroni-postgres:0.8.1`: the published 0.8 plus the Brotli package update only (built FROM 0.8, because 0.8's pinned pgvector build has left PGDG; Dockerfile kept as images/patroni/dockerfile.0.8.1). Same backup script; the upgrade restarts the Patroni members (README upgrade section).

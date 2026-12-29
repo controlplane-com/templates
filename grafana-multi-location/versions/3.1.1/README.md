@@ -60,6 +60,10 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
+## Upgrading to 3.1.1 (from 3.1.0)
+
+3.1.1 moves the high-availability database to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and its backup image to `postgres-backup:17.2.0`. Grafana and your data are unchanged. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, so stop alert-rule and dashboard edits first. If your values pin `postgresML.image` to `0.8`, change it to `0.8.1` or remove it.
+
 ## Upgrading to 3.1.0 (from 3.0.0)
 
 3.1.0 moves the alerting-HA Redis (only with `alerting.highAvailability.enabled`) to redis-multi-location

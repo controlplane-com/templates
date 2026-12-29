@@ -205,7 +205,7 @@ pass.
 {{- $image := trimPrefix "docker.io/" $raw -}}
 {{- $prefix := "controlplanecorporation/patroni-postgres:" -}}
 {{- if and (hasPrefix $prefix $image) (regexMatch "^0\\.[0-7](\\.[0-9]+)*$" (trimPrefix $prefix $image)) -}}
-{{- fail (printf "postgres-multi-location: image %s carries a pgvector older than 0.8.7, which is open to CVE-2026-103484 (a database user who can create an IVFFlat index can run arbitrary code). Set image to controlplanecorporation/patroni-postgres:0.8, or remove `image` from your values to use the chart default." $raw) -}}
+{{- fail (printf "postgres-multi-location: image %s carries a pgvector older than 0.8.7, which is open to CVE-2026-103484 (a database user who can create an IVFFlat index can run arbitrary code). Set image to controlplanecorporation/patroni-postgres:0.8.1, or remove `image` from your values to use the chart default." $raw) -}}
 {{- end -}}
 {{- end }}
 

@@ -284,7 +284,7 @@ steps:
             mirrors: pg-ml.validateImage
             message: >-
               Image tags before 0.8 carry a pgvector older than 0.8.7, open to CVE-2026-103484: a database user
-              who can create an IVFFlat index can run arbitrary code. Use controlplanecorporation/patroni-postgres:0.8.
+              who can create an IVFFlat index can run arbitrary code. Use controlplanecorporation/patroni-postgres:0.8.1.
       - path: resources
         type: resources
         label: Resources

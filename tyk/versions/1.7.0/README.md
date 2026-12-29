@@ -12,7 +12,7 @@ Tyk is an open-source API gateway that fronts your APIs with authentication, rat
 
 ## Prerequisites
 
-**Five secrets must exist BEFORE you install** — the deployment wedges waiting on a secret that does not exist, and `cpln logs` shows nothing; the missing secret is named only in `status.versions[].message` of `cpln workload get-deployments WORKLOAD_NAME --gvc GVC_NAME -o yaml`. `apiSecretName` and `policySecretName` default to the placeholder names `my-tyk-apis` and `my-tyk-policies`, so they count unless you set them to `""`. All five are referenced by name only, so none of their contents pass through Helm values or land in the release.
+**Three secrets must exist BEFORE you install** (1 and 4 below), and the two optional ones (2 and 3) must exist before you name them — the deployment wedges waiting on a secret that does not exist, and `cpln logs` shows nothing; the missing secret is named only in `status.versions[].message` of `cpln workload get-deployments WORKLOAD_NAME --gvc GVC_NAME -o yaml`. All of them are referenced by name only, so none of their contents pass through Helm values or land in the release.
 
 ### 1. Admin API key (`adminSecretName`)
 
@@ -22,9 +22,9 @@ This is `TYK_GW_SECRET`, the key for the Gateway Control API (`/tyk/*`, sent as 
 printf '%s' "$(openssl rand -hex 32)" | cpln secret create-opaque --name SECRET_NAME --encoding plain -f -
 ```
 
-### 2. API definitions (`apiSecretName`)
+### 2. API definitions (`apiSecretName`, optional)
 
-A **dictionary** secret whose keys are `*.json` filenames and whose values are Tyk API definitions. It is mounted at `/opt/tyk-gateway/apps`. Write it to a file and apply it, since the values are multi-line JSON:
+Set `apiSecretName` to load your own APIs; left `""`, the gateway serves Tyk's demo API. A **dictionary** secret whose keys are `*.json` filenames and whose values are Tyk API definitions. It is mounted at `/opt/tyk-gateway/apps`. Write it to a file and apply it, since the values are multi-line JSON:
 
 ```yaml
 kind: secret
@@ -55,9 +55,9 @@ data:
 cpln apply -f my-tyk-apis.yaml
 ```
 
-### 3. Policies (`policySecretName`)
+### 3. Policies (`policySecretName`, optional)
 
-An **opaque** secret (`encoding: plain`) holding a single JSON object of policies, mounted at `/opt/tyk-gateway/policies/policies.json`:
+Set `policySecretName` to load policies; left `""`, the gateway runs without them. An **opaque** secret (`encoding: plain`) holding a single JSON object of policies, mounted at `/opt/tyk-gateway/policies/policies.json`:
 
 ```yaml
 kind: secret
@@ -120,8 +120,8 @@ listenPort: 8080 # REQUIRED - the port the gateway listens on
 ```yaml
 adminSecretName: my-tyk-admin-secret # REQUIRED - opaque secret (encoding: plain) holding the admin API key
 
-apiSecretName: my-tyk-apis # dictionary secret holding your API definition JSON files; "" = serve the image's demo APIs
-policySecretName: my-tyk-policies # opaque secret holding your policies JSON; "" = no policies
+apiSecretName: "" # dictionary secret holding your API definition JSON files; "" = serve the image's demo APIs
+policySecretName: "" # opaque secret holding your policies JSON; "" = no policies
 ```
 
 ### Gateway
@@ -236,6 +236,17 @@ for n in 0 1; do rx $n redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER d
 
 The Sentinel password itself is kept in Sentinel's configuration on its volume, and this template has no procedure for changing it: keep the value it was installed with.
 
+## Upgrading from 1.6.0
+
+`apiSecretName` and `policySecretName` now default to `""` instead of `my-tyk-apis` and `my-tyk-policies`. If your release relied on those default names, set them in your values file before upgrading, or the gateway restarts with Tyk's demo API and no policies:
+
+```yaml
+apiSecretName: my-tyk-apis
+policySecretName: my-tyk-policies
+```
+
+Releases that already set both names, or set them to `""`, need no change. The upgrade restarts the gateway.
+
 ## Upgrading from 1.5.0
 
 1.6.0 moves the bundled Redis from template version 3.9.2 to 4.0.0. Keep the same values file and secrets; nothing changes on upgrade. Redis 4.0.0 refuses public access without a password; this template never turns it on and keeps both passwords on, so only a values file that sets `redis.redis.publicAccess` or `redis.sentinel.publicAccess` with that tier's password turned off is refused at render.
@@ -271,7 +282,7 @@ Then upgrade with `redis.redis.auth.fromSecret.name` and `redis.sentinel.auth.fr
 
 - **Leaving `apiSecretName` empty does not serve nothing — it serves Tyk's demo API.** The gateway falls back to the API definitions baked into the upstream image, so `Tyk Test API` answers requests and the install looks healthy while serving none of your APIs. Set the secret, or expect that.
 
-- **Create all five prerequisite secrets before installing** — the workload wedges waiting on a secret that does not exist, and looks broken rather than failing loudly.
+- **Create every secret you name before installing** — the workload wedges waiting on a secret that does not exist, and looks broken rather than failing loudly.
 - **Changing a secret needs a redeployment.** Secrets are read when a replica starts: after editing one, force a redeployment of the gateway (see below); for the Redis password follow [Rotating the Redis password](#rotating-the-redis-password).
 - **`externalAccess: true` puts the Tyk admin API on the internet.** `/tyk/*` is served on the same port as your proxied APIs and cannot be split off, so anyone who guesses or leaks the admin key can mint keys for every API. Prefer leaving it `false` and reaching the gateway from inside the GVC.
 - **`allowMasterKeys: true` grants blanket access.** With it on, any key created through `/tyk/keys` without an `access_rights` section can call **every** API on this gateway. It defaults to `false`, matching upstream Tyk; versions of this template before 1.3.0 forced it on.

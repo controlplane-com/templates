@@ -627,6 +627,17 @@ yamlOnly:
     reason: The key name inside the Sentinel password secret; `password` matches the documented secret.
 
 migrations:
+  # 1.7.0 changed the apiSecretName and policySecretName defaults from the placeholders my-tyk-apis and
+  # my-tyk-policies to "". A release that kept the old defaults loads those secrets: keep the names it runs with.
+  - fromVersions: "<1.7.0"
+    to: apiSecretName
+    valueExpr: self.apiSecretName
+    note: >-
+      The release keeps the API definitions secret it loads. Since 1.7.0 this setting is optional and new installs
+      leave it empty.
+  - fromVersions: "<1.7.0"
+    to: policySecretName
+    valueExpr: self.policySecretName
   # 1.5.0 moves the bundled Redis to template 3.9.2, which names the Redis and Sentinel limits maxCpu/maxMemory.
   - { fromVersions: "<1.5.0", from: redis.redis.resources.cpu, to: redis.redis.resources.maxCpu }
   - { fromVersions: "<1.5.0", from: redis.redis.resources.memory, to: redis.redis.resources.maxMemory }

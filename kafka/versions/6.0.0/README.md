@@ -517,7 +517,12 @@ kafka_connectors:
    /opt/kafka/bin/kafka-features.sh --bootstrap-server RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092 --command-config ./client.properties upgrade --release-version 4.4
    ```
 
-The chart never raises the metadata version itself. A new install of 6.0.0 starts at `4.4-IV2`.
+   This also raises the other Kafka 4 features (`group.version`, `transaction.version`, `share.version`, `eligible.leader.replicas.version` and `kraft.version`). With Eligible Leader Replicas on, the controller copies `min.insync.replicas` from the brokers' configuration into a cluster-wide setting that wins over it, so a later change of `kafka.replicas` or of `min.insync.replicas` in `kafka.extra_configurations` no longer changes it. Change it with:
+   ```bash
+   /opt/kafka/bin/kafka-configs.sh --bootstrap-server RELEASE_NAME-cluster.GVC_NAME.cpln.local:9092 --command-config ./client.properties --alter --entity-type brokers --entity-default --add-config min.insync.replicas=2
+   ```
+
+The chart never raises the metadata version itself. A new install of 6.0.0 starts at `4.4-IV2`, with those features on.
 
 ### Upgrading from 4.x
 

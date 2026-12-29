@@ -22,7 +22,7 @@ checks:
         ./kafka-topics.sh --bootstrap-server $B --command-config /tmp/e2e.properties --create --if-not-exists \
           --topic e2e --partitions 3 --replication-factor 3 >/dev/null
         MSG="e2e-$(date +%s%N)"
-        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e
+        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e >/dev/null
         ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic e2e \
           --from-beginning --timeout-ms 60000 2>/dev/null | grep -qx "$MSG" && echo "CONSUMED $MSG"
     expect:
@@ -282,7 +282,7 @@ checks:
         echo "$T" | grep -qxF "mm2-offset-syncs.$A.internal" && echo "DICT-ALIAS-TOPIC"
         echo "$T" | grep -qxF "$O.e2e" && echo "OPAQUE-ALIAS-TOPIC"
         MSG="e2e-mirror-$(date +%s%N)"
-        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e
+        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e >/dev/null
         ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic "$O.e2e" \
           --from-beginning --timeout-ms 60000 2>/dev/null | grep -qxF "$MSG" && echo "MIRRORED"
         true
@@ -646,7 +646,7 @@ checks:
         read_all() { ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic e2e-durable \
           --from-beginning --timeout-ms 30000 2>/dev/null || true; }
         read_all | grep -qx 'durable-{version}' || echo 'durable-{version}' | ./kafka-console-producer.sh --bootstrap-server $B \
-          --producer.config /tmp/e2e.properties --topic e2e-durable
+          --producer.config /tmp/e2e.properties --topic e2e-durable >/dev/null
         ALL=$(read_all)
         echo "$ALL" | grep -qx 'durable-{installed_version}' && echo "FOUND durable-{installed_version}" || echo "MISSING durable-{installed_version}"
         echo "$ALL" | grep -qx 'durable-{version}' && echo "FOUND durable-{version}" || echo "MISSING durable-{version}"

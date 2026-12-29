@@ -1,3 +1,15 @@
+# Release Notes - Version 6.0.0
+
+## What's New
+
+- **Apache Kafka 4.4.0** (`apache/kafka:4.4.0`, was 3.9.1) for the brokers and the client workload, and in the Kafka Connect example. Every key and default of 5.0.0 is unchanged.
+- **Rolling upgrade with your data**: the brokers restart one at a time on 4.4 with their topics and consumer group offsets. The chart does not raise `metadata.version`, so upgrading back to 5.0.0 works until you finalise the upgrade with `kafka-features.sh upgrade --release-version 4.4`. After that, 5.0.0 no longer starts on the data. See "Upgrading from 5.x" in the README.
+- **Kafka 4 removed** the protocol versions of clients older than 2.1, MirrorMaker 1, and the Kafka Connect APIs deprecated in 3.x. Check your clients and connectors before upgrading.
+- **Kafka Connect groups keep the `image` in their entry**: set `apache/kafka:4.4.0` and Kafka 4 plugin artifacts to move a group; one left on 3.9.1 keeps working.
+- **Logs to stdout only on Kafka 4**: Kafka 4 logs through log4j2, and the image's stock configuration writes `server.log`, `controller.log`, `state-change.log` (and `connect.log` on Connect workers) under `/opt/kafka/logs`, never deleted. The brokers and Connect workers now start with stdout-only log4j2 configurations.
+- **Images pinned**: Kafbat UI `ghcr.io/kafbat/kafka-ui:v1.5.1` (was unpinned); the deprecated Provectus UI (`kafka_ui`, off by default) now uses `kafka_ui.image`, `provectuslabs/kafka-ui:v0.7.2`, the image `latest` points to (the template used to ignore the value).
+- Upgrading restarts the brokers, the client, the UI, the REST Proxy and the Kafka Connect workers.
+
 # Release Notes - Version 5.0.0
 
 ## What's New

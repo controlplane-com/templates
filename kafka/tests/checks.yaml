@@ -434,7 +434,9 @@ checks:
     description: >-
       The worker's env config provider never resolves a CPLN_ variable (the workload's Control Plane token is one) but
       still resolves other variables, and the dir provider resolves a mounted secret but not a file outside
-      /opt/kafka/secrets. Probed through the REST API's config validation, which returns resolved values.
+      /opt/kafka/secrets. Probed through the REST API's config validation of numeric fields: a placeholder left as is
+      fails with "Invalid value ${...}", a resolved one fails on its resolved value (Kafka 3.x names the value, Kafka 4.x
+      redacts it and says the resolved value failed validation).
     exec:
       workload: "{release}-connect-e2e"
       container: kafka-connect
@@ -443,19 +445,24 @@ checks:
         PW='{connect_rest_password}'; ENVP='{connect_env_provider}'; OS='{connect_secret_opaque}'; AO='{connect_alias_opaque}'
         if [ -z "$ENVP" ]; then echo "SKIP no env provider"; exit 0; fi
         H=""; [ -n "$PW" ] && H="Authorization: Basic $(printf 'e2e:%s' "$PW" | base64 | tr -d '\n')"$'\r\n'
-        BODY='{"connector.class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","name":"e2e-validate","source.cluster.alias":"${'"$ENVP"':CPLN_GVC}","target.cluster.alias":"${'"$ENVP"':KAFKA_HEAP_OPTS}"'
-        [ -n "$OS" ] && BODY="$BODY"',"topics":"${dir:/opt/kafka/config:connect-distributed.properties}","topics.exclude":"${dir:/opt/kafka/secrets:'"$OS"'}"'
+        P1='${'"$ENVP"':CPLN_GVC}'; P2='${'"$ENVP"':KAFKA_HEAP_OPTS}'
+        P3='${dir:/opt/kafka/config:connect-distributed.properties}'; P4='${dir:/opt/kafka/secrets:'"$OS"'}'
+        BODY='{"connector.class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","name":"e2e-validate","tasks.max":"'"$P1"'","replication.factor":"'"$P2"'"'
+        [ -n "$OS" ] && BODY="$BODY"',"refresh.topics.interval.seconds":"'"$P3"'","sync.topic.configs.interval.seconds":"'"$P4"'"'
         BODY="$BODY}"
         R=$( { printf 'PUT /connector-plugins/org.apache.kafka.connect.mirror.MirrorSourceConnector/config/validate HTTP/1.1\r\nHost: localhost\r\n%sContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$H" "${#BODY}"; printf '%s' "$BODY"; } | nc 127.0.0.1 8083)
-        val() { printf '%s' "$R" | grep -o "\"value\":{\"name\":\"$1\",\"value\":\"[^\"]*\"" | sed 's/.*,"value":"//; s/"$//'; }
+        entry() { printf '%s' "$R" | sed 's/"definition"/\n/g' | grep -F "\"value\":{\"name\":\"$1\","; }
+        literal() { entry "$1" | grep -qF "Invalid value $2 for configuration $1"; }
+        resolved() { E=$(entry "$1"); [ -n "$E" ] || return 1; printf '%s' "$E" | grep -qF "Invalid value $2 " && return 1
+          printf '%s' "$E" | grep -qF "the value resolved from the config provider reference failed validation" || printf '%s' "$E" | grep -qF "Invalid value $3"; }
         # Precondition: CPLN_GVC is set in this container, so a literal below means the allowlist refused it.
         [ -n "$CPLN_GVC" ] && pre=set || pre=unset
-        v=$(val source.cluster.alias); [ "$v" = "\${$ENVP:CPLN_GVC}" ] && e1=literal || e1="not-literal"
-        v=$(val target.cluster.alias); case "$v" in -Xms*) e2=resolved;; *) e2="not-resolved";; esac
+        literal tasks.max "$P1" && e1=literal || e1="not-literal"
+        resolved replication.factor "$P2" "-Xm" && e2=resolved || e2="not-resolved"
         out="CPLN_GVC=$pre ENV_CPLN=$e1 ENV_OTHER=$e2"
         if [ -n "$OS" ]; then
-          v=$(val topics); [ "$v" = '${dir:/opt/kafka/config:connect-distributed.properties}' ] && d1=literal || d1="not-literal"
-          v=$(val topics.exclude); [ "$v" = "$AO" ] && d2=resolved || d2="not-resolved"
+          literal refresh.topics.interval.seconds "$P3" && d1=literal || d1="not-literal"
+          resolved sync.topic.configs.interval.seconds "$P4" "$AO" && d2=resolved || d2="not-resolved"
           out="$out DIR_OUTSIDE=$d1 DIR_SECRET=$d2"
         fi
         echo "$out"

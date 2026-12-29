@@ -87,6 +87,10 @@ image). Every other key and default is 5.0.0's. Sources: the 4.4 branch upgrade 
   start check.
 - **Connect groups keep their pinned `image`**: a values file with `apache/kafka:3.9.1` keeps a 3.x worker (works
   against 4.4 brokers; CI upgrades exercise it). Plugin jars must match (e.g. `connect-file-4.4.0.jar`).
+- **Connect 4.x redacts resolved values in `PUT .../config/validate`** (`AbstractHerder.redactResolvedValues`): the
+  response shows the `${...}` placeholder, never the secret. `connect-config-provider-limits` therefore probes numeric
+  fields: an unresolved placeholder fails as `Invalid value ${...}`, a resolved one as "the value resolved from the
+  config provider reference failed validation" (3.x names the resolved value instead).
 - **Tools:** `--producer.config`/`--consumer.config` are deprecated in 4.4 console tools (warning on stdout);
   `kafka-broker-api-versions.sh` is deprecated (still works; the 5.0.0 checks use it).
 - **Provectus `kafka_ui`** (deprecated, off by default) now renders `kafka_ui.image` (5.x hard-coded `:latest`).

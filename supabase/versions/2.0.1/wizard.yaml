@@ -55,7 +55,9 @@ steps:
         description: A dictionary secret with the keys `password` and `database`.
         help: >-
           The login role is always `postgres`. The password is read only when the data directory is
-          first initialized; to rotate it later, run `ALTER ROLE` first and then update the secret.
+          first initialized; to rotate it later, run `ALTER ROLE` first and then update the secret. Use
+          letters, digits, `-` and `_` only: the password goes into connection URLs and into the image's
+          own setup SQL, so `'`, `@`, `/`, `?`, `#` or `%` can break the install.
         ref:
           kind: secret
           format: name

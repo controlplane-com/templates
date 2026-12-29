@@ -92,7 +92,7 @@ data:
 cpln apply -f my-tyk-policies.yaml
 ```
 
-You can manage these two secrets independently after install, as long as their names stay the same. To omit either one, explicitly set its value to `""` and it is left out of the workload configuration; leaving the default name in place without creating the secret wedges the install.
+You can manage these two secrets independently after install, as long as their names stay the same. Both default to `""`, which leaves them out of the workload configuration; a name you set must exist, or the install wedges.
 
 ### 4. Redis and Sentinel passwords (`redis.redis.auth.fromSecret.name`, `redis.sentinel.auth.fromSecret.name`)
 

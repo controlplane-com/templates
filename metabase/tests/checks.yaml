@@ -373,3 +373,20 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  - id: metabase-0-63-22-5
+    description: >-
+      Metabase reports v0.63.22.5, which fixes CVE-2026-72898 (SQL injection, on CISA's known-exploited list).
+      3.1.0 ran v0.63.1.3, so this fails on the old image.
+    issue: "#5729"
+    since: 3.1.1
+    exec:
+      workload: "{release}-metabase"
+      container: metabase
+      shell: bash
+      script: |
+        curl -s -m 10 http://localhost:3000/api/session/properties | grep -o '"tag":"v[0-9.]*"' | head -1
+    expect:
+      stdout: '^"tag":"v0\.63\.22\.5"$'
+    retries: 12
+    retryDelaySeconds: 15

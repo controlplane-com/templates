@@ -95,3 +95,47 @@ checks:
       stdout: '(?s)"description"\s*:\s*"([^"]+)".*^ON_VOLUME\nWANT \1$'
     retries: 6
     retryDelaySeconds: 15
+
+  - id: bundled-plugins-match-image
+    description: >-
+      Every plugin baked into the image is the version Jenkins runs, so an upgrade to a new image moved the
+      bundled plugins on the volume set too.
+    since: 1.1.1
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        ver() { unzip -p "$1" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Plugin-Version: //p'; }
+        n=0; d=0
+        for f in /usr/share/jenkins/ref/plugins/*.jpi; do
+          n=$((n+1)); [ "$(ver "$f")" = "$(ver "/var/jenkins_home/plugins/$(basename "$f")")" ] || d=$((d+1))
+        done
+        echo "PLUGINS_CHECKED=$n DIFFERENT=$d"
+    expect:
+      stdout: "^PLUGINS_CHECKED=[1-9][0-9]+ DIFFERENT=0$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: build-history-survives
+    description: >-
+      A pipeline (no agent) run on the version this scenario installed first is still recorded as SUCCESS
+      after the upgrade.
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        U=http://localhost:8080; A='{admin_user}:{admin_password}'; J=$(mktemp); N=hist-{installed_version}
+        if ! curl -sf -o /dev/null -u "$A" "$U/job/$N/api/json"; then
+          C=$(curl -sf -c "$J" -b "$J" -u "$A" "$U/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,%22:%22,//crumb)")
+          curl -sf -o /dev/null -c "$J" -b "$J" -u "$A" -H "$C" -H 'Content-Type: application/xml' --data-binary "<flow-definition plugin=\"workflow-job\"><definition class=\"org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition\" plugin=\"workflow-cps\"><script>echo 'marker'</script><sandbox>true</sandbox></definition></flow-definition>" "$U/createItem?name=$N"
+          curl -sf -o /dev/null -c "$J" -b "$J" -u "$A" -H "$C" -X POST "$U/job/$N/build"
+          sleep 30
+        fi
+        curl -s -u "$A" "$U/job/$N/1/api/json?tree=result"
+    expect:
+      stdout: '"result":"SUCCESS"'
+    retries: 6
+    retryDelaySeconds: 20
+

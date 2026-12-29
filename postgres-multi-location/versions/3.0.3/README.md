@@ -338,7 +338,7 @@ backup:
     memory: 512Mi
 
   logical:
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.1.0 # 17.1.0 = Postgres 17, 18.1.0 = Postgres 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.2.0 # 17.2.0 = Postgres 17, 18.2.0 = Postgres 18
     schedule: "0 2 * * *" # cron schedule, default is daily at 02:00 UTC
 
   walg:

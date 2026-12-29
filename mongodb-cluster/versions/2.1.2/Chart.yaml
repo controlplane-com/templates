@@ -3,12 +3,12 @@ name: mongodb-cluster
 description: Highly available MongoDB replica set with automatic failover for single or multi location clusters
 
 type: application
-version: 2.1.1
+version: 2.1.2
 appVersion: "8.0"
 
 annotations:
   created: "2026-05-26"
-  lastModified: "2026-12-28"
+  lastModified: "2026-12-29"
   createsGvc: false
 
 dependencies:

@@ -160,7 +160,7 @@ backup:
 
   # Logical backup (mongodump)
   logical:
-    image: ghcr.io/controlplane-com/backup-images/mongo-backup:8.0
+    image: ghcr.io/controlplane-com/backup-images/mongo-backup:8.0.1
     resources:
       cpu: 100m
       memory: 128Mi

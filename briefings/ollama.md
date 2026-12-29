@@ -12,7 +12,7 @@ hosted provider, and low-latency serving by deploying the same template to sever
 |---|---|
 | workload (stateful) | two containers — Open WebUI on `8080` (exposed) and Ollama on `11434` (internal) |
 | volumeset | pulled models; these are large |
-| secret | startup script that starts `ollama serve` (its model-pull block never fires — see trap below) |
+| secret | startup script: pulls `defaultModel` in the background if it is not on the volume, then `exec ollama serve` (2.1.0) |
 | identity + policy | `reveal` on the startup secret and the two prerequisite secrets (2.0.0) |
 
 Does not create a GVC.
@@ -23,7 +23,7 @@ Does not create a GVC.
 |---|---|---|
 | `admin.secretName` | `my-ollama-admin` | REQUIRED prerequisite dictionary (`email`, `password`): Open WebUI admin, seeded at first boot (2.0.0) |
 | `auth.secretKeyName` | `my-ollama-secret-key` | REQUIRED prerequisite opaque secret: `WEBUI_SECRET_KEY` (2.0.0) |
-| `defaultModel` | `llama3` | the model Open WebUI preselects; NOT downloaded — the user pulls it once by hand |
+| `defaultModel` | `llama3` | the model Open WebUI preselects; downloaded at startup when missing (2.1.0); `""` = none |
 | UI image | `ghcr.io/open-webui/open-webui:v0.12.4` | pinned in 1.1.2 (`v0.11.0`), bumped in 1.2.0; was the moving `main` branch build. `ollama.validateImage` refuses official tags below `v0.12.4` |
 | API image | `ollama/ollama:0.32.15` | pinned in 1.1.2; was **untagged**, so it resolved to `latest` |
 | `volumeset` | — | size it for the models you intend to run |
@@ -48,7 +48,7 @@ Does not create a GVC.
   `auth.secretKeyName`, so the upgrade signs everyone out once and sessions then survive restarts.
 - **Quotas are the usual first blocker.** CPU and memory beyond org defaults need an increase, and GPU access
   must be enabled explicitly by Control Plane support.
-- **`defaultModel` is never pulled automatically (open chart item; read from the chart, not observed live).** The script lives in `entrypoint.payload` and reads `$DEFAULT_MODELS`, but `workload.yaml` sets `DEFAULT_MODELS` only on the Open WebUI container — the `ollama` container has `inheritEnv: false` and no env; the pull body is also single-quoted, so `$DEFAULT_MODELS` would be sent literally; and the `MODEL_DIR` check matches untagged names only. The README and docs page say plainly that the model is not downloaded and give the manual `ollama pull` (maintainer ruling 2026-10-02: do not claim an auto-download while it is broken). Fixing it changes the render → needs a new version; tracked as GitLab #5212.
+- **`defaultModel` is pulled at startup (2.1.0; never worked through 2.0.0, #5212).** The ollama container now gets `DEFAULT_MODELS`; the script waits for the server, compares `ollama list` against the name (an untagged name means `:latest`) and runs `ollama pull` only when it is missing, so a restart re-pulls nothing and changing the model keeps the old one. Proven live 2026-12-29 (CPU, test-gvc): `smollm:135m` on a fresh volume, `all-minilm` after an upgrade, `is already on the volume` after a forced redeploy. The pull needs egress (default `0.0.0.0/0`); a failure logs `ERROR: could not pull model` and the server keeps running. Users who customized `entrypoint.payload` keep their own script.
 - **Never expose `11434`.** The Ollama API has no authentication; the WebUI on `8080` is the intended surface.
   Exposing the API directly hands anyone an unauthenticated model server.
 - **Models live on the volumeset, and uninstall deletes it** — every model is re-downloaded on the next
@@ -90,3 +90,4 @@ Does not create a GVC.
   restructured to the seven sections with "Upgrading from 1.3.0". Onboarded to e2e CI (`tests/`, T4 baselines
   for 1.3.0 and 2.0.0, upgrade with `values: new`): sign-up refused (403), seeded admin signs in, and an admin
   created on 1.3.0 survives the upgrade while the secret creates no second account.
+- **2.1.0 (2026-12-29, #5212):** `defaultModel` is downloaded at startup (env on the ollama container, `ollama pull` instead of the single-quoted curl body, tag-aware presence check, `exec ollama serve` so the server is the main process). README and wizard notes no longer tell users to pull by hand. E2E: check `default-model-pulled` (baseline `smollm:135m`), upgrades from 2.0.0 and 1.3.0 with the new values.

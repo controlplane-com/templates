@@ -347,7 +347,7 @@ postgresML:
       cpu: 100m
       memory: 512Mi # do not lower: below this the GCP path runs out of memory with no log output
     logical:
-      image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.1.0
+      image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.2.0
       schedule: "0 2 * * *"
     walg:
       intervalSeconds: 21600

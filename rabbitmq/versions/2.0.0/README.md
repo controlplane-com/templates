@@ -96,7 +96,16 @@ cpln port-forward RELEASE_NAME-rabbitmq 15672:15672 --gvc GVC_NAME
 
 ## Upgrading
 
-**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The default `memory` rises from 250Mi to 512Mi, because 2.0.0 sets RabbitMQ's memory alarm from `memory` and an idle 4.2 broker is over the alarm at 250Mi; if you set `memory` yourself, raise it to 512Mi or more. Queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again, so snapshot the volume before you upgrade:
+**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The default `memory` rises from 250Mi to 512Mi, because 2.0.0 sets RabbitMQ's memory alarm from `memory` and an idle 4.2 broker is over the alarm at 250Mi; if you set `memory` yourself, raise it to 512Mi or more. Queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again.
+
+RabbitMQ moves to 4.2 only from 3.13 with every stable feature flag enabled. Confirm the running broker is on 3.13 (if it is older, upgrade to 1.4.0 first), then enable the flags:
+
+```bash
+cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmq-diagnostics server_version
+cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmqctl enable_feature_flag all
+```
+
+Then snapshot the volume before you upgrade:
 
 ```bash
 cpln volumeset snapshot create RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0
@@ -135,7 +144,7 @@ What changes for clients and scripts in RabbitMQ 4.x:
 
 ## Important Notes
 
-- The credentials secret must exist **before** you install. If it does not, the deployment wedges **silently** — `cpln logs` returns zero lines. The only diagnostic is `cpln workload get-deployments RELEASE_NAME-rabbitmq --gvc GVC_NAME -o yaml`, under `status.versions[].message`. Once you create the secret the deployment recovers on its own in roughly 5.5–8.5 minutes (measured 8 min 16 s here), or in about 90 seconds if you force a redeployment of the workload.
+- The credentials secret must exist **before** you install. If it does not, the deployment wedges **silently** — `cpln logs` returns zero lines. The only diagnostic is `cpln workload get-deployments RELEASE_NAME-rabbitmq --gvc GVC_NAME -o yaml`, under `status.versions[].message`. Once you create the secret the deployment recovers on its own within about 10 minutes, or faster if you force a redeployment of the workload.
 - The default user is written into the RabbitMQ database on **first boot only**. Changing the secret afterwards does not change the broker's credentials — rotate with `rabbitmqctl change_password`, or uninstall (which deletes the volume set and all messages) and reinstall.
 - This broker is reachable inside the GVC only; there is no public-access knob. Use `cpln port-forward` for the management UI.
 - A change to `internalAccess.type` takes up to a couple of minutes to propagate — re-test before concluding it did not apply.

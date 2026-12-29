@@ -29,7 +29,7 @@ env values on the backup job — they are not credentials; bucket access comes f
 
 | Knob | Default | Notes |
 |---|---|---|
-| `image` | `mariadb:11` | |
+| `image` | `mariadb:11.8.10` | exact 11.8 LTS patch from 1.5.1 (`mariadb:11` through 1.5.0) |
 | `credentialsSecretName` | `my-mariadb-credentials` | **prerequisite** `dictionary` secret: `username`, `password`, `database` |
 | `rootPasswordSecretName` | `my-mariadb-root-password` | **prerequisite** `opaque` secret (`encoding: plain`) |
 | `resources` | 100m/250m cpu, 128Mi/264Mi mem | `minCpu`/`maxCpu`/`minMemory`/`maxMemory` |
@@ -68,6 +68,9 @@ env values on the backup job — they are not credentials; bucket access comes f
 
 ## History
 
+- **1.5.1** (2026-12-29) — `image` pinned to `mariadb:11.8.10` (11.8 LTS, supported to 2028-06-04) instead of the
+  floating `mariadb:11`; same digest the `11` tag carried on 2026-12-29, so upgrading from 1.5.0 changes no server
+  version. CI baseline 1.5.1 upgrades from 1.5.0; new check `server-version-pinned`.
 - **1.5.0** (2026-11-25) — the volume set gets a whole `snapshots` block for the first time (work item 5219):
   `createFinalSnapshot: true` plus `volumeset.snapshots.schedule` (daily 03:00 UTC) and `retentionDuration` (7d).
   Through 1.4.1 no snapshot was ever taken, not even on uninstall. CI baseline 1.5.0 upgrades from 1.4.1.

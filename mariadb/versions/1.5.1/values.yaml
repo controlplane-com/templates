@@ -1,4 +1,4 @@
-image: mariadb:11
+image: mariadb:11.8.10 # 11.8 LTS (supported to 2028-06); exact patch so a redeploy never changes the server version
 
 # ─── Credentials (prerequisite secrets) ───────────────────────────────────────
 # BOTH SECRETS MUST EXIST BEFORE YOU INSTALL — the deployment wedges waiting on a

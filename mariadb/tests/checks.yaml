@@ -66,3 +66,20 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: server-version-pinned
+    description: >-
+      1.5.1 pins the exact 11.8 LTS patch, so the running server reports 11.8.10 (the floating
+      `mariadb:11` tag of 1.5.0 would report whatever patch the tag pointed at when the pod started).
+    since: 1.5.1
+    exec:
+      workload: "{maria_workload}"
+      container: mariadb
+      shell: bash
+      script: |
+        MYSQL_PWD='{maria_password}' mariadb -h 127.0.0.1 -P 3306 --protocol=TCP -u {maria_user} {maria_db} -N -B -e "select version()"
+    expect:
+      stdout: "^11\\.8\\.10-MariaDB"
+    retries: 4
+    retryDelaySeconds: 15
+

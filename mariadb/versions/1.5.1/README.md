@@ -37,7 +37,7 @@ Backups additionally require a bucket and a Control Plane [cloud account](https:
 ### Image
 
 ```yaml
-image: mariadb:11
+image: mariadb:11.8.10
 ```
 
 ### Credentials

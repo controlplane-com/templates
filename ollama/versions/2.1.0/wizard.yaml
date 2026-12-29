@@ -127,29 +127,20 @@ steps:
             patternMessage: Enter a model name from the Ollama library, such as llama3 or mistral:7b.
             description: >-
               Any model from the [Ollama library](https://ollama.com/library), with an optional tag
-              (`llama3:70b`). Open WebUI preselects it; the template does **not** download it.
+              (`llama3:70b`). Open WebUI preselects it, and the ollama container downloads it at startup when it
+              is not on the volume set yet.
             suggestions: [llama3, mistral, gemma, llava, phi3]
             docs: "#default-model"
           - type: note
-            severity: warning
             when: context.mode == 'install' || oldSelf == null || self.defaultModel != oldSelf.defaultModel
             text: >-
-              After the workload is ready, pull the model once:
-              `cpln workload exec RELEASE_NAME-ollama --gvc GVC_NAME --container ollama -- ollama pull MODEL`.
-              It lands on the volume set and survives restarts. Models are several GiB, so the pull takes minutes,
-              and it needs outbound internet access (Network).
-            textExpression: >-
-              'After the workload is ready, pull the model once: `cpln workload exec ' + context.releaseName +
-              '-ollama --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') +
-              (context.gvcLocations != null && size(context.gvcLocations) > 1 ? ' --location LOCATION' : '') +
-              ' --container ollama -- ollama pull ' + (self.defaultModel != null && self.defaultModel != '' ? self.defaultModel : 'MODEL') +
-              '`. It lands on the volume set and survives restarts' +
-              (context.gvcLocations != null && size(context.gvcLocations) > 1 ? '; each location has its own volume, so pull it in every location' : '') +
-              '. Models are several GiB, so the pull takes minutes, and it needs outbound internet access (Network).'
+              The download starts once the workload is ready and takes a few minutes, since models are several
+              GiB. It needs outbound internet access (Network). The model stays on the volume set, so later
+              restarts skip it.
           - type: note
             when: context.mode == 'upgrade'
             text: >-
-              Changing the model only changes what Open WebUI preselects; pull a new model once by hand. Any change
+              Changing the model downloads the new one on the next start and keeps the old one. Any change
               restarts the single replica, so Open WebUI and the API are down until it is ready again.
       - title: Ollama server
         docs: "#containers"

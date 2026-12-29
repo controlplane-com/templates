@@ -1,5 +1,5 @@
 # Alternatives: llava, gemma, mistral, etc.
-defaultModel: llama3
+defaultModel: llama3 # pulled at startup if not on the volume; "" = pull nothing
 
 # ─── Open WebUI sign-in ───────────────────────────────────────────────────────
 # REQUIRED dictionary secret with keys `email` and `password`: the Open WebUI admin account,
@@ -61,22 +61,23 @@ internal_access:
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 entrypoint:
+  # Startup script for the ollama container. It starts the server and, in the background, pulls each model
+  # defaultModel (DEFAULT_MODELS) unless it is already on the volume.
   payload: |
     #!/bin/bash
-    # Define the model directory
-    MODEL_DIR="/root/.ollama/models/manifests/registry.ollama.ai/library/$DEFAULT_MODELS/"
-    # Start ollama serve in the background
-    /bin/ollama serve &
-    # Check if the model directory exists
-    if [ ! -d "$MODEL_DIR" ]; then
-        echo "Model directory not found. Pulling the $DEFAULT_MODELS model..."
-        # Pull the $DEFAULT_MODELS model using the Ollama API
-        apt-get update && apt-get install curl -y
-        curl http://localhost:11434/api/pull -d '{
-            "name": "$DEFAULT_MODELS"
-        }'
-    else
-        echo "Model directory exists. No action required."
+    if [ -n "$DEFAULT_MODELS" ]; then
+      (
+        until /bin/ollama list >/dev/null 2>&1; do sleep 2; done
+        for MODEL in ${DEFAULT_MODELS//,/ }; do
+          case "$MODEL" in *:*) WANT="$MODEL" ;; *) WANT="$MODEL:latest" ;; esac
+          if /bin/ollama list | awk 'NR>1 {print $1}' | grep -qxF "$WANT"; then
+            echo "Model $WANT is already on the volume."
+          elif /bin/ollama pull "$MODEL"; then
+            echo "Pulled model $WANT."
+          else
+            echo "ERROR: could not pull model $MODEL. Check the name and the workload's outbound access."
+          fi
+        done
+      ) &
     fi
-    # Keep the script running
-    while true; do sleep 86400; done
+    exec /bin/ollama serve

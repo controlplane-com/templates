@@ -31,7 +31,7 @@ This template does not create a GVC. With several locations in the GVC, each loc
 
 ### Configuration
 
-**Default model** — the model Open WebUI preselects. It is not downloaded automatically; pull it once after install. Any model in the [Ollama library](https://ollama.com/library) can be used:
+**Default model** — the model Open WebUI preselects. The ollama container downloads it in the background at startup when it is not on the volume yet, so it appears in Open WebUI a few minutes after the workload is ready (models are several GiB). Any model in the [Ollama library](https://ollama.com/library), with an optional tag (`llama3:70b`), can be used; `""` downloads nothing:
 ```yaml
 defaultModel: llama3
 ```
@@ -116,6 +116,10 @@ internal_access:
 
 Add more users from the user menu → Admin Panel → Users, or open self-service sign-up in Settings → Admin → Authentication (New Sign Ups).
 
+### Upgrading from 2.0.0
+
+No steps. The first start after the upgrade downloads `defaultModel` if it is not on the volume set yet.
+
 ### Upgrading from 1.3.0
 
 Earlier versions started Open WebUI with no account, so the first person to reach the endpoint and sign up became its administrator. 2.0.0 seeds the admin from a secret and keeps sign-up off.
@@ -157,7 +161,7 @@ Take a volume set snapshot first: `cpln volumeset snapshot create RELEASE_NAME-o
 - **Create both secrets before installing.** A missing secret leaves the deployment waiting with empty `cpln logs`; the only signal is a `secret-does-not-exist` message in `cpln workload get-deployments RELEASE_NAME-ollama --gvc GVC_NAME`. It recovers on its own within about 10 minutes of the secret being created.
 - **The admin secret is read on first boot only.** Change the admin password in Open WebUI (Settings → Account); editing the secret afterwards changes no login.
 - **Never replace the signing-key secret's value**: every user is signed out.
-- **Pull `defaultModel` once after the first start — the template does not download it.** Run `cpln workload exec RELEASE_NAME-ollama --gvc GVC_NAME --container ollama -- ollama pull llama3` (or use Open WebUI's model settings); it lands on the volume set and survives restarts.
+- **`defaultModel` is downloaded once, then kept on the volume set.** The download needs outbound internet access; the ollama container's logs show `Pulled model` or an `ERROR: could not pull model` line. Changing `defaultModel` downloads the new model on the next start and keeps the old one. Pull other models in Open WebUI's model settings or with `cpln workload exec RELEASE_NAME-ollama --gvc GVC_NAME --container ollama -- ollama pull MODEL`.
 - **Never expose port `11434`.** The Ollama API has no authentication; Open WebUI on `8080` is the intended interface.
 - **Uninstalling deletes the volume set**, so every pulled model is downloaded again, and Open WebUI starts without its accounts and chats, on the next install.
 

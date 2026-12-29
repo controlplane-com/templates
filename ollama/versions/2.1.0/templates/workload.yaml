@@ -65,6 +65,10 @@ spec:
         - /startup/entrypoint.sh
       command: bash
       cpu: {{ .Values.workload.containers.api.resources.cpu | quote }}
+      env:
+        # Read by the startup script, which pulls this model in the background once the server answers.
+        - name: DEFAULT_MODELS
+          value: {{ .Values.defaultModel | quote }}
       {{- if .Values.workload.containers.api.gpu }}
       gpu: 
         {{- toYaml .Values.workload.containers.api.gpu | nindent 8 }}

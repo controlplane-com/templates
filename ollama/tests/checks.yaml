@@ -4,7 +4,7 @@
 # admin_password).
 #
 # The checks are Python (standard library only) run in the Open WebUI container (ollama-ui) against its own
-# port on 127.0.0.1:8080. The runner reads any {word} as a placeholder, so the scripts build JSON with
+# port on 127.0.0.1:8080, except default-model-pulled, which runs the ollama CLI in the ollama container. The runner reads any {word} as a placeholder, so the scripts build JSON with
 # dict(...) and % formatting, never braces. The baselines need a built-in NVIDIA T4 in the CI location.
 # Open WebUI rate-limits sign-in to 15 attempts per email per 3 minutes. Each check signs in at most twice per
 # email per attempt, and 4 attempts 45 s apart stay under the limit even when every attempt fails; a 429 prints
@@ -136,3 +136,24 @@ checks:
       stdout: "^KEPT_OK$"
     retries: 4
     retryDelaySeconds: 45
+
+  - id: default-model-pulled
+    description: >-
+      The ollama container downloads defaultModel at startup: `ollama list` shows it (with its tag) without any
+      manual pull. On 2.0.0 the startup script never received the model name, so nothing was pulled; after the
+      upgrade from 2.0.0 the first start pulls it.
+    issue: "#5212"
+    since: 2.1.0
+    exec:
+      workload: "{release}-ollama"
+      container: ollama
+      script: |
+        if ollama list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF '{default_model}'; then
+          echo MODEL_PULLED
+        else
+          echo "MODEL_MISSING $(ollama list 2>&1 | tr '\n' ' ')"
+        fi
+    expect:
+      stdout: "^MODEL_PULLED$"
+    retries: 10
+    retryDelaySeconds: 30

@@ -149,7 +149,15 @@ steps:
             label: Memory
             required: true
             min: 32Mi
-            suggestions: [256Mi, 512Mi, 1Gi, 2Gi]
+            suggestions: [512Mi, 1Gi, 2Gi, 4Gi]
+            # The memory alarm fires at 0.6 of this limit, and an idle 4.2 broker uses about 165 MB: at 250Mi
+            # (the 1.x default) the alarm is on from the first boot and blocks every publisher.
+            rules:
+              - rule: memoryBytes(self.memory) >= 536870912
+                severity: warning
+                message: >-
+                  RabbitMQ blocks publishers once it uses 0.6 of this memory, and an idle broker already uses
+                  about 165 MB. Give it at least 512Mi.
           # The platform accepts 1 to 3600 for defaultOptions.timeoutSeconds; only serverless workloads are
           # capped at 600. RabbitMQ is a stateful workload.
           - path: timeoutSeconds

@@ -165,6 +165,28 @@ checks:
     retries: 6
     retryDelaySeconds: 15
 
+  - id: memory-alarm-from-limit
+    description: >-
+      The memory alarm is set from the container's memory limit (the 512Mi default), not the host's
+      memory: total memory reads 536870912 bytes and the alarm fires at 0.6 of it, 322122547 bytes, and
+      no alarm is on. Fails without total_memory_available_override_value (both read the host's tens of
+      gigabytes) and at the old 250Mi default (an idle broker is already over 0.6 of it, so the alarm is on).
+    issue: "#5729"
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        t=$(rabbitmqctl -q eval 'vm_memory_monitor:get_total_memory().')
+        l=$(rabbitmqctl -q eval 'vm_memory_monitor:get_memory_limit().')
+        a=$(rabbitmq-diagnostics -q alarms | grep -c 'Memory alarm')
+        echo "TOTAL=$t LIMIT=$l MEMALARMS=$a"
+    expect:
+      stdout: "^TOTAL=536870912 LIMIT=322122547 MEMALARMS=0$"
+    retries: 6
+    retryDelaySeconds: 15
+
   - id: feature-flags-all-enabled
     description: >-
       Every stable feature flag is on, including after an upgrade from 3.13 (the postStart hook enables the

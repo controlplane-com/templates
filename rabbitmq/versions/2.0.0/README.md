@@ -39,7 +39,7 @@ image:
 
 **Resources** — CPU and memory limits for the broker:
 ```yaml
-memory: 250Mi
+memory: 512Mi # RabbitMQ blocks publishers at 0.6 of this; keep it at 512Mi or more
 cpu: 200m
 
 timeoutSeconds: 30 # inbound request timeout in seconds
@@ -96,7 +96,7 @@ cpln port-forward RELEASE_NAME-rabbitmq 15672:15672 --gvc GVC_NAME
 
 ## Upgrading
 
-**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The values are unchanged and queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again, so snapshot the volume before you upgrade:
+**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The default `memory` rises from 250Mi to 512Mi, because 2.0.0 sets RabbitMQ's memory alarm from `memory` and an idle 4.2 broker is over the alarm at 250Mi; if you set `memory` yourself, raise it to 512Mi or more. Queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again, so snapshot the volume before you upgrade:
 
 ```bash
 cpln volumeset snapshot create RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0
@@ -141,6 +141,7 @@ What changes for clients and scripts in RabbitMQ 4.x:
 - A change to `internalAccess.type` takes up to a couple of minutes to propagate — re-test before concluding it did not apply.
 - Single node, single replica: an upgrade or a reschedule is a short outage for every connected client, so give your producers and consumers a reconnect policy.
 - Queue data lives on the volume set and survives redeploys; `cpln helm uninstall` deletes it.
+- RabbitMQ blocks every publisher once it uses 0.6 of `memory` (the memory alarm), and an idle broker already uses about 165 MB, so keep `memory` at 512Mi or more. Consumers keep running while the alarm is on.
 - Every stable feature flag is enabled each time the node starts, so a node upgraded from an earlier release series matches a new one and the next series can start on it.
 - **Do not `helm upgrade` from 1.0.0.** 1.1.0 renamed the workload and volume set (`RELEASE_NAME` → `RELEASE_NAME-rabbitmq` and `RELEASE_NAME-rabbitmq-vs`), so an in-place upgrade starts the broker on a new, empty volume and removes the old one, with every queued message. Install a new release of this version instead, move producers and consumers over once the old queues have drained, then remove the old release.
 - **Upgrading from 1.2.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.

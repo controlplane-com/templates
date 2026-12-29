@@ -48,6 +48,24 @@ the RABBITMQ_CONFIG_FILE env var can never disagree.
 {{- end }}
 
 
+{{/*
+The container memory limit in bytes. RabbitMQ reads total memory from the
+host, not the container limit, so its memory alarm (0.6 of total) would sit far
+above the limit and never fire before an OOM kill. The config file pins total
+memory to this value instead. Empty when the unit is not recognised, which
+leaves RabbitMQ's own detection in place.
+*/}}
+{{- define "rabbitmq.memoryBytes" -}}
+{{- $m := toString .Values.memory -}}
+{{- $num := regexFind "^[0-9]+(\\.[0-9]+)?" $m -}}
+{{- $unit := trimPrefix $num $m -}}
+{{- $mult := dict "" 1 "k" 1000 "K" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 -}}
+{{- if and $num (hasKey $mult $unit) -}}
+{{- mulf (float64 $num) (index $mult $unit) | int64 -}}
+{{- end -}}
+{{- end }}
+
+
 {{/* Validation */}}
 
 {{/*

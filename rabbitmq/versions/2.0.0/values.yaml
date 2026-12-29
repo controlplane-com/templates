@@ -12,7 +12,7 @@ image:
 credentialsSecretName: my-rabbitmq-credentials
 
 # ─── Resources ────────────────────────────────────────────────────────────────
-memory: 250Mi
+memory: 512Mi # RabbitMQ blocks publishers at 0.6 of this; keep it at 512Mi or more
 cpu: 200m
 
 timeoutSeconds: 30 # inbound request timeout in seconds

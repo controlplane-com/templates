@@ -219,7 +219,7 @@ firewall:
 ```yaml
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/redis-backup:1.0.0
+  image: ghcr.io/controlplane-com/backup-images/redis-backup:1.0.1
   schedule: "0 2 * * *" # cron schedule, default is daily at 02:00 UTC
 
   resources:

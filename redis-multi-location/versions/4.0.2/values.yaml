@@ -110,7 +110,7 @@ firewall:
 # of its GVC and writes N copies of the same dump into one bucket.
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/redis-backup:1.0.0
+  image: ghcr.io/controlplane-com/backup-images/redis-backup:1.0.1
   schedule: "0 2 * * *" # cron schedule, default is daily at 02:00 UTC
 
   resources:

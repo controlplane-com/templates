@@ -139,7 +139,7 @@ mongodb://USERNAME:PASSWORD@RELEASE_NAME-mongo.GVC_NAME.cpln.local:27017/DATABAS
 
 ### Backing Up
 
-Set `backup.enabled` to `true`, configure your provider, and set your desired schedule. The backup image runs MongoDB Database Tools 100.17, which supports MongoDB 8.3.
+Set `backup.enabled` to `true`, configure your provider, and set your desired schedule. The backup image runs MongoDB Database Tools 100.20, which supports MongoDB 8.3.
 
 ```yaml
 backup:

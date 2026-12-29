@@ -344,7 +344,7 @@ backup:
   provider: aws  # options: aws, gcp
 
   logical:
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.1.0
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.2.0
     schedule: "0 2 * * *"   # daily at 2am UTC
 
   walg:

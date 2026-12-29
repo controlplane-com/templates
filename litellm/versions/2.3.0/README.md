@@ -60,7 +60,7 @@ LiteLLM is an OpenAI-compatible LLM gateway/proxy: one endpoint in front of 100+
 
 ```yaml
 litellm:
-  image: ghcr.io/berriai/litellm-database:v1.93.0  # DB-bundled image (runs Prisma migrations on boot)
+  image: ghcr.io/berriai/litellm-database:v1.108.35  # DB-bundled image (runs Prisma migrations on boot)
   replicas: 1                 # proven single-replica shape; set >=2 for the scaled/HA tier
   resources:
     minCpu: 250m
@@ -156,6 +156,15 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 ```
 
 The proxy is briefly unavailable while it restarts (with `litellm.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
+
+## Upgrading from 2.2.0
+
+2.3.0 moves LiteLLM from v1.93.0 to v1.108.35, a long-term-support release, which fixes the security advisories LiteLLM published since v1.93.0 (four of them critical). Keep the same values file and secrets. On first start the proxy runs its database migrations, and a failed migration now stops it from starting: back up first (see [Backing up the bundled database](#backing-up-the-bundled-database)).
+
+- **The master key must be a real secret.** The proxy refuses to start when `LITELLM_MASTER_KEY` is empty or `sk-1234`, the example key in LiteLLM's documentation. If yours is either, put a new value in the `secrets.name` secret before you upgrade; the proxy picks it up when it restarts with the upgrade. Clients and the admin UI then need the new key; virtual keys keep working.
+- **Admin UI passwords need at least 12 characters,** and UI users sign in again after the upgrade.
+- **A request with more than 4 messages is no longer answered from the Redis response cache** (LiteLLM's `cache_params.max_messages`); rate limits and routing still use Redis.
+- **Some admin features moved to LiteLLM Enterprise** (organization management, LiteAdmin, unlimited auto-routers); the proxy, virtual keys, budgets and the admin UI stay free.
 
 ## Upgrading from 2.0.0
 
@@ -298,6 +307,7 @@ To delete old backups, use the postgres template's retention cleanup (`postgres.
 
 - **Every prerequisite secret must exist before install** — `secrets.name` (master key, salt key, every `providerEnv` key), `postgres.config.credentialsSecretName` (database `username`, `password`, `database`) and, with Redis auth on, `redis.redis.auth.fromSecret.name` (`password`). A missing secret wedges the deployment with zero log lines — see Prerequisites for how to diagnose it.
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of the proxy** (not the database) — Postgres keeps the password it was initialized with, and a running workload keeps the values it started with (see Prerequisites).
+- **The proxy refuses to start with an empty or `sk-1234` master key** — set a real value in the `secrets.name` secret; see [Upgrading from 2.2.0](#upgrading-from-220).
 - **`LITELLM_SALT_KEY` is write-once — never rotate it.** It encrypts stored provider keys; changing it corrupts them. The master key may be rotated.
 - **The endpoint is key-gated, not open.** Public access still requires a valid master or virtual key — hand out virtual keys (with budgets/limits) rather than the master key.
 - **Keep Redis on for `replicas >= 2`.** Without it, each replica rate-limits in-memory, so the effective limit is N× the configured value.

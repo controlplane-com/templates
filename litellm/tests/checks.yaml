@@ -25,6 +25,25 @@ checks:
     retries: 5
     retryDelaySeconds: 15
 
+  - id: runs-1-108-lts
+    description: The proxy reports LiteLLM 1.108 or later (the LTS line with the 2026 security fixes).
+    exec:
+      workload: "{release}-litellm"
+      container: litellm
+      script: |
+        python - <<'EOF'
+        import json, re, urllib.request
+        body = json.load(urllib.request.urlopen("http://127.0.0.1:4000/health/readiness", timeout=20))
+        v = str(body.get("litellm_version"))
+        parts = tuple(int(x) for x in re.findall(r"\d+", v)[:2])
+        print("VERSION=" + v + (" AT_LEAST_1_108" if parts >= (1, 108) else " TOO_OLD"))
+        EOF
+    expect:
+      stdout: "^VERSION=\\S+ AT_LEAST_1_108$"
+    since: 2.3.0
+    retries: 5
+    retryDelaySeconds: 15
+
   - id: wrong-key-refused
     description: The master key lists the models; a wrong key is refused with 401 on the same request.
     exec:

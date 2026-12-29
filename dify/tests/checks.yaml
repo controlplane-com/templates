@@ -828,3 +828,17 @@ checks:
     retries: 20
     retryDelaySeconds: 30
     timeoutSeconds: 180
+
+  - id: cpln-sandbox-off-by-default
+    description: >-
+      With codeExecution.controlPlaneSandbox off (the default), RELEASE_NAME-dify-sandbox is still the bundled
+      dify-sandbox: its container is named sandbox and carries WORKER_TIMEOUT, and none of the relay's DIFY_SBX_*
+      settings. With the mode on, the container is named shim and this exec fails.
+    since: 3.2.0
+    exec:
+      workload: "{release}-dify-sandbox"
+      container: sandbox
+      script: |
+        if [ -n "$WORKER_TIMEOUT" ] && [ -z "$DIFY_SBX_GVC" ] && [ -z "$DIFY_SBX_WORKER" ]; then echo BUNDLED_SANDBOX; else echo "NOT_BUNDLED worker_timeout=$WORKER_TIMEOUT sbx_gvc=$DIFY_SBX_GVC"; fi
+    expect:
+      stdout: "^BUNDLED_SANDBOX$"

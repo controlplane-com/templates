@@ -44,3 +44,7 @@
 - **Cross-GVC agents are untested.** With `cloud.gvc` set to another GVC, agents dial back to `{release}-jenkins.{gvc}.cpln.local:8080`, and the default `internalAccess.type: same-gvc` should refuse them; the README now says to widen it. Owed as a test row.
 - **Credential rotation needs a forced redeployment** — updating a `cpln://`-referenced secret redeploys nothing (CLAUDE.md, 2026-08-25). README corrected 2026-10-01, together with the `values.yaml` comment on `cloud.apiKeySecretName`, which listed only the workload permissions.
 - Drift gate clean: first no-op upgrade reported `Updated` on three resources, but the stored specs differed only in the release tag and platform-computed health fields; the second upgrade was fully `Unchanged`.
+
+## 1.1.1 (2026-12-29, weekly health check #6103)
+
+Image-only patch from 1.1.0: `cpln-jenkins:2.0.2`, published by the plugin repo's publish workflow from unchanged main (v2.0.1 = v2.0.2 source), rebuilt on `jenkins/jenkins:lts-jdk21` = Jenkins 2.580.3 (was 2.568.2) with plugins resolved fresh. Clears CVE-2026-111497 (Brotli, known exploited); trivy critical/high 15/293 → 1/113. User `jenkins`, port 8080, JCasC config unchanged. Upgrade: the image's entrypoint upgrades bundled plugins on `JENKINS_HOME`; README "Upgrading from 1.1.0". E2E: `jenkins-core-and-plugin` (`since: 1.1.1`), `upgradeFrom: 1.1.0`.

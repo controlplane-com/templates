@@ -31,7 +31,10 @@ checks:
   - id: write-reaches-every-location
     description: >-
       A row written through the proxy in one location reads back from every member directly, so it was
-      replicated to all three locations.
+      replicated to all three locations. Each member is first given time to replay WAL up to the write's
+      LSN (pg_last_wal_replay_lsn), so a member still catching up after an upgrade's restart is waited for
+      instead of read too early, and a miss reports how far behind the member is.
+    issue: "#6026"
     exec:
       workload: "{release}-postgres"
       container: patroni-postgres
@@ -42,34 +45,39 @@ checks:
         export PGPASSWORD='{pg_password}'
         P={release}-postgres-proxy.{gvc}.cpln.local
         M="e2e-$(date +%s%N)"
-        psql -h "$P" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
+        LSN=$(psql -h "$P" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
           -c "create table if not exists e2e (id serial primary key, version text not null, marker text not null)" \
-          -c "insert into e2e (version, marker) values ('{version}', '$M')" >/dev/null
+          -c "insert into e2e (version, marker) values ('{version}', '$M')" \
+          -c "select pg_current_wal_lsn()" | tail -1)
+        echo "WRITE_LSN=$LSN"
         hosts=$(curl -s localhost:8008/cluster | python3 -c '
         import json, sys
         for m in json.load(sys.stdin)["members"]: print(m["host"])
         ')
         found=0; total=0; miss=""
         for h in $hosts; do
-          total=$((total + 1)); ok=0
-          for i in $(seq 1 20); do
-            out=$(psql -h "$h" -U {pg_user} -d {pg_db} -qtA -c "select marker from e2e where marker = '$M'" 2>&1) || true
-            if printf '%s\n' "$out" | grep -qx "$M"; then
+          total=$((total + 1)); ok=0; out=""
+          # Up to 5 minutes per member: replay first, then the row (a primary is never in recovery).
+          for i in $(seq 1 60); do
+            out=$(psql -h "$h" -U {pg_user} -d {pg_db} -qtA -F ' ' -c "select
+                case when pg_is_in_recovery() then pg_wal_lsn_diff('$LSN', coalesce(pg_last_wal_replay_lsn(), '0/0'))::bigint else 0 end,
+                (select count(*) from e2e where marker = '$M')" 2>&1) || true
+            if printf '%s\n' "$out" | grep -qE '^-?[0-9]+ 1$' && [ "$(printf '%s' "$out" | cut -d' ' -f1)" -le 0 ]; then
               found=$((found + 1)); ok=1; break
             fi
-            sleep 3
+            sleep 5
           done
-          # On a miss, say which member and what it last answered (an error, or no row), so a failure can be told
-          # apart: unreachable member vs replication behind.
-          [ "$ok" = 1 ] || miss="$miss MISS $h: $(printf '%s' "${out:-no row}" | tr '\n' ' ' | cut -c1-90);"
+          # On a miss, say which member and what it last answered: an error (unreachable), or the bytes of WAL
+          # it still had to replay and the row count.
+          [ "$ok" = 1 ] || miss="$miss MISS $h: $(printf '%s' "${out:-no answer}" | tr '\n' ' ' | cut -c1-90) (bytes behind, rows);"
         done
         [ -z "$miss" ] || echo "$miss"
         echo "FOUND $found OF $total"
     expect:
       stdout: "^FOUND 3 OF 3$"
-    retries: 6
+    retries: 2
     retryDelaySeconds: 15
-    timeoutSeconds: 300
+    timeoutSeconds: 1000
 
   - id: rejects-bad-password
     description: A wrong password is refused through the proxy (the control for the check above).

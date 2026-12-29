@@ -2,12 +2,12 @@ apiVersion: v2
 name: redis
 description: Redis or Valkey with Sentinel failover, or one node for development
 type: application
-version: 4.0.0
+version: 4.0.1
 appVersion: "8"
 
 annotations:
   created: "2026-05-25"
-  lastModified: "2026-12-07"
+  lastModified: "2026-12-29"
   createsGvc: false
 
 dependencies:

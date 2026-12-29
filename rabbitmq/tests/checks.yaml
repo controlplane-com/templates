@@ -21,6 +21,7 @@ checks:
 
   - id: publish-consume
     description: A persistent message published to a durable queue is consumed back unchanged.
+    until: 1.4.0
     exec:
       workload: "{rmq_workload}"
       container: rabbitmq
@@ -40,6 +41,7 @@ checks:
 
   - id: persistent-marker
     description: Leaves one persistent message on a durable queue named after this version, for the check below.
+    until: 1.4.0
     exec:
       workload: "{rmq_workload}"
       container: rabbitmq
@@ -55,6 +57,7 @@ checks:
 
   - id: rejects-bad-password
     description: A wrong password is refused (the control for the checks above).
+    until: 1.4.0
     exec:
       workload: "{rmq_workload}"
       container: rabbitmq
@@ -66,6 +69,56 @@ checks:
       stdout: "401|Access refused|not_authorised"
       notStdout: "^EXIT=0$"
 
+  # 2.0.0 runs RabbitMQ 4.2, whose image ships rabbitmqadmin v2 (new command syntax) and no python3.
+  - id: publish-consume-v2
+    description: A persistent message published to a durable queue is consumed back unchanged (rabbitmqadmin v2).
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        set -e
+        a() { rabbitmqadmin --non-interactive -u {rmq_user} -p '{rmq_password}' "$@"; }
+        M="e2e-$(date +%s%N)"
+        a declare queue --name e2e-rw --durable true >/dev/null
+        a publish message --routing-key e2e-rw --payload "$M" --properties '{"delivery_mode":2}' >/dev/null
+        a get messages --queue e2e-rw --count 1 --ack-mode ack_requeue_false | grep -q "$M" && echo "READ $M"
+    expect:
+      stdout: "^READ e2e-"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: persistent-marker-v2
+    description: Leaves one persistent message on a durable queue named after this version (rabbitmqadmin v2).
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        set -e
+        a() { rabbitmqadmin --non-interactive -u {rmq_user} -p '{rmq_password}' "$@"; }
+        a declare queue --name e2e-{version} --durable true >/dev/null
+        a publish message --routing-key e2e-{version} --payload marker --properties '{"delivery_mode":2}' >/dev/null
+        echo MARKED
+    expect:
+      stdout: "^MARKED$"
+
+  - id: rejects-bad-password-v2
+    description: A wrong password is refused (the control for the checks above).
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        out=$(rabbitmqadmin --non-interactive -u {rmq_user} -p wrong-password list queues 2>&1); rc=$?
+        echo "$out"; echo "EXIT=$rc"
+    expect:
+      stdout: "Not_Authorized|401"
+      notStdout: "e2e-rw"
+
   - id: data-survives-upgrade
     description: >-
       The message left on the version this scenario installed first is still queued. On a fresh install
@@ -75,8 +128,7 @@ checks:
       container: rabbitmq
       shell: bash
       script: |
-        n=$(rabbitmqadmin -u {rmq_user} -p '{rmq_password}' -f raw_json list queues name messages 2>/tmp/e2e.err \
-          | python3 -c 'import json,sys; print(sum(q.get("messages") or 0 for q in json.load(sys.stdin) if q["name"] == "e2e-{installed_version}"))' 2>>/tmp/e2e.err)
+        n=$(rabbitmqctl -q list_queues name messages 2>/tmp/e2e.err | awk '$1=="e2e-{installed_version}"{print $2}')
         [ "${n:-0}" -ge 1 ] 2>/dev/null && echo PERSISTED || echo "MISSING (messages on e2e-{installed_version}: ${n:-none}) $(cat /tmp/e2e.err)"
     expect:
       stdout: "^PERSISTED$"
@@ -86,6 +138,7 @@ checks:
   - id: pinned-version
     description: The broker runs the pinned RabbitMQ release, 3.13.7, not whatever a floating tag points to.
     since: 1.4.0
+    until: 1.4.0
     exec:
       workload: "{rmq_workload}"
       container: rabbitmq
@@ -95,3 +148,61 @@ checks:
       stdout: "^3\\.13\\.7$"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: rabbitmq-4-2-9
+    description: >-
+      The broker runs RabbitMQ 4.2.9 (3.13.7 has CVE-2026-57216, CVE-2026-67231 and CVE-2026-67404, and the
+      community 3.13 line gets no fix).
+    issue: "#5729"
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: rabbitmq-diagnostics -q server_version
+    expect:
+      stdout: "^4\\.2\\.9$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: memory-alarm-from-limit
+    description: >-
+      The memory alarm is set from the container's memory limit (the 512Mi default), not the host's
+      memory: total memory reads 536870912 bytes and the alarm fires at 0.6 of it, 322122547 bytes, and
+      no alarm is on. Fails without total_memory_available_override_value (both read the host's tens of
+      gigabytes) and at the old 250Mi default (an idle broker is already over 0.6 of it, so the alarm is on).
+    issue: "#5729"
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        t=$(rabbitmqctl -q eval 'vm_memory_monitor:get_total_memory().')
+        l=$(rabbitmqctl -q eval 'vm_memory_monitor:get_memory_limit().')
+        a=$(rabbitmq-diagnostics -q alarms | grep -c 'Memory alarm')
+        echo "TOTAL=$t LIMIT=$l MEMALARMS=$a"
+    expect:
+      stdout: "^TOTAL=536870912 LIMIT=322122547 MEMALARMS=0$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: feature-flags-all-enabled
+    description: >-
+      Every stable feature flag is on, including after an upgrade from 3.13 (the postStart hook enables the
+      4.x flags RabbitMQ leaves off on an upgraded node; the next release series refuses to start without
+      them). Fails on an upgraded node without the hook: rabbitmq_4.0.0 and later stay disabled.
+    issue: "#5729"
+    since: 2.0.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        off=$(rabbitmqctl -q list_feature_flags name state stability | awk '$3=="stable" && $2!="enabled"{print $1}' | tr '\n' ' ')
+        on=$(rabbitmqctl -q list_feature_flags name state | awk '$2=="enabled"' | grep -c .)
+        [ -z "$off" ] && [ "$on" -gt 10 ] && echo "ALL ENABLED ($on)" || echo "DISABLED: $off"
+    expect:
+      stdout: "^ALL ENABLED"
+    retries: 12
+    retryDelaySeconds: 10

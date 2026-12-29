@@ -7478,9 +7478,9 @@
           "publicByDefault": [],
           "defaultTotal": {
             "cpu": 0.2,
-            "memoryGiB": 0.244,
+            "memoryGiB": 0.5,
             "minCpu": 0.2,
-            "minMemoryGiB": 0.244,
+            "minMemoryGiB": 0.5,
             "storageGiB": 10,
             "scope": "per GVC location"
           },

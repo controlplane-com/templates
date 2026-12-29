@@ -40,3 +40,7 @@
 ## What 1.3.0 changed
 - Volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). Earlier versions rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`timescaledb.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply.
 - **1.3.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## 1.3.1 (2026-12-28, work item 5729)
+
+Image-only patch from 1.3.0: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1). No value or template changes; upgrades in place.

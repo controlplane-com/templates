@@ -1,0 +1,82 @@
+{{- include "pg.validate" . -}}
+{{- if and .Values.backup.enabled .Values.backup.retention.enabled }}
+kind: workload
+name: {{ include "postgres.cleanup.name" . }}
+description: Postgres Backup Retention Cleanup
+tags: {{- include "pg.tags" . | nindent 4 }}
+spec:
+  type: cron
+  containers:
+    - name: backup-cleanup
+      command: /usr/local/bin/backup-cleanup
+      cpu: {{ .Values.backup.retention.resources.cpu | quote }}
+      memory: {{ .Values.backup.retention.resources.memory | quote }}
+      env:
+      {{- if eq .Values.backup.provider "aws" }}
+        - name: AWS_REGION
+          value: {{ .Values.backup.aws.region | quote }}
+        - name: BACKUP_PROVIDER
+          value: aws
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.aws.bucket | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ .Values.backup.aws.prefix | quote }}
+      {{- end }}
+      {{- if eq .Values.backup.provider "minio" }}
+        - name: BACKUP_PROVIDER
+          value: minio
+        - name: BACKUP_BUCKET
+          value: {{ .Values.backup.minio.bucket | quote }}
+        - name: BACKUP_PREFIX
+          value: {{ .Values.backup.minio.prefix | quote }}
+        - name: MINIO_ENDPOINT
+          value: {{ .Values.backup.minio.endpoint | quote }}
+        - name: MINIO_ACCESS_KEY
+          value: 'cpln://secret/{{ .Values.backup.retention.minio.credentialsSecretName }}.accessKey'
+        - name: MINIO_SECRET_KEY
+          value: 'cpln://secret/{{ .Values.backup.retention.minio.credentialsSecretName }}.secretKey'
+      {{- end }}
+        - name: BACKUP_SOURCE
+          value: {{ include "postgres.backup.source" . }}
+        - name: RETENTION_DRY_RUN
+          value: {{ .Values.backup.retention.dryRun | toString | quote }}
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+      image: {{ .Values.backup.image }}
+      inheritEnv: false
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: none
+      inboundAllowWorkload: []
+  identityLink: //identity/{{ include "postgres.cleanup.identity.name" . }}
+  job:
+    concurrencyPolicy: Forbid
+    historyLimit: 5
+    restartPolicy: Never
+    schedule: {{ .Values.backup.retention.schedule | quote }}
+  supportDynamicTags: false
+{{- end }}

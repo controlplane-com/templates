@@ -115,3 +115,7 @@
 - **Breaks** direct-to-member / direct-to-etcd clients (README "Upgrading from 1.x").
 - **E2E:** `rest-api-needs-auth`, `dcs-has-no-password` (on the 1.4.0 → 2.0.0 upgrade it proves the cleanup), `patroni-refuses-other-workloads`, `etcd-refuses-other-workloads`, all `since: 2.0.0`; upgrade from 1.4.0.
 - **Probe drift fixed:** the Patroni probes declare `scheme: HTTP`, `successThreshold: 1` and the API's `initialDelaySeconds` (60 liveness / 10 readiness), as postgres-highly-available does.
+
+## 2.0.2 (2026-12-28, work item 5729)
+
+Image-only patch from 2.0.1: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1); HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.

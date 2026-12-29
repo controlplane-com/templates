@@ -109,3 +109,7 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 
 - `backup.schedule` renders quoted (work item 5588). Through 1.8.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked.
 - Drift fix found in the 1.8.1 live round: the workload no longer sends `rolloutOptions.maxUnavailableReplicas` (the API drops it on `stateful`) and declares `terminationGracePeriodSeconds: 90` (the API backfills it). Stored spec unchanged; drift-diff clean.
+
+## 1.8.2 (2026-12-29, work item 6103)
+
+Image-only patch from 1.8.1: backup image `redis-backup 1.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.

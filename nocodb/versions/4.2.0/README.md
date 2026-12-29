@@ -82,7 +82,7 @@ NocoDB is a no-code database and spreadsheet-style app builder — the self-host
 
 ```yaml
 nocodb:
-  image: nocodb/nocodb:2026.07.0
+  image: nocodb/nocodb:2026.12.0
   replicas: 1                 # >1 requires storage.type: s3; replicas coordinate through Redis. 2 absorbs the first-upgrade Redis restart — see Important Notes
   siteUrl: ""                 # empty = derive from the canonical *.cpln.app endpoint; set (with https://) for a custom domain
   allowLocalWebhooks: false   # allow webhooks to same-GVC/private targets (*.cpln.local); off = NocoDB's SSRF guard blocks them
@@ -403,6 +403,16 @@ Redis keeps no password on disk: it takes the password from the secret each time
 
 Expect a short interruption: until both have restarted, one side holds the old password and NocoDB cannot reach Redis.
 
+## Upgrading from 4.1.0
+
+4.2.0 moves NocoDB from 2026.07.0 to 2026.12.0, which fixes the security advisories NocoDB published since 2026.07.0 (91, two of them critical: a formula SQL injection that reached code execution, and access to another base's database). Keep the same values file and secrets.
+
+- **Back up before you upgrade.** NocoDB migrates its metadata on first start (it also re-hashes stored API tokens); treat the upgrade as one-way. See [Database backups](#database-backups-aws-s3-and-minio).
+- **During a rolling upgrade (`nocodb.replicas: 2` or more), API calls with a token can fail briefly** on the replica still running 2026.07.0 once the new one has migrated the tokens. They succeed again when the rollout finishes.
+- **The SSRF guard covers more requests.** Besides webhooks (`nocodb.allowLocalWebhooks`), NocoDB now refuses private-network addresses for URL attachment uploads and for AI and integration hosts. A request to a workload in your GVC that worked before is refused with a message naming the setting NocoDB expects.
+- **Community Edition now refuses the paid field types in the API too** (UUID, AutoNumber, Color, unique constraints), as the UI already did, and caps "search all fields" at 10,000 records.
+- Dates and times in API responses now carry milliseconds.
+
 ## Upgrading from 3.x
 
 4.0.0 moves the bundled databases to `postgres-highly-available` 4.0.0 and `postgres` 4.2.0. NocoDB itself, its values and its data are unchanged.
@@ -586,6 +596,7 @@ The upgrade restarts the bundled PostgreSQL and Redis too (they now read the new
 - **Background jobs run inside the web process** — Community Edition ships only an in-process queue, so a long import, export or base duplication dies with the replica running it and must be re-run. Multi-replica buys request availability and rolling upgrades, not job durability.
 - **`nocodb.siteUrl` must match the URL browsers use** — it drives invite/reset links and the auth cookie secure flag; leave it empty unless a custom domain is in play.
 - **With SMTP off, invitations and password resets cannot be delivered** — configure `smtp.*` before inviting collaborators.
+- **Upgrading from 4.1.0 migrates the metadata database one way** — back up first; see [Upgrading from 4.1.0](#upgrading-from-410).
 - **Webhooks to same-GVC targets are blocked by default** — NocoDB's SSRF guard refuses private-network addresses, so a webhook aimed at another workload in your GVC (e.g. an internal n8n at `<workload>.<gvc>.cpln.local`) is rejected with a message to set `NC_ALLOW_LOCAL_HOOKS=true`. Set `nocodb.allowLocalWebhooks: true` to allow it. Leave it off if webhooks only ever call the public internet.
 - **Rotating the Redis password needs a forced redeployment of both Redis and NocoDB** — see [Rotating the Redis password](#rotating-the-redis-password).
 - **Rotating the database password needs `ALTER ROLE` plus a forced redeployment of NocoDB** (not the database) — see [Rotating the database password](#rotating-the-database-password).

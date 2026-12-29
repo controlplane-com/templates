@@ -46,6 +46,22 @@ checks:
     retries: 10
     retryDelaySeconds: 15
 
+  - id: ready-endpoint-checks-db-and-redis
+    description: >-
+      NocoDB 2026.12's readiness endpoint, which checks the database and Redis, answers 200 (it does not exist
+      in 2026.07.0, the image of 4.1.0).
+    exec:
+      workload: "{release}-nocodb"
+      container: nocodb
+      script: |
+        # status code from the response's first line: the runner reads any brace pair as a placeholder
+        echo "READY=$(curl -s -m 10 -o /dev/null -D - http://127.0.0.1:8080/api/v1/health/ready | sed -n '1s/^HTTP[^ ]* \([0-9]*\).*/\1/p')"
+    expect:
+      stdout: "^READY=200$"
+    since: 4.2.0
+    retries: 10
+    retryDelaySeconds: 15
+
   - id: admin-signin-and-base
     description: >-
       The bootstrapped super admin signs in, creates a base named after the running version, and reads it

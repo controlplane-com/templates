@@ -2,7 +2,7 @@
 nocodb:
   # Single image: UI + REST/GraphQL API + live updates on :8080.
   # Runs meta-database migrations automatically on boot. Never use latest.
-  image: nocodb/nocodb:2026.07.0
+  image: nocodb/nocodb:2026.12.0
   # Stateless app tier over shared Postgres + Redis. >1 REQUIRES storage.type: s3
   # (local attachments are per-replica and would 404). Jobs run in-process, so a
   # replica restart abandons any import/export it was running. 2 absorbs the

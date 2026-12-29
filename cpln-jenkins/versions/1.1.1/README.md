@@ -43,7 +43,7 @@ Secret names are organization-wide, so give each Jenkins release its own names.
 ### Image
 
 ```yaml
-image: ghcr.io/controlplane-com/cpln-jenkins:2.0.1
+image: ghcr.io/controlplane-com/cpln-jenkins:2.0.2
 ```
 
 ### Admin login
@@ -114,6 +114,10 @@ internalAccess:
 cpln port-forward RELEASE_NAME-jenkins 8080:8080 --gvc GVC_NAME
 # then open http://localhost:8080
 ```
+
+## Upgrading from 1.1.0
+
+1.1.1 moves the controller image to `cpln-jenkins:2.0.2`: the same Control Plane plugin, rebuilt on Jenkins LTS 2.580.3 (from 2.568.2) for the security fixes in its base image, including CVE-2026-111497 (Brotli, on CISA's known-exploited list). Keep the same values and secrets. Jobs, build history and installed plugins stay on the volume set; the bundled plugins are upgraded to the versions in the image when Jenkins restarts, which takes the controller offline briefly. A plugin you installed yourself keeps its version; update it under Manage Jenkins › Plugins if Jenkins flags it.
 
 ## Connecting
 

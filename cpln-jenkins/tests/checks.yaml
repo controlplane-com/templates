@@ -21,6 +21,26 @@ checks:
     retries: 12
     retryDelaySeconds: 15
 
+  - id: jenkins-core-and-plugin
+    description: >-
+      The controller runs Jenkins 2.580 or later (the image rebuilt for CVE-2026-111497) and the Control Plane
+      plugin is installed and active.
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        V=$(curl -s -m 10 -o /dev/null -D - -u '{admin_user}:{admin_password}' http://localhost:8080/api/json | tr -d '\r' | sed -n 's/^[Xx]-[Jj]enkins: //p')
+        # no ${VAR} forms: the runner fills any {name} with no spaces as a placeholder
+        echo "$V" | awk -F. '($1 > 2 || ($1 == 2 && $2 >= 580)) { print "CORE " $0 " OK"; ok = 1 } END { if (!ok) print "CORE " $0 " OLD" }'
+        curl -s -m 10 -u '{admin_user}:{admin_password}' 'http://localhost:8080/pluginManager/api/json?depth=1&tree=plugins%5BshortName,active%5D' |
+          grep -o '"active":true,"shortName":"cpln-jenkins-plugin"\|"shortName":"cpln-jenkins-plugin","active":true' | head -1 | sed 's/.*/PLUGIN active/'
+    expect:
+      stdout: '(?s)^CORE \S+ OK$.*^PLUGIN active$'
+    since: 1.1.1
+    retries: 12
+    retryDelaySeconds: 15
+
   - id: rejects-unknown-login
     description: >-
       Basic auth with an unknown user is refused (the control for admin-login; an unknown user, so failed

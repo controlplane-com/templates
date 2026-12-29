@@ -192,7 +192,7 @@ proxy:
 ```yaml
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.1.0 # PG18 client, matches server major
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.2.0 # PG18 client, matches server major
   schedule: "0 2 * * *" # daily at 2am UTC
   provider: aws # aws, gcp, or minio — configure the matching section (see Backup storage setup)
   aws:

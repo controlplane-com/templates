@@ -559,6 +559,12 @@ unset PGPASSWORD
 
 For GCS, swap the first command for `gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" -`.
 
+**A replay adds what is missing; it does not roll data back.** Into a table that still exists it loads
+nothing (its `COPY` stops at the first row that is already there) or, in a table without a primary key,
+adds every row a second time, and `psql` still exits 0. Restore into a database that does not hold the
+backed-up data yet, and read the client's error output: any error other than `already exists` is a part of
+the dump that was not restored.
+
 **WAL-G** — this template has **no verified WAL-G restore procedure**. You can list the base backups it has pushed:
 
 ```sh

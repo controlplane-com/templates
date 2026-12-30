@@ -327,6 +327,40 @@ Use `gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" -` for GCS. For MinI
 `aws configure set default.s3.addressing_style path`, export `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY`, and add `--endpoint-url "http://MINIO_ENDPOINT:9000"` to the `aws s3 cp`.
 
+**A replay adds what is missing; it does not roll data back.** It recreates roles, databases and tables
+that no longer exist. Into a table that still exists it loads nothing (its `COPY` stops at the first row
+that is already there) or, in a table without a primary key, adds every row a second time, and it resets
+sequences to their backed-up values. `psql` still exits 0. A backup holds every database on the server,
+so restore it onto a server without them: stop the applications, download the backup, drop each database
+it holds, then replay it and read its errors:
+
+```bash
+export PGPASSWORD="PASSWORD"
+H=RELEASE_NAME-pgvector.GVC_NAME.cpln.local
+
+aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" backup.sql.gz
+
+# the databases the backup holds
+gunzip -c backup.sql.gz | grep '^CREATE DATABASE'
+
+# once for each database listed
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'DROP DATABASE "DATABASE" WITH (FORCE)'
+
+# only if you also keep data in the postgres database
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'DROP DATABASE postgres WITH (FORCE)'
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'CREATE DATABASE postgres'
+
+gunzip -c backup.sql.gz \
+  | psql --host=$H --port=5432 --username=USERNAME --dbname=postgres 2> restore-errors.log
+grep -E 'ERROR|FATAL' restore-errors.log | grep -v 'already exists'
+
+unset PGPASSWORD
+```
+
+The last command prints nothing when the restore is complete: `already exists` errors are for the role and extension
+the server keeps. Any other error line (`duplicate key value`, `permission denied`) is a part of the dump
+that was not restored. Every database in the backup returns to its state at the time of the backup.
+
 A dump taken by the default `postgres-backup:19.1.0` restores into PostgreSQL 19 or newer. Restoring it
 into a server pinned to PostgreSQL 18 can print `unrecognized configuration parameter` errors on `SET`
 lines, which `psql` skips; to keep backups that load cleanly into 18, set

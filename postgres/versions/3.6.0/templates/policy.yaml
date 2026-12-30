@@ -1,0 +1,37 @@
+{{- include "pg.validate" . -}}
+kind: policy
+name: {{ include "postgres.policy.name" . }}
+description: Postgres policy
+tags: {{- include "pg.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "postgres.identity.name" . }}
+targetKind: secret
+targetLinks:
+  # The user-created database credentials — reveal on exactly that one secret.
+  - //secret/{{ .Values.config.credentialsSecretName }}
+  {{- if and .Values.backup.enabled (eq .Values.backup.provider "minio") }}
+  - //secret/{{ .Values.backup.minio.credentialsSecretName }}
+  {{- end }}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "minio") }}
+---
+# The backup MinIO credential is also granted by this separate policy. Turning backups on in an
+# existing release otherwise only UPDATES the policy above, and the platform can then keep the new
+# backup workload paused on "not allowed to reveal" for about ten minutes, failing the upgrade. A
+# newly created policy takes effect at once. The grant above stays so releases that already back
+# up never lose access during an upgrade.
+kind: policy
+name: {{ include "postgres.backup.reveal.policy.name" . }}
+description: Postgres backup MinIO credential reveal
+tags: {{- include "pg.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "postgres.identity.name" . }}
+targetKind: secret
+targetLinks:
+  - //secret/{{ .Values.backup.minio.credentialsSecretName }}
+{{- end }}

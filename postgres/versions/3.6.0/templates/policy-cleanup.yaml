@@ -1,0 +1,17 @@
+{{- include "pg.validate" . -}}
+{{- if and .Values.backup.enabled .Values.backup.retention.enabled (eq .Values.backup.provider "minio") }}
+kind: policy
+name: {{ include "postgres.cleanup.policy.name" . }}
+description: Postgres backup retention cleanup policy
+tags: {{- include "pg.tags" . | nindent 4 }}
+bindings:
+  - permissions:
+      - reveal
+    principalLinks:
+      - //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "postgres.cleanup.identity.name" . }}
+targetKind: secret
+targetLinks:
+  # The cleanup's own MinIO keys only. The backup job's identity cannot reveal them, and
+  # this identity cannot reveal the database credentials or the backup job's keys.
+  - //secret/{{ .Values.backup.retention.minio.credentialsSecretName }}
+{{- end }}

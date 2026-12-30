@@ -62,7 +62,7 @@ live in the shared database. There is no volume, no session affinity and nothing
 
 ## Upgrading to 3.1.1 (from 3.1.0)
 
-3.1.1 moves the high-availability database to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and its backup image to `postgres-backup:17.2.0`. Grafana and your data are unchanged. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, so stop alert-rule and dashboard edits first. If your values pin `postgresML.image` to `0.8`, change it to `0.8.1` or remove it.
+3.1.1 moves the high-availability database to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and its backup image to `postgres-backup:17.2.0`. Grafana and your data are unchanged. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, and edits saved while it rolls can be lost, so stop alert-rule and dashboard edits before you start and keep them stopped until the cluster is healthy. If your values pin `postgresML.image` to `0.8`, change it to `0.8.1` or remove it.
 
 ## Upgrading to 3.1.0 (from 3.0.0)
 
@@ -89,8 +89,9 @@ add. Grafana itself is unaffected: it reaches the database only through the prox
 - **The database password is removed from the Patroni configuration in etcd**; the members delete it
   on their first start after the upgrade.
 - `postgresML.proxy.enabled: false` is refused at render: it removes the only endpoint Grafana uses.
-- The upgrade restarts every database member together, like every upgrade of this chart: stop alert-rule
-  and dashboard edits first (see Important Notes).
+- The upgrade restarts every database member together, like every upgrade of this chart, and edits saved
+  while it rolls can be lost: stop alert-rule and dashboard edits before you start and keep them stopped
+  until the cluster is healthy (see Important Notes).
 
 ## Upgrading to 2.1.0 (from 2.0.0)
 
@@ -616,7 +617,7 @@ The canonical endpoint is georouted and already serves from the nearest location
 - **Create the admin password, encryption key and database credentials secrets before installing.** Without them the deployment waits on secrets that do not exist.
 - **Every location in `global.locations` must already exist in the GVC.** Both Grafana tiers log `[grafana] WARNING: locations declared in global.locations are not in GVC ...` at boot — `cpln logs '{gvc="YOUR_GVC", workload="RELEASE-grafana"}' | grep '\[grafana\]'` is the check. A missing `alerting.location` is the one mismatch with no other symptom: the evaluator holds zero replicas and no rule is ever evaluated, while dashboards look healthy.
 - **Never rotate or delete the encryption key.** It encrypts datasource passwords at rest in the shared database; rotating it makes every stored credential unreadable in every location, and alert rules that use them fail silently.
-- **Any `helm upgrade` is a planned outage in every location.** The database members restart together (the platform does not keep the field that would roll them one at a time), so database writes fail and both Grafana tiers return errors for several minutes. The FIRST `helm upgrade` after an install re-applies every tier even when nothing changed; later no-op upgrades report `Unchanged`.
+- **Any `helm upgrade` is a planned outage in every location.** The database members restart together (the platform does not keep the field that would roll them one at a time), so database writes fail and both Grafana tiers return errors for several minutes, and writes acknowledged while the upgrade rolls can be lost (replication is asynchronous). Stop alert-rule and dashboard edits before you start and keep them stopped until the cluster is healthy. The FIRST `helm upgrade` after an install re-applies every tier even when nothing changed; later no-op upgrades report `Unchanged`.
 - **An upgrade that adds a new secret reference can pause the rollout for up to about 10 minutes while Helm reports success.** Affected locations log `The identity … is not allowed to reveal the secret …` while access propagates. It clears by itself; do not re-run the upgrade or edit policies.
 - **A first install takes several minutes**, most of it the stretched database electing a primary; Grafana waits and logs what it is waiting for. Higher `replicas` lengthen it. Instances start a few seconds apart so only one runs the schema migrations; a few `Failed to lock database` lines and single restarts during a fresh install are expected and clear on their own.
 - **If the database primary does not land in `postgresML.primaryLocation`** (a preference with a 90-second bound, not a guarantee), the first install's migrations run cross-region and take much longer, with more restarts. It converges on its own; check where the Patroni leader landed before judging the install.

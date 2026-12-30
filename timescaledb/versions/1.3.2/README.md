@@ -258,6 +258,12 @@ unset PGPASSWORD
 
 For GCS replace the download with `gsutil cp "gs://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" -`; for MinIO add `--endpoint-url "http://MINIO_ENDPOINT:9000"` and export the MinIO access/secret keys as AWS credentials.
 
+**A replay adds what is missing; it does not roll data back.** Into a table that still exists it loads
+nothing (its `COPY` stops at the first row that is already there) or, in a table without a primary key,
+adds every row a second time, and `psql` still exits 0. Restore into a database that does not hold the
+backed-up data yet, and read the client's error output: any error other than `already exists` is a part of
+the dump that was not restored.
+
 ## Important Notes
 
 - **Credentials are set at first boot only** — the secret's values are written into the data directory when the volume is empty; changing the secret later does not change the database password (run `ALTER ROLE` first, then update the secret and force a redeployment).

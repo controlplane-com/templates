@@ -102,7 +102,7 @@ checks:
         P='{redis_password}'
         s() { redis-cli -p 26379 --no-auth-warning -a "$P" "$@"; }
         M=$(s SENTINEL get-master-addr-by-name mymaster | head -1)
-        R=$(s SENTINEL replicas mymaster | awk 'p=="ip"{print} {p=$0}')
+        R=$(s SENTINEL replicas mymaster | awk 'p=="ip" { print } { p=$0 }')
         n=0; ok=0
         for h in $M $R; do
           v=$(redis-cli -h "$h" -p 6379 --no-auth-warning -a "$P" INFO server | tr -d '\r' | sed -n 's/^redis_version://p')

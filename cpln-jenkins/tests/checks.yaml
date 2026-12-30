@@ -21,6 +21,26 @@ checks:
     retries: 12
     retryDelaySeconds: 15
 
+  - id: jenkins-core-and-plugin
+    description: >-
+      The controller runs Jenkins 2.580 or later (the image rebuilt for CVE-2026-111497) and the Control Plane
+      plugin is installed and active.
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        V=$(curl -s -m 10 -o /dev/null -D - -u '{admin_user}:{admin_password}' http://localhost:8080/api/json | tr -d '\r' | sed -n 's/^[Xx]-[Jj]enkins: //p')
+        # no dollar-brace forms: the runner fills any spaceless brace pair as a placeholder
+        echo "$V" | awk -F. '($1 > 2 || ($1 == 2 && $2 >= 580)) { print "CORE " $0 " OK"; ok = 1 } END { if (!ok) print "CORE " $0 " OLD" }'
+        curl -s -m 10 -u '{admin_user}:{admin_password}' 'http://localhost:8080/pluginManager/api/json?depth=1&tree=plugins%5BshortName,active%5D' |
+          grep -o '"active":true,"shortName":"cpln-jenkins-plugin"\|"shortName":"cpln-jenkins-plugin","active":true' | head -1 | sed 's/.*/PLUGIN active/'
+    expect:
+      stdout: '(?s)^CORE \S+ OK$.*^PLUGIN active$'
+    since: 1.1.1
+    retries: 12
+    retryDelaySeconds: 15
+
   - id: rejects-unknown-login
     description: >-
       Basic auth with an unknown user is refused (the control for admin-login; an unknown user, so failed
@@ -75,3 +95,47 @@ checks:
       stdout: '(?s)"description"\s*:\s*"([^"]+)".*^ON_VOLUME\nWANT \1$'
     retries: 6
     retryDelaySeconds: 15
+
+  - id: bundled-plugins-match-image
+    description: >-
+      Every plugin baked into the image is the version Jenkins runs, so an upgrade to a new image moved the
+      bundled plugins on the volume set too.
+    since: 1.1.1
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        ver() { unzip -p "$1" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Plugin-Version: //p'; }
+        n=0; d=0
+        for f in /usr/share/jenkins/ref/plugins/*.jpi; do
+          n=$((n+1)); [ "$(ver "$f")" = "$(ver "/var/jenkins_home/plugins/$(basename "$f")")" ] || d=$((d+1))
+        done
+        echo "PLUGINS_CHECKED=$n DIFFERENT=$d"
+    expect:
+      stdout: "^PLUGINS_CHECKED=[1-9][0-9]+ DIFFERENT=0$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: build-history-survives
+    description: >-
+      A pipeline (no agent) run on the version this scenario installed first is still recorded as SUCCESS
+      after the upgrade.
+    exec:
+      workload: "{release}-jenkins"
+      container: jenkins
+      shell: bash
+      script: |
+        U=http://localhost:8080; A='{admin_user}:{admin_password}'; J=$(mktemp); N=hist-{installed_version}
+        if ! curl -sf -o /dev/null -u "$A" "$U/job/$N/api/json"; then
+          C=$(curl -sf -c "$J" -b "$J" -u "$A" "$U/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,%22:%22,//crumb)")
+          curl -sf -o /dev/null -c "$J" -b "$J" -u "$A" -H "$C" -H 'Content-Type: application/xml' --data-binary "<flow-definition plugin=\"workflow-job\"><definition class=\"org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition\" plugin=\"workflow-cps\"><script>echo 'marker'</script><sandbox>true</sandbox></definition></flow-definition>" "$U/createItem?name=$N"
+          curl -sf -o /dev/null -c "$J" -b "$J" -u "$A" -H "$C" -X POST "$U/job/$N/build"
+          sleep 30
+        fi
+        curl -s -u "$A" "$U/job/$N/1/api/json?tree=result"
+    expect:
+      stdout: '"result":"SUCCESS"'
+    retries: 6
+    retryDelaySeconds: 20
+

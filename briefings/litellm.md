@@ -61,3 +61,7 @@
 - **Health:** `/health/readiness` (DB-aware) and `/health/liveliness` on :4000. If readiness never passes, suspect DB connectivity / the prerequisite secret, not the app.
 - **Admin UI** at `/ui` on the public endpoint; log in with the master key.
 - **2.2.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.
+
+## 2.3.0 (2026-12-29, weekly health check #6103)
+
+LiteLLM v1.93.0 → v1.108.35, the LTS line (supported to about 2027-02), for the advisories fixed since (GitHub advisories: 4 critical, 16 high). Image user, port 4000, entrypoint and health paths unchanged; Prisma migrations (89 new) run on boot, and a failed migration now stops the proxy from starting. Upgrade-relevant: the proxy refuses to start with an empty or `sk-1234` master key (1.104), the UI password policy needs 12 characters, response caching skips requests over 4 messages. README "Upgrading from 2.2.0". E2E: `runs-1-108-lts` (`since: 2.3.0`), `upgradeFrom: 2.2.0`.

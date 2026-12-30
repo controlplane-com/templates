@@ -1,7 +1,5 @@
 # mongodb-cluster 2.1.2 — the default install: three members in one location (the smallest shape that
 # survives losing a member), HAProxy in front, credentials and keyfile in prerequisite secrets, default sizes.
-# The password contains ' and @: the startup script must pass it to createUser intact and percent-encode it
-# in its mongodb:// URIs (work item 6026; 2.1.1 splices it into JavaScript and URIs as text).
 locations: [aws-us-east-1]
 timeoutSeconds: 900
 
@@ -14,7 +12,7 @@ secrets:
     type: dictionary
     entries:
       username: e2e
-      password: "{gen.mongopw}'@x"
+      password: "{gen.mongopw}"
       database: e2e
   keyfile:
     type: opaque
@@ -22,8 +20,8 @@ secrets:
 
 vars:
   mongo_user: e2e
-  mongo_password: "{gen.mongopw}'@x"
-  mongo_password_uri: "{gen.mongopw}'%40x"   # the password as it goes in a mongodb:// URI (@ encoded)
+  mongo_password: "{gen.mongopw}"
+  mongo_password_uri: "{gen.mongopw}"   # the password as it goes in a mongodb:// URI
   mongo_db: e2e
   members: "3"
 

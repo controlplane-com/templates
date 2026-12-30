@@ -184,3 +184,7 @@ the **Sentinel** password alone is safe — no vote at all. Documented in the RE
 ## What 4.0.1 changed
 
 - `backup.schedule` renders quoted (work item 5588). Through 4.0.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; the default and digit-leading schedules always worked. Nothing else changes.
+
+## 4.0.2 (2026-12-29, work item 6103)
+
+Image-only patch from 4.0.1: backup image `redis-backup 1.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.

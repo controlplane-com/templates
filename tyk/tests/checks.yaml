@@ -29,6 +29,7 @@ checks:
     description: >-
       The Gateway API lists the API definition from the API secret when called with the admin key, and
       refuses the same call without it (403).
+    scenarios: "^(?!.*\\[no-apis\\])"
     exec:
       workload: "{release}-redis"
       container: redis
@@ -77,3 +78,27 @@ checks:
     expect:
       stdout: "WRONGPASS|invalid username-password|NOAUTH"
       notStdout: "^PONG$"
+
+  - id: optional-secrets-blank
+    description: >-
+      With apiSecretName and policySecretName left "" (the 1.7.0 default) the gateway starts, mounts neither
+      secret, and serves the image's demo API; through 1.6.0 the placeholder names made a default install wait
+      forever on secrets that did not exist.
+    issue: "#5214"
+    since: 1.7.0
+    scenarios: "\\[no-apis\\]"
+    exec:
+      workload: "{release}-redis"
+      container: redis
+      shell: bash
+      script: |
+        H={release}-tyk-api-gateway.{gvc}.cpln.local
+        exec 3<>/dev/tcp/$H/8080 || exit 1
+        printf 'GET /tyk/apis HTTP/1.1\r\nHost: %s\r\nX-Tyk-Authorization: {admin_key}\r\nConnection: close\r\n\r\n' "$H" >&3
+        R=$(timeout 15 cat <&3 | tr -d '\r\n')
+        exec 3>&-
+        case "$R" in *'"api_id":"e2e"'*|*'"api_id": "e2e"'*) echo "UNEXPECTED_E2E_API" ;; *'Tyk Test API'*) echo DEMO_API_ONLY ;; *) echo "NO_DEMO $(printf '%s' "$R" | head -c 200)" ;; esac
+    expect:
+      stdout: "^DEMO_API_ONLY$"
+    retries: 6
+    retryDelaySeconds: 15

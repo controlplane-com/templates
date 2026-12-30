@@ -435,3 +435,7 @@ The bundled etcd subchart must be pinned to **1.0.1 or later** (2.0.0 as of this
 ## 3.0.2 (2026-12-28, work item 5729)
 
 Image-only patch from 3.0.1: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1); HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.
+
+## 3.0.3 (2026-12-29, work item 6103)
+
+Image-only patch from 3.0.2: backup image `postgres-backup 17.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Database image `image` moves to `controlplanecorporation/patroni-postgres:0.8.1`: the published 0.8 plus the Brotli package update only (built FROM 0.8, because 0.8's pinned pgvector build has left PGDG; Dockerfile kept as images/patroni/dockerfile.0.8.1). Same backup script; the upgrade restarts the Patroni members (README upgrade section).

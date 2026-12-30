@@ -56,7 +56,11 @@ Three-layer defence, per the standing ruling:
 
 Image-only patch from 2.1.0: HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.
 
-## 2.1.2 (2026-12-29, work item 6026)
+## 2.1.2 (2026-12-29, work item 6103)
 
-- The startup script no longer puts the root credentials into its scripts as text. `db.createUser` reads them from `process.env`, and every `mongodb://` URI the script builds carries them percent-encoded (`urienc`, byte-wise, so `@ : / ? # %`, quotes and non-ASCII parse). Through 2.1.1 a password containing `'` broke the createUser JavaScript, so the set formed with no root user, and `@`, `/`, `:` or `%` broke the script's URIs.
-- CI baseline 2.1.2 uses a password containing `'` and `@` (check `awkward-password-root-login`); upgrades from 2.1.1, 2.1.0 and 2.0.0. The checks' URIs take `mongo_password_uri`, the password with `@` encoded, so older baselines carry the same var unencoded.
+Image-only patch from 2.1.1: backup image `mongo-backup 8.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.
+
+## 2.1.3 (2026-12-30, work item 6026)
+
+- The startup script no longer puts the root credentials into its scripts as text. `db.createUser` reads them from `process.env`, and every `mongodb://` URI the script builds carries them percent-encoded (`urienc`, byte-wise, so `@ : / ? # %`, quotes and non-ASCII parse). Through 2.1.2 a password containing `'` broke the createUser JavaScript, so the set formed with no root user, and `@`, `/`, `:` or `%` broke the script's URIs.
+- CI baseline 2.1.3 uses a password containing `'` and `@` (check `awkward-password-root-login`); upgrades from 2.1.2, 2.1.1, 2.1.0 and 2.0.0. The checks' URIs take `mongo_password_uri`, the password with `@` encoded, so older baselines carry the same var unencoded.

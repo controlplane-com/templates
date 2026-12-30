@@ -220,3 +220,17 @@ checks:
       stdout: '^DB (\S+) COUNT 1 WANT \1$'
     retries: 6
     retryDelaySeconds: 15
+
+  - id: patched-brotli
+    description: >-
+      The Patroni image carries the Brotli fix for CVE-2026-111497 (patroni-postgres 0.8.1); 0.8 ships
+      libbrotli1 1.0.9-2build6.
+    since: 3.0.3
+    exec:
+      workload: "{release}-postgres"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        dpkg-query -W libbrotli1
+    expect:
+      stdout: "^libbrotli1(:amd64)?\\s+1\\.0\\.9-2ubuntu0\\.1$"

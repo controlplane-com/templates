@@ -142,3 +142,7 @@ Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's exa
 - **Upgrade of a public, password-less production release:** refused at render. Turning auth on in a running production release deadlocks the rollout (see the password-rotation note above), so the README says to copy the data with `redis-cli --rdb` over a public port (the backup job cannot run while Redis public access is on: it dials 6379), reinstall, and load it, or stay on the installed version with a narrow CIDR; a wizard upgrade note points there. Dev mode adds the password in the same upgrade.
 - **E2E:** baseline `4.0.0.yaml` (copy of 3.9.2, `upgradeFrom` 3.9.2 / 3.4.1 / 3.0.2); check `auth-required` (since 4.0.0) proves PING with the password returns PONG and without it NOAUTH, on the master and on Sentinel. CI cannot exercise public access (it needs a DNS zone), so the public path is a live test row.
 
+
+## 4.0.1 (2026-12-29, work item 6103)
+
+Image-only patch from 4.0.0: backup image `redis-backup 1.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.

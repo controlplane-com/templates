@@ -96,3 +96,7 @@ Render: **19** documents HA off, **29** HA on at 3 locations; **no `kind: gvc`**
 `dcs-has-no-password`. Our test slots have no 2+-location GVC, so CI is the live multi-location proof. No baseline turns alerting HA on, so CI never installs redisML.
 
 **3.1.0 (2026-12-11, dependency sweep, minor):** redis-multi-location 3.1.0 → 4.0.0, which refuses public access without a password; redisML is never public here (Grafana reaches Sentinel in-GVC), so only a values file passing `redisML.*.publicAccess` through itself is affected. Render identical to 3.0.0 apart from chart-version labels, HA on or off.
+
+## 3.1.1 (2026-12-29, work item 6103)
+
+Image-only patch from 3.1.0: backup image `postgres-backup 17.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Database image `postgresML.image` moves to `controlplanecorporation/patroni-postgres:0.8.1`: the published 0.8 plus the Brotli package update only (built FROM 0.8, because 0.8's pinned pgvector build has left PGDG; Dockerfile kept as images/patroni/dockerfile.0.8.1). Same backup script; the upgrade restarts the Patroni members (README upgrade section).

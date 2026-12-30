@@ -16,7 +16,7 @@
 |---|---|
 | `{release}-wordpress` (standard, :80 http) | Site and `/wp-admin`; pinned to `location` (`defaultOptions` min/max 0, one `localOptions` entry) |
 | `{release}-wordpress-vs` (shared, 10 GiB) | `/var/www/html`: core, plugins, themes, uploads, `wp-config.php`; mounted by every replica |
-| `{release}-maria` + `{release}-maria-vs` (mariadb 1.4.1, image `mariadb:11.8.9`) | Posts, pages, users, settings; optional phpMyAdmin and backups pass through |
+| `{release}-maria` + `{release}-maria-vs` (mariadb 1.5.1, image `mariadb:11.8.10`) | Posts, pages, users, settings; optional phpMyAdmin and backups pass through |
 | identity + 2 policies | `reveal` on the admin and DB credentials secrets; `view` on the install GVC only |
 
 - **Three prerequisite secrets, no chart-created secret:** `admin.secretName` (dictionary `username`, `password`, `email`), `mariadb.credentialsSecretName` (dictionary `username`, `password`, `database`) and `mariadb.rootPasswordSecretName` (opaque, plain). WordPress reveals only the first two; the mariadb subchart's own policy covers both of its secrets.
@@ -39,3 +39,4 @@
 - **Wizard rule:** `mariadb.internalAccess` may not be `none`, and a workload-list must include `{release}-wordpress` (mirrors `wordpress.validate`).
 - **Upstream mariadb 1.4.1 drift** is tracked as a separate mariadb PR, not in this template.
 - **1.1.0 (2026-12-02): mariadb 1.4.1 → 1.5.0.** The MariaDB volume now takes daily snapshots (03:00 UTC, kept 7d — work item 5219); the MariaDB backup identity no longer carries `cpln-connector` (work item 5619). Baseline upgrades from 1.0.0.
+- **1.1.1 (2026-12-29): mariadb 1.5.0 → 1.5.1, server `mariadb:11.8.9` → `11.8.10`** (11.8 LTS patch). Baseline upgrades from 1.1.0 and 1.0.0; new check `mariadb-server-version`.

@@ -15,11 +15,11 @@ initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first 
 additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
 
 # ─── Behavior ─────────────────────────────────────────────────────────────────
-localEnrollment: false # choose at install. true = no Spook Systems connection, inventory, telemetry or claim
+localEnrollment: false # choose at install. true = no Spook Systems connection required, no claim
 instantAuth: false # choose at install. true = require reader sign-in for the whole origin
 browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
-telemetryEnabled: true # hosted enrollment only. false = stop operational reports to Spook Systems
+telemetryEnabled: true # false = stop local deployment inventory or hosted operational reports
 metrics:
   enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
 

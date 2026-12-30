@@ -43,15 +43,16 @@ spec:
         {{- if .Values.localEnrollment }}
         - name: QSCS_LOCAL_ENROLLMENT
           value: "true"
+        {{- /* Local enrollment reports through the issuer's inventory channel only. */}}
         - name: QSCS_DISABLE_INVENTORY
-          value: "1"
+          value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}
         {{- end }}
         {{- if .Values.instantAuth }}
         - name: QSCS_INSTANT_AUTH
           value: "true"
         {{- end }}
         - name: QSCS_DISABLE_TELEMETRY
-          value: {{ ternary "1" "0" (or .Values.localEnrollment (not .Values.telemetryEnabled)) | quote }}
+          value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}
         {{- if .Values.metrics.enabled }}
         - name: QSCS_METRICS_LISTEN
           value: "0.0.0.0:9464"

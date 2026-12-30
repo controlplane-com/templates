@@ -2,9 +2,14 @@
 
 QSCS (QSCSCore, by Spook Systems) is a self-hosted CDN: an HTTP edge cache that sits in front of your application, serves its responses from nodes in the locations you choose, and replicates the cache between them. This template runs one or more QSCS nodes in an existing GVC and joins them into one cluster automatically.
 
-**No connection to Spook Systems is required with local enrollment.** Select **Enroll nodes locally** (`localEnrollment: true`) when installing. The first node enrolls the others and the chart turns off hosted inventory and telemetry. Nodes still need DNS, peer connectivity and access to your application.
+**Local enrollment requires no connection to Spook Systems.** Select **Enroll nodes locally** (`localEnrollment: true`) at install time. The first node enrolls the others, even when Spook Systems is unreachable. Keep the default hosted enrollment if you want to claim the cluster later.
 
-**Hosted enrollment and telemetry are on by default.** Keep hosted enrollment if you want to claim the cluster later. To disable telemetry independently, turn off **Send operational telemetry** (`telemetryEnabled: false`).
+**Telemetry is on by default in both modes.** Locally enrolled clusters try to send deployment details in the background, including node and upstream addresses. To prevent contact with Spook Systems, turn off **Send telemetry** and use local enrollment.
+
+```yaml
+localEnrollment: true
+telemetryEnabled: false
+```
 
 QSCS is proprietary software. It is free for development and testing with no license limit on nodes or origins. **Production use requires an Enterprise license from Spook Systems** ([pricing](https://spooksystems.io/pricing/)).
 
@@ -54,7 +59,7 @@ Choose once, before the first start on fresh volumes. Keep this setting and the 
 | Setting | Joining and management |
 |---|---|
 | `localEnrollment: false` (default) | The first node uses `spooksystems.org` to enroll and admit new nodes. You can claim the deployment later. |
-| `localEnrollment: true` | The first node issues and renews membership credentials locally. The chart disables hosted inventory, telemetry and archiving. Local clusters cannot be claimed. |
+| `localEnrollment: true` | The first node issues and renews membership credentials locally. Local clusters cannot be claimed and do not use hosted archiving. |
 
 Keep the first node available and back up its volume securely. In [local enrollment](https://spooksystems.io/documentation/configuration/#local-enrollment), membership credentials last up to 24 hours and need the original issuer to renew.
 
@@ -75,12 +80,17 @@ Keep the pinned image digest when using local enrollment or InstantAuth. Older i
 instantAuth: false # enable at installation to require sign-in for the whole site
 browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
-telemetryEnabled: true # hosted enrollment only. Set false to stop operational reports
+telemetryEnabled: true # false stops the reports described below
 ```
 
 With `browserNavigation: true`, QSCS adds two script tags to every HTML page (`/.qscs/helpers/client.js` and `/.qscs/browser/loader.js`) so repeat page loads transfer only what changed. Set it to `false` to skip injection on application pages. InstantAuth uses its own sign-in scripts and service worker.
 
-With hosted enrollment, disabling telemetry stops live health and traffic reports in the Spook Systems control panel. This switch does not disable hosted enrollment, management or archiving. The optional Control Plane metrics collector works in either mode.
+### Telemetry
+
+- **Local enrollment.** The first node sends a signed deployment inventory to `spooksystems.org` when reachable. It includes cluster and node identifiers, node addresses and versions, origin hostnames, upstream addresses and selected settings. The issuer reports changes and refreshes the inventory about every six hours. It retries in the background without blocking startup or serving. No visitor traffic, reader credentials or per-node health reports are included.
+- **Hosted enrollment.** Nodes send operational reports to `monitoring.spooksystems.org`. Turning telemetry off stops live health and traffic reports in the Spook Systems control panel. Hosted enrollment, management and archiving still use Spook Systems services.
+
+The optional Control Plane Prometheus collector works independently of this setting.
 
 ### InstantAuth
 

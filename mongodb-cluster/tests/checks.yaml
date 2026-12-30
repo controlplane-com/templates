@@ -78,11 +78,11 @@ checks:
   - id: awkward-password-root-login
     description: >-
       The root password contains ' and @ (the baseline's), and the root user the first boot created logs in
-      with it through the proxy, passed as a separate argument rather than inside a URI. Through 2.1.1 the startup script
+      with it through the proxy, passed as a separate argument rather than inside a URI. Through 2.1.2 the startup script
       spliced the password into the createUser JavaScript and into its mongodb:// URIs as text, so with
       this password no root user was created.
     issue: "#6026"
-    since: 2.1.2
+    since: 2.1.3
     scenarios: "^install "
     exec:
       workload: "{release}-mongo"

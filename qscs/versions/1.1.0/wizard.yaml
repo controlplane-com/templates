@@ -15,7 +15,7 @@ steps:
       severity: warning
       text: QSCS is proprietary software from Spook Systems. It is free for development and testing. Production
         use requires an Enterprise license. The image runs on linux/amd64 only. Hosted enrollment and telemetry
-        are on by default. Choose local enrollment to run without a connection to Spook Systems.
+        are on by default. Local enrollment works even when Spook Systems is unreachable.
     - path: origin
       type: string
       label: Origin address
@@ -80,7 +80,7 @@ steps:
       label: Enroll nodes locally
       immutable: The cluster stores its enrollment authority on first start.
       description: No connection to Spook Systems is required. The first node enrolls the other nodes.
-        This turns off hosted inventory, telemetry and archiving. Local clusters cannot be claimed.
+        Turn off Send telemetry below to prevent background reports. Local clusters cannot be claimed.
     - path: instantAuth
       type: boolean
       label: Require InstantAuth sign-in
@@ -105,10 +105,11 @@ steps:
         any origin. CORS headers sent by your application are passed through unchanged.
     - path: telemetryEnabled
       type: boolean
-      label: Send operational telemetry
-      when: "!self.localEnrollment"
-      description: On by default with hosted enrollment. Turn it off to stop sending operational reports to
-        Spook Systems. The panel will no longer show live health. Enrollment and Prometheus are unaffected.
+      label: Send telemetry
+      description: On by default. With local enrollment, the first node attempts to report deployment details
+        to Spook Systems, including node and upstream addresses, when reachable. With hosted enrollment, nodes
+        send operational reports for live health and traffic. Turn this off to stop those reports.
+        Enrollment and Prometheus are unaffected.
     - path: metrics.enabled
       type: boolean
       label: Expose Prometheus metrics

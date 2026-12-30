@@ -112,7 +112,8 @@ checks:
       After an upgrade, the row the starting version wrote is still there, it was written before the
       running server process started (so by the old version, not re-inserted), and 26.8 reads it.
     since: 3.3.0
-    scenarios: "^upgrade "
+    # after the upgrade only: on the starting install ("[before, on OLD]") the row was just written
+    scenarios: "^upgrade (?!.*\\[before, on )"
     exec:
       workload: "{release}-clickhouse-server"
       container: server

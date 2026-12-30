@@ -228,7 +228,7 @@ You can connect to Kafka from the same GVC in which it's deployed using the foll
 
 ### Test Kafka Cluster with Kafka Client
 
-1. To activate the Kafka client, make sure `kafka_client` is uncommented in your values file, then upgrade the release with it:
+1. The Kafka client workload is on by default (the `kafka_client` block in `values.yaml`). If your values file removes it, add the block back and upgrade the release:
    ```bash
    cpln helm upgrade RELEASE_NAME ./kafka/versions/6.0.0 --gvc GVC_NAME --dependency-update -f values.yaml
    ```

@@ -22,6 +22,8 @@
 | `{release}-pgbouncer` (serverless, optional) | Connection pooler, same secret and identity |
 | `{release}-postgres-backup` (cron, optional) | `pg_dumpall` (19 client) gzip to S3/GCS/MinIO; from 4.2.0 verified while streaming (sha256, `gzip -t`, end-of-cluster marker), stored object compared (AWS CRC64NVME, GCS md5, MinIO size), `<dump>.manifest.json` written last |
 | `{release}-postgres-backup-cleanup` (cron, optional, 4.2.0) | Retention: GFS over verified backups only; own identity `{release}-pg-cleanup-identity` + policy; S3/MinIO only |
+| `{release}-postgres-restore` (cron, suspended, 4.4.0 / 3.6.0) | Present when backups are on; started by hand, replays a verified backup into this release |
+| `{release}-postgres-dumps` (shared volume set, 4.4.0 / 3.6.0) | Holds the dumps with `backup.provider: volume`; tagged `helm.sh/resource-policy: keep` by default |
 | identity + policy | `reveal` on the credentials (+ MinIO) secret; from 4.2.0 the backup is write + read only (AWS Put/Get/AbortMultipartUpload on the prefix; GCP `objectCreator` + `objectViewer`, was `objectAdmin`); MinIO reveal also in its own policy `{release}-pg-backup-reveal` |
 
 - Readiness: fails while the guard holds, else `pg_isready -h 127.0.0.1` (TCP, so the socket-only
@@ -80,3 +82,24 @@ README "Upgrading from 3.x". CI: `fresh-is-19`, `guard-passes`, refused-then-pin
 ## 4.3.1 (2026-12-28, work item 5729)
 
 Image-only patch from 4.3.0: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1). No value or template changes; upgrades in place.
+
+## 4.4.0 and 3.6.0 (2026-12-30, work item 6113)
+
+The same change on both lines (3.6.0 = PostgreSQL 18, backup image `18.4.0`; 4.4.0 = 19, `19.3.0`). Defaults render as before.
+
+- **`backup.provider: volume`**: dumps go to a shared volume set, folder `{release}-postgres`; no bucket, cloud account or credential, and no outbound access for the job. The backup job prunes after each backup, so there is no cleanup workload or identity. The chart refuses `volume` unless `backup.retention.enabled: true` and `dryRun: false`.
+- **`backup.volume.capacity`** (10), **`keepOnUninstall`** (true), **`existingVolumeset`** (""). A kept volume set blocks an install under the same release name unless `existingVolumeset` names it; a release never deletes a volume set it mounts that way.
+- **Restore job**: `cpln workload cron start {release}-postgres-restore --gvc G --location L`, options by `--env`: `RESTORE_DUMP` (required on aws and minio, whose backup credential cannot list), `RESTORE_FROM` (another folder), `RESTORE_ALLOW_UNVERIFIED`, `RESTORE_ALLOW_NONEMPTY`. It checks the dump against its manifest first, refuses a target with tables and a dump from a newer major, and leaves the superuser's password as the release's secret has it.
+- **`capacityAI`** (false) on the Postgres workload only. On, the platform accepts a floor far below the maximum (25m / 32Mi under 500m / 256Mi); the wizard keeps the 4:1 rule only while it is off. Switching it restarts the server (aws-us-east-1).
+- **Upgrading a release that already backs up to a bucket** adds the suspended restore job and nothing else.
+
+Troubleshooting:
+- **Backup fails with `Disk quota exceeded`**: the dump volume is full (hard limit at its size). Expand it: `cpln volumeset expand {release}-postgres-dumps --gvc G --location L --new-size N`. Raising `backup.volume.capacity` alone only sizes new volumes.
+- **`RESTORE FAILED: no verified backup in /backup/{release}-postgres`** on a new release that adopted a volume set: pass `--env RESTORE_FROM={old release}-postgres` (the message lists the folders).
+- **`RESTORE FAILED: cannot list ...`** on aws or minio: name the dump with `RESTORE_DUMP`.
+- **Install fails on `{release}-postgres-dumps` "missing the 'cpln/release' tag"**: a kept volume set from an earlier release of that name; set `backup.volume.existingVolumeset`.
+- The first no-op upgrade after an install can report `Updated` on `pg-vs` and the backup workload with identical stored specs; the next reports `Unchanged`.
+
+Limits: deleting the GVC deletes the dumps; no snapshots on a shared volume; any job that mounts the volume can delete dumps; one dump volume per location. A bucket stays the recommendation for production.
+
+Tested live on both lines (backup, restore across releases and from 18 into 19, same-name reinstall, Capacity AI on and off with data, drift). Not run live: restore from a bucket on the platform, a Capacity AI load run, the browser wizard. Running the cron jobs is not in CI (the harness cannot start a cron); the `volume` variant proves install, drift, no-op upgrades and uninstall.

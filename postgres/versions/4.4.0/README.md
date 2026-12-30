@@ -342,8 +342,10 @@ backup:
   old verified backups after each backup, keeping `keepDaily` and `keepWeekly`; there is no separate
   cleanup job, and `backup.retention.schedule` and `backup.retention.resources` are not used.
 - **Size it for the backups you keep.** With the defaults that is up to 11 dumps. Each run logs
-  `Volume usage: N MiB of N GiB` and warns from 80%. To grow the volume, raise `backup.volume.capacity`
-  and upgrade.
+  `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup
+  fails without leaving a partial dump. To grow an existing volume, run
+  `cpln volumeset expand RELEASE_NAME-postgres-dumps --gvc GVC_NAME --location LOCATION --new-size 20`,
+  and set `backup.volume.capacity` to the same number: the value alone only sizes a new volume.
 - **The volume set outlives the release.** With `backup.volume.keepOnUninstall: true` (the default),
   `helm uninstall` leaves `{release}-postgres-dumps` in the GVC, and it is billed until you delete it:
   `cpln volumeset delete RELEASE_NAME-postgres-dumps --gvc GVC_NAME`.

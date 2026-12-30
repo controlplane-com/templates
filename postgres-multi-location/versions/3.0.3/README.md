@@ -544,6 +544,38 @@ aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - \
 unset PGPASSWORD
 ```
 
+**A replay adds what is missing; it does not roll data back.** It recreates roles, databases and tables
+that no longer exist. Into a table that still exists it loads nothing (its `COPY` stops at the first row
+that is already there) or, in a table without a primary key, adds every row a second time, and it resets
+sequences to their backed-up values. `psql` still exits 0. A backup holds every database on the server,
+so restore it onto a server without them: stop the applications, drop each database the backup holds,
+then replay the dump and read its errors:
+
+```bash
+export PGPASSWORD="PASSWORD"
+H={release}-postgres-proxy.{gvc}.cpln.local
+
+# the databases the backup holds
+aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - | gunzip | grep '^CREATE DATABASE'
+
+# once for each database listed
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'DROP DATABASE "DATABASE" WITH (FORCE)'
+
+# only if you also keep data in the postgres database
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'DROP DATABASE postgres WITH (FORCE)'
+psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'CREATE DATABASE postgres'
+
+aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" - | gunzip \
+  | psql --host=$H --port=5432 --username=USERNAME --dbname=postgres 2> restore-errors.log
+grep -E 'ERROR|FATAL' restore-errors.log | grep -v 'already exists'
+
+unset PGPASSWORD
+```
+
+The last command prints nothing when the restore is complete: `already exists` errors are for the roles
+the server keeps. Any other error line (`duplicate key value`, `permission denied`) is a part of the dump
+that was not restored. Every database in the backup returns to its state at the time of the backup.
+
 Use `gsutil cp "gs://BUCKET_NAME/..." -` for GCS, or add
 `--endpoint-url "http://MINIO_ENDPOINT:9000"` with `aws configure set default.s3.addressing_style path`
 for MinIO.

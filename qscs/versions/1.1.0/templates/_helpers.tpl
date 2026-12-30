@@ -32,6 +32,19 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{/* Validation */}}
 
 {{- define "qscs.validate" -}}
+{{/* Upgrades reusing 1.0.x values can omit both opt-in flags. Reject quoted booleans such as "false". */}}
+{{- range $key := list "localEnrollment" "instantAuth" "browserNavigation" "telemetryEnabled" -}}
+{{- if and (hasKey $.Values $key) (not (kindIs "bool" (get $.Values $key))) -}}
+{{- fail (printf "qscs: %s must be true or false" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len .Values.additionalNodes) 199 -}}
+{{- fail "qscs: a cluster supports one initial node and up to 199 additional nodes" -}}
+{{- end -}}
+{{/* An older image could silently ignore the requested enrollment or sign-in policy. Allow mirrors of the pinned digest. */}}
+{{- if and (or .Values.localEnrollment .Values.instantAuth) (not (hasSuffix "@sha256:8488c5508e6d3b26208fe6afd09922ff7f89ec38d07c63396aeffaa5cab15053" (.Values.image | toString))) -}}
+{{- fail "qscs: use the chart's pinned image digest for local enrollment or InstantAuth" -}}
+{{- end -}}
 {{- if gt (len .Release.Name) 44 -}}
 {{- fail "qscs: the release name must be at most 44 characters" -}}
 {{- end -}}

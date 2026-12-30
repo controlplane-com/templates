@@ -1,0 +1,13 @@
+# qscs 1.1.0 — two locations, hosted enrollment and a public origin.
+# Leave localEnrollment and instantAuth at their defaults on install and upgrade.
+locations: [aws-us-east-1, aws-us-east-2]
+timeoutSeconds: 900
+values:
+  origin: https://example.com
+  initialLocation: aws-us-east-1
+  additionalNodes: [aws-us-east-2]
+  volumeset:
+    snapshots:
+      createFinalSnapshot: false
+upgradeFrom:
+  - version: 1.0.1

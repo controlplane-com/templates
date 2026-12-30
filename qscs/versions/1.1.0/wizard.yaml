@@ -13,9 +13,9 @@ steps:
     fields:
     - type: note
       severity: warning
-      text: QSCS is proprietary software from Spook Systems. It is free for development and testing; production
-        use requires an Enterprise license. Nodes enroll with spooksystems.org when they are installed, and the
-        image runs on linux/amd64 only.
+      text: QSCS is proprietary software from Spook Systems. It is free for development and testing. Production
+        use requires an Enterprise license. The image runs on linux/amd64 only. Hosted enrollment and telemetry
+        are on by default. Choose local enrollment to run without a connection to Spook Systems.
     - path: origin
       type: string
       label: Origin address
@@ -71,16 +71,28 @@ steps:
     - type: note
       severity: info
       when: context.mode == 'upgrade'
-      text: A node you add joins through the first node, which must be running and able to reach spooksystems.org
-        during the upgrade.
+      text: A node you add joins through the first node, which must be running. With hosted enrollment the first
+        node also needs access to spooksystems.org.
   - title: Behavior
     fields:
+    - path: localEnrollment
+      type: boolean
+      label: Enroll nodes locally
+      immutable: The cluster stores its enrollment authority on first start.
+      description: No connection to Spook Systems is required. The first node enrolls the other nodes.
+        This turns off hosted inventory, telemetry and archiving. Local clusters cannot be claimed.
+    - path: instantAuth
+      type: boolean
+      label: Require InstantAuth sign-in
+      immutable: The cluster sets the origin's sign-in policy at installation.
+      description: Choose at installation to protect the entire origin with a QSCS reader directory.
+        Add readers on the first node after installation.
+        Keep passwords out of deployment values.
     - path: browserNavigation
       type: boolean
       label: Browser navigation deltas
       description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what changed.
-        Turn it off to serve HTML untouched, for example with a strict Content-Security-Policy; caching and replication
-        are not affected.
+        Turn it off to skip injection on application pages. InstantAuth still uses its own sign-in scripts.
     - path: corsAllowedOrigins
       type: list
       label: CORS caller origins
@@ -94,9 +106,9 @@ steps:
     - path: telemetryEnabled
       type: boolean
       label: Send operational telemetry
-      description: Sends event, origin-health and latency reports to Spook Systems. Turn it off to stop those reports;
-        nodes keep serving, but the Spook Systems control panel can no longer show their live health. Enrollment
-        and the optional Prometheus metrics are not affected.
+      when: "!self.localEnrollment"
+      description: On by default with hosted enrollment. Turn it off to stop sending operational reports to
+        Spook Systems. The panel will no longer show live health. Enrollment and Prometheus are unaffected.
     - path: metrics.enabled
       type: boolean
       label: Expose Prometheus metrics
@@ -149,7 +161,7 @@ steps:
       format: image
       label: Container image
       advanced: true
-      description: Pinned by tag and digest. Change it only to a release the template has been tested with.
+      description: Keep the pinned digest for local enrollment or InstantAuth. A registry mirror may use the same digest.
   - title: Access
     fields:
     - path: publicCIDRs
@@ -167,8 +179,21 @@ rules:
 - rule: size(context.releaseName) <= 44
   message: Use a release name of at most 44 characters to leave room for the workload and volume suffixes.
   mirrors: qscs.validate
+- rule: size(self.additionalNodes) <= 199
+  message: Use up to 199 additional nodes for a maximum of 200 nodes per cluster.
+  paths: [additionalNodes]
+  mirrors: qscs.validate
+- rule: >-
+    !(self.localEnrollment || self.instantAuth) ||
+    self.image.endsWith('@sha256:8488c5508e6d3b26208fe6afd09922ff7f89ec38d07c63396aeffaa5cab15053')
+  message: Use the pinned QSCS image digest for local enrollment or InstantAuth.
+  paths: [image]
+  mirrors: qscs.validate
 - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
   message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing
     ones.
   paths:
   - volumeset.capacity
+migrations:
+- fromVersions: "<1.1.0"
+  assume: { localEnrollment: false, instantAuth: false }

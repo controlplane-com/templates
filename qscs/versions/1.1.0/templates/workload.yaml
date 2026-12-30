@@ -1,3 +1,4 @@
+{{- include "qscs.validate" . -}}
 kind: workload
 name: {{ include "qscs.name" . }}
 description: QSCS edge cache nodes — HTTP :8080, peer replication :4443, node join :4444
@@ -39,8 +40,18 @@ spec:
           value: {{ ternary "0" "1" .Values.browserNavigation | quote }}
         - name: QSCS_CORS_ALLOWED_ORIGINS
           value: {{ .Values.corsAllowedOrigins | toJson | quote }}
+        {{- if .Values.localEnrollment }}
+        - name: QSCS_LOCAL_ENROLLMENT
+          value: "true"
+        - name: QSCS_DISABLE_INVENTORY
+          value: "1"
+        {{- end }}
+        {{- if .Values.instantAuth }}
+        - name: QSCS_INSTANT_AUTH
+          value: "true"
+        {{- end }}
         - name: QSCS_DISABLE_TELEMETRY
-          value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}
+          value: {{ ternary "1" "0" (or .Values.localEnrollment (not .Values.telemetryEnabled)) | quote }}
         {{- if .Values.metrics.enabled }}
         - name: QSCS_METRICS_LISTEN
           value: "0.0.0.0:9464"
@@ -123,4 +134,3 @@ spec:
       inboundAllowType: workload-list
       inboundAllowWorkload:
         - //gvc/{{ .Values.global.cpln.gvc }}/workload/{{ include "qscs.name" . }}
-{{- include "qscs.validate" . }}

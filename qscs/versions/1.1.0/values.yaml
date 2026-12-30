@@ -1,5 +1,5 @@
 # ─── Image and resources ──────────────────────────────────────────────────────
-image: docker.io/spooksystems/qscs:4.3.48@sha256:b8202a3698151e7fe25d345dbb48eebdcee6c8f206cf89f72cdd32493023416b
+image: docker.io/spooksystems/qscs:4.3.64@sha256:8488c5508e6d3b26208fe6afd09922ff7f89ec38d07c63396aeffaa5cab15053
 resources:
   cpu: 500m # per node
   memory: 512Mi # per node; size for response sizes and cached state
@@ -15,9 +15,11 @@ initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first 
 additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
 
 # ─── Behavior ─────────────────────────────────────────────────────────────────
+localEnrollment: false # choose at install. true = no Spook Systems connection, inventory, telemetry or claim
+instantAuth: false # choose at install. true = require reader sign-in for the whole origin
 browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages)
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
-telemetryEnabled: true # false = send no operational telemetry to Spook Systems
+telemetryEnabled: true # hosted enrollment only. false = stop operational reports to Spook Systems
 metrics:
   enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
 

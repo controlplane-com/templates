@@ -44,3 +44,7 @@
 ## 1.3.1 (2026-12-28, work item 5729)
 
 Image-only patch from 1.3.0: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1). No value or template changes; upgrades in place.
+
+## 1.3.2 (2026-12-29, work item 6103)
+
+Image-only patch from 1.3.1: backup image `postgres-backup 18.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.

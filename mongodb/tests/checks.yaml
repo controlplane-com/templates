@@ -67,7 +67,8 @@ checks:
     since: 1.6.0
     description: >-
       The server runs MongoDB 8.3.18. A fresh install starts at FCV 8.3. After an upgrade from an 8.2 version
-      the FCV is still 8.2, and the README's setFeatureCompatibilityVersion step raises it to 8.3. Not on
+      the FCV is still 8.2, and the README's setFeatureCompatibilityVersion step raises it to 8.3; an upgrade from
+      1.6.x starts and stays at 8.3. Not on
       upgrades from 1.1.x or older, which start on a new, empty volume (the 1.2.0 rename).
     scenarios: "^(install |upgrade 1\\.[2-9]\\.)"
     exec:
@@ -89,6 +90,8 @@ checks:
             marker.insertOne({raisedFrom: before});
             const r = db.adminCommand({setFeatureCompatibilityVersion: '8.3', confirm: true});
             ok = r.ok === 1;
+          } else if ('{installed_version}'.startsWith('1.6.')) {
+            ok = before === '8.3' && marker.countDocuments() === 0;
           } else {
             ok = before === '8.3' && marker.countDocuments({raisedFrom: '8.2'}) >= 1;
           }

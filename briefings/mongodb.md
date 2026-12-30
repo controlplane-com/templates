@@ -59,3 +59,7 @@ evolving schema where a single instance is enough.
 - **Upgrade from 1.5.0 is manual for the FCV.** `helm upgrade` restarts on 8.3.18 with FCV still 8.2 (proven: upgrading back to 1.5.0 then works). The user raises FCV to 8.3 with `setFeatureCompatibilityVersion` (README "Upgrading from 1.5.0"); after that 1.5.0 exits with code 62 on the data and upgrading to 1.6.0 again recovers it (proven). A fresh 1.6.0 install starts at FCV 8.3. A future 9.0 chart requires FCV 8.3.
 - E2E: baseline `1.6.0`, check `server-version-and-fcv` (fresh: 8.3.18 + FCV 8.3; upgrade: FCV 8.2, then the README step raises it to 8.3).
 - **`backup.schedule` is quoted (#5588).** Through 1.5.0 it rendered unquoted, so a schedule starting with `*` (`*/5 * * * *`) failed at render with a YAML error; 1.6.0 renders it quoted.
+
+## 1.6.1 (2026-12-29, work item 6103)
+
+Image-only patch from 1.6.0: backup image `mongo-backup 8.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.

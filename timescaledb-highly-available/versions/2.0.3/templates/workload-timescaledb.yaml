@@ -1,0 +1,147 @@
+kind: workload
+name: {{ include "tsdb-ha.name" . }}
+description: TimescaleDB Highly Available
+tags:
+  {{- include "tsdb-ha.tags" . | nindent 4 }}
+spec:
+  type: stateful
+  containers:
+    - name: patroni-timescaledb
+      command: "/bin/bash"
+      args:
+        - "/patroni/start.sh"
+      minCpu: {{ .Values.resources.minCpu | quote }}
+      minMemory: {{ .Values.resources.minMemory | quote }}
+      cpu: {{ .Values.resources.maxCpu | quote }}
+      memory: {{ .Values.resources.maxMemory | quote }}
+      env:
+        - name: PGDATA
+          value: /home/postgres/pgdata/data
+        - name: PGUSER
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
+        - name: PGPASSWORD
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
+        - name: APP_DATABASE
+          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.database
+      image: {{ .Values.image }}
+      inheritEnv: false
+      ports:
+        - number: 8008
+          protocol: tcp
+        - number: 5432
+          protocol: tcp
+      volumes:
+        - path: /home/postgres/pgdata
+          recoveryPolicy: retain
+          uri: cpln://volumeset/{{ include "tsdb-ha.volume.name" . }}
+        - path: /patroni/start.sh
+          uri: cpln://secret/{{ include "tsdb-ha.secretStartup.name" . }}.payload
+      lifecycle:
+        preStop:
+          exec:
+            command:
+              - /bin/bash
+              - -c
+              - |
+                set -uo pipefail
+                ROLE=$(curl -fs --max-time 2 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null || echo "")
+                if [ "$ROLE" = "master" ] || [ "$ROLE" = "primary" ]; then
+                  # POST /switchover is an unsafe endpoint: Patroni answers 401 without the REST
+                  # credentials (user `patroni`, the credentials secret's password). They go to
+                  # curl on stdin (-K -), never on its command line, escaped for curl's
+                  # quoted-string syntax.
+                  PW_ESC=$(printf '%s' "${PGPASSWORD:-}" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                  printf 'user = "patroni:%s"\n' "${PW_ESC}" \
+                    | curl -fs -K - --max-time 10 -X POST http://localhost:8008/switchover -H 'Content-Type: application/json' -d "{\"leader\":\"${HOSTNAME}\"}" || true
+                  for i in $(seq 1 20); do
+                    R=$(curl -fs --max-time 1 http://localhost:8008/patroni | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role",""))' 2>/dev/null)
+                    [ "$R" = "replica" ] && break
+                    sleep 1
+                  done
+                fi
+      livenessProbe:
+        httpGet:
+          path: /liveness
+          port: 8008
+          scheme: HTTP
+        initialDelaySeconds: 60
+        successThreshold: 1
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 6
+      readinessProbe:
+        httpGet:
+          path: /readiness
+          port: 8008
+          scheme: HTTP
+        initialDelaySeconds: 10
+        successThreshold: 1
+        periodSeconds: 5
+        timeoutSeconds: 3
+        failureThreshold: 3
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "tsdb-ha.identity.name" . }}
+  defaultOptions:
+    autoscaling:
+      keda:
+        cooldownPeriod: 1
+        initialCooldownPeriod: 1
+        pollingInterval: 1
+        triggers: []
+      maxConcurrency: 0
+      maxScale: {{ .Values.replicas }}
+      metric: disabled
+      minScale: {{ .Values.replicas }}
+      scaleToZeroDelay: 300
+      target: 100
+    capacityAI: false
+    debug: false
+    multiZone:
+      enabled: {{ .Values.multiZone }}
+    suspend: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      {{- if or .Values.proxy.enabled .Values.pgbouncer.enabled }}
+      {{- /*
+        Clients reach the cluster through HAProxy or PgBouncer, which internal_access
+        governs, so the members admit ONLY this release's own workloads
+        (tsdb-ha.patroniAllowLinks). The firewall is per workload, not per port, so
+        this also closes the Patroni REST API on 8008.
+      */}}
+      inboundAllowType: workload-list
+      inboundAllowWorkload:
+        {{- range (include "tsdb-ha.patroniAllowLinks" . | fromJsonArray) }}
+        - {{ . }}
+        {{- end }}
+      {{- else }}
+      {{- /*
+        No HAProxy and no PgBouncer: clients connect to the members directly, so the
+        members are the entry point and keep internal_access (postgres-multi-location
+        3.0.0 shape). Unsafe REST calls still need the Patroni REST credentials, and
+        etcd stays locked to its members and this workload. Under workload-list the
+        chart adds its own workloads, since the list also governs replication and
+        member-to-member REST.
+      */}}
+      inboundAllowType: {{ .Values.internal_access.type }}
+      {{- if eq .Values.internal_access.type "workload-list" }}
+      inboundAllowWorkload:
+        {{- range (concat (include "tsdb-ha.patroniAllowLinks" . | fromJsonArray) (.Values.internal_access.workloads | default list) | uniq | sortAlpha) }}
+        - {{ . }}
+        {{- end }}
+      {{- else if .Values.internal_access.workloads }}
+      inboundAllowWorkload: {{ .Values.internal_access.workloads | toYaml | nindent 8 }}
+      {{- end }}
+      {{- end }}
+  loadBalancer:
+    direct:
+      enabled: false
+      ports: []
+    replicaDirect: true
+  securityOptions:
+    filesystemGroupId: 1000
+  supportDynamicTags: false

@@ -1,0 +1,16 @@
+{{- include "pg.validate" . -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") (not .Values.backup.volume.existingVolumeset) }}
+kind: volumeset
+name: {{ include "postgres.dumps.volume.name" . }}
+gvc: {{ .Values.global.cpln.gvc }}
+description: Postgres backup dumps
+tags:
+  {{- include "pg.tags" . | nindent 4 }}
+  {{- if .Values.backup.volume.keepOnUninstall }}
+    helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  fileSystemType: shared
+  initialCapacity: {{ .Values.backup.volume.capacity | int }}
+  performanceClass: shared
+{{- end }}

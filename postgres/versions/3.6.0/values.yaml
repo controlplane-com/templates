@@ -6,6 +6,10 @@ resources:
   maxCpu: 500m
   maxMemory: 256Mi
 
+# Capacity AI sizes the Postgres workload from its usage, between resources.minCpu / minMemory (the floor)
+# and maxCpu / maxMemory. Some locations restart the database to apply a new size.
+capacityAI: false
+
 config:
   # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
   # A `dictionary` secret holding exactly three keys: `username`, `password` and
@@ -43,14 +47,14 @@ pgbouncer:
 
 backup: # compatible with Postgres 17+
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.3.0 # tag 18.x = Postgres 18; 17.1.0 = Postgres 17, without verified backups or cleanup
+  image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.4.0 # tag 18.x = Postgres 18; 17.1.0 = Postgres 17, without verified backups or cleanup
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
     cpu: 100m
     memory: 128Mi
 
-  provider: aws # Options: aws, gcp, or minio
+  provider: aws # Options: aws, gcp, minio, or volume
 
   aws:
     bucket: my-postgres-bucket
@@ -73,10 +77,16 @@ backup: # compatible with Postgres 17+
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
 
+  volume: # Backup to a shared volume set in this GVC: no bucket and no cloud account. Needs retention.enabled: true and retention.dryRun: false.
+    capacity: 10            # size of the dump volume set in GiB (minimum is 10)
+    keepOnUninstall: true   # the dump volume set stays when the release is uninstalled; delete it yourself when done
+    existingVolumeset: ""   # mount this volume set instead of creating one, e.g. one kept from an earlier release
+
   # ─── Retention cleanup ─────────────────────────────────────────────
   # A separate job with its own credential deletes old VERIFIED backups (those with a manifest).
   # Dumps without a manifest, including those from versions before 3.5.0, are never deleted.
-  # Not available with provider gcp yet.
+  # Not available with provider gcp yet. With provider volume the backup job itself deletes them after
+  # each backup: there is no second job, and schedule and resources below are not used.
   retention:
     enabled: false
     dryRun: true           # true = only log what would be deleted; set false to delete

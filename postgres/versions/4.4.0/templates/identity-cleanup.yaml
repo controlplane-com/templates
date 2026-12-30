@@ -1,5 +1,5 @@
 {{- include "pg.validate" . -}}
-{{- if and .Values.backup.enabled .Values.backup.retention.enabled }}
+{{- if and .Values.backup.enabled .Values.backup.retention.enabled (ne .Values.backup.provider "volume") }}
 kind: identity
 name: {{ include "postgres.cleanup.identity.name" . }}
 description: Postgres backup retention cleanup identity

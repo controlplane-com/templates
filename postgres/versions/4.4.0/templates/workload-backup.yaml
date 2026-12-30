@@ -11,48 +11,30 @@ spec:
       cpu: {{ .Values.backup.resources.cpu | quote }}
       memory: {{ .Values.backup.resources.memory | quote }}
       env:
-      {{- if eq .Values.backup.provider "aws" }}
-        - name: AWS_REGION
-          value: {{ .Values.backup.aws.region | quote }}
-        - name: BACKUP_PROVIDER
-          value: aws
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.aws.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.aws.prefix | quote }}
+        {{- include "postgres.backup.providerEnv" . | nindent 8 }}
+      {{- if eq .Values.backup.provider "volume" }}
+        {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        - name: BACKUP_VOLUME_CAPACITY_GIB
+          value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        - name: RETENTION_DRY_RUN
+          value: "false"
+        - name: RETENTION_INLINE
+          value: "true"
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
       {{- end }}
-      {{- if eq .Values.backup.provider "gcp" }}
-        - name: BACKUP_PROVIDER
-          value: gcp
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.gcp.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.gcp.prefix | quote }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "minio" }}
-        - name: BACKUP_PROVIDER
-          value: minio
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.minio.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.minio.prefix | quote }}
-        - name: MINIO_ENDPOINT
-          value: {{ .Values.backup.minio.endpoint | quote }}
-        - name: MINIO_ACCESS_KEY
-          value: 'cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.accessKey'
-        - name: MINIO_SECRET_KEY
-          value: 'cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.secretKey'
-      {{- end }}
-        - name: PG_HOST
-          value: {{ include "postgres.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-        - name: PG_PASSWORD
-          value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.password'
-        - name: PG_PORT
-          value: '5432'
-        - name: PG_USER
-          value: 'cpln://secret/{{ .Values.config.credentialsSecretName }}.username'
       image: {{ .Values.backup.image }}
       inheritEnv: false
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "postgres.dumps.mounted.name" . }}'
+      {{- end }}
   defaultOptions:
     autoscaling:
       maxConcurrency: 0
@@ -69,8 +51,12 @@ spec:
     external:
       inboundAllowCIDR: []
       inboundBlockedCIDR: []
+      {{- if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
+      {{- else }}
       outboundAllowCIDR:
         - 0.0.0.0/0
+      {{- end }}
       outboundAllowHostname: []
       outboundAllowPort: []
       outboundBlockedCIDR: []

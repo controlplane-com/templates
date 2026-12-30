@@ -3,7 +3,7 @@ name: postgres
 description: Single-replica PostgreSQL 19 with persistent storage, optional pooling and backups
 
 type: application
-version: 4.3.1
+version: 4.4.0
 appVersion: "19"
 
 dependencies:

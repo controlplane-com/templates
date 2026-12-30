@@ -53,7 +53,7 @@ spec:
       maxConcurrency: 0
       scaleToZeroDelay: 300
       target: 95
-    capacityAI: false
+    capacityAI: {{ .Values.capacityAI }}
     timeoutSeconds: 5
   rolloutOptions:
     {{- /*

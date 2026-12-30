@@ -233,4 +233,4 @@ checks:
       script: |
         dpkg-query -W libbrotli1
     expect:
-      stdout: "^libbrotli1\\s+1\\.0\\.9-2ubuntu0\\.1$"
+      stdout: "^libbrotli1(:amd64)?\\s+1\\.0\\.9-2ubuntu0\\.1$"

@@ -1,0 +1,44 @@
+# mongodb-cluster 2.1.3 — the default install: three members in one location (the smallest shape that
+# survives losing a member), HAProxy in front, credentials and keyfile in prerequisite secrets, default sizes.
+# The password contains ' and @: the startup script must pass it to createUser intact and percent-encode it
+# in its mongodb:// URIs (work item 6026; 2.1.2 splices it into JavaScript and URIs as text).
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  mongopw: hex
+  keyfile: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.mongopw}'@x"
+      database: e2e
+  keyfile:
+    type: opaque
+    payload: "{gen.keyfile}"
+
+vars:
+  mongo_user: e2e
+  mongo_password: "{gen.mongopw}'@x"
+  mongo_password_uri: "{gen.mongopw}'%40x"   # the password as it goes in a mongodb:// URI (@ encoded)
+  mongo_db: e2e
+  members: "3"
+
+values:
+  locations:
+    - name: aws-us-east-1
+      replicas: 3
+  mongodb:
+    credentialsSecretName: "{secrets.creds.name}"
+    keyfileSecretName: "{secrets.keyfile.name}"
+
+# 2.0.0 is the only earlier version that deploys into an existing GVC; 1.x creates its own and is refused
+# by design (install 2.x as a new release and restore, as the README says).
+upgradeFrom:
+  - version: 2.1.2
+  - version: 2.1.1
+  - version: 2.1.0
+  - version: 2.0.0

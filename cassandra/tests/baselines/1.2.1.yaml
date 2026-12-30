@@ -1,0 +1,39 @@
+# cassandra 1.2.1 — the default topology: three nodes in one location, credentials in the prerequisite
+# dictionary secret. Memory is halved from the 4Gi default (heap 1G, the chart's ~50% rule), which runs
+# the e2e load comfortably. Backups are off: they need a bucket and cloud account the CI org lacks.
+# The keyspace starts with a digit and both passwords contain a single quote: the first-boot CQL must quote
+# and escape them (work item 6026; 1.2.0 fails CREATE KEYSPACE on this keyspace).
+locations: [aws-us-east-1]
+timeoutSeconds: 1500
+
+generated:
+  superpw: hex
+  apppw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      superuserPassword: "{gen.superpw}'Q"
+      username: e2e
+      password: "{gen.apppw}'q"
+      keyspace: 9ks_e2e
+
+vars:
+  cass_workload: "{release}-cassandra"
+  cass_replicas: "3"
+  app_user: e2e
+  app_password: "{gen.apppw}'q"
+  app_keyspace: 9ks_e2e
+  superuser_password: "{gen.superpw}'Q"
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+  replicas: 3
+  memory: 2Gi
+  jvmHeapSize: 1G
+
+upgradeFrom:
+  - version: 1.2.0
+  - version: 1.1.2
+  - version: 1.1.1

@@ -3,6 +3,9 @@
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
 # (cass_workload, cass_replicas, app_user, app_password, app_keyspace, superuser_password).
 #
+# Passwords may contain a single quote, so scripts read them through a quoted heredoc and pass "$APP_PW" /
+# "$SU_PW"; the keyspace may start with a digit, so CQL names it as a quoted identifier.
+#
 # Checks run in replica 0, the node that runs the first-boot bootstrap (keyspace, role, grants).
 # Backups need a bucket and a cloud account, which the CI org does not have; they are proven in the
 # test round instead.
@@ -22,7 +25,11 @@ checks:
       container: cassandra
       shell: bash
       script: |
-        out=$(cqlsh 127.0.0.1 9042 -u '{app_user}' -p '{app_password}' --no-color \
+        APP_PW=$(cat <<'PW'
+        {app_password}
+        PW
+        )
+        out=$(cqlsh 127.0.0.1 9042 -u '{app_user}' -p "$APP_PW" --no-color \
           -e "SELECT keyspace_name FROM system_schema.keyspaces WHERE keyspace_name = '{app_keyspace}';" 2>&1)
         if printf '%s\n' "$out" | grep -qE '^[[:space:]]*{app_keyspace}[[:space:]]*$'; then
           echo "KEYSPACE_VISIBLE {app_keyspace}"
@@ -51,7 +58,11 @@ checks:
       container: cassandra
       shell: bash
       script: |
-        un=$(nodetool -u cassandra -pw '{superuser_password}' status 2>&1 | grep -c '^UN')
+        SU_PW=$(cat <<'PW'
+        {superuser_password}
+        PW
+        )
+        un=$(nodetool -u cassandra -pw "$SU_PW" status 2>&1 | grep -c '^UN')
         echo "UP_NORMAL=$un of {cass_replicas}"
         [ "$un" -eq {cass_replicas} ] && echo "RING_COMPLETE"
         nodetool status 2>&1 | grep -q 'Authentication failed' && echo "UNAUTHENTICATED_REFUSED"
@@ -68,11 +79,15 @@ checks:
       container: cassandra
       shell: bash
       script: |
+        APP_PW=$(cat <<'PW'
+        {app_password}
+        PW
+        )
         M="e2e-$(date +%s%N)"
-        cqlsh 127.0.0.1 9042 -u '{app_user}' -p '{app_password}' --no-color -e "
-          CREATE TABLE IF NOT EXISTS {app_keyspace}.e2e (version text, marker text, PRIMARY KEY (version, marker));
-          INSERT INTO {app_keyspace}.e2e (version, marker) VALUES ('{version}', '$M');
-          SELECT marker FROM {app_keyspace}.e2e WHERE version = '{version}' AND marker = '$M';" 2>&1 \
+        cqlsh 127.0.0.1 9042 -u '{app_user}' -p "$APP_PW" --no-color -e "
+          CREATE TABLE IF NOT EXISTS \"{app_keyspace}\".e2e (version text, marker text, PRIMARY KEY (version, marker));
+          INSERT INTO \"{app_keyspace}\".e2e (version, marker) VALUES ('{version}', '$M');
+          SELECT marker FROM \"{app_keyspace}\".e2e WHERE version = '{version}' AND marker = '$M';" 2>&1 \
           | grep -E "^[[:space:]]*$M[[:space:]]*$" | sed 's/^[[:space:]]*/READ /'
     expect:
       stdout: "^READ e2e-"
@@ -110,7 +125,11 @@ checks:
       shell: bash
       script: |
         # The configured superuser password, or the default one if a 1.1.1 bootstrap never set it.
-        su() { for pw in '{superuser_password}' cassandra; do
+        SU_PW=$(cat <<'PW'
+        {superuser_password}
+        PW
+        )
+        su() { for pw in "$SU_PW" cassandra; do
             out=$(cqlsh 127.0.0.1 9042 -u cassandra -p "$pw" --no-color -e "$1" 2>&1) && { printf '%s\n' "$out"; return 0; }
           done; printf '%s\n' "$out" | grep -iE 'error' | head -2; return 1; }
         su "CREATE KEYSPACE IF NOT EXISTS e2e_persist WITH replication = {'class': 'SimpleStrategy', 'replication_factor': {cass_replicas}};
@@ -123,3 +142,30 @@ checks:
       stdout: "^PERSISTED$"
     retries: 6
     retryDelaySeconds: 20
+
+  - id: digit-first-keyspace-granted
+    description: >-
+      The application keyspace starts with a digit (9ks_e2e in the baseline) and the first-boot bootstrap
+      created it and granted the application role every permission on it. Through 1.2.0 the keyspace went
+      into CREATE KEYSPACE and GRANT unquoted, so this keyspace failed the bootstrap and never existed.
+    issue: "#6026"
+    since: 1.2.1
+    scenarios: "^install "
+    exec:
+      workload: "{cass_workload}"
+      replica: "{cass_workload}-0"
+      container: cassandra
+      shell: bash
+      script: |
+        SU_PW=$(cat <<'PW'
+        {superuser_password}
+        PW
+        )
+        out=$(cqlsh 127.0.0.1 9042 -u cassandra -p "$SU_PW" --no-color \
+          -e "LIST ALL PERMISSIONS OF '{app_user}';" 2>&1)
+        printf '%s\n' "$out" | grep -E "<keyspace {app_keyspace}>" | grep -q "MODIFY" && echo "GRANTED <keyspace {app_keyspace}>"
+        printf '%s\n' "$out" | grep -iE 'error' | head -2
+    expect:
+      stdout: "^GRANTED <keyspace [0-9][a-z0-9_]*>$"
+    retries: 4
+    retryDelaySeconds: 15

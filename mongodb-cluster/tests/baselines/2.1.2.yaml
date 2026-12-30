@@ -21,6 +21,7 @@ secrets:
 vars:
   mongo_user: e2e
   mongo_password: "{gen.mongopw}"
+  mongo_password_uri: "{gen.mongopw}"   # the password as it goes in a mongodb:// URI
   mongo_db: e2e
   members: "3"
 

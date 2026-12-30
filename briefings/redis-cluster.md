@@ -2,6 +2,10 @@
 
 **What it is.** A Redis Cluster (sharded, with replicas) on persistent volumes, with optional backups.
 Distinct from the `redis` template, which is a primary/replica set with Sentinel.
+Since 1.9.0 the default image is **`redis:8.12.2`** (was `redis:7.2`). Redis 8 is tri-licensed **RSALv2 / SSPLv1 /
+AGPLv3** (the user picks one); the AGPLv3 option makes it free, OSI-licensed software, which our license rule
+accepts (free to self-host, no registration, nothing feature-gated). Redis 7.2 was the last BSD-3 release, so
+this is a license change for users who care; Valkey (BSD-3) stays one knob away.
 Since 1.6.0 it runs **Redis (default) or Valkey** — one `engine` knob, chosen at install.
 Since 1.7.0 the password can come from a **user-created dictionary secret** (`redis.auth.fromSecret`,
 recommended) as well as the inline `redis.password` (unchanged, stored in the release). Parity with `redis`. Valkey is the
@@ -29,7 +33,7 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 |---|---|---|
 | `engine` | `redis` | `redis` \| `valkey`; picks which image knob is read. **1.6.0+** |
 | `valkeyImage` | `valkey/valkey:8.1.9` | used for every node when `engine: valkey`, at which point `image` is ignored entirely |
-| `image` | `docker.io/redis:7.2` | used only when `engine: redis` |
+| `image` | `docker.io/redis:8.12.2` | used only when `engine: redis`; `docker.io/redis:7.2` through 1.8.2 |
 | `replicas` | `6` | **minimum 6** — three shards each with one replica |
 | `port` | `6379` | |
 | `cpu` / `memory` | `200m` / `250Mi` | per node; the default is small for a cache |
@@ -71,7 +75,7 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 - **Not interchangeable with the `redis` template.** That one is primary/replica with Sentinel and a single
   write endpoint; this one shards the keyspace. Migrating between them is a data migration, not a values
   change.
-- **The engine is an install-time choice.** It is now TESTED, not merely asserted: on the pinned `redis:7.2` default a live switch to Valkey carried all 48 keys across and the cluster re-formed from `nodes.conf`. Still documented unsupported, because that only holds while `image` is untouched — on `redis:8` the node hits `Can't handle RDB format version 15` and exits. **The failure is nearly invisible: the start script discards server output, so `cpln logs` returns zero lines and the deployment message is empty.** That diagnosability gap is the real hazard, not the format mismatch.
+- **The engine is an install-time choice.** On `redis:7.2` (1.8.2 and older) a live switch to Valkey carried all 48 keys across; from 1.9.0 the default `redis:8.12.2` writes RDB 17 and a Valkey 8.1.9 node exits with `Can't handle RDB format version 17` (measured locally 2026-12-30). **The failure is nearly invisible: the start script discards server output, so `cpln logs` returns zero lines and the deployment message is empty.**
 - **The block is asymmetric, and both directions are UNTESTED on-platform.** The sibling `redis` build
   measured valkey→redis loading cleanly (a Valkey-written AOF read by `redis:8`), and redis→valkey failing.
   Neither direction has been exercised on Control Plane, and this chart adds cluster state (`nodes.conf`,
@@ -87,7 +91,7 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
   upstream *default* that a future major could flip, which is why `valkeyImage` is pinned to an exact tag —
   re-run the symlink and bash probes before bumping it.
 - **The marketplace card shows the Redis version even for a Valkey install.** `appVersion` is a chart
-  constant (`"7.2"`) and cannot follow a values knob.
+  constant (`"8.12.2"` from 1.9.0) and cannot follow a values knob.
 - **The default `250Mi` per node is a floor, not a recommendation.** A cache sized at the default will start
   evicting almost immediately under real load.
 - **`POD_NAME` is injected by the platform**, equal to the replica name (measured: `POD_NAME=test-rcv-redis-cluster-0`), despite `inheritEnv: false` and it being undocumented. `scripts/redis-start.sh` derives its ordinal from it, so the cluster forms only because of this undocumented behaviour. `CPLN_NAME`, `CPLN_MAIN` and `KUBERNETES_*` are injected too.
@@ -113,3 +117,15 @@ client can speak the Redis Cluster protocol and follow `MOVED`/`ASK` redirects.
 ## 1.8.2 (2026-12-29, work item 6103)
 
 Image-only patch from 1.8.1: backup image `redis-backup 1.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.
+
+## 1.9.0 (2026-12-30) — Redis 8.12.2
+
+- **What changed:** `image` `docker.io/redis:7.2` → `docker.io/redis:8.12.2` (newest Redis 8 GA, a security release), `appVersion` `8.12.2`. No values key added, removed or renamed; `valkeyImage` unchanged (`valkey/valkey:8.1.9`, 8.1 still maintained).
+- **Why minor, not major:** no key changes and the upgrade rolls in place with no user action (precedent: `redis` 3.5.0 moved 7.4 → 8 as a minor). The one-way data format and the BSD-3 → tri-license change are README upgrade notes.
+- **Redis 8.12 refuses to start a cluster node without TLS on the bus** (`*** FATAL CONFIG FILE ERROR`: `cluster-bus-port-protected-mode is enabled but tls-cluster is disabled`), a default not in the 8.12 release notes (8.10.5 defaults it off with a warning). Found live: the first node restarted onto 8.12.2 crash-looped with zero log lines and the OrderedReady roll held on it. `scripts/redis-start.sh` now appends `cluster-bus-port-protected-mode no` **only when the server binary contains the directive** (`grep -qF` on `$(command -v redis-server)`: 7.2/7.4/Valkey 8.1.9 no, 8.10.5/8.12.2 yes), because Redis 7.x and Valkey refuse an unknown directive. The bus was never authenticated without TLS; README Important Notes now says a password protects clients only and `internalAccess` is what limits who can join. TLS on the bus is a possible follow-up.
+- **Live 1.8.2 → 1.9.0 (2026-12-30, test-gvc-3):** 1151 keys of five types, background writer. After the fix every node rolled one at a time (~2 min each), each master restart failed over to its replica that was already on 8.12.2, so no 7.2 replica ever needed a full sync from an 8 master. All 6 on 8.12.2, links up, `cluster_state:ok`, 1000/1000 strings, 50/50 hashes/lists/zsets, TTL still counting. Writer failures were only connections to a restarting node's name (the pre-existing ~2 min window above) plus 5 `CLUSTERDOWN` replies within one second at a failover. drift-diff clean; no-op #2 all `Unchanged`. A SIGSTOP'd master was failed over in <17 s after the upgrade and rejoined as a replica.
+- **Mixed-version trap (local Docker):** a 7.2/7.4 replica that needs a FULL sync from an 8.12 master flushes its data and loops on `Can't handle RDB format version 17` until it restarts on 8; a partial resync works. The roll order above avoids it; a hand-made topology could still hit it briefly.
+- **Rollback is not a way back:** once a node rewrote its AOF under 8.12, 7.2 refuses it (RDB 17). Snapshot first.
+- **Modules not loaded:** the image's JSON/Search/TimeSeries/Bloom load only via its entrypoint, which the start script bypasses; `JSON.SET` → `ERR unknown command` live. README says so.
+- **E2E:** baseline `1.9.0.yaml` (`upgradeFrom` 1.8.2, 1.4.3 with `values: new`); new check `redis-8-every-node` (6/6 on 8.12.2, 3/3 replica links up, each replica's key count equals its master's).
+

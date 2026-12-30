@@ -50,6 +50,8 @@ Self-hosted Supabase — a PostgreSQL backend-as-a-service with built-in authent
      --entry database=postgres
    ```
 
+   Use a password of letters, digits, `-` and `_` (the hex value above qualifies). The services put it in `postgresql://` connection URLs, and the Supabase Postgres image's own setup script writes it into SQL inside single quotes, so a character that means something there (`'`, `@`, `/`, `?`, `#`, `%`) can break the install.
+
 3. **Studio password** (`studio.passwordSecretName`, required while `studio.enabled: true`) — an **opaque** secret (encoding `plain`) holding only the dashboard password, on a single line. Kong enforces it as HTTP basic auth in front of the dashboard, so it is the only thing standing between the internet and full database control once `kong.publicAccess.enabled: true`:
 
    ```bash

@@ -1,0 +1,58 @@
+# keycloak 3.4.1 — the default install: two Keycloak replicas (an Infinispan cluster) on the bundled
+# postgres-highly-available database (three Patroni members, three etcd members, HAProxy), one location,
+# at the chart's default sizes. The admin and database credentials are prerequisite secrets CI creates.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200
+
+generated:
+  adminpw: hex
+  pgpw: hex
+
+secrets:
+  admin:
+    type: dictionary
+    entries:
+      username: e2e-admin
+      password: "{gen.adminpw}"
+  db:
+    type: dictionary
+    entries:
+      username: keycloak
+      password: "{gen.pgpw}"
+      database: keycloak
+
+vars:
+  admin_user: e2e-admin
+  admin_password: "{gen.adminpw}"
+  pg_user: keycloak
+  pg_password: "{gen.pgpw}"
+  pg_db: keycloak
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  postgresHA:
+    config:
+      credentialsSecretName: "{secrets.db.name}"
+
+# Single-instance PostgreSQL (the opt-in mode, PostgreSQL 19; postgres 4.2.0 since 3.1.0): one more fresh install. It also sets
+# hostname (3.0.0), so the custom-issuer path is proven without a third install; sso.example.com never
+# has to resolve, since the check reads the issuer from the internal address.
+variants:
+  - name: single
+    values:
+      hostname: https://sso.example.com
+      postgresHA:
+        enabled: false
+      postgres:
+        enabled: true
+        config:
+          credentialsSecretName: "{secrets.db.name}"
+    timeoutSeconds: 900
+
+# 3.3.0 is the previous version (same values; Keycloak 26.8.2 → 26.8.4, CVE-2026-127227). 3.1.0 is still run by
+# releases that never took 3.2.0/3.3.0. realm-survives-upgrade proves their data carried over.
+upgradeFrom:
+  - version: 3.4.0
+  - version: 3.3.0
+  - version: 3.1.0

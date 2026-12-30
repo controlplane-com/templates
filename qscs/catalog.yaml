@@ -7,11 +7,10 @@ category: networking
 topology: distributed
 
 summary: >-
-  QSCS by Spook Systems is a self-hosted CDN that replicates cached HTTP responses across GVC locations.
-  Nodes can serve unexpired responses during an origin outage. Local enrollment requires no connection
-  to Spook Systems. Telemetry is on by default and can be disabled. It sends deployment inventory for
-  local clusters and operational reports for hosted enrollment. Optional InstantAuth protects the site
-  with a sign-in page.
+  QSCS by Spook Systems is a self-hosted State Delivery Network that extends CDN caching across GVC locations.
+  Nodes replicate eligible HTTP responses and can serve them during origin outages. New clusters enroll locally
+  without a connection to Spook Systems. Optional InstantAuth protects the site with a sign-in page.
+  Telemetry is on by default, includes visitor IP addresses and request paths before linking, and can be disabled.
   QSCS is proprietary and free for development and testing with no per-node license limit.
   Production use requires an Enterprise license from Spook Systems.
 

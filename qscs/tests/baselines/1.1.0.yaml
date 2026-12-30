@@ -1,5 +1,5 @@
-# qscs 1.1.0 — two locations, hosted enrollment and a public origin.
-# Leave localEnrollment and instantAuth at their defaults on install and upgrade.
+# qscs 1.1.0 — fresh installs use local enrollment. Preserve the hosted
+# authority when upgrading from 1.0.x, just as the wizard migration does.
 locations: [aws-us-east-1, aws-us-east-2]
 timeoutSeconds: 900
 values:
@@ -9,5 +9,14 @@ values:
   volumeset:
     snapshots:
       createFinalSnapshot: false
+variants:
+  - name: offline
+    values:
+      telemetryEnabled: false
+      instantAuth: true
+      metrics:
+        enabled: true
 upgradeFrom:
   - version: 1.0.1
+    set:
+      localEnrollment: false

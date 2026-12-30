@@ -32,7 +32,7 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{/* Validation */}}
 
 {{- define "qscs.validate" -}}
-{{/* Upgrades reusing 1.0.x values can omit both opt-in flags. Reject quoted booleans such as "false". */}}
+{{/* Upgrades reusing 1.0.x values can omit the enrollment and InstantAuth keys. Reject quoted booleans. */}}
 {{- range $key := list "localEnrollment" "instantAuth" "browserNavigation" "telemetryEnabled" -}}
 {{- if and (hasKey $.Values $key) (not (kindIs "bool" (get $.Values $key))) -}}
 {{- fail (printf "qscs: %s must be true or false" $key) -}}
@@ -41,16 +41,26 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- if gt (len .Values.additionalNodes) 199 -}}
 {{- fail "qscs: a cluster supports one initial node and up to 199 additional nodes" -}}
 {{- end -}}
+{{- if and (hasKey .Values "additionalOrigins") (not (kindIs "slice" .Values.additionalOrigins)) -}}
+{{- fail "qscs: additionalOrigins must be a list" -}}
+{{- end -}}
+{{- if or .Values.additionalOrigins .Values.originRoutes .Values.fallbackReplica -}}
+{{- if or (not .Values.localEnrollment) .Values.instantAuth .Values.identityGate .Values.customerDirectoryZone -}}
+{{- fail "qscs: startup routing and additional origins require fresh local enrollment without identity gates or directory zones" -}}
+{{- end -}}
+{{- end -}}
+{{- $advanced := or .Values.identityGate .Values.enableMgmtApi (include "qscs.deliveryEnv" . | trim) -}}
 {{/* An older image could silently ignore the requested enrollment or sign-in policy. Allow mirrors of the pinned digest. */}}
-{{- if and (or .Values.localEnrollment .Values.instantAuth) (not (hasSuffix "@sha256:8488c5508e6d3b26208fe6afd09922ff7f89ec38d07c63396aeffaa5cab15053" (.Values.image | toString))) -}}
-{{- fail "qscs: use the chart's pinned image digest for local enrollment or InstantAuth" -}}
+{{- if and (or .Values.localEnrollment .Values.instantAuth $advanced) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
+{{- fail "qscs: use the chart's pinned image digest for local enrollment, identity or delivery options" -}}
 {{- end -}}
 {{- if gt (len .Release.Name) 44 -}}
 {{- fail "qscs: the release name must be at most 44 characters" -}}
 {{- end -}}
-{{- $authority := "(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?" -}}
-{{- if not (regexMatch (printf "^(https?://%s/?|%s)$" $authority $authority) (.Values.origin | toString)) -}}
-{{- fail "qscs: origin must be an http(s) URL or a bare hostname/IP with an optional port, without credentials, path, query or fragment — e.g. https://origin.example.com or 203.0.113.110:80" -}}
+{{- include "qscs.checkAddress" .Values.origin -}}
+{{- with .Values.upstream -}}
+{{- if contains "/" . }}{{ fail "qscs: upstream must be a host with optional port" }}{{ end -}}
+{{- include "qscs.checkAddress" . -}}
 {{- end -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (.Values.initialLocation | toString)) -}}
 {{- fail "qscs: initialLocation is required — the name of a location of the GVC, e.g. aws-us-east-1" -}}

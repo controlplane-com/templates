@@ -1,6 +1,6 @@
 ## Ollama
 
-Deploys [Ollama](https://github.com/ollama/ollama) as a stateful workload with [Open WebUI](https://github.com/open-webui/open-webui) as a sidecar chat interface. Open WebUI starts with the admin account from a secret you create first and with self-service sign-up off, so the public endpoint is safe from the first second. The template does not download a model: pull the one you want once after install (see Important Notes).
+Deploys [Ollama](https://github.com/ollama/ollama) as a stateful workload with [Open WebUI](https://github.com/open-webui/open-webui) as a sidecar chat interface. Open WebUI starts with the admin account from a secret you create first and with self-service sign-up off, so the public endpoint is safe from the first second. At startup the ollama container downloads `defaultModel` if it is not on the volume yet.
 
 ### Architecture
 

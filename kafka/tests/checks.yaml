@@ -22,7 +22,7 @@ checks:
         ./kafka-topics.sh --bootstrap-server $B --command-config /tmp/e2e.properties --create --if-not-exists \
           --topic e2e --partitions 3 --replication-factor 3 >/dev/null
         MSG="e2e-$(date +%s%N)"
-        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e
+        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e >/dev/null
         ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic e2e \
           --from-beginning --timeout-ms 60000 2>/dev/null | grep -qx "$MSG" && echo "CONSUMED $MSG"
     expect:
@@ -102,6 +102,7 @@ checks:
   - id: log4j-root-loglevel
     issue: "#5137"
     since: 4.2.0
+    until: 5.0.0
     description: >-
       The brokers run with KAFKA_LOG4J_ROOT_LOGLEVEL=INFO, so the official 3.x image does not also write
       root logs to server.log, which filled the container's ephemeral storage.
@@ -118,6 +119,7 @@ checks:
   - id: connect-stdout-only
     issue: "#5401"
     since: 4.4.1
+    until: 5.0.0
     description: >-
       The Kafka Connect worker runs with a root logger of INFO, stdout only, so it does not also write connect.log,
       which filled the container's ephemeral storage.
@@ -280,7 +282,7 @@ checks:
         echo "$T" | grep -qxF "mm2-offset-syncs.$A.internal" && echo "DICT-ALIAS-TOPIC"
         echo "$T" | grep -qxF "$O.e2e" && echo "OPAQUE-ALIAS-TOPIC"
         MSG="e2e-mirror-$(date +%s%N)"
-        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e
+        echo "$MSG" | ./kafka-console-producer.sh --bootstrap-server $B --producer.config /tmp/e2e.properties --topic e2e >/dev/null
         ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic "$O.e2e" \
           --from-beginning --timeout-ms 60000 2>/dev/null | grep -qxF "$MSG" && echo "MIRRORED"
         true
@@ -432,7 +434,9 @@ checks:
     description: >-
       The worker's env config provider never resolves a CPLN_ variable (the workload's Control Plane token is one) but
       still resolves other variables, and the dir provider resolves a mounted secret but not a file outside
-      /opt/kafka/secrets. Probed through the REST API's config validation, which returns resolved values.
+      /opt/kafka/secrets. Probed through the REST API's config validation of numeric fields: a placeholder left as is
+      fails with "Invalid value ${...}", a resolved one fails on its resolved value (Kafka 3.x names the value, Kafka 4.x
+      redacts it and says the resolved value failed validation).
     exec:
       workload: "{release}-connect-e2e"
       container: kafka-connect
@@ -441,19 +445,24 @@ checks:
         PW='{connect_rest_password}'; ENVP='{connect_env_provider}'; OS='{connect_secret_opaque}'; AO='{connect_alias_opaque}'
         if [ -z "$ENVP" ]; then echo "SKIP no env provider"; exit 0; fi
         H=""; [ -n "$PW" ] && H="Authorization: Basic $(printf 'e2e:%s' "$PW" | base64 | tr -d '\n')"$'\r\n'
-        BODY='{"connector.class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","name":"e2e-validate","source.cluster.alias":"${'"$ENVP"':CPLN_GVC}","target.cluster.alias":"${'"$ENVP"':KAFKA_HEAP_OPTS}"'
-        [ -n "$OS" ] && BODY="$BODY"',"topics":"${dir:/opt/kafka/config:connect-log4j.properties}","topics.exclude":"${dir:/opt/kafka/secrets:'"$OS"'}"'
+        P1='${'"$ENVP"':CPLN_GVC}'; P2='${'"$ENVP"':KAFKA_HEAP_OPTS}'
+        P3='${dir:/opt/kafka/config:connect-distributed.properties}'; P4='${dir:/opt/kafka/secrets:'"$OS"'}'
+        BODY='{"connector.class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","name":"e2e-validate","tasks.max":"'"$P1"'","replication.factor":"'"$P2"'"'
+        [ -n "$OS" ] && BODY="$BODY"',"refresh.topics.interval.seconds":"'"$P3"'","sync.topic.configs.interval.seconds":"'"$P4"'"'
         BODY="$BODY}"
         R=$( { printf 'PUT /connector-plugins/org.apache.kafka.connect.mirror.MirrorSourceConnector/config/validate HTTP/1.1\r\nHost: localhost\r\n%sContent-Type: application/json\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$H" "${#BODY}"; printf '%s' "$BODY"; } | nc 127.0.0.1 8083)
-        val() { printf '%s' "$R" | grep -o "\"value\":{\"name\":\"$1\",\"value\":\"[^\"]*\"" | sed 's/.*,"value":"//; s/"$//'; }
+        entry() { printf '%s' "$R" | sed 's/"definition"/\n/g' | grep -F "\"value\":{\"name\":\"$1\","; }
+        literal() { entry "$1" | grep -qF "Invalid value $2 for configuration $1"; }
+        resolved() { E=$(entry "$1"); [ -n "$E" ] || return 1; printf '%s' "$E" | grep -qF "Invalid value $2 " && return 1
+          printf '%s' "$E" | grep -qF "the value resolved from the config provider reference failed validation" || printf '%s' "$E" | grep -qF "Invalid value $3"; }
         # Precondition: CPLN_GVC is set in this container, so a literal below means the allowlist refused it.
         [ -n "$CPLN_GVC" ] && pre=set || pre=unset
-        v=$(val source.cluster.alias); [ "$v" = "\${$ENVP:CPLN_GVC}" ] && e1=literal || e1="not-literal"
-        v=$(val target.cluster.alias); case "$v" in -Xms*) e2=resolved;; *) e2="not-resolved";; esac
+        literal tasks.max "$P1" && e1=literal || e1="not-literal"
+        resolved replication.factor "$P2" "-Xm" && e2=resolved || e2="not-resolved"
         out="CPLN_GVC=$pre ENV_CPLN=$e1 ENV_OTHER=$e2"
         if [ -n "$OS" ]; then
-          v=$(val topics); [ "$v" = '${dir:/opt/kafka/config:connect-log4j.properties}' ] && d1=literal || d1="not-literal"
-          v=$(val topics.exclude); [ "$v" = "$AO" ] && d2=resolved || d2="not-resolved"
+          literal refresh.topics.interval.seconds "$P3" && d1=literal || d1="not-literal"
+          resolved sync.topic.configs.interval.seconds "$P4" "$AO" && d2=resolved || d2="not-resolved"
           out="$out DIR_OUTSIDE=$d1 DIR_SECRET=$d2"
         fi
         echo "$out"
@@ -623,3 +632,119 @@ checks:
         echo "example-existing=$(echo "$R3" | grep -c 'WARNING: published example password in .*client-admin-password')/$(echo "$R3" | grep -c '^STARTED$')"
     expect:
       stdout: '\Areal=1/0\nexample-new=1/0/0\nexample-existing=1/1\s*\Z'
+
+  # ─── 6.0.0: Kafka 4.4 ───────────────────────────────────────────────────────────────────────────────────────────
+  - id: data-survives-upgrade
+    description: >-
+      A message written on the version a scenario installed first is still in its topic, alongside one written on the
+      version running now (on a fresh install both are the same version).
+    exec:
+      workload: "{release}-client"
+      container: kafka
+      shell: bash
+      script: |
+        set -e
+        cd /opt/kafka/bin
+        printf '%s\n' 'security.protocol=SASL_PLAINTEXT' 'sasl.mechanism=PLAIN' \
+          'sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="{admin_password}";' > /tmp/e2e.properties
+        B={release}-cluster.{gvc}.cpln.local:9092
+        ./kafka-topics.sh --bootstrap-server $B --command-config /tmp/e2e.properties --create --if-not-exists \
+          --topic e2e-durable --partitions 3 --replication-factor 3 >/dev/null
+        read_all() { ./kafka-console-consumer.sh --bootstrap-server $B --consumer.config /tmp/e2e.properties --topic e2e-durable \
+          --from-beginning --timeout-ms 30000 2>/dev/null || true; }
+        read_all | grep -qx 'durable-{version}' || echo 'durable-{version}' | ./kafka-console-producer.sh --bootstrap-server $B \
+          --producer.config /tmp/e2e.properties --topic e2e-durable >/dev/null
+        ALL=$(read_all)
+        echo "$ALL" | grep -qx 'durable-{installed_version}' && echo "FOUND durable-{installed_version}" || echo "MISSING durable-{installed_version}"
+        echo "$ALL" | grep -qx 'durable-{version}' && echo "FOUND durable-{version}" || echo "MISSING durable-{version}"
+    expect:
+      stdout: '\AFOUND durable-\S+\nFOUND durable-\S+\s*\Z'
+    retries: 4
+    retryDelaySeconds: 30
+    timeoutSeconds: 240
+
+  - id: kafka-4-metadata-version-fresh
+    since: 6.0.0
+    scenarios: "^install "
+    description: >-
+      The brokers run Kafka 4.4 (metadata.version supported up to 4.4) and a new cluster is created at a 4.4 metadata
+      version.
+    exec:
+      workload: "{release}-client"
+      container: kafka
+      shell: bash
+      script: &features |
+        cd /opt/kafka/bin
+        printf '%s\n' 'security.protocol=SASL_PLAINTEXT' 'sasl.mechanism=PLAIN' \
+          'sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="{admin_password}";' > /tmp/e2e.properties
+        ./kafka-features.sh --bootstrap-server {release}-cluster.{gvc}.cpln.local:9092 --command-config /tmp/e2e.properties describe 2>/dev/null \
+          | grep 'Feature: metadata.version' | sed -E 's/.*SupportedMaxVersion: ([^[:space:]]+).*FinalizedVersionLevel: ([^[:space:]]+).*/MAX=\1 FINALIZED=\2/'
+    expect:
+      stdout: '\AMAX=4\.4-IV[0-9]+ FINALIZED=4\.4-IV[0-9]+\s*\Z'
+    retries: 4
+    retryDelaySeconds: 30
+
+  - id: kafka-4-metadata-version-not-finalized
+    since: 6.0.0
+    scenarios: "^upgrade "
+    description: >-
+      After an upgrade from a 3.x cluster the brokers run Kafka 4.4 while metadata.version stays at the 3.x level: the
+      chart never finalises it, so the release can still go back until the user runs kafka-features.sh upgrade.
+    exec:
+      workload: "{release}-client"
+      container: kafka
+      shell: bash
+      script: *features
+    expect:
+      stdout: '\AMAX=4\.4-IV[0-9]+ FINALIZED=3\.[0-9]+-IV[0-9]+\s*\Z'
+    retries: 4
+    retryDelaySeconds: 30
+
+  - id: broker-log4j2-stdout-only
+    since: 6.0.0
+    description: >-
+      On Kafka 4.x the brokers run with the chart's log4j2.yaml: the root logger writes to stdout only, so no
+      server.log, controller.log or state-change.log fills the container's ephemeral storage.
+    exec:
+      workload: "{release}-cluster"
+      container: kafka
+      shell: bash
+      script: |
+        F=/opt/kafka/config/log4j2.yaml
+        awk '/^    Root:/{r=1;next} r&&/^    [A-Za-z]/{r=0} r&&/ref:/{gsub(/[" -]|ref:/,"");print "ROOT-REF " $0}' $F
+        grep -c 'RollingFile\|fileName' $F | sed 's/^/FILE-APPENDERS /'
+        ls /opt/kafka/logs/*.log 2>/dev/null | grep -v 'kafkaServer-gc' | sed 's#.*/#LOGFILE #' || true
+        tr '\0' '\n' < /proc/1/cmdline | grep -c '^-Dlog4j2\.configurationFile=\(file:\)\?/opt/kafka/\(bin/\.\./\)\?config/log4j2\.yaml$' | sed 's/^/USES-CONFIG /'
+    expect:
+      stdout: '\AROOT-REF STDOUT\nFILE-APPENDERS 0\nUSES-CONFIG 1\s*\Z'
+    retries: 4
+    retryDelaySeconds: 30
+
+  - id: connect-log-stdout-only
+    since: 6.0.0
+    description: >-
+      The Kafka Connect worker logs to stdout only, on 4.x images (a log4j2 config with only the console appender) and
+      on 3.x images kept by an upgrade (the log4j 1 config without connectAppender), and writes no connect.log.
+    exec:
+      workload: "{release}-connect-e2e"
+      container: kafka-connect
+      script: |
+        if [ -n '{connect_rest_password}' ]; then
+          set -- --header="Authorization: Basic $(printf 'e2e:%s' '{connect_rest_password}' | base64 | tr -d '\n')"
+        fi
+        wget -qO- "$@" http://127.0.0.1:8083/ | grep -o '"version":"[0-9]*\.' || echo "CONNECT-DOWN"
+        for p in /proc/[0-9]*; do
+          tr '\0' '\n' < $p/cmdline 2>/dev/null | grep -qx org.apache.kafka.connect.cli.ConnectDistributed &&
+            tr '\0' '\n' < $p/cmdline | grep '^-Dlog4j2*\.configuration'
+        done
+        if [ -f /opt/kafka/config/connect-log4j2-stdout.yaml ]; then
+          grep -c 'ref: STDOUT' /opt/kafka/config/connect-log4j2-stdout.yaml | sed 's/^/STDOUT-REFS /'
+          grep -c 'RollingFile\|fileName' /opt/kafka/config/connect-log4j2-stdout.yaml | sed 's/^/FILE-APPENDERS /'
+        else
+          grep '^log4j.rootLogger=' /opt/kafka/config/connect-log4j-updated.properties 2>/dev/null || echo "NO-UPDATED-CONFIG"
+        fi
+        ls -l /opt/kafka/logs/connect.log* 2>/dev/null || echo "NO-CONNECT-LOG"
+    expect:
+      stdout: '\A("version":"4\.\n-Dlog4j2\.configurationFile=file:/opt/kafka/config/connect-log4j2-stdout\.yaml\nSTDOUT-REFS 1\nFILE-APPENDERS 0|"version":"3\.\n-Dlog4j\.configuration=file:/opt/kafka/config/connect-log4j-updated\.properties\nlog4j\.rootLogger=INFO, stdout)\nNO-CONNECT-LOG\s*\Z'
+    retries: 8
+    retryDelaySeconds: 30

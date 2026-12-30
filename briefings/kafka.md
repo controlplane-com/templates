@@ -19,7 +19,7 @@ not swept into catalog-wide edits.
 | kafbat-ui / rest-proxy / connectors | optional workloads; each connector group is its own stateful workload + volumeset |
 | domain | optional, for public listener access |
 
-Does not create a GVC. Key defaults: `apache/kafka:3.9.1`, `kafka.replicas: 3` (**never 2**), 10 GB log
+Does not create a GVC. Key defaults: `apache/kafka:4.4.0` (6.0.0), `kafka.replicas: 3` (**never 2**), 10 GB log
 volumes autoscaling to 1000 GB, `terminationGracePeriodSeconds: 600`, inline SASL and cluster passwords defaulting
 to published `your-…` examples that a new cluster refuses to start on (5.0.0).
 
@@ -31,12 +31,14 @@ to published `your-…` examples that a new cluster refuses to start on (5.0.0).
   identifier, not a credential.
 - **`replace_placeholder` uses `sed` with an unescaped replacement**: an inline password with `|`, `&` or `\`
   corrupts the config silently. The credentials-secret path routes only `${env:…}` strings through it.
-- **Floating images**: `kafbat/kafka-ui`, `jmx-exporter` (untagged). `cp-kafka-rest` is pinned to `8.4.1` since 4.6.0
-  (Jetty 12.0.39); bump it deliberately and re-run the REST Proxy checks.
+- **Floating image**: `jmx-exporter` (ours, untagged). Kafbat is pinned to `v1.5.1` and the deprecated Provectus UI to
+  `v0.7.2` (the digest `latest` pointed to) since 6.0.0. `cp-kafka-rest` is pinned to `8.4.1` since 4.6.0
+  (Jetty 12.0.39, Kafka 4 clients); bump it deliberately and re-run the REST Proxy checks.
 - **Replication factor derives from `kafka.replicas`**; a single broker replicates nothing. Single-broker
   installs also need `offsets.topic.replication.factor=1` (and the transaction-log equivalents).
 - **`server.log` is off via `KAFKA_LOG4J_ROOT_LOGLEVEL=INFO`** (4.2.0, official `apache/kafka:3.x.y` only); on a
-  4.x image that variable strips every appender. Connect ignores that variable; since 4.4.1 its start script drops
+  4.x image that variable strips every appender (the image's `KafkaDockerWrapper` replaces Root with a level-only
+  node), so 6.0.0 writes its own `log4j2.yaml` instead (see 6.0.0 below). Connect ignores that variable; since 4.4.1 its start script drops
   `connectAppender` from the root logger of a copy of `connect-log4j.properties` (3.x images).
 - **The Connect REST API is open unless `rest_auth_secret` is set** (4.5.0). The secret turns on Kafka's
   `BasicAuthSecurityRestExtension` with a `PropertyFileLoginModule` users file, and the setup script logs in as the
@@ -57,6 +59,45 @@ to published `your-…` examples that a new cluster refuses to start on (5.0.0).
 - **Uninstalling deletes the volumesets**, and with them every topic's log.
 - Known, not fixed: a connector with neither `listener` nor `bootstrap.servers` fails to render (`kafka.bootstrapAddress`
   is missing).
+
+## Kafka 4.4 (6.0.0)
+
+Brokers, the client workload and the example Connect image move from `apache/kafka:3.9.1` to `4.4.0` (Java 25 in the
+image). Every other key and default is 5.0.0's. Sources: the 4.4 branch upgrade notes
+(`docs/getting-started/upgrade.md`), the image's `docker/jvm/Dockerfile` and `KafkaDockerWrapper.scala`.
+
+- **Upgrade path:** Kafka supports 3.3.x-3.9.x KRaft → 4.4 in one rolling step, then `kafka-features.sh upgrade
+  --release-version 4.4`. Every chart release since 3.0.0 runs 3.9.1. **The chart never finalises**: README step 5
+  tells the user; until then `metadata.version` stays `3.9-IV0` and the release can go back to 5.0.0 (measured:
+  6.0.0 → 5.0.0 → 6.0.0 kept 1010 messages and the consumer group offset). After finalising, 3.9.1 cannot start on the
+  data (MongoDB FCV pattern). A new 6.0.0 cluster is formatted at `4.4-IV2`.
+- **Rollout:** stateful, one broker at a time from the highest ordinal (~3 min each with 3 brokers, ~9 min total).
+  Transient `Partition … marked as failed` WARNs on followers while a leader restarts are normal and clear.
+- **Logging (log4j2):** the stock 4.x `log4j2.yaml` writes `server.log`, `controller.log`, `state-change.log`, … hourly
+  with no deletion. The init script writes a stdout-only `/mnt/shared/config/log4j2.yaml` when
+  `/etc/kafka/docker/log4j2.yaml` exists (official 4.x image); the image's setup step copies the mounted file over its
+  default. Connect: the run script writes `connect-log4j2-stdout.yaml` and sets
+  `-Dlog4j2.configurationFile=file:…` (a user `KAFKA_LOG4J_OPTS` wins). The 3.x paths are kept for pinned 3.x images.
+  The GC log (`kafkaServer-gc.log`, size-capped by Kafka's own flags) stays in `/opt/kafka/logs`, as on 3.x.
+- **Removed in 4.0, grepped:** the chart sets none of the removed broker configs (`log.message.format.version`,
+  `delegation.token.master.key`, `offsets.commit.required.acks`, …); `controlled.shutdown.max.retries`/`.retry.backoff.ms`
+  still exist in 4.4 (`ServerConfigs.java`). No MirrorMaker 1. Clients < 2.1 stop working (protocol removal).
+- **Works unchanged on 4.4 (measured):** kafka-exporter `v1.9.0` (offset metrics), the orchestrator sidecar
+  (`/health/ready`), jmx-exporter (5556), REST Proxy 8.4.1, Kafbat v1.5.1, SASL PLAIN/SCRAM, ACLs, example-password
+  start check.
+- **Connect groups keep their pinned `image`**: a values file with `apache/kafka:3.9.1` keeps a 3.x worker (works
+  against 4.4 brokers; CI upgrades exercise it). Plugin jars must match (e.g. `connect-file-4.4.0.jar`).
+- **Connect 4.x redacts resolved values in `PUT .../config/validate`** (`AbstractHerder.redactResolvedValues`): the
+  response shows the `${...}` placeholder, never the secret. `connect-config-provider-limits` therefore probes numeric
+  fields: an unresolved placeholder fails as `Invalid value ${...}`, a resolved one as "the value resolved from the
+  config provider reference failed validation" (3.x names the resolved value instead).
+- **Tools:** `--producer.config`/`--consumer.config` are deprecated in 4.4 console tools (warning on stdout);
+  `kafka-broker-api-versions.sh` is deprecated (still works; the 5.0.0 checks use it).
+- **Provectus `kafka_ui`** (deprecated, off by default) now renders `kafka_ui.image` (5.x hard-coded `:latest`).
+  Removal is a maintainer call; not done.
+- Tests: baseline 6.0.0 (Connect on 4.4.0), `upgradeFrom` 5.0.0, 4.6.0, 4.1.0 `[inline]`; new checks
+  `data-survives-upgrade`, `kafka-4-metadata-version-fresh` / `-not-finalized`, `broker-log4j2-stdout-only`,
+  `connect-log-stdout-only` (both log4j branches). The 3.x-only log checks end at 5.0.0.
 
 ## Example passwords refused (5.0.0, #5630)
 

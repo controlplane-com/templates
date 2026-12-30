@@ -146,6 +146,10 @@ postgres:                     # dev/lightweight: single-instance PostgreSQL
 
 To analyze a database running on Control Plane, add it in Metabase (Admin → Databases) using its internal endpoint, e.g. `{workload}.{gvc}.cpln.local:5432` — any database Metabase can reach, inside or outside Control Plane, works as a data source.
 
+## Upgrading from 3.1.1
+
+3.1.2 moves the bundled high-availability database to `postgres-highly-available` 4.0.2, whose proxy runs HAProxy 3.0.33 (2.9 is end of life and carries the critical CVE-2026-55203) and whose optional PgBouncer runs 1.25.2 (CVE-2026-6665). Metabase, your values and your data are unchanged; `helm upgrade` in place. With `postgresHA.enabled: true` (the default) the database members restart one at a time, so writes pause briefly while the leader changes.
+
 ## Upgrading from 2.x
 
 3.0.0 moves the HA database to `postgres-highly-available` 4.0.0 and the single-instance database to `postgres`

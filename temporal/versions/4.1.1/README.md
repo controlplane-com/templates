@@ -197,6 +197,10 @@ postgres: # dev/lightweight: single-instance PostgreSQL
 - **Python workers must guard their entrypoint with `if __name__ == "__main__":`**: the Temporal Python SDK's workflow sandbox re-imports the worker module, and an unguarded module-level `main()` crashes the worker.
 - `cpln port-forward` suits curl-level checks; a browser through it can stop loading pages after some navigation. For browser use, list your address in `ui.allowedCIDRs`.
 
+## Upgrading from 4.1.0
+
+4.1.1 moves the bundled high-availability database to `postgres-highly-available` 4.0.2, whose proxy runs HAProxy 3.0.33 (2.9 is end of life and carries the critical CVE-2026-55203) and whose optional PgBouncer runs 1.25.2 (CVE-2026-6665). Temporal, your values and your data are unchanged; `helm upgrade` in place. With `postgresHA.enabled: true` (the default) the database members restart one at a time, so writes pause briefly while the leader changes.
+
 ## Upgrading from 3.x
 
 4.0.0 moves the HA database to `postgres-highly-available` 4.0.0 and the single-instance database to `postgres`

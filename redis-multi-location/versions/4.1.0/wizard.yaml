@@ -217,7 +217,7 @@ steps:
             paths: [valkeyImage]
             message: >-
               An -alpine tag fails at start with "Bad directive": both tiers build their config in a way busybox
-              does not support. Use a Debian-based tag such as valkey/valkey:8.1.9.
+              does not support. Use a Debian-based tag such as valkey/valkey:8.1.13.
           - when: self.engine == 'redis'
             rule: self.redis.image == null || !self.redis.image.matches(':[^:/@]*alpine')
             paths: [redis.image]

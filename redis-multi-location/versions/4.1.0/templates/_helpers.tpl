@@ -175,7 +175,7 @@ overrides only part of this block still renders.
 */}}
 {{- define "redis-ml.serverImage" -}}
 {{- if eq (.Values.engine | default "redis") "valkey" -}}
-{{- .Values.valkeyImage | default "valkey/valkey:8.1.9" -}}
+{{- .Values.valkeyImage | default "valkey/valkey:8.1.13" -}}
 {{- else -}}
 {{- .Values.redis.image | default "redis:8.12.2" -}}
 {{- end -}}
@@ -188,7 +188,7 @@ binds both.
 */}}
 {{- define "redis-ml.sentinelImage" -}}
 {{- if eq (.Values.engine | default "redis") "valkey" -}}
-{{- .Values.valkeyImage | default "valkey/valkey:8.1.9" -}}
+{{- .Values.valkeyImage | default "valkey/valkey:8.1.13" -}}
 {{- else -}}
 {{- .Values.sentinel.image | default "redis:8.12.2" -}}
 {{- end -}}

@@ -84,7 +84,7 @@ replica counts, config, Sentinel behaviour, secrets, firewall and backups are id
 
 | | `engine: redis` (default) | `engine: valkey` |
 |---|---|---|
-| Image | `redis.image` / `sentinel.image` (`redis:8.12.2`) | `valkeyImage` (`valkey/valkey:8.1.9`) for **both** tiers |
+| Image | `redis.image` / `sentinel.image` (`redis:8.12.2`) | `valkeyImage` (`valkey/valkey:8.1.13`) for **both** tiers |
 | License | RSALv2 / SSPLv1 / AGPLv3, your choice — free to self-host, no paid edition | BSD-3-Clause, Linux Foundation — no paid edition, nothing feature-gated |
 | On-disk format | RDB 17 | RDB 11 (the Redis 7.2 format) |
 
@@ -136,7 +136,7 @@ engine: redis # redis | valkey
 # then ignored. Use a DEBIAN-based tag: both tiers build their config with
 # `echo "\n..."`, which busybox does not expand, so an `-alpine` tag fails at
 # start with `Bad directive` (true of the redis `-alpine` tags too).
-valkeyImage: valkey/valkey:8.1.9
+valkeyImage: valkey/valkey:8.1.13
 ```
 
 ### Redis

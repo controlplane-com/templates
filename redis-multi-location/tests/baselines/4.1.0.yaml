@@ -36,6 +36,13 @@ values:
   sentinel:
     passwordSecretName: "{secrets.sentinel.name}"
 
+# Valkey engine: same shape, valkey/valkey:8.1.13 on both tiers (`valkey-every-instance`;
+# `failover-on-redis-8` runs on it too).
+variants:
+  - name: valkey
+    values:
+      engine: valkey
+
 # 4.0.2 is the previous version (redis:7.4); 3.1.0 is the older 3.x line, also on Redis 7.4. Each upgrade
 # is the 7.4 -> 8.12.2 move with the release's own data.
 upgradeFrom:

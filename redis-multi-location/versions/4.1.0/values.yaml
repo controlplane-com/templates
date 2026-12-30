@@ -39,7 +39,7 @@ engine: redis # redis | valkey
 # then ignored. Use a DEBIAN-based tag: both tiers build their config with
 # `echo "\n..."`, which busybox does not expand, so an `-alpine` tag fails at
 # start with `Bad directive` (true of the redis `-alpine` tags too).
-valkeyImage: valkey/valkey:8.1.9
+valkeyImage: valkey/valkey:8.1.13
 
 # ─── Redis ────────────────────────────────────────────────────────────────────
 redis:

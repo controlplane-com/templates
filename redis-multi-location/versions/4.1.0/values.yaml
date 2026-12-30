@@ -33,7 +33,7 @@ global:
 # the BSD-licensed fork of Redis 7.2 and ships redis-server / redis-cli /
 # redis-sentinel compatibility symlinks, so nothing else in this chart changes.
 # Chosen at INSTALL time: an existing data directory cannot be moved between
-# engines (Valkey cannot read RDB/AOF files written by Redis 7.4+).
+# engines (Valkey cannot read RDB/AOF files written by Redis 7.4 or 8).
 engine: redis # redis | valkey
 # Used for BOTH tiers when engine is valkey; redis.image / sentinel.image are
 # then ignored. Use a DEBIAN-based tag: both tiers build their config with
@@ -43,7 +43,7 @@ valkeyImage: valkey/valkey:8.1.9
 
 # ─── Redis ────────────────────────────────────────────────────────────────────
 redis:
-  image: redis:7.4 # ignored when engine is valkey
+  image: redis:8.12.2 # exact patch; ignored when engine is valkey
   # Redis instances in EVERY location. Deliberately its own knob rather than
   # `global.locations[].replicas`: that list is shared with a parent chart,
   # where `replicas` already means the parent's own members per location.
@@ -75,7 +75,7 @@ redis:
 # ─── Sentinel ─────────────────────────────────────────────────────────────────
 # Exactly one Sentinel per location — the count is not configurable.
 sentinel:
-  image: redis:7.4 # ignored when engine is valkey
+  image: redis:8.12.2 # exact patch; ignored when engine is valkey
   resources:
     cpu: 200m
     memory: 256Mi

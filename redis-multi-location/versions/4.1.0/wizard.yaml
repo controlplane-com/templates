@@ -29,6 +29,16 @@ steps:
               See [Upgrading from version 2](#upgrading-from-version-2).
           - type: note
             severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.0.0') >= 0 && semverCompare(context.fromVersion, '4.1.0') < 0
+            text: >-
+              This version moves both images from Redis 7.4 to `redis:8.12.2`. Every instance restarts at once
+              and loads its data under Redis 8. The upgrade is one-way: a 7.4 image cannot load data Redis 8 has
+              written, so snapshot the volume sets first if you want a rollback path. A release that sets its
+              own `redis.image` or `sentinel.image` keeps it.
+          - type: note
+            severity: warning
             when: context.mode == 'upgrade'
             text: >-
               Every upgrade restarts every Redis instance and Sentinel in every location at once. Nothing
@@ -166,7 +176,7 @@ steps:
             required: true
             immutable: >-
               The engine is fixed at install, because Redis and Valkey write different on-disk formats:
-              Valkey cannot read the files Redis 7.4 writes, so a switch to Valkey crash-loops every instance.
+              Valkey cannot read the files Redis 7.4 and 8 write, so a switch to Valkey crash-loops every instance.
             help: >-
               If a Redis release was switched to Valkey outside the wizard and its instances crash-loop, set
               `engine` back to `redis` with `helm upgrade`: the data is recovered untouched. Move between
@@ -213,13 +223,13 @@ steps:
             paths: [redis.image]
             message: >-
               An -alpine tag fails at start with "Bad directive": the chart builds its config in a way busybox
-              does not support. Use a Debian-based tag such as redis:7.4.
+              does not support. Use a Debian-based tag such as redis:8.12.2.
           - when: self.engine == 'redis'
             rule: self.sentinel.image == null || !self.sentinel.image.matches(':[^:/@]*alpine')
             paths: [sentinel.image]
             message: >-
               An -alpine tag fails at start with "Bad directive": the chart builds its config in a way busybox
-              does not support. Use a Debian-based tag such as redis:7.4.
+              does not support. Use a Debian-based tag such as redis:8.12.2.
           - when: self.engine == 'valkey'
             rule: self.valkeyImage == null || imageMajor(self.valkeyImage) < 9
             severity: info

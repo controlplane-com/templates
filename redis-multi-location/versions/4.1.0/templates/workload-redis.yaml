@@ -86,9 +86,9 @@ spec:
           # location outage IS the product. So ask the GVC itself.
           #
           # WHY PERL AND NOT CURL: neither pinned image has curl OR wget
-          # (probed 2026-08-28 on redis:7.4 and valkey/valkey:8.1.9 — both are
-          # Debian, both ship perl with IO::Socket::INET and bash, neither ships
-          # an HTTP client). The alternative considered was a curl sidecar
+          # (probed 2026-08-28 on redis:7.4 and valkey/valkey:8.1.9, and 2026-12-30
+          # on redis:8.12.2 — all Debian, all ship perl with IO::Socket::INET and
+          # bash, none ships an HTTP client). The alternative considered was a curl sidecar
           # writing its verdict to a shared scratch:// volume, as guacamole does
           # for its schema step. It was rejected: it needs a SECOND pinned image
           # to maintain, it costs an extra container on every replica in every

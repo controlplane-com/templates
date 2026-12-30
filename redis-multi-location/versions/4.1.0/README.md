@@ -84,9 +84,9 @@ replica counts, config, Sentinel behaviour, secrets, firewall and backups are id
 
 | | `engine: redis` (default) | `engine: valkey` |
 |---|---|---|
-| Image | `redis.image` / `sentinel.image` (`redis:7.4`) | `valkeyImage` (`valkey/valkey:8.1.9`) for **both** tiers |
-| License | Redis Source Available / SSPL | BSD-3-Clause, Linux Foundation — no paid edition, nothing feature-gated |
-| On-disk format | RDB 12 | RDB 11 (the Redis 7.2 format) |
+| Image | `redis.image` / `sentinel.image` (`redis:8.12.2`) | `valkeyImage` (`valkey/valkey:8.1.9`) for **both** tiers |
+| License | RSALv2 / SSPLv1 / AGPLv3, your choice — free to self-host, no paid edition | BSD-3-Clause, Linux Foundation — no paid edition, nothing feature-gated |
+| On-disk format | RDB 17 | RDB 11 (the Redis 7.2 format) |
 
 [Valkey](https://valkey.io/) is the fork of Redis 7.2 that the Linux Foundation stewards. Its image
 ships `redis-server`, `redis-cli` and `redis-sentinel` compatibility symlinks, so every command,
@@ -130,7 +130,7 @@ master is seeded and where the backup cron runs.
 # the BSD-licensed fork of Redis 7.2 and ships redis-server / redis-cli /
 # redis-sentinel compatibility symlinks, so nothing else in this chart changes.
 # Chosen at INSTALL time: an existing data directory cannot be moved between
-# engines (Valkey cannot read RDB/AOF files written by Redis 7.4+).
+# engines (Valkey cannot read RDB/AOF files written by Redis 7.4 or 8).
 engine: redis # redis | valkey
 # Used for BOTH tiers when engine is valkey; redis.image / sentinel.image are
 # then ignored. Use a DEBIAN-based tag: both tiers build their config with
@@ -143,7 +143,7 @@ valkeyImage: valkey/valkey:8.1.9
 
 ```yaml
 redis:
-  image: redis:7.4 # ignored when engine is valkey
+  image: redis:8.12.2 # exact patch; ignored when engine is valkey
   # Redis instances in EVERY location. Deliberately its own knob rather than
   # `global.locations[].replicas`: that list is shared with a parent chart,
   # where `replicas` already means the parent's own members per location.
@@ -177,7 +177,7 @@ redis:
 
 ```yaml
 sentinel:
-  image: redis:7.4 # ignored when engine is valkey
+  image: redis:8.12.2 # exact patch; ignored when engine is valkey
   resources:
     cpu: 200m
     memory: 256Mi
@@ -406,6 +406,18 @@ redis-cli -h $MASTER_HOST -p $MASTER_PORT --no-auth-warning -a "$REDIS_PASSWORD"
 redis-cli -h {release}-redis.{gvc}.cpln.local -p 6379 --no-auth-warning -a "$REDIS_PASSWORD" GET my-key
 ```
 
+## Upgrading from 4.0.x
+
+4.1.0 moves both images from `redis:7.4` to `redis:8.12.2`. Redis 8 loads the 7.4 data files in place,
+and the values are unchanged. Every Redis and Sentinel instance restarts at once (see Important Notes),
+so plan the upgrade as a write outage.
+
+- **The upgrade is one-way.** Once an instance has written its data under Redis 8, a 7.4 image cannot
+  load it, so a `helm rollback` to 4.0.x leaves every instance crash-looping. Take a volume snapshot of
+  both volume sets first if you want a way back.
+- **A release that sets its own `redis.image` or `sentinel.image` keeps it.** To stay on Redis 7.4 for
+  now, set both to `redis:7.4` in your values.
+
 ## Upgrading from 3.1.0
 
 4.0.0 refuses public access without a password on that tier. A release without public access, or with
@@ -484,8 +496,8 @@ Values that changed:
 ## Important Notes
 
 - **`engine` is an install-time choice and cannot be changed on an existing install.** This chart ships
-  `appendonly yes`, and `redis:7.4` writes its AOF base file in RDB format 12, which Valkey 8 refuses:
-  it exits 1 with `Can't handle RDB format version 12` / `Error reading the RDB base file
+  `appendonly yes`, and `redis:8.12.2` writes its AOF base file in RDB format 17, which Valkey 8 refuses:
+  it exits 1 with `Can't handle RDB format version 17` / `Error reading the RDB base file
   appendonly.aof.N.base.rdb, AOF loading aborted`, so every replica crash-loops. Setting `engine` back
   to `redis` recovers the data untouched. Migrate between engines with a dump/restore or by replicating
   into a fresh install — never by flipping the knob.
@@ -522,6 +534,9 @@ Values that changed:
 - **Two locations give you no automatic failover**, because the Sentinel vote cannot reach a majority;
   and replication is asynchronous, so any failover can lose the writes the promoted replica had not
   yet received.
+- **The Redis 8 data modules are not loaded.** The image bundles JSON, Search, Time Series and Bloom,
+  but the chart starts `redis-server` directly, so their commands (`JSON.SET`, `FT.SEARCH`, `TS.ADD`,
+  `BF.ADD`) are refused as unknown.
 - **A `helm upgrade` restarts every replica in every location at once.** The platform does not retain
   a rolling-restart limit on a stateful workload, so treat any upgrade as a planned write outage.
 - **Never suspend a location.** Suspending and resuming one permanently withdraws its endpoints from

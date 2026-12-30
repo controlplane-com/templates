@@ -73,3 +73,39 @@ checks:
       stdout: "^PERSISTED$"
     retries: 4
     retryDelaySeconds: 15
+
+  - id: redis-8-every-node
+    description: >-
+      1.9.0 moves the nodes from redis:7.2 to redis:8.12.2: every one of the six nodes reports 8.12.2, every
+      replica's link to its master is up, and each replica holds as many keys as its master (after an upgrade,
+      the replicas resynced across the 7.2 -> 8 roll instead of being left empty).
+    since: 1.9.0
+    exec:
+      workload: "{rc_workload}"
+      container: redis-cluster
+      shell: bash
+      script: |
+        export REDISCLI_AUTH='{rc_password}'
+        W='{rc_workload}'
+        v8=0; up=0; same=0
+        for i in 0 1 2 3 4 5; do
+          h="$W-$i.$W"
+          v=$(redis-cli -h "$h" -p 6379 INFO server | tr -d '\r' | sed -n 's/^redis_version://p')
+          [ "$v" = 8.12.2 ] && v8=$((v8+1))
+          rep=$(redis-cli -h "$h" -p 6379 INFO replication | tr -d '\r')
+          role=$(echo "$rep" | sed -n 's/^role://p')
+          echo "NODE $i redis_version=$v role=$role"
+          if [ "$role" = slave ]; then
+            echo "$rep" | grep -qx 'master_link_status:up' && up=$((up+1))
+            mh=$(echo "$rep" | sed -n 's/^master_host://p'); mp=$(echo "$rep" | sed -n 's/^master_port://p')
+            a=$(redis-cli -h "$h" -p 6379 DBSIZE); b=$(redis-cli -h "$mh" -p "$mp" DBSIZE)
+            echo "  replica keys=$a master keys=$b"
+            [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" -gt 0 ] && same=$((same+1))
+          fi
+        done
+        echo "REDIS8=$v8 LINKS_UP=$up KEYS_MATCH=$same"
+    expect:
+      stdout: "^REDIS8=6 LINKS_UP=3 KEYS_MATCH=3$"
+    retries: 6
+    retryDelaySeconds: 20
+

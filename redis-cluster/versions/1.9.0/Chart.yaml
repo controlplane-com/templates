@@ -3,12 +3,12 @@ name: redis-cluster
 description: Sharded Redis or Valkey cluster with replicas
 type: application
 
-version: 1.8.2
-appVersion: "7.2"
+version: 1.9.0
+appVersion: "8.12.2"
 
 annotations:
   created: "2024-09-26"
-  lastModified: "2026-12-29"
+  lastModified: "2026-12-30"
   createsGvc: false
 
 dependencies:

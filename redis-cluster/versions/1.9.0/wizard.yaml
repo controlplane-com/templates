@@ -16,6 +16,15 @@ steps:
       - title: Engine
         docs: "#engine"
         fields:
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.9.0') < 0
+            text: >-
+              This version moves the nodes from Redis 7.2 to `redis:8.12.2`. They restart one at a time and load
+              their data in place. The move is one-way: a 7.2 image cannot load data Redis 8 has written, so take a
+              volume snapshot first if you want a way back. A release that sets its own image keeps it.
           - path: engine
             type: enum
             label: Server

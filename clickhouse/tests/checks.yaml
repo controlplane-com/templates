@@ -162,3 +162,19 @@ checks:
       stdout: '^REPLICA1 1 HOST .*-1$'
     retries: 6
     retryDelaySeconds: 15
+
+  - id: server-logs-to-container
+    description: >-
+      The server logs to the container's stderr (logger console on), so its startup and fatal errors reach
+      cpln logs; before 3.3.1 it logged nowhere.
+    since: 3.3.1
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      shell: bash
+      script: |
+        pid=$(pgrep -o -x clickhouse-serv || pgrep -o -f 'clickhouse-server --config-file')
+        echo "CONSOLE $(grep -c '<console>1</console>' /etc/clickhouse-server/config.xml)"
+        [ -n "$pid" ] && [ "$(readlink /proc/$pid/fd/2)" = "$(readlink /proc/1/fd/2)" ] && echo "STDERR_IS_CONTAINER_LOG"
+    expect:
+      stdout: "(?s)^CONSOLE 1$.*^STDERR_IS_CONTAINER_LOG$"

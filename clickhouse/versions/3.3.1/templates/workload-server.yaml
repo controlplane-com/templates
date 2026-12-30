@@ -52,6 +52,33 @@ spec:
           protocol: tcp
         - number: 9009
           protocol: http
+      {{- /*
+        /ping answers once the server listens; it needs no credentials and does not depend on Keeper,
+        so a replica is never held not-ready by a quorum it is itself part of. The readiness probe is
+        also the startup window (~initialDelaySeconds + 30 x periodSeconds = ~610 s), sized for a
+        server that loads many tables at boot. Full blocks: the API fills in any field a partial block
+        omits, which shows as drift.
+      */}}
+      readinessProbe:
+        httpGet:
+          path: /ping
+          port: 8123
+          scheme: HTTP
+        initialDelaySeconds: 10
+        periodSeconds: 20
+        timeoutSeconds: 5
+        failureThreshold: 3
+        successThreshold: 1
+      livenessProbe:
+        httpGet:
+          path: /ping
+          port: 8123
+          scheme: HTTP
+        initialDelaySeconds: 60
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
+        successThreshold: 1
       volumes:
         - path: /var/lib/clickhouse
           recoveryPolicy: retain

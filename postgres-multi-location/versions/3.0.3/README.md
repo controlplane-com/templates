@@ -69,7 +69,7 @@ standby rather than an automatic-failover cluster.
 
 ## Upgrading from 3.0.2
 
-3.0.3 moves the database image to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and the backup image to `postgres-backup:17.2.0`. PostgreSQL, Patroni and your data are unchanged. The upgrade restarts the Patroni members, which interrupts writes in every location and can lose the last writes acknowledged before it, so pause writes first. If your values pin `image` to `0.8`, change it to `0.8.1` or remove it.
+3.0.3 moves the database image to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and the backup image to `postgres-backup:17.2.0`. PostgreSQL, Patroni and your data are unchanged. The upgrade restarts the Patroni members, which interrupts writes in every location, and writes acknowledged while it rolls can be lost, so stop writes before you start and keep them stopped until the cluster is healthy. If your values pin `image` to `0.8`, change it to `0.8.1` or remove it.
 
 ## Upgrading from 2.x
 
@@ -101,7 +101,8 @@ member, and the old proxies keep serving until a new one is up. Nothing for you 
 
 - `helm upgrade` in place. The fix is in the server library and applies on the upgrade's restart,
   which, like every upgrade of this chart, interrupts writes in every location for about two minutes
-  and can lose the last writes acknowledged before it (see Important Notes). Stop writes first.
+  and writes acknowledged while it rolls can be lost (see Important Notes). Stop writes before you start
+  and keep them stopped until the cluster is healthy.
 - Existing data and indexes need nothing.
 - `\dx` keeps reporting the old `vector` version until you run `ALTER EXTENSION vector UPDATE;` in
   each database that has the extension; that only updates the recorded version.
@@ -143,8 +144,8 @@ global:
 
 Keep every other key as it is, including `postgres.credentialsSecretName`, and keep the location list
 unchanged. All Postgres members and etcd members restart together, so **stop writes for the upgrade**:
-writes fail until the cluster is back, and writes acknowledged just before the restart can be lost
-(see Important Notes).
+writes fail until the cluster is back, and writes acknowledged while it rolls can be lost
+(see Important Notes). Keep writes stopped until the cluster is healthy.
 
 Afterwards the GVC belongs to you rather than to the release: `helm uninstall` leaves it in place, and
 you delete it with `cpln gvc delete OLD_GVC_NAME` when you no longer need it. Details:
@@ -720,7 +721,7 @@ this is never needed — losing one location is an automatic failover.
 - **`max_slot_wal_keep_size` is capped at 10 GB**, trading a little durability for availability: without the cap, a location down for hours fills the primary's volume and takes the whole cluster down. A long-absent member re-clones from the primary automatically.
 - **Switching `backup.mode` to or from `wal-g` restarts Postgres**, because it changes `archive_mode`. Plan it like any other restart.
 - **A `helm upgrade` interrupts writes in EVERY location for about two minutes.** Members do not restart one at a time: the chart asks for that (`rolloutOptions.maxUnavailableReplicas`) but the platform does not retain the field, so nothing limits the rollout and all members go down together, even on an upgrade that changes nothing. Treat any upgrade as a planned write outage.
-- **A `helm upgrade` can lose recently acknowledged writes. Stop writes for the upgrade.** All members restart together, so the leader has no caught-up replica to hand over to, and the member that comes back first can be promoted before it has the last of the old primary's WAL (replication is asynchronous). Writes acknowledged in the seconds before the restart are then gone; the old primary rewinds and rejoins as a replica.
+- **A `helm upgrade` can lose acknowledged writes. Stop writes before you start and keep them stopped until the cluster is healthy.** All members restart together, so the leader has no caught-up replica to hand over to. A member that is still up can keep acknowledging writes after the others have stopped, and the member promoted next may not have them (replication is asynchronous). Writes acknowledged while the upgrade rolls are then gone; the old primary rewinds and rejoins as a replica.
 - **A restart of the etcd tier costs about 20 seconds of writes.** `failsafe_mode` is enabled, which lets the primary keep serving while the DCS is unreachable, but it requires the primary to reach *every* member's REST API, and once replica readiness flips that precondition is lost and the primary demotes. The cluster recovers automatically.
 - **Enabling `wal-g` on a running cluster can take ~10 minutes to settle in one location**, during which that location may still run the previous spec (the leader can briefly hold `archive_mode: off` while wal-g is considered enabled, so nothing is archived). Verify `archive_mode` is on in every location before relying on the archive.
 - **Never suspend a location.** Suspending and resuming one permanently withdraws its endpoints from the other locations' service discovery while every status surface still reads healthy. To remove a location, remove it from `global.locations` **and** from the GVC.

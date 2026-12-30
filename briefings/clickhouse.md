@@ -38,7 +38,7 @@ read cache — or, **from 3.1.0, `provider: local`: all data on the server volum
 | `provider` | `aws` | `aws` (keyless, Cloud Account) / `gcp` / `azure` / `hetzner` / `local` (3.1.0: no bucket, no storage.xml, implicit `default` policy on `/var/lib/clickhouse`; size `volumeset.server.capacity` for all data) |
 | `database.credentialsSecretName` | `my-clickhouse-credentials` | **prerequisite** `dictionary` secret: `password` + `database`, **no `username`** |
 | `clusterName` | `my_cluster` | bare identifier only — becomes an XML tag and unquoted `ON CLUSTER` DDL; validated at render |
-| `server.image` / `keeper.image` | `clickhouse/clickhouse-{server,keeper}:25.10` | |
+| `server.image` / `keeper.image` | `clickhouse/clickhouse-{server,keeper}:26.8.80.15` | 3.3.0; official images, exact tag (3.2.1 and earlier used the moving `25.10` tag). Server is Ubuntu 22.04 + GNU wget, Keeper is Alpine + BusyBox wget, both run as root; same tools the scripts need as 25.10 |
 | `server.resources` / `keeper.resources` | `cpu: 2`, `memory: 2Gi` | limit only, so bare names |
 | `volumeset.{server,keeper}.capacity` | `10` | GiB |
 | `volumeset.snapshots.schedule` / `.retentionDuration` | `"0 3 * * *"` / `7d` | 3.2.0; one knob for the server and Keeper volumesets; `""` = off |
@@ -104,3 +104,14 @@ read cache — or, **from 3.1.0, `provider: local`: all data on the server volum
 - Volume snapshots are scheduled, daily at 03:00 UTC by default (`volumeset.snapshots.schedule`, `""` = off; `retentionDuration` 7d). 3.1.0 and earlier rendered `retentionDuration` with no schedule, so the platform never took one (work item 5219). A schedule more frequent than hourly fails at render (`clickhouse.validateSnapshots`, mirrored in the wizard); the API would reject it only at apply. One knob covers both volumesets (server and, in cluster modes, Keeper): with a bucket provider the server volume holds the object-storage disk metadata, without which the bucket's objects are unreadable, so it is real data, not cache.
 - E2E baseline `3.2.0` added (upgrade from 3.1.0, `provider: local`).
 - **3.2.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
+
+## What 3.3.0 changed
+
+- **ClickHouse 25.10 → 26.8 LTS** (`26.8.80.15`, server and Keeper). 26.8 is the newest LTS line (LTS ships as `.3` and `.8`; 26.9-26.12 are short-lived stable releases). Values and render are otherwise unchanged (render diff vs 3.2.1: image and version labels only, every provider and mode), so the bump is a minor version and upgrades in place.
+- **No downgrade.** 26.x writes parts 25.10 cannot read (string serialization propagated to nested types in 26.3, JSON shared data in 25.12). Rolling back to 3.2.1 after the upgrade is not a supported path; README says back up first.
+- **Removed upstream, server will not load them:** `LIVE VIEW` (25.11), the old `Object` type (25.11), `Lazy` databases (26.1), `DEFLATE_QPL`/`ZSTD_QAT` codecs (26.1), `hypothesis` indexes (26.3). README lists them as a pre-upgrade check.
+- **Default changes users may notice:** async inserts on by default (26.3), deduplication on for all inserts (26.2), `max_insert_threads` = CPU count (26.8), `date_time_input_format` = `best_effort` (26.5). `SET compatibility = '25.10'` restores them per session; the chart's `users.xml` profile does not pin `compatibility`.
+- **26.7: SQL-originated S3 access no longer uses the server's cloud credentials** (`s3()` / `S3` tables need explicit credentials). The chart's `aws` disk is configured in `storage.xml` (operator config), which upstream states is unaffected. Not live-tested on 3.3.0 (no bucket in the test slot's region); the local-provider path and the config-disk loader are.
+- **26.6: x86 builds need AVX2.** Cloud instance types all have it; README notes it for older self-managed hardware.
+- `insert_deduplication_version` default moved to `new_unified_hash` (26.6). Only matters for an insert retried across the upgrade within the dedup window; the chart never sets it.
+- E2E: baseline 3.3.0 (upgrade from 3.2.1 and 3.2.0), plus a `cluster` variant (one location, 2 replicas, provider local) because CI otherwise never runs Keeper. New checks: `server-version-26-8`, `pre-upgrade-rows-survive` (the starting version's row predates the running server process), `keeper-version-26-8` (`clickhouse keeper-client … flwc srvr`), `replicated-write-read` (replica 0 → replica 1 through Keeper).

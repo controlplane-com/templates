@@ -73,7 +73,7 @@ volumeset:
 
 # ─── Server ───────────────────────────────────────────────────────────────────
 server:
-  image: clickhouse/clickhouse-server:25.10
+  image: clickhouse/clickhouse-server:26.8.80.15
   resources:
     cpu: 2
     memory: 2Gi
@@ -84,7 +84,7 @@ server:
 
 # ─── Keeper (cluster modes only) ──────────────────────────────────────────────
 keeper: # cluster modes only
-  image: clickhouse/clickhouse-keeper:25.10
+  image: clickhouse/clickhouse-keeper:26.8.80.15
   resources:
     cpu: 2
     memory: 2Gi

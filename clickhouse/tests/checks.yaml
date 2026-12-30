@@ -91,3 +91,74 @@ checks:
       stdout: '^DB (\S+) COUNT 1 WANT \1$'
     retries: 8
     retryDelaySeconds: 15
+
+  - id: server-version-26-8
+    description: The server runs ClickHouse 26.8 LTS (3.3.0 moved the image from 25.10).
+    since: 3.3.0
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      shell: bash
+      script: |
+        v=$(clickhouse-client --host 127.0.0.1 --port 9000 --user default --password '{ch_password}' --query "SELECT version()" 2>&1)
+        echo "SERVER $v"
+    expect:
+      stdout: '^SERVER 26\.8\.\d+\.\d+$'
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: pre-upgrade-rows-survive
+    description: >-
+      After an upgrade, the row the starting version wrote is still there, it was written before the
+      running server process started (so by the old version, not re-inserted), and 26.8 reads it.
+    since: 3.3.0
+    scenarios: "^upgrade "
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      shell: bash
+      script: |
+        q() { clickhouse-client --host 127.0.0.1 --port 9000 --user default --password '{ch_password}' --database '{ch_db}' --query "$1"; }
+        echo "OLD_ROWS $(q "SELECT countIf(ts < now() - uptime()) FROM e2e_rows WHERE version = '{installed_version}'") SERVER $(q "SELECT version()")"
+    expect:
+      stdout: '^OLD_ROWS [1-9]\d* SERVER 26\.8\.'
+
+  - id: keeper-version-26-8
+    description: In cluster modes the Keeper the server talks to is ClickHouse Keeper 26.8 LTS.
+    since: 3.3.0
+    scenarios: "\\[cluster\\]"
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      shell: bash
+      script: |
+        clickhouse keeper-client --host "replica-0.{release}-clickhouse-keeper.{locations.0}.{gvc}.cpln.local" --port 9181 -q "flwc srvr" 2>&1 | head -1
+    expect:
+      stdout: '^ClickHouse Keeper version: v26\.8\.'
+    retries: 8
+    retryDelaySeconds: 15
+
+  - id: replicated-write-read
+    description: >-
+      In cluster modes a row inserted into a ReplicatedMergeTree table on replica 0 reaches replica 1
+      through Keeper.
+    since: 3.3.0
+    scenarios: "\\[cluster\\]"
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      replica: "{release}-clickhouse-server-1"
+      shell: bash
+      script: |
+        set -e
+        q() { clickhouse-client --host "$1" --port 9000 --user default --password '{ch_password}' --database '{ch_db}' --query "$2"; }
+        r0="replica-0.{release}-clickhouse-server.{locations.0}.{gvc}.cpln.local"
+        q 127.0.0.1 "CREATE TABLE IF NOT EXISTS e2e_repl ON CLUSTER my_cluster (id UInt64, v String) ENGINE = ReplicatedMergeTree ORDER BY id" >/dev/null
+        token="r$RANDOM$RANDOM"
+        q "$r0" "INSERT INTO e2e_repl VALUES (1, '$token')"
+        q 127.0.0.1 "SYSTEM SYNC REPLICA e2e_repl"
+        echo "REPLICA1 $(q 127.0.0.1 "SELECT count() FROM e2e_repl WHERE v = '$token'") HOST $(q 127.0.0.1 "SELECT hostName()")"
+    expect:
+      stdout: '^REPLICA1 1 HOST .*-1$'
+    retries: 6
+    retryDelaySeconds: 15

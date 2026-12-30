@@ -235,7 +235,7 @@ takes a final snapshot whatever the schedule.
 
 ```yaml
 server:
-  image: clickhouse/clickhouse-server:25.10
+  image: clickhouse/clickhouse-server:26.8.80.15
   resources:
     cpu: 2
     memory: 2Gi
@@ -245,7 +245,7 @@ server:
     # own server and keeper workloads are added automatically, e.g. //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 keeper: # cluster modes only
-  image: clickhouse/clickhouse-keeper:25.10
+  image: clickhouse/clickhouse-keeper:26.8.80.15
   resources:
     cpu: 2
     memory: 2Gi
@@ -466,6 +466,11 @@ position in `locations`.
 - **With one replica per shard, losing a shard fails every distributed query** (~60 s to surface), not just the rows on that shard. Add replicas if partial results are not acceptable
 - **Upgrading from 3.1.0 or earlier turns on daily volume snapshots.** Earlier versions kept snapshots for 7 days but never scheduled any, so none were taken. Set `volumeset.snapshots.schedule: ""` to keep them off.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
+- **3.3.0 moves ClickHouse from 25.10 to 26.8 LTS, and there is no way back.** 25.10 cannot read the data parts 26.8 writes, so an upgrade cannot be undone by upgrading to 3.2.1 again. Back up first (`BACKUP DATABASE … TO S3(…)`, or for `provider: local` a volume snapshot)
+- **Before upgrading to 3.3.0, remove what 26.8 no longer loads:** `LIVE VIEW`s, columns of the old `Object` type, `Lazy` databases, `DEFLATE_QPL`/`ZSTD_QAT` codecs and `hypothesis` indexes. The full list is under "Backward Incompatible Change" in the [changelog](https://clickhouse.com/docs/whats-new/changelog) for each release from 25.11 to 26.8
+- **26.8 changes some query defaults.** Small inserts are batched as async inserts, `max_insert_threads` follows the CPU count, and date-time strings parse in `best_effort` mode. `SET compatibility = '25.10'` in a session restores the old defaults
+- **From 3.3.0 (ClickHouse 26.7 and later), `s3()` and `S3` tables created in SQL no longer use the workload's cloud identity**; give them explicit credentials. The `aws` storage disk is configured by the chart and keeps using the identity
+- **On x86, 26.8 needs a CPU with AVX2.** Current AWS, GCP and Azure x86 instance types have it; check older self-managed hardware first
 
 ## Links
 

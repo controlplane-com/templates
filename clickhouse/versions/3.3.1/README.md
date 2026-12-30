@@ -8,7 +8,7 @@ store, or, for a single node, with the data on the server volume itself (`provid
 ## Architecture
 
 - **ClickHouse Server** — stateful workload, the database itself, with configurable replicas per location.
-- **ClickHouse Keeper** *(cluster modes only)* — stateful workload providing Raft coordination, one replica in each of the first three locations.
+- **ClickHouse Keeper** *(cluster modes only)* — stateful workload providing Raft coordination, one replica in each of the first three locations. Its health checks use Keeper's `ruok` command and never wait for quorum, so a member waiting for its peers stays reachable to them; a hung Keeper is taken out of service and restarted.
 - **Volume sets** — server metadata and state, plus Keeper state in cluster modes, snapshotted daily. With a bucket provider, table data lives in object storage and the volume is metadata and read cache; with `provider: local`, the volume holds the table data.
 - **Scratch volumes** — local filesystem cache and temporary spill.
 - **Secrets** — startup scripts for Server and Keeper, plus one storage-configuration secret for the selected bucket provider (none with `local`).

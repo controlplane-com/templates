@@ -8,7 +8,7 @@ title: Grafana (multi-location)
 gvc:
   minLocations: 2
 
-# No `imports`. Both subcharts (postgres-multi-location 3.0.0 as postgresML, redis-multi-location 4.0.0
+# No `imports`. Both subcharts (postgres-multi-location 3.0.3 as postgresML, redis-multi-location 4.0.0
 # as redisML) read their location roster from Helm's `global.locations`, which the parent supplies at
 # the top level. Imported, their `global.locations` fields and every expression over them would bind to
 # `postgresML.global.locations` / `redisML.global.locations`, which Helm ignores (measured: setting
@@ -1022,6 +1022,22 @@ steps:
         title: PostgreSQL members
         docs: "#app-database"
         fields:
+          - path: postgresML.image
+            type: string
+            format: image
+            label: Patroni PostgreSQL image
+            required: true
+            advanced: true
+            description: PostgreSQL 17 with Patroni, WAL-G and pgvector 0.8.7.
+            rules:
+              - rule: >-
+                  !(self.postgresML.image.split(':')[0] in ['controlplanecorporation/patroni-postgres', 'docker.io/controlplanecorporation/patroni-postgres']) ||
+                  size(self.postgresML.image.split(':')) != 2 ||
+                  !self.postgresML.image.split(':')[1].matches('^0[.][0-7]([.][0-9]+)*$')
+                paths: [postgresML.image]
+                message: >-
+                  This image carries a pgvector older than 0.8.7 (CVE-2026-103484). Use
+                  controlplanecorporation/patroni-postgres:0.8.1, or clear the field to use the default.
           - path: postgresML.resources
             type: resources
             label: Database resources

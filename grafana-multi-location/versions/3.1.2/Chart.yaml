@@ -2,7 +2,7 @@ apiVersion: v2
 name: grafana-multi-location
 description: Grafana dashboards and alerting across locations, on one stretched PostgreSQL cluster, surviving a region loss
 type: application
-version: 3.1.1
+version: 3.1.2
 appVersion: "13.1.3"
 
 annotations:
@@ -23,7 +23,7 @@ dependencies:
   # admits only the Patroni workload, and Patroni REST changes need credentials.
   - name: postgres-multi-location
     alias: postgresML
-    version: 3.0.0
+    version: 3.0.3
     repository: "oci://ghcr.io/controlplane-com/templates"
   # Rendered ONLY when alerting.highAvailability.enabled is true. 3.0.0 is the
   # GVC-free version, and also the first to offer the Valkey engine (exposed

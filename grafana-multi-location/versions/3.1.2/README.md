@@ -60,6 +60,10 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
+## Upgrading to 3.1.2 (from 3.1.1)
+
+3.1.2 moves the bundled high-availability database to `postgres-multi-location` 3.0.3, whose proxy runs HAProxy 3.0.33 (2.9 is end of life and carries the critical CVE-2026-55203) and whose optional PgBouncer runs 1.25.2 (CVE-2026-6665). Grafana, your values and your data are unchanged; `helm upgrade` in place. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, and edits saved while it rolls can be lost, so stop alert-rule and dashboard edits before you start and keep them stopped until the cluster is healthy.
+
 ## Upgrading to 3.1.1 (from 3.1.0)
 
 3.1.1 moves the high-availability database to `controlplanecorporation/patroni-postgres:0.8.1` (0.8 with the Brotli security update, CVE-2026-111497) and its backup image to `postgres-backup:17.2.0`. Grafana and your data are unchanged. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, and edits saved while it rolls can be lost, so stop alert-rule and dashboard edits before you start and keep them stopped until the cluster is healthy. If your values pin `postgresML.image` to `0.8`, change it to `0.8.1` or remove it.

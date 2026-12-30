@@ -70,7 +70,7 @@ internalAccess:
   workloads: [] # used only with workload-list, e.g. //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
 mariadb:
-  image: mariadb:11.8.9
+  image: mariadb:11.8.10
   credentialsSecretName: my-wordpress-db-credentials # MUST EXIST BEFORE INSTALL: dictionary with username, password, database
   rootPasswordSecretName: my-wordpress-db-root-password # MUST EXIST BEFORE INSTALL: opaque (encoding plain), the root password
   resources:
@@ -139,6 +139,10 @@ cpln port-forward RELEASE-wordpress 8080:80 --gvc YOUR-GVC
 cpln workload exec RELEASE-wordpress --gvc YOUR-GVC --container wordpress -- \
   php -r '$_SERVER["HTTP_HOST"]="localhost"; require "/var/www/html/wp-load.php"; wp_set_password("YOUR-NEW-PASSWORD", 1);'
 ```
+
+## Upgrading from 1.1.0
+
+1.1.1 moves the bundled MariaDB to template version 1.5.1 and the server image to `mariadb:11.8.10` (from 11.8.9), a patch release of the 11.8 LTS line. Keep the same values file and secrets. The upgrade restarts the MariaDB workload.
 
 ## Upgrading from 1.0.0
 

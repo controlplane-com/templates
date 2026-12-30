@@ -38,7 +38,7 @@ internalAccess:
 
 # ─── MariaDB (bundled mariadb template) ───────────────────────────────────────
 mariadb:
-  image: mariadb:11.8.9
+  image: mariadb:11.8.10
   credentialsSecretName: my-wordpress-db-credentials # MUST EXIST BEFORE INSTALL: dictionary with username, password, database
   rootPasswordSecretName: my-wordpress-db-root-password # MUST EXIST BEFORE INSTALL: opaque (encoding plain), the root password
   resources:

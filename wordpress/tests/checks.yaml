@@ -109,3 +109,23 @@ checks:
     retries: 2
     retryDelaySeconds: 20
     timeoutSeconds: 180
+
+  - id: mariadb-server-version
+    description: >-
+      1.1.1 runs the bundled MariaDB on 11.8.10; WordPress's own database connection reports that server
+      version (1.1.0 reported 11.8.9).
+    since: 1.1.1
+    exec:
+      workload: "{release}-wordpress"
+      container: wordpress
+      script: |
+        php -r '
+          $_SERVER["HTTP_HOST"] = "localhost";
+          require "/var/www/html/wp-load.php";
+          global $wpdb;
+          echo "DBVER " . $wpdb->get_var("SELECT VERSION()") . "\n";
+        '
+    expect:
+      stdout: "^DBVER 11\\.8\\.10-MariaDB"
+    retries: 4
+    retryDelaySeconds: 15

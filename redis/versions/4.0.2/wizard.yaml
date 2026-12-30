@@ -102,6 +102,15 @@ steps:
               This version moves the default image to Redis 8. The upgrade is one-way: once a node
               has written its data under Redis 8, a 7.4 image cannot load it. If you need a way back, snapshot
               the volume set first, or keep both images at `redis:7.4` under Advanced.
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '3.5.0') >= 0 && semverCompare(context.fromVersion, '4.0.2') < 0
+            text: >-
+              This version pins both images to `redis:8.12.2` instead of the floating `redis:8`. Nodes that last
+              started on an earlier Redis 8 move to 8.12.2, and an earlier 8.x image cannot load data that 8.12 has
+              written, so snapshot the volume set first if you want a rollback path.
           - path: engine
             type: enum
             label: Server

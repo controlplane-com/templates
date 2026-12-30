@@ -28,7 +28,7 @@ valkeyImage: valkey/valkey:8.1.9
 suspend: false
 
 redis:
-  image: redis:8
+  image: redis:8.12.2 # exact patch, so a restart never changes the server version
   resources:
     maxCpu: 200m
     maxMemory: 256Mi
@@ -128,7 +128,7 @@ redis:
         #   keyId: arn:aws:kms:us-east-1:1234567890:key/d411f35a-1d31-4515-9934-4f193e042d80 # Replace with your AWS KMS key ARN
 
 sentinel:                         # production mode only; ignored in dev mode
-  image: redis:8
+  image: redis:8.12.2 # exact patch, as redis.image
   resources:
     maxCpu: 200m
     maxMemory: 256Mi

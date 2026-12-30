@@ -38,6 +38,7 @@ Public access requires a password on every tier you expose (the chart refuses it
 - **The engine is fixed at install.** Valkey cannot read the data files Redis 8 writes, so switching `engine` on a running release crash-loops the nodes (persistence on) or starts them empty (persistence off). Move data between engines with dump/restore or replication.
 - **Public access requires a password on each tier you expose.** `redis.publicAccess.enabled` without `redis.auth`, or `sentinel.publicAccess.enabled` without `sentinel.auth`, is refused at render, and so are the shipped `change-me-…` example passwords.
 - **Traffic on the public ports is not encrypted.** The password and the data cross the internet in plain text; allow only your clients' addresses in `external_inboundAllowCIDR`.
+- **The Redis 8 data modules are not loaded.** The image bundles JSON, Search, Time Series and Bloom, but the chart starts `redis-server` directly, so their commands (`JSON.SET`, `FT.SEARCH`, `TS.ADD`, `BF.ADD`) are refused as unknown.
 - **Switching `backup.provider` between `aws` and `gcp` keeps the previous provider's cloud access on the Redis identity.** Remove it by editing the identity or reinstalling the release.
 
 ### Mode: production or dev
@@ -424,6 +425,7 @@ To use a backup, decompress it and start a standalone Redis or Valkey server wit
 
 ### Upgrading
 
+- **From 4.0.1 (4.0.2):** `redis.image` and `sentinel.image` are pinned to `redis:8.12.2` instead of the floating `redis:8`, so a restart never changes the server version. Nodes that last started on an earlier Redis 8 restart on 8.12.2 during the upgrade. Like the move to Redis 8, this is one-way: an earlier 8.x image cannot load data that 8.12 has written, so snapshot the volume set first if you want a rollback path.
 - **From 3.9.2 (4.0.0):** public access now requires a password on each exposed tier, and the example passwords this chart has shipped (`change-me-redis-password`, `change-me-sentinel-password`, and `your-password` from 3.0.0 to 3.4.3) count as none. A release without public access, or with a password of its own on every public tier, upgrades with no change. Any other release with public access on is refused at render:
   - **Dev mode:** set `redis.auth.fromSecret` (or `redis.auth.password` with a value of your own) in the same upgrade; the single node restarts with it.
   - **Production mode:** turning authentication on, or changing the password, in a running release stops the rollout, because restarted nodes cannot replicate from a primary that has not restarted yet. Reinstall instead:
@@ -432,7 +434,7 @@ To use a backup, decompress it and start a standalone Redis or Valkey server wit
     3. Load `dump.rdb` with your own tooling, as in [Restoring a Backup](#restoring-a-backup); the chart has no in-place restore.
 
     Until then, keep the release on its installed version and limit `external_inboundAllowCIDR` to your clients' addresses.
-- **From 3.4.x:** the default image is `redis:8`, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.
+- **From 3.4.x:** the default image is Redis 8, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.
 - **From 3.5.0:** the backup identity carries only the bucket-scoped policy you supply. Make sure your IAM policy has the full action list under [AWS S3](#aws-s3) before upgrading.
 - **From 3.9.1:** this version removes the `cpln-connector` AWS policy from the backup identity, which now carries only your bucket-scoped policy. No action is needed.
 - **From 3.5.1:** resource blocks that expose both a reservation and a limit name the limit `maxCpu`/`maxMemory`. Rename `cpu`/`memory` in those blocks; an upgrade that still uses the old names is refused at render. Blocks that expose only a limit keep `cpu`/`memory`.

@@ -102,13 +102,7 @@
 - **The bundled etcd-multi-location subchart's volume set (2.0.0) still has no schedule**; it follows when
   etcd-multi-location's own fix ships and this chart bumps it.
 - E2E tests onboarded (`cluster-healthy`, `write-reaches-every-location`, `rejects-bad-password`,
-  `data-survives-upgrade`; three locations, upgrade from 2.0.1). From 2026-12-29 (work item 6026)
-  `write-reaches-every-location` waits up to ~4 min per member (every connection bounded) for WAL replay to pass the write's LSN before
-  reading the row, and a miss prints the bytes still to replay and Patroni's member view; it failed once after a 3.0.0 → 3.0.1 upgrade
-  when the west member was still catching up after 60 s. The first replay-wait version passed on the PR and once more
-  by hand, then timed out on 3.0.1 → 3.0.2 in a third run (cluster-healthy had just passed, all members
-  streaming): a member never answered with the row within ~15 min. Cause open; the bounded version prints the
-  missing member's error or lag and Patroni's view. Tests-only change, no new version.
+  `data-survives-upgrade`; three locations, upgrade from 2.0.1).
 
 ## 2.0.1 — pgvector CVE-2026-103484 (2026-10-23)
 

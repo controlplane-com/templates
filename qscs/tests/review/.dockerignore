@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!review.mjs
+!identity.mjs
+!delivery.mjs
+!routes.mjs
+!federation.mjs

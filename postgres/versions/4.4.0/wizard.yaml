@@ -58,10 +58,33 @@ steps:
         label: Resources
         required: true
         docs: "#server-and-resources"
-        maxRatio: 4
         cpu: { min: 25m }
         memory: { min: 32Mi }
+      - path: capacityAI
+        type: boolean
+        label: Capacity AI
+        description: >-
+          Sizes the server from its usage, between the minimum and the maximum above. Some locations
+          restart the database to apply a new size.
     rules:
+      - rule: self.capacityAI == true || self.capacityAI == false
+        mirrors: pg.validateCapacityAI
+        paths: [capacityAI]
+        message: Capacity AI must be on or off.
+      - rule: >-
+          self.capacityAI == true ||
+          cpuMillicores(self.resources.maxCpu) <= 4 * cpuMillicores(self.resources.minCpu)
+        paths: [resources]
+        message: >-
+          With Capacity AI off, the maximum CPU can be at most 4 times the minimum. Raise the minimum,
+          lower the maximum, or turn Capacity AI on.
+      - rule: >-
+          self.capacityAI == true ||
+          memoryBytes(self.resources.maxMemory) <= 4 * memoryBytes(self.resources.minMemory)
+        paths: [resources]
+        message: >-
+          With Capacity AI off, the maximum memory can be at most 4 times the minimum. Raise the
+          minimum, lower the maximum, or turn Capacity AI on.
       - rule: "!self.majorUpgrade.enabled || self.majorUpgrade.image != ''"
         mirrors: pg.validateMajorUpgrade
         paths: [majorUpgrade.image]
@@ -338,7 +361,7 @@ steps:
         severity: warning
         paths: [internalAccess.type]
         message: >-
-          "None" also blocks PgBouncer and the backup job, which connect to Postgres like any
+          "None" also blocks PgBouncer and the backup and restore jobs, which connect to Postgres like any
           other workload.
       - rule: self.internalAccess.type != 'workload-list' || size(self.internalAccess.workloads) > 0
         severity: warning
@@ -349,27 +372,28 @@ steps:
           (!self.pgbouncer.enabled ||
           ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-pgbouncer') in self.internalAccess.workloads) &&
           (!self.backup.enabled ||
-          ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup') in self.internalAccess.workloads)
+          (('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup') in self.internalAccess.workloads &&
+          ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-restore') in self.internalAccess.workloads))
         severity: warning
         paths: [internalAccess.workloads]
         messageExpression: >-
           'The chart does not add its own workloads to the list. Add ' +
           (self.pgbouncer.enabled ? '//gvc/' + context.gvc + '/workload/' + context.releaseName + '-pgbouncer' : '') +
           (self.pgbouncer.enabled && self.backup.enabled ? ' and ' : '') +
-          (self.backup.enabled ? '//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup' : '') +
+          (self.backup.enabled ? '//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup' + ' and ' + '//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-restore' : '') +
           ', or they cannot connect.'
         fix:
           path: internalAccess.workloads
           items: >-
             (self.pgbouncer.enabled ? ['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-pgbouncer'] : []) +
-            (self.backup.enabled ? ['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup'] : [])
+            (self.backup.enabled ? ['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-backup', '//gvc/' + context.gvc + '/workload/' + context.releaseName + '-postgres-restore'] : [])
         message: >-
-          The chart does not add its own workloads to the list; add the PgBouncer and backup
+          The chart does not add its own workloads to the list; add the PgBouncer, backup and restore
           workloads, or they cannot connect.
 
   - id: backup
     title: Backups
-    description: Scheduled logical backups to object storage.
+    description: Scheduled logical backups to object storage or a volume set, and a restore job to replay one.
     sections:
       - id: backup
         title: Scheduled backups
@@ -385,6 +409,7 @@ steps:
               - { value: aws, label: AWS S3 }
               - { value: gcp, label: Google Cloud Storage }
               - { value: minio, label: MinIO or S3-compatible }
+              - { value: volume, label: Volume set (no bucket) }
           - path: backup.schedule
             type: string
             format: cron
@@ -400,6 +425,7 @@ steps:
               Tag 19.x.x carries the PostgreSQL 19 client, which also backs up a server pinned to
               17 or 18. Verified backups and the
               retention cleanup need 19.2.0 or later.
+              The volume set destination and the restore job need 19.3.0 or later.
           - path: backup.resources
             type: resources
             label: Backup job resources
@@ -414,6 +440,42 @@ steps:
             message: >-
               The backup image's major version must be at least the Postgres major version; an
               older pg_dump cannot dump a newer server.
+      - title: Volume set
+        when: self.backup.enabled && self.backup.provider == 'volume'
+        description: >-
+          Backups go to a shared volume set in this GVC, with no bucket, cloud account or credential.
+          The backup job deletes old backups itself, so retention below must be on with the dry run off.
+          Deleting the GVC deletes the volume set and every backup on it.
+        fields:
+          - path: backup.volume.capacity
+            type: integer
+            label: Dump volume size
+            unit: GiB
+            min: 10
+            required: true
+            when: self.backup.volume.existingVolumeset == ''
+            description: Room for every backup the retention keeps. Each backup run logs how full it is.
+          - path: backup.volume.keepOnUninstall
+            type: boolean
+            label: Keep the volume set on uninstall
+            when: self.backup.volume.existingVolumeset == ''
+            description: >-
+              The backups outlive the release. The volume set is billed until you delete it, and a new
+              install under the same release name must name it below.
+          - path: backup.volume.existingVolumeset
+            type: string
+            label: Existing dump volume set
+            placeholder: old-release-postgres-dumps
+            description: >-
+              Mount this volume set instead of creating one: a volume set kept from an earlier release,
+              or another release's, to restore its backups here. The release never deletes it.
+        rules:
+          - rule: self.backup.retention.enabled && self.backup.retention.dryRun == false
+            mirrors: pg.validateVolumeBackup
+            paths: [backup.retention.enabled, backup.retention.dryRun]
+            message: >-
+              A volume set has a fixed size, so old backups must be deleted: turn Retention cleanup on
+              and its dry run off.
       - title: AWS S3
         when: self.backup.enabled && self.backup.provider == 'aws'
         docs: "#aws-s3"
@@ -572,10 +634,12 @@ steps:
           each recent day and week. Backups without a manifest, including every backup taken by a
           version without verified backups (before 3.5.0, or 4.0.0 to 4.1.0), are never deleted. Not
           available with Google Cloud Storage yet.
+          With a volume set there is no separate job: the backup job deletes them after each backup.
           Turn it on after the first backup has run: with no verified backup yet, the job fails.
         fields:
           - type: note
             severity: warning
+            when: self.backup.provider != 'volume'
             text: >-
               Create the cleanup credential before you install: on MinIO a user and its dictionary
               secret, on AWS the IAM policy. Both can list, read and delete under the prefix, and
@@ -592,6 +656,7 @@ steps:
             format: cron
             label: Cleanup schedule (UTC)
             required: true
+            when: self.backup.provider != 'volume'
           - path: backup.retention.keepDaily
             type: integer
             label: Daily backups to keep
@@ -647,6 +712,7 @@ steps:
             label: Cleanup job resources
             required: true
             advanced: true
+            when: self.backup.provider != 'volume'
         rules:
           - rule: self.backup.provider != 'gcp'
             mirrors: pg.validateRetention
@@ -655,7 +721,7 @@ steps:
               Retention cleanup is not available with Google Cloud Storage yet. Turn it off, and expire
               old backups with a bucket lifecycle rule (README, Backup retention).
           - rule: >-
-              self.backup.provider == 'gcp' ||
+              self.backup.provider == 'gcp' || self.backup.provider == 'volume' ||
               ((self.backup.provider == 'aws' ? self.backup.aws.prefix : self.backup.minio.prefix) != null &&
               (self.backup.provider == 'aws' ? self.backup.aws.prefix : self.backup.minio.prefix).matches('[^/\\s]'))
             mirrors: pg.validateRetention

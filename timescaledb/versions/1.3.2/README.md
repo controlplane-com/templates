@@ -264,6 +264,10 @@ adds every row a second time, and `psql` still exits 0. Restore into a database 
 backed-up data yet, and read the client's error output: any error other than `already exists` is a part of
 the dump that was not restored.
 
+## Upgrading from 1.3.1
+
+1.3.2 moves the backup image to `postgres-backup:18.2.0`, rebuilt with the Brotli security update (CVE-2026-111497). There are no values to add or rename. If your values pin `backup.image` to `postgres-backup:18.1.0`, change it to `18.2.0` or remove it. Like every upgrade of this chart, it restarts the server, so plan a short write outage.
+
 ## Important Notes
 
 - **Credentials are set at first boot only** — the secret's values are written into the data directory when the volume is empty; changing the secret later does not change the database password (run `ALTER ROLE` first, then update the secret and force a redeployment).

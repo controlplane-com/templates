@@ -90,3 +90,18 @@ checks:
     retries: 6
     retryDelaySeconds: 15
     timeoutSeconds: 120
+  - id: hosted-defaults-4-3-64
+    since: 1.1.0
+    until: 1.1.0
+    description: The initializer runs QSCS 4.3.64 with operational telemetry enabled by default.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        qscs enrollment status | grep -q '"monitoring_enabled":true'
+        qscs --version
+    expect: {exitCode: 0, stdout: '^QSCSCore QSCS-4\.3\.64$'}

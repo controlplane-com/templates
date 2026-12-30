@@ -35,6 +35,14 @@ MY_IP=$(hostname -i | awk '{print $1}')
 echo "cluster-announce-ip $MY_IP" >> /usr/local/etc/redis/redis.conf
 echo "cluster-announce-hostname $WORKLOAD_NAME-$PET_ORDINAL.$WORKLOAD_NAME" >> /usr/local/etc/redis/redis.conf
 echo "cluster-preferred-endpoint-type hostname" >> /usr/local/etc/redis/redis.conf
+# Redis 8.12 refuses to start a cluster node without TLS on the cluster bus unless
+# `cluster-bus-port-protected-mode no` is set (FATAL CONFIG FILE ERROR). The bus has never
+# been authenticated without TLS; the workload firewall (internalAccess) is what limits who
+# reaches it. Servers that do not know the directive (Redis 7.x, Valkey) refuse it as a bad
+# directive, so it is written only when the binary carries it.
+if grep -qF cluster-bus-port-protected-mode "$(command -v redis-server)"; then
+    echo "cluster-bus-port-protected-mode no" >> /usr/local/etc/redis/redis.conf
+fi
 redis-server /usr/local/etc/redis/redis.conf > /dev/null 2>&1 &
 REDIS_PID=$!
 trap 'kill -TERM $REDIS_PID; wait $REDIS_PID' TERM INT

@@ -62,3 +62,7 @@
   - `n8n.validateImage` now refuses `n8nio/n8n` < 3.6.1 (a stored `2.45.4` in wizard/release values included), mirrored in the wizard. `n8n.validateExtraEnv` (node-red 1.0.0 pattern: name/value present, valid name, no `CPLN_`, none of the chart-set names, no duplicates) is mirrored by item rules on the extraEnv table.
   - Subcharts unchanged (postgres-highly-available 4.0.0, postgres 4.3.0); no cpln-connector anywhere.
   - E2E: `baselines/4.0.0.yaml` = 3.1.0's, `upgradeFrom: 3.1.0`. New checks: `workflow-survives-upgrade` (an httpHeaderAuth credential + active webhook workflow created per version; the installed version's webhook must answer its marker, and 403 for a wrong header) and `n8n-3-storage-dir`.
+
+## 4.0.1 (2026-12-30, work item 6103)
+
+Dependency-only patch from 4.0.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 4.0.1`) reads `haproxy -v` in the database proxy.

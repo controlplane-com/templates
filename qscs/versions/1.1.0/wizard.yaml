@@ -20,9 +20,9 @@ steps:
       label: Origin address
       required: true
       example: true
-      pattern: ^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$
-      patternMessage: Enter an http(s) URL or a host with an optional port, without credentials, path, query or
-        fragment.
+      pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?)$'
+      patternMessage: Enter an http(s) URL or a host with an optional port from 1 to 65535, without credentials,
+        path, query or fragment.
       description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80.
         A bare address uses HTTP. Use a public address; a workload's internal cpln.local name does not work.
     - path: frontend
@@ -70,8 +70,8 @@ steps:
     - type: note
       severity: info
       when: context.mode == 'upgrade'
-      text: Keep the first node running to add nodes. A cluster installed with 1.0.x keeps hosted enrollment,
-        so adding a node there needs access to spooksystems.org.
+      text: Keep the first node running to add nodes. With hosted enrollment (every cluster installed with
+        1.0.x, and any installed with local enrollment off) adding a node also needs access to spooksystems.org.
   - title: Behavior
     fields:
     - path: localEnrollment
@@ -79,20 +79,24 @@ steps:
       label: Enroll nodes locally
       immutable: The cluster stores its enrollment authority on first start.
       description: On, the first node enrolls the other nodes itself, with no account and no enrollment call to
-        Spook Systems. Off, nodes enroll with spooksystems.org, which you need to manage the deployment from the
-        Spook Systems control panel after claiming it.
+        Spook Systems. Off, nodes enroll with spooksystems.org at install and whenever a node is added, which
+        you need to manage the deployment from the Spook Systems control panel after claiming it. Cannot be
+        changed after install.
     - path: instantAuth
       type: boolean
       label: Require InstantAuth sign-in
       immutable: The cluster sets the origin's sign-in policy at installation.
-      description: Visitors must sign in before any page is served. A new install has no readers; add the
-        first one on the first node after install (see the README). Restrict direct access to your origin so
-        visitors cannot go around the sign-in.
+      description: Visitors must sign in before any page is served. Cannot be changed after install. A new
+        install has no readers, so nobody can sign in until you add one. In the first node's qscs container
+        (Workloads, Connect) run `qscs status` to read the hostname under Origins, then
+        `qscs instant-auth user add HOSTNAME USERNAME` and enter a password of at least 12 characters.
+        Restrict direct access to your origin so visitors cannot go around the sign-in.
     - path: browserNavigation
       type: boolean
       label: Browser navigation deltas
       description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what changed.
-        Turn it off to skip injection on application pages. InstantAuth still uses its own sign-in scripts.
+        Turn it off for an API or when your pages use a strict Content-Security-Policy. The InstantAuth
+        sign-in page keeps its own scripts.
     - path: corsAllowedOrigins
       type: list
       label: CORS caller origins
@@ -190,8 +194,8 @@ rules:
   message: Keep the pinned QSCS image digest when local enrollment or InstantAuth is on.
   paths: [image]
   mirrors: qscs.validate
-- rule: self.upstream == '' || self.upstream.matches('^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$')
-  message: Enter a hostname or IP with an optional port, without a scheme or path.
+- rule: self.upstream == '' || self.upstream.matches('^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$')
+  message: Enter a hostname or IP with an optional port from 1 to 65535, without a scheme or path.
   paths: [upstream]
   mirrors: qscs.checkAddress
 - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
@@ -202,3 +206,7 @@ rules:
 migrations:
 - fromVersions: "<1.1.0"
   assume: { localEnrollment: false, instantAuth: false }
+- fromVersions: "<1.1.0"
+  to: telemetryEnabled
+  valueExpr: self.telemetryEnabled
+  note: Telemetry stays as installed. New installs default to off.

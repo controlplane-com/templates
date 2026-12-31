@@ -10,27 +10,11 @@ frontend: "" # public hostname visitors use; empty = this workload's generated e
 upstream: "" # Host header sent to the origin; empty = the origin's own host
 requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
 
-# ─── Optional startup routing (fresh local deployments) ────────────────────────
-# Additional applications require explicit frontend hostnames and corresponding
-# Control Plane domain routes. The first boot seeds these sites on a new volume.
-# Requires localEnrollment enabled and InstantAuth disabled. Private access
-# on an extra site does not permit internal *.cpln.local service addresses.
-additionalOrigins: []
-#  - frontend: api.example.com
-#    origin: https://backend.example.com
-#    upstream: api.example.com       # optional Host override
-#    allowPrivateBackend: false      # optional, applies to this backend only
-
-# Select nodes as location/ordinal (zero-based within each location). Use only
-# locations and ordinals deployed below. A standby needs three nodes in total.
-originRoutes: []                    # origin = an existing frontend, not a URL
-#  - origin: app.example.com
-#    primary: aws-eu-central-1/0
-#    fallback: aws-us-east-1/0      # omit to pin this site to the primary
-#    healthcheck_uri: /ready        # read-only GET, expects 200 unless overridden
-#    expected_status: 204
-#    fallback_backend: https://standby.example.com  # optional, requires fencing
-#    fallback_host: app.example.com                 # optional Host override
+# ─── More sites and routing (read once, at the cluster's first start) ─────────
+# Both lists need localEnrollment on and instantAuth off, and are ignored on a later upgrade.
+# With additional sites, set `frontend` above too; every hostname needs a Control Plane domain route.
+additionalOrigins: [] # more sites on the same cluster: frontend (hostname), origin, optional upstream
+originRoutes: [] # per site: origin (its hostname), primary and optional fallback node as location/number
 
 # ─── Nodes ────────────────────────────────────────────────────────────────────
 initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it

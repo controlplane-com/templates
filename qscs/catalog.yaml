@@ -7,11 +7,11 @@ category: networking
 topology: distributed
 
 summary: >-
-  QSCS by Spook Systems, a self-hosted CDN: an HTTP edge cache in front of an existing web application,
+  QSCS by Spook Systems, a self-hosted CDN: an HTTP edge cache in front of existing web applications,
   with nodes in the GVC locations you choose that join into one cluster and replicate the cache between
-  them. Nodes serve saved responses close to visitors and through a short origin outage. New clusters
-  enroll locally with no vendor account, and optional InstantAuth puts a sign-in page in front of the
-  site. Telemetry to the vendor is off by default. Proprietary; free for development and testing,
+  them. Nodes serve saved responses close to visitors and through a short origin outage. One cluster can
+  serve several sites, each with a primary and a standby node. New clusters enroll locally with no vendor
+  account; optional InstantAuth adds a sign-in page. Proprietary; free for development and testing,
   production use requires an Enterprise license from Spook Systems.
 
 keywords:
@@ -25,6 +25,8 @@ keywords:
   - cache replication
   - local enrollment
   - instantauth
+  - multiple origins
+  - origin failover
   - qscscore
   - spook systems
 
@@ -33,6 +35,7 @@ useCases:
   - Keep serving saved pages through a short outage of the origin application
   - Reduce origin bandwidth and load by answering repeat requests from the cache
   - Require readers to sign in at the edge before accessing an entire site
+  - Serve several applications from one cluster, each with a primary node and a standby
   - Evaluate QSCS in development and testing before buying a production license
 
 alternativeTo:

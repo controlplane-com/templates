@@ -89,3 +89,126 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- fail "qscs: volumeset.fileSystemType must be xfs or ext4" -}}
 {{- end -}}
 {{- end }}
+
+{{/* The image accepts either ORIGIN or a first-boot [Origins] file, never both.
+     Render only structured, validated values. Nothing here is a shell command. */}}
+{{- define "qscs.originLines" -}}
+{{- $seen := dict -}}
+{{- $lines := list -}}
+{{- $main := pick .Values "origin" "frontend" "upstream" -}}
+{{- range $i, $site := prepend .Values.additionalOrigins $main -}}
+  {{- if not (kindIs "map" $site) }}{{ fail "qscs: each additional origin must be an object" }}{{ end -}}
+  {{- range $key, $_ := $site -}}
+    {{- if not (has $key (list "frontend" "origin" "upstream" "allowPrivateBackend")) }}{{ fail (printf "qscs: unsupported additional origin setting %s" $key) }}{{ end -}}
+  {{- end -}}
+  {{- $host := get $site "frontend" -}}
+  {{- if or (not (kindIs "string" $host)) (gt (len $host) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" $host)) (hasKey $seen $host) -}}
+    {{- fail "qscs: additionalOrigins requires a unique, explicit lowercase frontend hostname for every origin, including the first" -}}
+  {{- end -}}
+  {{- $_ := set $seen $host true -}}
+  {{- include "qscs.checkAddress" $site.origin -}}
+  {{- $upstream := default (trimSuffix "/" (regexReplaceAll "^https?://" $site.origin "")) $site.upstream -}}
+  {{- if not (regexMatch "^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$" $upstream) }}{{ fail "qscs: invalid upstream Host" }}{{ end -}}
+  {{- include "qscs.checkAddress" $upstream -}}
+  {{- $line := printf "%s = %s BackendHost=%s CorsAllowedOrigins=none" $host $site.origin $upstream -}}
+  {{- if hasKey $site "allowPrivateBackend" -}}
+    {{- if not (kindIs "bool" $site.allowPrivateBackend) }}{{ fail "qscs: additionalOrigins allowPrivateBackend must be boolean" }}{{ end -}}
+    {{- $line = printf "%s AllowPrivateBackend=%t" $line $site.allowPrivateBackend -}}
+  {{- end -}}
+  {{- $lines = append $lines $line -}}
+{{- end -}}
+{{- join "\n" $lines -}}
+{{- end }}
+
+
+{{/* Only the issuer installs the plan. Resolve location/ordinal against this release's nodes. */}}
+{{- define "qscs.routeEnv" -}}
+{{- $v := .Values -}}
+{{- if and (hasKey $v "originRoutes") (not (kindIs "slice" $v.originRoutes)) -}}
+  {{- fail "qscs: originRoutes must be a list" -}}
+{{- end -}}
+{{- if $v.originRoutes -}}
+  {{- $replicas := dict -}}
+  {{- range $location, $count := include "qscs.replicasByLocation" . | fromJson -}}
+    {{- range $ordinal := until (int $count) -}}
+      {{- $_ := set $replicas (printf "%s/%d" $location $ordinal) (printf "%s/%s-%d" $location (include "qscs.name" $) $ordinal) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $standby := false -}}
+  {{- if not $v.frontend -}}
+    {{- fail "qscs: originRoutes requires an explicit frontend" -}}
+  {{- end -}}
+  {{- $hosts := dict (lower (default "" $v.frontend)) true -}}
+  {{- range $v.additionalOrigins -}}
+    {{- $_ := set $hosts (lower .frontend) true -}}
+  {{- end -}}
+  {{- if gt (len $v.originRoutes) 64 -}}
+    {{- fail "qscs: startup routing supports at most 64 origins" -}}
+  {{- end -}}
+
+  {{- $seen := dict -}}
+  {{- $routes := list -}}
+  {{- range $i, $row := $v.originRoutes -}}
+    {{- $where := printf "qscs: originRoutes[%d]" $i -}}
+    {{- if not (kindIs "map" $row) -}}{{- fail (printf "%s must be an object" $where) -}}{{- end -}}
+    {{- $route := deepCopy $row -}}
+    {{- range $key, $value := $row -}}
+      {{- if eq $key "expected_status" -}}
+        {{- if not (regexMatch "^[2-5][0-9]{2}$" (mustToJson $value)) -}}
+          {{- fail (printf "%s.expected_status must be an integer from 200 to 599" $where) -}}
+        {{- end -}}
+      {{- else if not (has $key (list "origin" "primary" "fallback" "fallback_backend" "fallback_host" "healthcheck_uri")) -}}
+        {{- fail (printf "%s has unknown field %s" $where $key) -}}
+      {{- else if or (not (kindIs "string" $value)) (empty $value) -}}
+        {{- fail (printf "%s.%s must be a nonempty string" $where $key) -}}
+      {{- end -}}
+    {{- end -}}
+
+    {{- $host := lower (required (printf "%s.origin is required" $where) $row.origin) -}}
+    {{- if or (not (hasKey $hosts $host)) (hasKey $seen $host) -}}
+      {{- fail (printf "%s.origin must name a configured frontend exactly once" $where) -}}
+    {{- end -}}
+    {{- $_ := set $seen $host true -}}
+    {{- $_ := set $route "origin" $host -}}
+    {{- if and $row.fallback (eq $row.primary $row.fallback) -}}
+      {{- fail (printf "%s.primary and fallback must be different nodes" $where) -}}
+    {{- end -}}
+    {{- range $key := list "primary" "fallback" -}}
+      {{- if or (eq $key "primary") $row.fallback -}}
+        {{- $selector := get $row $key -}}
+        {{- if not (hasKey $replicas $selector) -}}
+          {{- fail (printf "%s.%s must name an existing location/ordinal" $where $key) -}}
+        {{- end -}}
+        {{- $_ := set $route $key (get $replicas $selector) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if $row.fallback -}}{{- $standby = true -}}{{- end -}}
+
+    {{- with $row.fallback_backend -}}
+      {{- if not $row.fallback -}}{{- fail (printf "%s.fallback_backend requires fallback" $where) -}}{{- end -}}
+      {{- include "qscs.checkAddress" . -}}
+    {{- end -}}
+    {{- with $row.fallback_host -}}
+      {{- if or (not $row.fallback_backend) (contains "/" .) -}}
+        {{- fail (printf "%s.fallback_host requires fallback_backend and a host without scheme or path" $where) -}}
+      {{- end -}}
+      {{- include "qscs.checkAddress" . -}}
+    {{- end -}}
+    {{- with $row.healthcheck_uri -}}
+      {{- /* Match the daemon's GET path grammar, including exclusions for escaped delimiters. */ -}}
+      {{- if or (gt (len .) 256) (not (regexMatch `(?i)^/([a-z0-9/._!$&'()+:=@~-]|%[0-9a-f]{2})*$` .)) (regexMatch `(?i)//|/\.{1,2}(/|$)|%([0189a-f].|2[035ef]|3[bf]|5c|7f)` .) -}}
+        {{- fail (printf "%s.healthcheck_uri must be an absolute read-only GET path of up to 256 characters without query or fragment" $where) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $routes = append $routes $route -}}
+  {{- end -}}
+
+  {{- if and $standby (lt (len $replicas) 3) -}}
+    {{- fail "qscs: automatic fallback requires at least three nodes" -}}
+  {{- end -}}
+
+  {{- $json := mustToJson $routes -}}
+  {{- if gt (len $json) 65536 -}}{{- fail "qscs: originRoutes exceeds 64 KiB after replica expansion" -}}{{- end -}}
+  {{- printf "- name: QSCS_ORIGIN_ROUTES\n  value: %s" (quote $json) -}}
+{{- end -}}
+{{- end -}}

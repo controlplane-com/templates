@@ -1,7 +1,7 @@
 # QSCS — Maintainer Briefing
 
 ## What it is
-- QSCS (QSCSCore 4.3.69 in chart 1.1.0) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
+- QSCS (QSCSCore 4.3.69 in charts 1.1.0 and 1.2.0) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
 - **Contributed by the vendor** (templates PRs #773, #855, #930); they maintain the image and send version bumps. We carry their commits on a same-repo branch so CI can run, and trim to what we can test.
 - **License: proprietary, closed source.** Free for development and testing with no limit on nodes or origins; **production use requires an Enterprise license** (£300/month at the time of writing). Listed as a one-off partner exception to the license rule (maintainer ruling 2026-12-09); the README, catalog entry and docs state the requirement.
 - Replaces: a hosted CDN (Cloudflare, CloudFront, Fastly) or a self-run Varnish tier.
@@ -44,7 +44,12 @@
 - A request whose Host matches no configured frontend gets a 2-byte `ok` with `Access-Control-Allow-Origin: *`.
 - Not tested: the claim flow, linking a locally enrolled cluster to an account, two-factor sign-in, and turning `instantAuth` on after install.
 - **An internal origin does not work** (measured 2026-12-30 on 1.0.1 and 1.1.0): with `origin: http://WORKLOAD.GVC.cpln.local:80` every request returns 503 `origin_unreachable`, although `wget` from inside the node reaches the workload. The mesh address is in 240.0.0.0/4. The image's `QSCS_ALLOW_PRIVATE_BACKEND=true` did not change it, so the chart does not expose that setting. Reported to the vendor.
-- **Left out of 1.1.0 for a later version** (in the vendor's PR #930, untested by us): multiple origins, per-origin primary/fallback with health checks, Identity Gate, federation, the management API, cookie/redirect mapping, response-variant settings.
+- **Still left out** (in the vendor's PR #930, untested by us): Identity Gate, federation, the management API, cookie/redirect mapping.
+- **1.2.0 adds `additionalOrigins` and `originRoutes`** (vendor commit d4b09e72): several sites on one cluster, and per-site primary and standby nodes with a health check. Both need local enrollment on and InstantAuth off; the chart fails the render otherwise.
+- **Both are read once, at the cluster's first start** (measured 2026-12-31, three nodes): an upgrade that added a third site and swapped a route's nodes rolled all nodes and changed nothing in `qscs status`. The wizard locks both on upgrade; the CLI cannot. Runtime changes exist in the vendor CLI (`qscs enrollment origin.put`, `origin.assign`) but are undocumented and untested.
+- Measured on the same cluster: both sites served 200 from all three nodes; during the rolling restart the routed site moved to its standby (term 2) and stayed there (no fail-back).
+- `fallback_backend` (a different origin for the standby) needs a manual `qscs enrollment origin.fence` on the standby before it serves; covered by the vendor's e2e check, not run by hand yet.
+- `allowPrivateBackend` per site is accepted by the chart but is only useful for loopback until the vendor fixes internal origins; it is not in the wizard or README. Decide when the fixed image arrives.
 - Upgrade 1.0.1 → 1.1.0 (4.3.48 → 4.3.69), two nodes: thin node restarted first, master last, UUIDs and roles kept, public endpoint 200 throughout. A node added afterwards joined on both the upgraded (hosted) and a new (local) cluster.
 - After a scale-out the first no-op upgrade reports the volumeset `Updated` once; the second is `Unchanged` and `drift-diff.py` is clean.
 - A downgrade is not promised safe on state written by a newer release (vendor docs, Upgrades page).

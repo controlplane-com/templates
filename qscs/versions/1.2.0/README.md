@@ -44,6 +44,36 @@ initialLocation: aws-us-east-1
 additionalNodes: [aws-us-west-2]
 ```
 
+### More sites and routing
+
+```yaml
+additionalOrigins: [] # more sites on the same cluster: frontend (hostname), origin, optional upstream
+originRoutes: [] # per site: origin (its hostname), primary and optional fallback node as location/number
+```
+
+One cluster can serve several applications, each on its own hostname, and a route gives a site its own primary node and an optional standby:
+
+```yaml
+frontend: www.example.com
+origin: https://www-origin.example.com
+initialLocation: aws-eu-central-1
+additionalNodes: [aws-us-east-1, aws-us-east-1]
+additionalOrigins:
+  - frontend: api.example.com
+    origin: https://api-origin.example.com
+originRoutes:
+  - origin: api.example.com
+    primary: aws-us-east-1/0
+    fallback: aws-us-east-1/1
+    healthcheck_uri: /ready # optional; expects 200, or set expected_status
+```
+
+- **Decide both lists before you install.** The cluster reads them once, when it first starts; a later `helm upgrade` that changes them has no effect. With additional sites the same holds for `origin`, `frontend` and `upstream`.
+- Both need `localEnrollment: true` and `instantAuth: false`. With additional sites, `frontend` must be set, and every hostname needs a [domain](https://docs.controlplane.com/reference/domain) that routes to this workload.
+- A node is `location/number`, counting from 0 within a location in the order the nodes are listed (the first node is `initialLocation/0`). The primary fetches the site from its origin; when it fails its health check the standby takes over and keeps the site. A standby needs at least three nodes in the cluster.
+- A site without a route is served by every node through the first node, as in a single-site cluster. A request for a hostname that is not configured gets a plain `ok` page.
+- `fallback_backend` (with optional `fallback_host`) gives the standby a different origin. That handover is not automatic: the site answers 503 until you confirm on the standby node that the first origin is isolated. Read the operation from `qscs status`, then run `printf '{"origin":"api.example.com","operation_id":"OPERATION","isolated":true}\n' | qscs enrollment origin.fence`.
+
 ### Image and resources
 
 ```yaml

@@ -222,7 +222,7 @@ checks:
         echo QSCS_HOSTED_OK
     expect: {exitCode: 0, stdout: '^QSCS_HOSTED_OK$'}
   - id: routing-web-primary
-    since: 1.1.0
+    since: 1.2.0
     scenarios: &routing '^install [^ ]+ \[routing\]$'
     description: The issuer has two peers and serves only the mapped web site while the API is down.
     exec:
@@ -249,7 +249,7 @@ checks:
     retries: 10
     retryDelaySeconds: 10
   - id: routing-api-primary
-    since: 1.1.0
+    since: 1.2.0
     scenarios: *routing
     description: The second location serves the API on its own lease and the web site via its peer. Stop only the disposable API origin.
     exec:
@@ -346,7 +346,7 @@ checks:
     retries: 3
     timeoutSeconds: 120
   - id: routing-api-fallback
-    since: 1.1.0
+    since: 1.2.0
     scenarios: *routing
     description: The standby waits for isolation, then serves a fresh response from the alternate. The web site remains available.
     exec:

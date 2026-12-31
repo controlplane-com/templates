@@ -378,3 +378,37 @@ checks:
       stdout: "^HAProxy version 3\\.0\\.33[- ]"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: runs-unleash-8-4
+    description: The Unleash server reports 8.4.0 (3.2.0 moves the image from 8.0.3).
+    since: 3.2.0
+    exec:
+      workload: "{release}-unleash"
+      container: unleash
+      shell: sh
+      script: |
+        node -p '"UNLEASH " + require("/unleash/package.json").version'
+    expect:
+      stdout: "^UNLEASH 8\\.4\\.0$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: seeded-token-works
+    description: >-
+      The backend token seeded from apiTokens.secretName (legacy format) reads the client API on Unleash 8.4,
+      which stores new tokens hashed; a wrong token is refused (the control). Fresh installs only: the seed
+      runs on first boot.
+    since: 3.2.0
+    scenarios: "^install [0-9.]+$"
+    exec:
+      workload: "{release}-postgres-ha"
+      container: patroni-postgres
+      shell: bash
+      script: |
+        U=http://{release}-unleash.{gvc}.cpln.local:4242/api/client/features
+        code() { curl -s -m 15 -o /dev/null -D - -H "Authorization: $1" "$U" | tr -d '\r' | awk 'NR==1 {print $2}'; }
+        echo "SEEDED $(code '{backend_token}') WRONG $(code 'default:development.0000wrong')"
+    expect:
+      stdout: "^SEEDED 200 WRONG 401$"
+    retries: 6
+    retryDelaySeconds: 15

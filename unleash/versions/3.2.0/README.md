@@ -73,7 +73,7 @@ For optional database backups: a bucket and access setup for one of the supporte
 ### Unleash
 
 ```yaml
-image: unleashorg/unleash-server:8.0.3
+image: unleashorg/unleash-server:8.4.0
 
 resources:
   maxCpu: 1000m
@@ -145,6 +145,12 @@ postgres:                     # dev/lightweight: single-instance PostgreSQL
 | Login | `username` / `password` from your `admin.secretName` secret — `cpln secret reveal my-unleash-admin -o yaml` |
 | Postgres (internal, HA mode) | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432`, credentials from your `postgresHA.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 | Postgres (internal, single mode) | `{release}-postgres.{gvc}.cpln.local:5432`, credentials from your `postgres.config.credentialsSecretName` secret |
+
+## Upgrading from 3.1.1
+
+3.2.0 runs Unleash 8.4.0 (from 8.0.3), with security fixes, among them a critical script injection in the admin email preview (GHSA-8x9f-5p9p-qw3g), cross-project access and privilege escalation through segments and integrations, and several requests that could crash the server. No values change; `helm upgrade` in place. Unleash migrates its database when it starts, and the migration does not go back, so back up the database first.
+
+API tokens you create from now on are stored as a hash and shown only once (their secret starts with `v2_`): copy each one when you create it. Existing tokens, including the ones seeded from `apiTokens.secretName`, keep working; rotate them in the admin UI to move them to the new storage.
 
 ## Upgrading from 3.1.0
 

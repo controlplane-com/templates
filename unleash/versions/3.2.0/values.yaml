@@ -1,4 +1,4 @@
-image: unleashorg/unleash-server:8.0.3
+image: unleashorg/unleash-server:8.4.0
 
 resources:
   maxCpu: 1000m

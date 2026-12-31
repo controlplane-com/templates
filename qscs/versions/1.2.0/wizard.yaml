@@ -205,6 +205,7 @@ steps:
           patternMessage: Enter location/number, such as aws-us-east-1/0.
         - path: failover_policy
           type: enum
+          widget: select
           label: Failover policy
           absent: true
           options:

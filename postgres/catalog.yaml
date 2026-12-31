@@ -9,8 +9,9 @@ topology: single
 summary: >-
   A single PostgreSQL server on a persistent volume, with an optional PgBouncer
   connection pooler and optional scheduled, verified pg_dump backups to S3, GCS or an
-  S3-compatible endpoint such as MinIO, plus an optional daily/weekly retention cleanup (S3 and MinIO only) that
-  deletes old verified backups with its own credential. It is reachable only from inside the
+  S3-compatible endpoint such as MinIO, or to a volume set with no bucket at all, plus an optional
+  daily/weekly retention of verified backups and a restore job that replays one. Capacity AI can size
+  the server from its usage. It is reachable only from inside the
   org, with no public endpoint.
   The default relational database for an app in one location.
 
@@ -27,6 +28,9 @@ keywords:
   - s3 backups
   - backup retention
   - verified backups
+  - backups without a bucket
+  - restore job
+  - capacity ai
 
 useCases:
   - Relational database for a web app or API
@@ -34,6 +38,7 @@ useCases:
   - Development or staging database that mirrors a production Postgres
   - Postgres with nightly backups to an S3, GCS or MinIO bucket
   - Nightly verified backups with automatic daily/weekly retention
+  - Nightly backups to a volume set, with no bucket or cloud account, and a one-command restore
 
 alternativeTo:
   - Amazon RDS for PostgreSQL
@@ -85,8 +90,8 @@ prerequisites:
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket, backup.minio.bucket]
     required: false
-    when: backup.enabled
-    description: Object storage bucket that receives the scheduled backups.
+    when: backup.enabled with backup.provider aws, gcp or minio
+    description: Object storage bucket that receives the scheduled backups. Not needed with backup.provider volume.
   - kind: cloud-account
     valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
     required: false
@@ -132,7 +137,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: scheduled pg_dump; optional retention job prunes old dumps
+    note: scheduled pg_dump to a bucket or a volume set in the GVC; optional retention; restore job
   - method: volume-snapshot
     destinations: [platform]
     pointInTimeRestore: false

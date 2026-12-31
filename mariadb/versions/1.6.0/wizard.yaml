@@ -547,7 +547,6 @@ steps:
             label: Backup image
             required: true
             advanced: true
-            description: The volume set destination and the restore job need tag 2.0.0 or later.
           - path: backup.resources
             type: resources
             label: Backup job resources
@@ -637,12 +636,12 @@ steps:
             required: true
             advanced: true
             description: >-
-              When the newest verified backup is older than this, the job deletes nothing and fails, so
-              stopped backups never cost you the last good ones.
+              A safety limit: the job deletes old backups only when its newest verified backup is newer
+              than this.
         rules:
           - rule: >-
-              self.backup.volume.capacity >= 10 &&
-              (self.backup.volume.keepOnUninstall == true || self.backup.volume.keepOnUninstall == false) &&
+              (self.backup.volume.existingVolumeset != '' || (self.backup.volume.capacity >= 10 &&
+              (self.backup.volume.keepOnUninstall == true || self.backup.volume.keepOnUninstall == false))) &&
               self.backup.retention.keepDaily >= 1 && self.backup.retention.keepWeekly >= 0 &&
               self.backup.retention.maxAgeHours >= 1
             mirrors: maria.validateVolumeBackup

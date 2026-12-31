@@ -1,7 +1,7 @@
 # mysql — maintainer briefing
 
 **What it is.** A single-instance MySQL on a persistent volume, with two optional extras: a phpMyAdmin
-web console and a `cron` job that dumps to S3 or GCS. Not a cluster — one replica, one volume, no
+web console and a `cron` job that dumps to S3, GCS or a volume set in the GVC (with a restore job). Not a cluster — one replica, one volume, no
 replication. For HA PostgreSQL-style shapes the catalog has `postgres-highly-available` and
 `postgres-multi-location`; there is no MySQL equivalent.
 
@@ -14,7 +14,7 @@ drop-in MySQL for teams migrating off RDS; a scratch database for development GV
 |---|---|---|
 | `{release}-mysql` | workload (`stateful`) | MySQL on tcp/3306, `minScale`/`maxScale` pinned to 1 |
 | `{release}-mysql-vs` | volumeset | `ext4`, mounted at `/var/lib/mysql`, `general-purpose-ssd`; daily snapshots kept 7 d + a final snapshot on delete from 1.6.0 (no `snapshots` block through 1.5.2) |
-| `{release}-mysql-identity` | identity | carries the AWS/GCP cloud-account binding when backups are on |
+| `{release}-mysql-identity` | identity | carries the AWS/GCP cloud-account binding when backups go to a bucket |
 | `{release}-mysql-policy` | policy | `reveal` on exactly the two user-created credential secrets |
 | `{release}-mysql-phpmyadmin` | workload (`serverless`) | optional, OFF by default; no identity, reads no secret |
 | `{release}-mysql-backup` | workload (`cron`) | optional; `mysqldump` to S3/GCS on a schedule |
@@ -37,7 +37,8 @@ env values on the backup job — they are not credentials; bucket access comes f
 | `phpMyAdmin.image` | `phpmyadmin:5.2.3-apache` | official Docker library image, pinned |
 | `phpMyAdmin.publicAccess.enabled` | `false` | true = login form on the public internet |
 | `phpMyAdmin.internalAccess.type` | `same-gvc` | separate from the database's knob |
-| `backup.enabled` | `false` | `provider` is `aws` or `gcp` |
+| `backup.enabled` | `false` | `provider` is `aws`, `gcp` or `volume` (`backup.volume.*`, `backup.retention.*`) |
+| `capacityAI` | `false` | on the database workload; switching restarts it |
 
 ## Troubleshooting traps
 

@@ -6,7 +6,7 @@ MySQL is the world's most widely used open-source relational database. This temp
 
 - **Workload** (`stateful`) — MySQL serving TCP on port 3306, one replica.
 - **Volume set** — `ext4` volume mounted at `/var/lib/mysql`, holding all database data.
-- **Identity + policy** — grants the database and backup workloads `reveal` on exactly the two credential secrets you created; nothing else.
+- **Identity + policy** — grants the database, backup and restore workloads `reveal` on exactly the two credential secrets you created; nothing else.
 - **phpMyAdmin workload** (`serverless`, optional) — browser admin console on port 80. Off by default, and internal-only when enabled. It holds no identity and reads no secret.
 - **Backup workload** (`cron`, optional) — scheduled, verified `mysqldump` of the database to an S3 or GCS bucket via a Control Plane cloud account, or to a shared volume set (`{release}-mysql-dumps`) with no bucket.
 - **Restore workload** (`{release}-db-restore`, `cron`, suspended) — replays a backup into the database when you start it. Present when backups are on.
@@ -31,14 +31,14 @@ cpln secret create-dictionary --name my-mysql-credentials \
 printf '%s' 'YOUR-STRONG-ROOT-PASSWORD' | cpln secret create-opaque --name my-mysql-root-password --encoding plain -f -
 ```
 
-Backups additionally require a bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) — see **Storage setup**. Nothing else is required.
+Backups to a bucket additionally require the bucket and a Control Plane [cloud account](https://docs.controlplane.com/guides/create-cloud-account) — see **Storage setup**. Backups to a volume set need nothing created first.
 
 ## Configuration
 
 ### Image
 
 ```yaml
-image: mysql:9 # any supported MySQL major works, including the backup feature (the backup image dumps whichever database is configured)
+image: mysql:9 # MySQL 8.0 and later work, including the backup feature (the backup image dumps whichever database is configured)
 ```
 
 ### Credentials
@@ -76,6 +76,9 @@ volumeset:
 The schedule is a 5-field cron in UTC with a single fixed minute: the platform takes snapshots at most
 hourly, and the chart refuses a more frequent schedule at render. Deleting the volume set (uninstall)
 takes a final snapshot whatever the schedule.
+
+`capacityAI: true` lets the platform size the database between `resources.minCpu` / `minMemory` and the
+maximums; the CPU minimum may then be more than 4 times below the maximum.
 
 ### Database access
 
@@ -141,16 +144,13 @@ backup:
   retention:                  # provider volume only: the backup job deletes old backups after each backup
     keepDaily: 7              # the newest backup of each of the last 7 days that have one
     keepWeekly: 4             # the newest backup of each of the last 4 weeks that have one
-    maxAgeHours: 36           # delete nothing when the newest verified backup is older than this
+    maxAgeHours: 36           # safety limit: delete only when the newest verified backup is newer than this
 ```
 
 Each backup is one consistent dump of the database named in your credentials secret: its tables, views,
 triggers, stored routines and events. It holds no user accounts. The job checks the dump while it writes
 it, and once the stored copy is verified it writes `BACKUP_FILE.sql.gz.manifest.json` next to it. A dump
 without a manifest is a failed run, or was taken by a version before 1.7.0.
-
-`capacityAI: true` lets the platform size the database between `resources.minCpu` / `minMemory` and the
-maximums; the minimum may then be far below the maximum.
 
 ## Storage setup
 
@@ -171,10 +171,11 @@ backup:
 ```
 
 - **The backup job deletes old backups itself.** After each backup it keeps the newest verified backup of
-  each of the last `backup.retention.keepDaily` days and `keepWeekly` weeks and deletes the rest. When the
-  newest verified backup is older than `maxAgeHours` it deletes nothing.
-- **Size it for the backups you keep.** With the defaults that is up to 11 dumps. Each run logs
-  `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup
+  each of the last `backup.retention.keepDaily` days and `keepWeekly` weeks and deletes the rest. `maxAgeHours` is a
+  safety limit: the job deletes nothing unless its newest verified backup is newer than that.
+- **Size it for the backups you keep.** With the defaults and a daily schedule that is up to 11 dumps;
+  nothing is deleted until backups exist on `keepDaily` different days. For a volume set the chart
+  created, each run logs `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup
   fails without leaving a partial dump. To grow an existing volume, run
   `cpln volumeset expand RELEASE_NAME-mysql-dumps --gvc GVC_NAME --location LOCATION --new-size 20`,
   and set `backup.volume.capacity` to the same number: the value alone only sizes a new volume.
@@ -316,7 +317,7 @@ Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
 |---|---|
 | `RESTORE_DUMP` | The backup to restore, by file name (`mysql-2027-01-31T02-00-00Z.sql.gz`). Default: the newest verified backup. |
 | `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-mysql` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
-| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by an earlier version). It must still be a complete dump. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true`, together with `RESTORE_DUMP`, restores a backup that has no manifest (taken by an earlier version). It must still be a complete dump. The job never picks a backup without a manifest by itself. |
 | `RESTORE_ALLOW_NONEMPTY` | `true` replays over a database that holds tables. Existing tables are replaced by the backup's. |
 
 To restore another release's volume backups into a new release, install the new release with

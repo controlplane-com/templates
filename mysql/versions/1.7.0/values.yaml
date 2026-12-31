@@ -1,4 +1,4 @@
-image: mysql:9 # any supported MySQL major works, including the backup feature (the backup image dumps whichever database is configured)
+image: mysql:9 # MySQL 8.0 and later work, including the backup feature (the backup image dumps whichever database is configured)
 
 # ─── Credentials (prerequisite secrets) ───────────────────────────────────────
 # BOTH SECRETS MUST EXIST BEFORE YOU INSTALL — the deployment wedges waiting on a
@@ -55,7 +55,7 @@ phpMyAdmin:
 
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/mysql-backup:2.0.0 # compatible with all MySQL image versions
+  image: ghcr.io/controlplane-com/backup-images/mysql-backup:2.0.0 # MySQL 8.0 and later
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
@@ -84,4 +84,4 @@ backup:
   retention: # provider volume only: the backup job deletes old backups after each backup
     keepDaily: 7 # the newest backup of each of the last 7 days that have one
     keepWeekly: 4 # the newest backup of each of the last 4 weeks that have one
-    maxAgeHours: 36 # delete nothing when the newest verified backup is older than this
+    maxAgeHours: 36 # safety limit: delete only when the newest verified backup is newer than this

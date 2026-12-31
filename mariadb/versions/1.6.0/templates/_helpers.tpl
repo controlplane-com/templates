@@ -196,11 +196,13 @@ backup.provider volume: the dump volume set and the retention the backup job app
 {{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") -}}
   {{- $v := .Values.backup.volume -}}
   {{- $r := .Values.backup.retention -}}
+  {{- if not $v.existingVolumeset -}}
   {{- if not (and (include "maria.isInteger" $v.capacity) (ge (int $v.capacity) 10)) -}}
     {{- fail "mariadb: backup.volume.capacity must be a whole number of GiB, at least 10." -}}
   {{- end -}}
   {{- if not (kindIs "bool" $v.keepOnUninstall) -}}
     {{- fail "mariadb: backup.volume.keepOnUninstall must be true or false (unquoted)." -}}
+  {{- end -}}
   {{- end -}}
   {{- if not (and (include "maria.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
     {{- fail "mariadb: backup.retention.keepDaily must be a whole number, at least 1." -}}

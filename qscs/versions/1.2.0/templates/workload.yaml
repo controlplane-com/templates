@@ -19,9 +19,29 @@ spec:
       cpu: {{ .Values.resources.cpu | quote }}
       memory: {{ .Values.resources.memory | quote }}
       inheritEnv: false
+      {{- if .Values.additionalOrigins }}
+      # Keep the image's listener, storage and asset defaults. The config data
+      # passes through a variable, never through shell interpolation of values.
+      command: /bin/sh
+      args:
+        - -ec
+        - |
+          umask 077
+          QSCS_INITIAL_CONFIG="$(mktemp)"
+          export QSCS_INITIAL_CONFIG
+          cat /usr/share/qscs/minimal.conf > "$QSCS_INITIAL_CONFIG"
+          printf '\n[Origins]\n%s\n' "$QSCS_TEMPLATE_ORIGINS" >> "$QSCS_INITIAL_CONFIG"
+          unset QSCS_TEMPLATE_ORIGINS
+          exec /usr/local/bin/entrypoint foreground
+      {{- end }}
       env:
+        {{- if .Values.additionalOrigins }}
+        - name: QSCS_TEMPLATE_ORIGINS
+          value: {{ include "qscs.originLines" . | quote }}
+        {{- else }}
         - name: ORIGIN
           value: {{ .Values.origin | quote }}
+        {{- end }}
         - name: QSCS_BOOTSTRAP_MODE
           value: auto-cpln
         - name: QSCS_INITIAL_LOCATION
@@ -32,9 +52,9 @@ spec:
         - name: FRONTEND
           value: {{ . | quote }}
         {{- end }}
-        {{- with .Values.upstream }}
+        {{- if and .Values.upstream (not .Values.additionalOrigins) }}
         - name: UPSTREAM
-          value: {{ . | quote }}
+          value: {{ .Values.upstream | quote }}
         {{- end }}
         - name: QSCS_DISABLE_BROWSER_NAVIGATION
           value: {{ ternary "0" "1" .Values.browserNavigation | quote }}
@@ -55,6 +75,9 @@ spec:
         {{- if .Values.instantAuth }}
         - name: QSCS_INSTANT_AUTH
           value: "true"
+        {{- end }}
+        {{- with (include "qscs.routeEnv" . | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         - name: QSCS_DISABLE_TELEMETRY
           value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}

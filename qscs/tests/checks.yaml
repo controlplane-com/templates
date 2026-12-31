@@ -3,7 +3,7 @@ driftBlocks: true
 checks:
   - id: initializer-serving-and-persistent-identity
     since: 1.0.0
-    scenarios: &public '^(?!.*\[offline\])'
+    scenarios: &public '^(?!.*\[(offline|routing)\])'
     description: The initializer enrolls, admits its peer and serves the example application.
     exec:
       workload: "{release}-qscs"
@@ -221,3 +221,140 @@ checks:
         if printf '%s\n' "$status" | grep -q '^Authority: local'; then exit 1; fi
         echo QSCS_HOSTED_OK
     expect: {exitCode: 0, stdout: '^QSCS_HOSTED_OK$'}
+  - id: routing-web-primary
+    since: 1.1.0
+    scenarios: &routing '^install [^ ]+ \[routing\]$'
+    description: The issuer has two peers and serves only the mapped web site while the API is down.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      script: |
+        set -eu
+        status=$(qscs status)
+        self=$(echo "$status" | awk '/^Node UUID:/ {print $3}')
+        test -n "$self"
+        echo "$status" | grep -Fx 'Origins (2)'
+        echo "$status" | grep -Fx 'Replication peers (2)'
+        echo "$status" | grep -Fx 'Inventory: off on this node'
+        echo "$status" | grep -F "www.routing.test primary=$self fallback="
+        echo "$status" | grep -F "www.routing.test serving holder=$self term="
+        qscs enrollment status | grep -q '"monitoring_enabled":false'
+        get() { wget -T 10 -q -O- --header="Host: $1" http://127.0.0.1:8080/; }
+        get www.routing.test | grep -q 'Example Domain'
+        test "$(get unmapped.routing.test)" = ok
+        echo QSCS_WEB_OK
+    expect: {exitCode: 0, stdout: '^QSCS_WEB_OK$'}
+    retries: 10
+    retryDelaySeconds: 10
+  - id: routing-api-primary
+    since: 1.1.0
+    scenarios: *routing
+    description: The second location serves the API on its own lease and the web site via its peer. Stop only the disposable API origin.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.1}"
+      replica: "{release}-qscs-0"
+      script: &routingProbe |
+        set -eu
+        status=$(qscs status)
+        self=$(echo "$status" | awk '/^Node UUID:/ {print $3}')
+        test -n "$self"
+        echo "$status" | grep -Fx 'Origins (2)'
+        echo "$status" | grep -Fx '  api.routing.test AllowPrivateBackend=true'
+        echo "$status" | grep -Fx '    backend_address=http://127.0.0.1:18081 backend_host=127.0.0.1:18081'
+        echo "$status" | grep -Fx '    fallback_backend_address=http://127.0.0.1:18082'
+        web=$(echo "$status" | sed -n 's/^  www\.routing\.test primary=\([^ ]*\) .*/\1/p')
+        test -n "$web"
+        test "$web" != "$self"
+        case "$CPLN_LOCATION/$QSCS_REPLICA_NAME" in
+          */{locations.1}/{release}-qscs-0) port=18081; body=primary
+            echo "$status" | grep -F "api.routing.test primary=$self fallback=" ;;
+          */{locations.0}/{release}-qscs-1) port=18082; body=standby
+            echo "$status" | grep -F 'api.routing.test primary=' | grep -F " fallback=$self serving=on" ;;
+          *) exit 1 ;;
+        esac
+
+        # A fixed, read-only HTTP response on this replica's loopback only.
+        # No other workload, credentials, backend data or public listener.
+        dir=$(mktemp -d)
+        printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %s\r\n\r\n%s' \
+          "${#body}" "$body" > "$dir/reply"
+        if test "$body" = primary; then
+          mv "$dir/reply" "$dir/healthy"
+          printf 'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n' >"$dir/reply"
+        fi
+        (
+          child=''
+          trap 'kill "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :; exit 0' TERM
+          while test -f "$dir/reply"; do
+            nc -l -p "$port" -s 127.0.0.1 -w 3 <"$dir/reply" >>"$dir/requests" &
+            child=$!
+            wait "$child" || exit 1
+          done
+        ) &
+        server=$!
+        trap 'kill "$server" 2>/dev/null || :; wait "$server" || :; rm -rf "$dir"' EXIT
+        get() { wget -q -T 8 -O- --header="Host: $1" "http://127.0.0.1:8080/$2"; }
+        if test "$body" = primary; then
+          # A successful HTTP response still fails the configured check if
+          # its code is wrong. Allow time for at least three health probes.
+          for i in $(seq 1 25); do
+            if test -f "$dir/requests" && test "$(grep -c '^GET /ready ' "$dir/requests")" -ge 3; then break; fi
+            sleep 1
+          done
+          test "$(grep -c '^GET /ready ' "$dir/requests")" -ge 3
+          qscs status | grep -Fx '  api.routing.test serving holder= term=0'
+          mv "$dir/healthy" "$dir/reply"
+        else
+          # The previous check closed the test primary. No automatic switch
+          # between independent backends until this handover is acknowledged.
+          for i in $(seq 1 50); do
+            op=$(qscs status | sed -n 's/^  api\.routing\.test serving holder= term=2 awaiting backend isolation operation=\([a-f0-9]*\)$/\1/p')
+            test -z "$op" || break
+            sleep 2
+          done
+          test -n "$op"
+          if get api.routing.test before-isolation >"$dir/early" 2>"$dir/error"; then exit 1; fi
+          grep -q '503' "$dir/error"
+          get www.routing.test '' | grep -q 'Example Domain'
+          printf '{"origin":"api.routing.test","operation_id":"%s","isolated":true}\n' "$op" |
+            qscs enrollment origin.fence | grep -q '"acknowledged":true'
+        fi
+        # A lease can precede recovery from degraded mode. Retry only a 503.
+        # A 200 from the wrong origin or a stale primary fails immediately.
+        for i in $(seq 1 30); do
+          if qscs status | grep -Fq "api.routing.test serving holder=$self term="; then
+            if get api.routing.test '' >"$dir/page" 2>"$dir/error"; then
+              test "$(cat "$dir/page")" = "$body"
+              break
+            fi
+            grep -q '503' "$dir/error"
+          fi
+          sleep 2
+        done
+        test "$(cat "$dir/page")" = "$body"
+        grep -q '^GET /ready ' "$dir/requests"
+        get www.routing.test '' | grep -q 'Example Domain'
+        qscs status | grep -F "www.routing.test serving holder=$web term=1"
+        test "$(get api.routing.test "$body")" = "$body"
+        grep -q "^GET /$body " "$dir/requests"
+        echo "QSCS_API_OK $body"
+    expect: {exitCode: 0, stdout: '^QSCS_API_OK primary$'}
+    retries: 3
+    timeoutSeconds: 120
+  - id: routing-api-fallback
+    since: 1.1.0
+    scenarios: *routing
+    description: The standby waits for isolation, then serves a fresh response from the alternate. The web site remains available.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-1"
+      script: *routingProbe
+    expect: {exitCode: 0, stdout: '^QSCS_API_OK standby$'}
+    retries: 1
+    timeoutSeconds: 210

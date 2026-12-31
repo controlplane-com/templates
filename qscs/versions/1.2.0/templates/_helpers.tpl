@@ -57,6 +57,14 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- if gt (len .Values.additionalNodes) 199 -}}
 {{- fail "qscs: a cluster supports one initial node and up to 199 additional nodes" -}}
 {{- end -}}
+{{- if and (hasKey .Values "additionalOrigins") (not (kindIs "slice" .Values.additionalOrigins)) -}}
+{{- fail "qscs: additionalOrigins must be a list" -}}
+{{- end -}}
+{{- if or .Values.additionalOrigins .Values.originRoutes -}}
+{{- if or (not .Values.localEnrollment) .Values.instantAuth -}}
+{{- fail "qscs: startup routing and additional origins require fresh local enrollment without InstantAuth" -}}
+{{- end -}}
+{{- end -}}
 {{/* An older image would silently ignore the requested enrollment or sign-in policy. A mirror of the pinned digest is allowed. */}}
 {{- if and (or .Values.localEnrollment .Values.instantAuth) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
 {{- fail "qscs: local enrollment and InstantAuth need the chart's pinned image digest (a registry mirror of the same digest is fine)" -}}

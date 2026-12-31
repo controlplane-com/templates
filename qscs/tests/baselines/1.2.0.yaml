@@ -1,6 +1,6 @@
 # qscs 1.2.0 — the production shape at the smallest size that runs: two nodes in two locations, local
 # enrollment (the default), caching https://example.com. Needs no secret and no account. The `offline`
-# variant turns on InstantAuth and metrics. The upgrade from 1.0.1 uses default values, as a CLI user would,
+# variant puts a gated origin on a thin node and enables metrics. The upgrade from 1.0.1 uses default values, as a CLI user would,
 # and must keep the cluster's hosted enrollment.
 locations: [aws-us-east-1, aws-us-east-2]
 timeoutSeconds: 900
@@ -15,6 +15,12 @@ variants:
   - name: offline
     values:
       instantAuth: true
+      frontend: members.routing.test
+      additionalNodes: [aws-us-east-2, aws-us-east-1]
+      originRoutes:
+        - origin: members.routing.test
+          primary: aws-us-east-2/0
+          fallback: aws-us-east-1/1
       metrics:
         enabled: true
   # Two sites, separate primaries, one standby. The second site's two
@@ -31,11 +37,13 @@ variants:
         - origin: www.routing.test
           primary: aws-us-east-1/0
           fallback: aws-us-east-1/1
+          failover_policy: automatic
           healthcheck_uri: /
           expected_status: 200
         - origin: api.routing.test
           primary: aws-us-east-2/0
           fallback: aws-us-east-1/1
+          failover_policy: fenced
           fallback_backend: http://127.0.0.1:18082
           healthcheck_uri: /ready
           expected_status: 200

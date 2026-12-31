@@ -56,6 +56,10 @@ spec:
         - name: UPSTREAM
           value: {{ .Values.upstream | quote }}
         {{- end }}
+        {{- if and (not .Values.additionalOrigins) (kindIs "bool" .Values.allowPrivateBackend) }}
+        - name: QSCS_ALLOW_PRIVATE_BACKEND
+          value: {{ .Values.allowPrivateBackend | quote }}
+        {{- end }}
         - name: QSCS_DISABLE_BROWSER_NAVIGATION
           value: {{ ternary "0" "1" .Values.browserNavigation | quote }}
         - name: QSCS_CORS_ALLOWED_ORIGINS
@@ -75,6 +79,11 @@ spec:
         {{- if .Values.instantAuth }}
         - name: QSCS_INSTANT_AUTH
           value: "true"
+        {{- else if .Values.identityGate }}
+        - name: QSCS_IDENTITY_GATE
+          value: "true"
+        - name: QSCS_IDENTITY_AUTH_URL
+          value: {{ .Values.identityAuthUrl | quote }}
         {{- end }}
         {{- with (include "qscs.routeEnv" . | trim) }}
         {{- . | nindent 8 }}

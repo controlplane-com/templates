@@ -49,7 +49,7 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 
 {{- define "qscs.validate" -}}
 {{/* Upgrades reusing 1.0.x values can omit the enrollment and InstantAuth keys. Reject quoted booleans. */}}
-{{- range $key := list "localEnrollment" "instantAuth" "browserNavigation" "telemetryEnabled" -}}
+{{- range $key := list "localEnrollment" "instantAuth" "identityGate" "browserNavigation" "telemetryEnabled" -}}
 {{- if and (hasKey $.Values $key) (not (kindIs "bool" (get $.Values $key))) -}}
 {{- fail (printf "qscs: %s must be true or false" $key) -}}
 {{- end -}}
@@ -60,14 +60,34 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- if and (hasKey .Values "additionalOrigins") (not (kindIs "slice" .Values.additionalOrigins)) -}}
 {{- fail "qscs: additionalOrigins must be a list" -}}
 {{- end -}}
-{{- if or .Values.additionalOrigins .Values.originRoutes -}}
-{{- if or (not .Values.localEnrollment) .Values.instantAuth -}}
-{{- fail "qscs: startup routing and additional origins require fresh local enrollment without InstantAuth" -}}
+{{- if and (or .Values.additionalOrigins .Values.originRoutes) (not .Values.localEnrollment) -}}
+{{- fail "qscs: startup routing and additional origins require fresh local enrollment" -}}
 {{- end -}}
+{{- if and .Values.additionalOrigins (or .Values.instantAuth .Values.identityGate) -}}
+{{- fail "qscs: sign-in protects one frontend only. Do not combine additionalOrigins with instantAuth or identityGate" -}}
+{{- end -}}
+{{- if and .Values.instantAuth .Values.identityGate -}}
+{{- fail "qscs: choose either instantAuth or identityGate" -}}
+{{- end -}}
+{{- $url := get .Values "identityAuthUrl" -}}
+{{- if or (not (kindIs "string" $url)) (gt (len $url) 2048) -}}
+{{- fail "qscs: identityAuthUrl must be a string of up to 2048 characters" -}}
+{{- end -}}
+{{- if .Values.identityGate -}}
+{{- if not (regexMatch `^(https://[A-Za-z0-9.-]+|http://(localhost|127[.]0[.]0[.]1))(:[0-9]{1,5})?(/[^[:space:]#]*)?$` $url) -}}
+{{- fail "qscs: identityGate requires identityAuthUrl, an HTTPS verifier URL without credentials or fragment (HTTP only for loopback)" -}}
+{{- end -}}
+{{- include "qscs.checkAddress" (regexFind `^https?://[^/]+` $url) -}}
+{{- else if $url -}}
+{{- fail "qscs: identityAuthUrl requires identityGate" -}}
+{{- end -}}
+{{- $private := get .Values "allowPrivateBackend" -}}
+{{- if not (or (kindIs "bool" $private) (and (kindIs "string" $private) (eq $private ""))) -}}
+{{- fail "qscs: allowPrivateBackend must be empty, true or false" -}}
 {{- end -}}
 {{/* An older image would silently ignore the requested enrollment or sign-in policy. A mirror of the pinned digest is allowed. */}}
-{{- if and (or .Values.localEnrollment .Values.instantAuth) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
-{{- fail "qscs: local enrollment and InstantAuth need the chart's pinned image digest (a registry mirror of the same digest is fine)" -}}
+{{- if and (or .Values.localEnrollment .Values.instantAuth .Values.identityGate (kindIs "bool" $private)) (not (hasSuffix "@sha256:3626fbf1d26ddbab210c522660d3503fc89bdf3e088f5647a41c1a18008f8f9b" (.Values.image | toString))) -}}
+{{- fail "qscs: local enrollment, sign-in and private backend settings need the chart's pinned image digest (a registry mirror of the same digest is fine)" -}}
 {{- end -}}
 {{- if gt (len .Release.Name) 44 -}}
 {{- fail "qscs: the release name must be at most 44 characters" -}}
@@ -96,6 +116,9 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- $seen := dict -}}
 {{- $lines := list -}}
 {{- $main := pick .Values "origin" "frontend" "upstream" -}}
+{{- if kindIs "bool" .Values.allowPrivateBackend -}}
+  {{- $_ := set $main "allowPrivateBackend" .Values.allowPrivateBackend -}}
+{{- end -}}
 {{- range $i, $site := prepend .Values.additionalOrigins $main -}}
   {{- if not (kindIs "map" $site) }}{{ fail "qscs: each additional origin must be an object" }}{{ end -}}
   {{- range $key, $_ := $site -}}
@@ -119,7 +142,6 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- end -}}
 {{- join "\n" $lines -}}
 {{- end }}
-
 
 {{/* Only the issuer installs the plan. Resolve location/ordinal against this release's nodes. */}}
 {{- define "qscs.routeEnv" -}}
@@ -157,7 +179,7 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
         {{- if not (regexMatch "^[2-5][0-9]{2}$" (mustToJson $value)) -}}
           {{- fail (printf "%s.expected_status must be an integer from 200 to 599" $where) -}}
         {{- end -}}
-      {{- else if not (has $key (list "origin" "primary" "fallback" "fallback_backend" "fallback_host" "healthcheck_uri")) -}}
+      {{- else if not (has $key (list "origin" "primary" "fallback" "fallback_backend" "fallback_host" "failover_policy" "healthcheck_uri")) -}}
         {{- fail (printf "%s has unknown field %s" $where $key) -}}
       {{- else if or (not (kindIs "string" $value)) (empty $value) -}}
         {{- fail (printf "%s.%s must be a nonempty string" $where $key) -}}
@@ -170,6 +192,9 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
     {{- end -}}
     {{- $_ := set $seen $host true -}}
     {{- $_ := set $route "origin" $host -}}
+    {{- if and (or $v.instantAuth $v.identityGate) (not $row.fallback) -}}
+      {{- fail (printf "%s requires a fallback when instantAuth or identityGate is enabled" $where) -}}
+    {{- end -}}
     {{- if and $row.fallback (eq $row.primary $row.fallback) -}}
       {{- fail (printf "%s.primary and fallback must be different nodes" $where) -}}
     {{- end -}}
@@ -184,9 +209,20 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
     {{- end -}}
     {{- if $row.fallback -}}{{- $standby = true -}}{{- end -}}
 
+    {{- with $row.failover_policy -}}
+      {{- if not $row.fallback -}}{{- fail (printf "%s.failover_policy requires fallback" $where) -}}{{- end -}}
+      {{- if not (has . (list "automatic" "fenced" "manual")) -}}
+        {{- fail (printf "%s.failover_policy must be automatic, fenced or manual" $where) -}}
+      {{- end -}}
+    {{- end -}}
     {{- with $row.fallback_backend -}}
       {{- if not $row.fallback -}}{{- fail (printf "%s.fallback_backend requires fallback" $where) -}}{{- end -}}
       {{- include "qscs.checkAddress" . -}}
+      {{- /* Internal mesh HTTP routing needs the destination authority, including a custom port. */ -}}
+      {{- $authority := trimSuffix "/" (regexReplaceAll "(?i)^https?://" . "") -}}
+      {{- if and (not $row.fallback_host) (regexMatch "(?i)[.]cpln[.]local(:[0-9]+)?$" $authority) -}}
+        {{- $_ := set $route "fallback_host" $authority -}}
+      {{- end -}}
     {{- end -}}
     {{- with $row.fallback_host -}}
       {{- if or (not $row.fallback_backend) (contains "/" .) -}}
@@ -204,7 +240,7 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
   {{- end -}}
 
   {{- if and $standby (lt (len $replicas) 3) -}}
-    {{- fail "qscs: automatic fallback requires at least three nodes" -}}
+    {{- fail "qscs: fallback requires at least three nodes" -}}
   {{- end -}}
 
   {{- $json := mustToJson $routes -}}

@@ -43,10 +43,18 @@ echo "cluster-preferred-endpoint-type hostname" >> /usr/local/etc/redis/redis.co
 if grep -qF cluster-bus-port-protected-mode "$(command -v redis-server)"; then
     echo "cluster-bus-port-protected-mode no" >> /usr/local/etc/redis/redis.conf
 fi
-redis-server /usr/local/etc/redis/redis.conf > /dev/null 2>&1 &
+# The server logs to the container's stdout (redis.conf has no `logfile`), so its own
+# errors -- a bad directive, an unreadable AOF/RDB -- reach `cpln logs`. 1.8.2 and older sent
+# them to /dev/null, so a node that could not start left no log line at all.
+redis-server /usr/local/etc/redis/redis.conf &
 REDIS_PID=$!
-trap 'kill -TERM $REDIS_PID; wait $REDIS_PID' TERM INT
-sleep 10
+# The workload runs this script as PID 1 (`command: /bin/bash`, see workload.yaml), so the platform's
+# SIGTERM lands here: pass it to the server, wait for its clean shutdown (AOF flushed), and
+# EXIT. 1.8.2 and older ran under a `/bin/sh -c` parent that, as PID 1, ignored SIGTERM, so
+# every stop waited out the 90 s grace period and ended in SIGKILL -- the ~2 min per node
+# during which a restarting node's name stopped resolving while the cluster still saw it up.
+# The `exit` matters as much: without it a trap that fires inside a loop returns into the loop.
+trap 'echo "[redis-start] SIGTERM: stopping redis-server"; kill -TERM $REDIS_PID 2>/dev/null; wait $REDIS_PID; exit $?' TERM INT
 
 # Auth parameters if password is set
 AUTH_PARAMS=""
@@ -54,17 +62,23 @@ if [ ! -z "$REDIS_PASSWORD" ]; then
     AUTH_PARAMS="--no-auth-warning -a $REDIS_PASSWORD"
 fi
 
-# Waiting for redis to become Healthy
+# Wait for the server to answer, and exit with ITS status if it dies first, so the container
+# restarts and the reason (the server's own lines just above) is the last thing in the log.
+# `|| true` keeps `set -e` from killing the script silently on a refused ping.
 while true; do
-    response=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" ping 2>&1)
-    # Check if the response is "PONG"
+    response=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" ping 2>&1) || true
     if [[ "$response" == *"PONG"* ]]; then
         echo "Redis node is HEALTHY"
         break
-    else
-        echo "Waiting for Redis node to become healthy"
     fi
-    sleep 5
+    if ! kill -0 "$REDIS_PID" 2>/dev/null; then
+        rc=0
+        wait "$REDIS_PID" || rc=$?
+        echo "[redis-start] FATAL: redis-server exited with status $rc before accepting connections; its error is in the lines above" >&2
+        exit $(( rc == 0 ? 1 : rc ))
+    fi
+    echo "Waiting for Redis node to become healthy (${response:-no reply})"
+    sleep 1
 done
 
 # Construct NODE_LIST
@@ -75,13 +89,23 @@ done
 # Trim the trailing space
 NODE_LIST=$(echo $NODE_LIST | sed 's/ $//')
 
-# Cluster init
-cluster_status=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info | grep "cluster_state" | cut -d':' -f2 | tr -d '\r')
+# Cluster init. Only a node that has never been part of a cluster has anything to wait for:
+# a restarted node reloads nodes.conf and rejoins over the cluster bus by itself (peer IPs,
+# not DNS names), and only node 0 ever runs `--cluster create`. 1.8.2 and older sent EVERY
+# node whose cluster_state was not yet `ok` (common right after a restart) into the peer-ping
+# loop below; nodes other than 0 never left it, so their script never reached `wait` and a
+# SIGTERM was serviced only between loop iterations.
+known_nodes=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info | grep "cluster_known_nodes" | cut -d':' -f2 | tr -d '\r') || true
+cluster_status=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info | grep "cluster_state" | cut -d':' -f2 | tr -d '\r') || true
 
 if [[ "$cluster_status" == "ok" ]]; then
     echo "Redis cluster is HEALTHY"
     cluster_status=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info)
     echo "$cluster_status"
+elif [[ "${known_nodes:-1}" -gt 1 ]]; then
+    echo "[redis-start] node knows ${known_nodes} cluster nodes (cluster_state ${cluster_status:-unknown}); rejoining over the cluster bus"
+elif [[ $PET_ORDINAL != 0 ]]; then
+    echo "[redis-start] new node; node 0 creates the cluster once all ${CUSTOM_NUM_NODES} nodes answer"
 else
     while true; do
         all_nodes_healthy=true
@@ -98,9 +122,9 @@ else
             fi
         done
 
-        # If this is replica *-0, all nodes are healthy, and the cluster is not initiated, create the cluster
-        if [[ $PET_ORDINAL == 0 && "$all_nodes_healthy" == true ]]; then
-            cluster_status=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info | grep "cluster_state" | cut -d':' -f2 | tr -d '\r')
+        # This is node 0 of a new cluster: once all nodes answer, create it.
+        if [[ "$all_nodes_healthy" == true ]]; then
+            cluster_status=$(redis-cli $AUTH_PARAMS -p "$CUSTOM_REDIS_PORT" cluster info | grep "cluster_state" | cut -d':' -f2 | tr -d '\r') || true
             if [ "$cluster_status" = "ok" ]; then
                 echo "All nodes are healthy and cluster status is OK."
                 break
@@ -149,4 +173,8 @@ else
     done
 fi
 
-wait $REDIS_PID
+# Exit with the server's status, so a crashed server restarts the container.
+rc=0
+wait "$REDIS_PID" || rc=$?
+echo "[redis-start] redis-server exited with status $rc" >&2
+exit $rc

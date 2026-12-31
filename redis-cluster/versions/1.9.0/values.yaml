@@ -5,12 +5,12 @@
 # cluster bootstrap, config directives and probes are identical.
 # Chosen at INSTALL time: switching an existing release between engines is not
 # supported. Valkey cannot read the RDB format Redis 8 writes, so a switched node
-# exits with no log output. See the README.
+# exits (the error is in `cpln logs`). See the README.
 engine: redis                     # redis | valkey
 # Used for every node when engine is valkey; `image` below is then ignored.
 # Only the Debian-based tags are supported (the -alpine tags have no bash and the
 # start script requires it).
-valkeyImage: valkey/valkey:8.1.9
+valkeyImage: valkey/valkey:8.1.13
 
 # Redis image for the cluster nodes. Exact patch, so a restart never changes the server version.
 image: docker.io/redis:8.12.2

@@ -9,10 +9,16 @@ spec:
   type: stateful
   containers:
     - name: redis-cluster
+      {{- /*
+        bash runs the start script as PID 1, so the platform's SIGTERM reaches its trap
+        and redis-server shuts down cleanly. Through `/bin/sh -c` (1.8.2 and older) dash
+        was PID 1 with no TERM handler, so the kernel dropped the signal: every stop
+        waited out terminationGracePeriodSeconds (90 s) and ended in SIGKILL, and the
+        restarting node's name was unresolvable for ~2 min.
+      */}}
       args:
-        - "-c"
         - /scripts/redis-start.sh
-      command: /bin/sh
+      command: /bin/bash
       cpu: {{ .Values.cpu | quote }}
       env:
         - name: NUM_SHARDS
@@ -43,7 +49,7 @@ spec:
                   redis-cli -p "$CUSTOM_REDIS_PORT" ping | grep -q PONG;
                 fi
         failureThreshold: 10
-        initialDelaySeconds: 20
+        initialDelaySeconds: 5   # the start script no longer sleeps 10 s before its first ping
         periodSeconds: 5
         successThreshold: 1
         timeoutSeconds: 4

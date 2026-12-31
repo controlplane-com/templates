@@ -33,7 +33,7 @@ Backups need a bucket and a Control Plane [cloud account](https://docs.controlpl
 
 ```yaml
 engine: redis                     # redis | valkey
-valkeyImage: valkey/valkey:8.1.9  # used for every node when engine is valkey; `image` is then ignored
+valkeyImage: valkey/valkey:8.1.13  # used for every node when engine is valkey; `image` is then ignored
 ```
 
 See [Engine: Redis or Valkey](#engine-redis-or-valkey) for what changes and what does not.
@@ -123,15 +123,15 @@ authentication, replica counts, backups and firewall behaviour are identical on 
 
 ```yaml
 engine: valkey
-valkeyImage: valkey/valkey:8.1.9
+valkeyImage: valkey/valkey:8.1.13
 ```
 
 | | `engine: redis` (default) | `engine: valkey` |
 |---|---|---|
 | Image knob read | `image` | `valkeyImage` |
-| Default | `docker.io/redis:8.12.2` | `valkey/valkey:8.1.9` |
+| Default | `docker.io/redis:8.12.2` | `valkey/valkey:8.1.13` |
 | License | RSALv2 / SSPLv1 / AGPLv3, your choice | BSD-3-Clause |
-| `INFO server` reports | `redis_version:8.12.2` | `server_name:valkey`, `valkey_version:8.1.9`, and `redis_version:7.2.4` for client compatibility |
+| `INFO server` reports | `redis_version:8.12.2` | `server_name:valkey`, `valkey_version:8.1.13`, and `redis_version:7.2.4` for client compatibility |
 
 Notes that matter in practice:
 
@@ -282,11 +282,13 @@ RDB files are portable. The upstream-documented way to read one is to start a st
 - **A changed password secret takes effect only after a forced redeployment**: update the secret, then run `cpln workload force-redeployment RELEASE_NAME-redis-cluster --gvc GVC_NAME`. Nodes restart one at a time, and a node on the new password cannot replicate from a node still on the old one until the rollout completes, so plan a maintenance window. The backup job reads the secret on its next run.
 - **Your client must speak the Redis Cluster protocol.** A plain client pointed at one node receives `MOVED` redirects it will not follow — the most common cause of "it does not work" here.
 - **This is not interchangeable with the `redis` template.** That one is primary/replica with Sentinel and a single write endpoint; this one shards the keyspace. Moving between them is a data migration.
-- **The engine is chosen at install, not switched later.** Valkey cannot read the files Redis 8 writes: a switched node exits with `Can't handle RDB format version 17`. The start script discards server output, so `cpln logs` shows nothing for that node and the deployment message is empty. Migrate with dump/restore or replication instead.
+- **The engine is chosen at install, not switched later.** Valkey cannot read the files Redis 8 writes: a switched node exits with `Can't handle RDB format version 17`, which `cpln logs` shows for that node, followed by the start script's `FATAL: redis-server exited` line. Migrate with dump/restore or replication instead.
 - **The cluster bus (`port` + 10000) is not authenticated.** Redis 8.12 refuses to start a cluster node without TLS on the bus unless told otherwise, and this chart tells it to. A password protects clients only: any workload that `internalAccess` admits can join the cluster over the bus, so keep `internalAccess` to the workloads that need Redis.
 - **The Redis 8 data modules are not loaded.** The image bundles JSON, Search, Time Series and Bloom, but the chart starts `redis-server` directly, so their commands (`JSON.SET`, `FT.SEARCH`, `TS.ADD`, `BF.ADD`) are refused as unknown.
 - **The default `250Mi` per node is a floor, not a recommendation.** A cache left at the default will begin evicting almost immediately under real load.
 - **Upgrading from 1.8.x or earlier moves the nodes from Redis 7.2 to Redis 8.12.2.** The nodes restart one at a time and load their data in place, and the cluster keeps serving; a master's restart fails its shard over to the replica. The move is one-way: a 7.2 image cannot load data Redis 8 has written, so a `helm rollback` to 1.8.x leaves the restarted nodes crash-looping. Take a volume snapshot first if you want a way back, or keep `image: docker.io/redis:7.2` in your values to stay on 7.2.
+- **A stopping node shuts down cleanly and hands its shard to its replica.** The start script runs as the container's main process, so the platform's stop signal reaches the server: it flushes its append-only file and exits, and its replica takes over its slots. Until the restarted node is back, its own hostname does not resolve, so a client connected to that node, or redirected to it, gets connection errors and should retry through another node. Nodes on 1.8.x and older ignore the stop signal and are stopped only at the end of the 90-second grace period, keeping their slots until then, so the upgrade from 1.8.x is slower per node than later restarts.
+- **A node that cannot start says why in `cpln logs`.** The server's own output goes to the container log, and the start script ends with `FATAL: redis-server exited with status N` when the server exits before accepting connections.
 - **Do not `helm upgrade` from 1.2.x or older.** Those versions cannot start a node on the `redis:7.2` image they use, and 1.3.0 renamed the workload and its resources (`RELEASE_NAME` → `RELEASE_NAME-redis-cluster`), so an in-place upgrade does not carry the data. Install a new release of this version and move the data across.
 - **Upgrading from 1.7.0 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumeset.snapshots.schedule: ""` to keep scheduled ones off.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.

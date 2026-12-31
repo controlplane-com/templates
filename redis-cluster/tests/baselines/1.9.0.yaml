@@ -24,6 +24,12 @@ values:
         enabled: true
         name: "{secrets.auth.name}"
 
+# Valkey engine: same shape, valkey/valkey:8.1.13 on every node (`valkey-every-node`).
+variants:
+  - name: valkey
+    values:
+      engine: valkey
+
 # 1.8.2 is the previous version (redis:7.2). Both sources run Redis 7.2, so each upgrade is the rolling
 # 7.2 -> 8.12.2 move with the cluster's own data. 1.4.3 is the oldest version that starts on today's
 # redis:7.2 image (inline password, so it switches to this baseline's values on the upgrade).

@@ -3,7 +3,7 @@ driftBlocks: true
 checks:
   - id: initializer-serving-and-persistent-identity
     since: 1.0.0
-    scenarios: &public '^(?!.*\[(offline|routing)\])'
+    scenarios: &public '^(?!.*\[(offline|routing|verifier)\])'
     description: The initializer enrolls, admits its peer and serves the example application.
     exec:
       workload: "{release}-qscs"
@@ -288,7 +288,7 @@ checks:
         status=$(qscs status)
         self=$(echo "$status" | awk '/^Node UUID:/ {print $3}')
         test -n "$self"
-        echo "$status" | grep -Fx 'Origins (2)'
+        echo "$status" | grep -Fx 'Origins (5)'
         echo "$status" | grep -Fx 'Replication peers (2)'
         echo "$status" | grep -Fx 'Inventory: off on this node'
         echo "$status" | grep -F "www.routing.test primary=$self fallback="
@@ -301,6 +301,23 @@ checks:
     expect: {exitCode: 0, stdout: '^QSCS_WEB_OK$'}
     retries: 10
     retryDelaySeconds: 10
+  - id: routing-private-mesh
+    since: 1.2.0
+    scenarios: *routing
+    description: Reach a second location over a private mesh backend. An unmatched Host would only return ok.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      script: |
+        set -eu
+        qscs status | grep -Fx '  mesh.routing.test AllowPrivateBackend=true'
+        wget -q -T 15 -O- --header='Host: mesh.routing.test' http://127.0.0.1:8080/ | grep -q 'Example Domain'
+        echo QSCS_MESH_OK
+    expect: {stdout: '^QSCS_MESH_OK$'}
+    retries: 5
+    retryDelaySeconds: 5
   - id: routing-api-primary
     since: 1.2.0
     scenarios: *routing
@@ -315,7 +332,7 @@ checks:
         status=$(qscs status)
         self=$(echo "$status" | awk '/^Node UUID:/ {print $3}')
         test -n "$self"
-        echo "$status" | grep -Fx 'Origins (2)'
+        echo "$status" | grep -Fx 'Origins (5)'
         echo "$status" | grep -Fx '  api.routing.test AllowPrivateBackend=true'
         echo "$status" | grep -Fx '    backend_address=http://127.0.0.1:18081 backend_host=127.0.0.1:18081'
         echo "$status" | grep -Fx '    fallback_backend_address=http://127.0.0.1:18082'
@@ -373,27 +390,47 @@ checks:
           if get api.routing.test before-isolation >"$dir/early" 2>"$dir/error"; then exit 1; fi
           grep -q '503' "$dir/error"
           get www.routing.test '' | grep -q 'Example Domain'
+          # Both sites lost the same backend. Fencing one cannot approve the other.
           printf '{"origin":"api.routing.test","operation_id":"%s","isolated":true}\n' "$op" |
             qscs enrollment origin.fence | grep -q '"acknowledged":true'
         fi
         # A lease can precede recovery from degraded mode. Retry only a 503.
-        # A 200 from the wrong origin or a stale primary fails immediately.
-        for i in $(seq 1 30); do
-          if qscs status | grep -Fq "api.routing.test serving holder=$self term="; then
-            if get api.routing.test '' >"$dir/page" 2>"$dir/error"; then
-              test "$(cat "$dir/page")" = "$body"
-              break
+        fresh() {
+          host=$1
+          for i in $(seq 1 30); do
+            if qscs status | grep -Fq "$host serving holder=$self term="; then
+              if get "$host" "$host-$body-$i" >"$dir/page" 2>"$dir/error"; then
+                test "$(cat "$dir/page")" = "$body" || return 1
+                grep -q "^GET /$host-$body-$i " "$dir/requests" && return 0
+                return 1
+              fi
+              grep -q '503' "$dir/error" || return 1
             fi
-            grep -q '503' "$dir/error"
-          fi
-          sleep 2
-        done
-        test "$(cat "$dir/page")" = "$body"
+            sleep 2
+          done
+          return 1
+        }
+        fresh api.routing.test
+        if test "$body" = standby; then
+          for i in $(seq 1 30); do
+            approval=$(qscs status | sed -n 's/^  manual\.routing\.test serving holder= term=2 awaiting manual approval operation=\([a-f0-9]*\)$/\1/p')
+            test -z "$approval" || break
+            sleep 2
+          done
+          test -n "$approval"
+          if get manual.routing.test unapproved >"$dir/early" 2>"$dir/error"; then exit 1; fi
+          grep -q '503' "$dir/error"
+          approve() {
+            printf '{"origin":"manual.routing.test","operation_id":"%s","approved":true}\n' "$1" |
+              qscs enrollment origin.approve
+          }
+          if approve "$op" >/dev/null 2>&1; then exit 1; fi
+          approve "$approval" | grep -q '"acknowledged":true'
+        fi
+        fresh manual.routing.test
         grep -q '^GET /ready ' "$dir/requests"
         get www.routing.test '' | grep -q 'Example Domain'
         qscs status | grep -F "www.routing.test serving holder=$web term=1"
-        test "$(get api.routing.test "$body")" = "$body"
-        grep -q "^GET /$body " "$dir/requests"
         echo "QSCS_API_OK $body"
     expect: {exitCode: 0, stdout: '^QSCS_API_OK primary$'}
     retries: 3
@@ -401,7 +438,7 @@ checks:
   - id: routing-api-fallback
     since: 1.2.0
     scenarios: *routing
-    description: The standby waits for isolation, then serves a fresh response from the alternate. The web site remains available.
+    description: Fencing and manual approval independently gate promotion. Only the matching operation opens each site.
     exec:
       workload: "{release}-qscs"
       container: qscs
@@ -410,4 +447,146 @@ checks:
       script: *routingProbe
     expect: {exitCode: 0, stdout: '^QSCS_API_OK standby$'}
     retries: 1
-    timeoutSeconds: 210
+    timeoutSeconds: 320
+
+  # Each exec owns its fixtures and removes them on exit. Leaving the first
+  # exec closes the primary, so the second can only pass after a real handover.
+  - id: verifier-primary
+    since: 1.2.0
+    scenarios: &verifier '^install [^ ]+ \[verifier\]$'
+    description: Sign in through a loopback subject-only verifier and fetch a fresh, protected response.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      script: &verifierProbe |
+        set -eu
+        umask 077
+        host=gated.routing.test
+        case "$CPLN_LOCATION/$QSCS_REPLICA_NAME" in
+          */{locations.0}/{release}-qscs-0) role=primary; port=18081; term=1 ;;
+          */{locations.1}/{release}-qscs-0) role=standby; port=18082; term=2 ;;
+          *) exit 1 ;;
+        esac
+        dir=$(mktemp -d)
+        cd "$dir"
+        cleanup() {
+          for pid in $servers; do kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; done
+          rm -rf "$dir"
+        }
+        servers=''
+        trap cleanup EXIT
+        # The production image has libcrypto but no CLI. Check Alpine's
+        # signature and extract its client here without changing the image.
+        apk --no-cache --no-progress fetch --output . openssl
+        apk verify ./openssl-*.apk
+        apk extract --no-chown --destination . ./openssl-*.apk
+        ssl=$dir/usr/bin/openssl
+        # PKCS#8 Ed25519 prefix followed by a 32-byte seed. Both replicas
+        # represent the same browser. Only the first signs in before failover.
+        printf '%s' MC4CAQAwBQYDK2VwBCIEIA== | base64 -d > key.der
+        printf '%s' '{gen.browser}' | "$ssl" dgst -sha256 -binary >> key.der
+        "$ssl" pkey -inform DER -in key.der -pubout -outform DER -out public.der
+        pub=$(tail -c 32 public.der | od -An -tx1 -v | tr -d ' \n')
+        test "${#pub}" -eq 64
+        uuid=$(printf '%s' "$pub" | sha256sum | cut -c1-32)
+        password=$("$ssl" rand -hex 24)
+        printf '%s' "$password" > expected
+        cat > respond <<'HTTP'
+        #!/bin/sh
+        set -eu
+        IFS= read -r request
+        n=0
+        while IFS= read -r line; do
+          case "$line" in
+            [Cc]ontent-[Ll]ength:*) n=$(echo "$line" | tr -cd 0-9) ;;
+            "$(printf '\r')"|'') break ;;
+          esac
+        done
+        type=text/plain
+        body=$ROLE
+        if test "$ROLE" = verifier; then
+          type=application/json
+          body='{"authenticated":false}'
+          if test "$n" -gt 0 && test "$n" -lt 2048; then
+            payload=$(dd bs=1 count="$n" 2>/dev/null)
+            case "$payload" in
+              *'"origin":"gated.routing.test"'*'"credentials":"reader:'"$(cat expected)"'"'*)
+                body='{"authenticated":true,"subject":"user:reader"}' ;;
+            esac
+          fi
+        else
+          printf '%s\n' "$request" >> requests
+        fi
+        printf 'HTTP/1.1 200 OK\r\nContent-Type: %s\r\nCache-Control: private, no-store\r\nConnection: close\r\nContent-Length: %s\r\n\r\n%s' "$type" "${#body}" "$body"
+        HTTP
+        chmod 700 respond
+        ROLE=$role nc -lk -s 127.0.0.1 -p "$port" -e "$dir/respond" &
+        servers=$!
+        ROLE=verifier nc -lk -s 127.0.0.1 -p 18083 -e "$dir/respond" &
+        servers="$servers $!"
+        self=$(qscs status | awk '/^Node UUID:/ {print $3}')
+        test -n "$self"
+        # Automatic policy must acquire the lease without either approval command.
+        for i in $(seq 1 65); do
+          if qscs status | grep -Fq "$host serving holder=$self term=$term"; then break; fi
+          sleep 2
+        done
+        qscs status | grep -F "$host serving holder=$self term=$term"
+        grep -q '^GET /ready ' requests
+        url=http://127.0.0.1:8080
+        if wget -S -T 8 -O- --header="Host: $host" "$url/guest" 2>err; then exit 1; fi
+        grep -q '401' err
+        signed() {
+          method=$1 path=$2 data=$3
+          ts=$(date +%s)000
+          nonce=$("$ssl" rand -hex 16)
+          printf '%s\n%s\n%s\n%s\n%s\n%s' "$method" "$host" "$path" "$data" "$ts" "$nonce" > message
+          "$ssl" pkeyutl -sign -rawin -keyform DER -inkey key.der -in message -out signature
+          sig=$(base64 <signature | tr -d '\n')
+          set -- --header="Host: $host" --header="X-QSCS-Client-Uuid: $uuid" --header="X-QSCS-Ts: $ts" \
+            --header="X-QSCS-Nonce: $nonce" --header="X-QSCS-Sig: $sig"
+          if test "$method" = POST; then set -- "$@" --header='Content-Type: application/json' --post-data="$data"; fi
+          wget -S -T 8 -O- "$@" "$url$path" >page 2>err
+        }
+        login() {
+          signed POST /auth/login "$(printf '{"username":"reader","password":"%s","client_uuid":"%s","pubkey":"%s"}' "$password" "$uuid" "$pub")"
+          grep -q '"ok":true' page
+        }
+        read_fresh() {
+          for i in $(seq 1 20); do
+            if signed GET "/$role-$1-$i" ''; then
+              test "$(cat page)" = "$role"
+              grep -q "^GET /$role-$1-$i " requests
+              return 0
+            fi
+            grep -q '503' err
+            sleep 2
+          done
+          return 1
+        }
+        if test "$role" = primary; then login; fi
+        read_fresh existing
+        if test "$role" = standby; then
+          uuid=$("$ssl" rand -hex 16)
+          login
+          read_fresh new
+        fi
+        echo "QSCS_VERIFIER_OK $role"
+    expect: {stdout: '^QSCS_VERIFIER_OK primary$'}
+    retries: 1
+    timeoutSeconds: 240
+  - id: verifier-automatic-standby
+    since: 1.2.0
+    scenarios: *verifier
+    description: After automatic promotion the standby accepts the original session and a fresh login, while guests still get 401.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.1}"
+      replica: "{release}-qscs-0"
+      script: *verifierProbe
+    expect: {stdout: '^QSCS_VERIFIER_OK standby$'}
+    retries: 1
+    timeoutSeconds: 240

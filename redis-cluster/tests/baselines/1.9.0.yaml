@@ -1,0 +1,39 @@
+# redis-cluster 1.9.0 — the recommended install: the password from a prerequisite secret.
+# Prod shape for this template (six nodes, three shards with a replica each, one location) at its
+# default size.
+locations: [aws-us-east-1]
+timeoutSeconds: 900
+
+generated:
+  redispw: hex
+
+secrets:
+  auth:
+    type: dictionary
+    entries:
+      password: "{gen.redispw}"
+
+vars:
+  rc_workload: "{release}-redis-cluster"
+  rc_password: "{gen.redispw}"
+
+values:
+  redis:
+    auth:
+      fromSecret:
+        enabled: true
+        name: "{secrets.auth.name}"
+
+# Valkey engine: same shape, valkey/valkey:8.1.13 on every node (`valkey-every-node`).
+variants:
+  - name: valkey
+    values:
+      engine: valkey
+
+# 1.8.2 is the previous version (redis:7.2). Both sources run Redis 7.2, so each upgrade is the rolling
+# 7.2 -> 8.12.2 move with the cluster's own data. 1.4.3 is the oldest version that starts on today's
+# redis:7.2 image (inline password, so it switches to this baseline's values on the upgrade).
+upgradeFrom:
+  - version: 1.8.2
+  - version: 1.4.3
+    values: new

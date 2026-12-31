@@ -4,7 +4,7 @@
 - Runs **Redis (default) or Valkey** — one `engine` knob, chosen at install. Valkey is the BSD-3-Clause (permissive: use, modify, redistribute, no strings) fork of Redis 7.2 stewarded by the Linux Foundation; no paid edition exists, so nothing in it is feature-gated.
 - Master-replica Redis with a Redis Sentinel quorum in front: automatic leader election, automatic failover, and Sentinel-based master discovery for clients. Optional persistence, metrics exporter, scheduled S3/GCS backups, and public TCP exposure.
 - **`mode: dev` (3.8.0)** is the other shape: one Redis node booting as a plain master, no Sentinel tier at all. It replaced the `redis-standalone` template (work item 5256), which was deleted in the same PR with no migration path: it was days old and had no users.
-- License: the shipped `redis:8` image is tri-licensed **RSALv2 / SSPLv1 / AGPLv3** — Redis 8 added the AGPLv3 option, which is why 3.5.0 moved the default off 7.4 (dual RSALv2/SSPL, neither OSI-approved). Free to self-host either way; no registration, no paid edition.
+- License: the shipped Redis 8 image (`redis:8.12.2` from 4.0.2) is tri-licensed **RSALv2 / SSPLv1 / AGPLv3** — Redis 8 added the AGPLv3 option, which is why 3.5.0 moved the default off 7.4 (dual RSALv2/SSPL, neither OSI-approved). Free to self-host either way; no registration, no paid edition.
 - Doubles as catalog infrastructure: seven other templates take this chart as a dependency, so a change here has blast radius beyond its own installs (see the dependent-pin note below).
 
 ## Common use cases
@@ -16,8 +16,8 @@
 ## Architecture on cpln
 | Resource | Purpose |
 |---|---|
-| `{release}-redis` (stateful, 3 replicas, :6379) | `redis:8` (or `valkeyImage` under `engine: valkey`); boot script asks Sentinel who the master is, then boots as master or `--replicaof`; replication-aware readiness probe |
-| `{release}-sentinel` (stateful, 3 replicas, :26379) | `redis:8` (or `valkeyImage`) in sentinel mode; quorum `(replicas/2)+1`; `down-after-milliseconds 5000`, `failover-timeout 10000` |
+| `{release}-redis` (stateful, 3 replicas, :6379) | `redis:8.12.2` (or `valkeyImage` under `engine: valkey`); boot script asks Sentinel who the master is, then boots as master or `--replicaof`; replication-aware readiness probe |
+| `{release}-sentinel` (stateful, 3 replicas, :26379) | `redis:8.12.2` (or `valkeyImage`) in sentinel mode; quorum `(replicas/2)+1`; `down-after-milliseconds 5000`, `failover-timeout 10000` |
 | `{release}-redis-config` / `{release}-sentinel-config` (opaque, `encoding: plain`) | file-mounted `redis.conf` / `sentinel.conf` |
 | `{release}-redis-auth-password` / `{release}-sentinel-auth-password` (dictionary) | only when inline `auth.password.enabled` |
 | `{release}-redis-vs` / `{release}-sentinel-vs` volumesets | opt-in; AOF+RDB data at `redis.dataDir`, sentinel `CONFIG REWRITE` state at `/etc/sentinel` |
@@ -33,8 +33,8 @@
 |---|---|---|
 | `mode` | `production` | `production` \| `dev`. dev = 1 Redis node, no Sentinel resources; validated at render with a named `fail` (`redis.validateMode`) |
 | `engine` | `redis` | `redis` \| `valkey`. Selects the server image for **both** tiers at once; validated at render with a named `fail`. Install-time only |
-| `valkeyImage` | `valkey/valkey:8.1.9` | used for BOTH tiers when `engine: valkey`, at which point `redis.image`/`sentinel.image` are ignored. Debian tags only — `-alpine` has no bash |
-| `redis.image` / `sentinel.image` | `redis:8` (both) | live tag resolves to 8.10.0; `redis:7.4` still renders if you must pin back |
+| `valkeyImage` | `valkey/valkey:8.1.13` | used for BOTH tiers when `engine: valkey`, at which point `redis.image`/`sentinel.image` are ignored. Debian tags only — `-alpine` has no bash |
+| `redis.image` / `sentinel.image` | `redis:8.12.2` (both) | exact patch from 4.0.2 (floating `redis:8` through 4.0.1); `redis:7.4` still renders if you must pin back |
 | `redis.replicas` / `sentinel.replicas` | `3` / `3` | sentinel must be odd; `1`+`1` proven. Both ignored in `mode: dev` (always 1 Redis node) |
 | `redis.resources.*` / `sentinel.resources.*` | `maxCpu: 200m` `minCpu: 80m` · `maxMemory: 256Mi` `minMemory: 128Mi` | **renamed in 3.6.0**: the limit is `maxCpu`/`maxMemory`. A values file still carrying bare `cpu`/`memory` is refused at render with a named `fail` |
 | `redis.auth.password.{enabled,value}` | `false` / `change-me-redis-password` | template-created secret; sentinel side is `change-me-sentinel-password` |
@@ -146,3 +146,13 @@ Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's exa
 ## 4.0.1 (2026-12-29, work item 6103)
 
 Image-only patch from 4.0.0: backup image `redis-backup 1.0.1`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Same backup script; no value or template changes; upgrades in place.
+
+## 4.0.2 (2026-12-30)
+
+- `redis.image` / `sentinel.image` pinned to `redis:8.12.2` instead of the floating `redis:8` (same digest the `redis:8` tag carried on 2026-12-30), `appVersion` `8.12.2`. 8.12.2 is a security release (Sentinel hello-message config injection, Lua debugger cross-ACL use-after-free, ACL revoked-user commands). No other value or template change; the sentinel chart is not affected by the 8.12 cluster-bus default that broke `redis-cluster` (no cluster mode here).
+- A node that last started on an older 8.x (8.10 writes RDB 15, 8.12 writes RDB 17) moves to 8.12.2 on the upgrade, and the older 8.x cannot load data 8.12 has rewritten: README + wizard upgrade note.
+- The Redis 8 modules are not loaded (the chart bypasses the image entrypoint that adds `--loadmodule`); README Important Notes now says so.
+- E2E: baseline `4.0.2.yaml` (`upgradeFrom` 4.0.1, 3.4.1, 3.0.2 knownIssue); new check `server-version-pinned` (every Redis node and the Sentinel report 8.12.2, every node holds the starting version's key).
+- **Valkey 8.1.9 → 8.1.13** (`valkeyImage`; newest 8.1.x GA, 2026-12-09). 8.1.10-8.1.13 are security and bug-fix releases, no breaking change in the notes; 8.1.13 fixes Sentinel hello-message password disclosure and config injection (CVE-2026-125944/125945) and announces the dual-channel RDB channel at `replica-announce-ip` (valkey#2846, the stale-replica symptom behind the `dual-channel-replication-enabled` warning below; the warning stays, untested). `sanitize-dump-payload` became a no-op (the chart never sets it). Image contents identical for what the chart uses (trixie, bash 5.2.37, perl, timeout, redis-* symlinks, uid 999). Default render byte-identical.
+- E2E: variant `valkey` (`engine: valkey`) with check `valkey-pinned` (every node and the Sentinel report `valkey_version` 8.1.13, every node holds the starting key); `server-version-pinned` scoped off it.
+

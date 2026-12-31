@@ -88,3 +88,61 @@ checks:
       notStdout: "_NOAUTH=PONG"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: server-version-pinned
+    description: >-
+      4.0.2 pins redis:8.12.2 on both tiers, so every Redis node and the Sentinel report 8.12.2 (the floating
+      redis:8 of 4.0.1 reports whatever 8.x the node last pulled), and every node, replicas included, still
+      holds the key written on the version this scenario installed first.
+    since: 4.0.2
+    scenarios: "^(?!.*\\[valkey\\])"
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        P='{redis_password}'
+        s() { redis-cli -p 26379 --no-auth-warning -a "$P" "$@"; }
+        M=$(s SENTINEL get-master-addr-by-name mymaster | head -1)
+        R=$(s SENTINEL replicas mymaster | awk 'p=="ip" { print } { p=$0 }')
+        n=0; ok=0
+        for h in $M $R; do
+          v=$(redis-cli -h "$h" -p 6379 --no-auth-warning -a "$P" INFO server | tr -d '\r' | sed -n 's/^redis_version://p')
+          k=$(redis-cli -h "$h" -p 6379 --no-auth-warning -a "$P" EXISTS "e2e:{installed_version}")
+          echo "NODE $h redis_version=$v key=$k"
+          n=$((n+1)); [ "$v" = 8.12.2 ] && [ "$k" = 1 ] && ok=$((ok+1))
+        done
+        echo "NODES=$n OK=$ok"
+        echo "SENTINEL redis_version=$(s INFO server | tr -d '\r' | sed -n 's/^redis_version://p')"
+    expect:
+      stdout: "^NODES=3 OK=3$(.|\\n)*^SENTINEL redis_version=8\\.12\\.2$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: valkey-pinned
+    description: >-
+      With engine valkey, 4.0.2 runs valkey/valkey:8.1.13 on both tiers (was 8.1.9): every Redis node and the
+      Sentinel report valkey_version 8.1.13, and every node, replicas included, holds the key written on the
+      version this scenario installed first.
+    since: 4.0.2
+    scenarios: "\\[valkey\\]"
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        P='{redis_password}'
+        s() { redis-cli -p 26379 --no-auth-warning -a "$P" "$@"; }
+        M=$(s SENTINEL get-master-addr-by-name mymaster | head -1)
+        R=$(s SENTINEL replicas mymaster | awk 'p=="ip" { print } { p=$0 }')
+        n=0; ok=0
+        for h in $M $R; do
+          v=$(redis-cli -h "$h" -p 6379 --no-auth-warning -a "$P" INFO server | tr -d '\r' | sed -n 's/^valkey_version://p')
+          k=$(redis-cli -h "$h" -p 6379 --no-auth-warning -a "$P" EXISTS "e2e:{installed_version}")
+          echo "NODE $h valkey_version=$v key=$k"
+          n=$((n+1)); [ "$v" = 8.1.13 ] && [ "$k" = 1 ] && ok=$((ok+1))
+        done
+        echo "NODES=$n OK=$ok"
+        echo "SENTINEL valkey_version=$(s INFO server | tr -d '\r' | sed -n 's/^valkey_version://p')"
+    expect:
+      stdout: "^NODES=3 OK=3$(.|\\n)*^SENTINEL valkey_version=8\\.1\\.13$"
+    retries: 6
+    retryDelaySeconds: 20

@@ -103,15 +103,22 @@ telemetryEnabled: false # true = send telemetry and node inventory to Spook Syst
 
 ### Sign-in
 
-Choose one method for a single frontend at install. Leave `additionalOrigins` empty. If you set `originRoutes`, specify both a primary and a fallback on a cluster of at least three nodes. Without a route, either method works with one node.
+Two ways to make visitors sign in, both chosen at install and both for a cluster with one site (leave `additionalOrigins` empty). Set at most one. A route for the site then needs a primary and a standby, on at least three nodes.
 
 ```yaml
-instantAuth: false # set at install only; true = visitors must sign in before any page is served
-identityGate: false # use application accounts
-identityAuthUrl: "" # required with identityGate
+instantAuth: false # true = QSCS shows its own sign-in page and keeps the reader list
+identityGate: false # true = your application checks the username and password
+identityAuthUrl: "" # required with identityGate: your verifier, https://... (http only for loopback)
 ```
 
-For application accounts, set `identityGate: true` and point `identityAuthUrl` at your [Identity Gate verifier](https://spooksystems.io/documentation/gated-identity/). Use HTTPS or loopback HTTP. Restrict direct access to the origin for either sign-in method.
+Restrict direct access to the origin with either method, so visitors cannot go around the sign-in.
+
+**Identity Gate** (`identityGate: true`) uses your application's accounts. QSCS has no sign-in page of its own in this mode:
+
+- The root page `/` stays public so your sign-in form can load. Every other path answers `401` until the visitor signs in.
+- Your form signs in through the QSCS browser helper (`/.qscs/helpers/client.js`, added to HTML pages while `browserNavigation` is on). The [Identity Gate guide](https://spooksystems.io/documentation/gated-identity/) describes the helper calls and the account endpoint your application provides.
+- For each sign-in QSCS sends a `POST` to `identityAuthUrl` with JSON `{"uuid": "...", "origin": "<site hostname>", "credentials": "<username>:<password>"}`. Answer `200` with `{"authenticated": true, "subject": "<stable account id>"}` or `{"authenticated": false}`.
+
 
 With `instantAuth: true` every request gets a sign-in page until the visitor signs in. A new install has no readers, so add the first one on the first node. The password is read from standard input and must be at least 12 characters:
 

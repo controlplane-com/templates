@@ -56,7 +56,7 @@ adopt:
 # always admit only this release's own workloads; connect through the proxy or PgBouncer.
 internal_access:
   type: same-gvc # options: same-gvc, same-org, workload-list
-  workloads:  # used with same-gvc or workload-list; PgBouncer and the logical backup are added automatically
+  workloads:  # used with same-gvc or workload-list; PgBouncer, the logical backup and the restore job are added automatically
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 

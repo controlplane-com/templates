@@ -71,7 +71,7 @@ originRoutes:
     healthcheck_uri: /ready # optional; expects 200, or set expected_status
 ```
 
-- **Decide both lists before you install.** The cluster reads them once, when it first starts; a later `helm upgrade` that changes them has no effect. With additional sites the same holds for `origin`, `frontend` and `upstream`.
+- **Decide both lists before you install.** The cluster reads them once, when it first starts; a later `helm upgrade` that changes them has no effect. With additional sites the same holds for `origin`, `frontend`, `upstream` and `allowPrivateBackend`.
 - Both require `localEnrollment: true`. Sign-in supports one site only. With additional sites, `frontend` must be set, and every hostname needs a [domain](https://docs.controlplane.com/reference/domain) that routes to this workload.
 - A node is `location/number`, counting from 0 within a location in the order the nodes are listed (the first node is `initialLocation/0`). The primary fetches the site from its origin; the standby takes over according to the failover policy. A standby needs at least three nodes in the cluster.
 - A site without a route is served by every node through the first node, as in a single-site cluster. A request for a hostname that is not configured gets a plain `ok` page.

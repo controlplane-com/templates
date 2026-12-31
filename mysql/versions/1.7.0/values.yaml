@@ -1,0 +1,87 @@
+image: mysql:9 # MySQL 8.0 and later work, including the backup feature (the backup image dumps whichever database is configured)
+
+# ─── Credentials (prerequisite secrets) ───────────────────────────────────────
+# BOTH SECRETS MUST EXIST BEFORE YOU INSTALL — the deployment wedges waiting on a
+# secret that does not exist. Neither value passes through Helm values, so neither
+# lands in the release. See Prerequisites in the README for the exact commands.
+
+# `dictionary` secret holding exactly three keys: `username`, `password`, `database`.
+# This is the credential you put in your applications' connection strings.
+credentialsSecretName: my-mysql-credentials
+
+# `opaque` secret (encoding: plain) holding the MySQL root password. Deliberately
+# separate, so sharing the application credentials above does not hand out root.
+rootPasswordSecretName: my-mysql-root-password
+
+resources:
+  minCpu: 100m
+  maxCpu: 400m
+  minMemory: 128Mi
+  maxMemory: 512Mi
+
+capacityAI: false # true: the platform sizes the database from its usage, between the min and max above
+
+timeoutSeconds: 15
+
+internalAccess: # Which workloads may reach MySQL on port 3306
+  type: same-gvc # options: none, same-gvc, same-org, workload-list
+  workloads: [] # only used when type is workload-list
+    #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+
+volumeset:
+  capacity: 10 # initial capacity in GiB (minimum is 10)
+  autoscaling:
+    enabled: false # Set to true to enable autoscaling
+    maxCapacity: 100 # Maximum capacity in GiB when autoscaling is enabled
+    minFreePercentage: 10 # Minimum free percentage to trigger scaling when autoscaling is enabled
+    scalingFactor: 1.2 # Scaling factor to determine how much to scale up when autoscaling is triggered
+  snapshots:
+    schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
+    retentionDuration: 7d    # how long each snapshot is kept
+
+# ─── phpMyAdmin (optional admin console) ──────────────────────────────────────
+phpMyAdmin:
+  enabled: false # true deploys a phpMyAdmin console alongside the database
+  image: phpmyadmin:5.2.3-apache
+  publicAccess:
+    enabled: false # true publishes the console, and its login form, to the whole internet
+  internalAccess:
+    type: same-gvc # options: none, same-gvc, same-org, workload-list
+    workloads: [] # only used when type is workload-list
+      #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
+  resources:
+    cpu: 100m
+    memory: 128Mi
+
+backup:
+  enabled: false
+  image: ghcr.io/controlplane-com/backup-images/mysql-backup:2.0.0 # MySQL 8.0 and later
+  schedule: "0 2 * * *"   # daily at 2am UTC
+
+  resources:
+    cpu: 100m
+    memory: 128Mi
+
+  provider: aws # options: aws, gcp, volume
+
+  aws:
+    bucket: my-backup-bucket
+    region: us-east-1
+    cloudAccountName: my-backup-cloudaccount
+    policyName: my-backup-policy
+    prefix: mysql/backups # folder name where your backups will be stored
+
+  gcp:
+    bucket: my-backup-bucket
+    cloudAccountName: my-backup-cloudaccount
+    prefix: mysql/backups # folder name where your backups will be stored
+
+  volume: # a shared volume set in this GVC, instead of a bucket (provider: volume)
+    capacity: 10 # GiB (minimum is 10)
+    keepOnUninstall: true # keep the dump volume set, and the backups on it, when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one
+
+  retention: # provider volume only: the backup job deletes old backups after each backup
+    keepDaily: 7 # the newest backup of each of the last 7 days that have one
+    keepWeekly: 4 # the newest backup of each of the last 4 weeks that have one
+    maxAgeHours: 36 # safety limit: delete only when the newest verified backup is newer than this

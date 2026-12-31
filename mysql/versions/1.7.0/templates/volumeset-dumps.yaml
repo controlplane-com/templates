@@ -1,0 +1,15 @@
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") (not .Values.backup.volume.existingVolumeset) }}
+kind: volumeset
+name: {{ include "mysql.dumps.volume.name" . }}
+description: MySQL backup dumps
+gvc: {{ .Values.global.cpln.gvc }}
+tags:
+  {{- include "mysql.tags" . | nindent 2 }}
+  {{- if .Values.backup.volume.keepOnUninstall }}
+  helm.sh/resource-policy: keep
+  {{- end }}
+spec:
+  fileSystemType: shared
+  initialCapacity: {{ .Values.backup.volume.capacity | int }}
+  performanceClass: shared
+{{- end }}

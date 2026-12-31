@@ -1,7 +1,7 @@
 # mariadb — maintainer briefing
 
 **What it is.** A single-instance MariaDB on a persistent volume, with two optional extras: a phpMyAdmin
-web console and a `cron` job that dumps to S3 or GCS. Not a cluster — one replica, one volume, no
+web console and a `cron` job that dumps to S3, GCS or a volume set in the GVC (with a restore job). Not a cluster — one replica, one volume, no
 replication. Deliberately the same shape as the `mysql` template; users compare them side by side, so
 knob names, defaults and README structure are kept identical apart from the image and workload names.
 
@@ -14,7 +14,7 @@ or its drop-in compatibility with older MySQL clients; the database behind a PHP
 |---|---|---|
 | `{release}-maria` | workload (`stateful`) | MariaDB on tcp/3306, `minScale`/`maxScale` pinned to 1 |
 | `{release}-maria-vs` | volumeset | `ext4`, mounted at `/var/lib/mysql`, `general-purpose-ssd`; daily snapshots kept 7 d + a final snapshot on delete from 1.5.0 (no `snapshots` block through 1.4.1) |
-| `{release}-maria-identity` | identity | carries the AWS/GCP cloud-account binding when backups are on |
+| `{release}-maria-identity` | identity | carries the AWS/GCP cloud-account binding when backups go to a bucket |
 | `{release}-maria-policy` | policy | `reveal` on exactly the two user-created credential secrets |
 | `{release}-phpmyadmin` | workload (`serverless`) | optional, OFF by default; no identity, reads no secret |
 | `{release}-maria-backup` | workload (`cron`) | optional; dump to S3/GCS on a schedule |
@@ -40,7 +40,8 @@ env values on the backup job — they are not credentials; bucket access comes f
 | `phpMyAdmin.image` | `phpmyadmin:5.2.3-apache` | official Docker library image, pinned |
 | `phpMyAdmin.publicAccess.enabled` | `false` | true = login form on the public internet |
 | `phpMyAdmin.internalAccess.type` | `same-gvc` | separate from the database's knob |
-| `backup.enabled` | `false` | `provider` is `aws` or `gcp` |
+| `backup.enabled` | `false` | `provider` is `aws`, `gcp` or `volume` (`backup.volume.*`, `backup.retention.*`) |
+| `capacityAI` | `false` | on the database workload; switching restarts it |
 
 ## Troubleshooting traps
 
@@ -81,3 +82,23 @@ env values on the backup job — they are not credentials; bucket access comes f
 - **`aws::ReadOnlyAccess` was removed from the backup identity in 1.4.1.** It granted read access to every bucket in the AWS account and contains no write actions, so it was never carrying the backup — what it did carry was account-wide read. The identity is now `cpln-connector` plus the user's bucket-scoped policy only. The documented IAM policy was widened to ten actions at the same time, because `ReadOnlyAccess` had been silently supplying any read action a user's policy omitted; **an upgrading user must update their IAM policy first**.
 - **1.5.0:** `cpln-connector` dropped from the identity's AWS `policyRefs` (ruling 2026-11-20: unnecessary, over-grants IAM role creation); only the user's scoped policy remains.
 - **Upgrade from 1.3.x can stall (platform race, also in 1.4.x):** moving onto the credential secrets with the reveal policy granted in the same apply can leave the workload paused on "not allowed to reveal the secret"; `cpln workload force-redeployment` resumes it. README upgrade note; the E2E 1.3.2 row is a knownIssue (ruling 2026-11-25).
+
+## 1.6.0 (2026-12-31, work item 6113)
+
+Defaults render as 1.5.1 apart from the drift fix below. Backup image `mysql-backup:2.0.0` (was 1.0.0): one image for MySQL and MariaDB that asks the server which it is and uses that vendor's dump client. Every backup is checked while it is written and gets a `.manifest.json` next to it; the dump now holds stored routines and events. Still one database per backup (the `database` of the credentials secret) and no user accounts.
+
+- **`backup.provider: volume`**: dumps go to a shared volume set `{release}-maria-dumps`, folder `{release}-maria`. No bucket, cloud account, credential or outbound access. The backup job prunes after each backup (`backup.retention.keepDaily` 7, `keepWeekly` 4, `maxAgeHours` 36; `volume` only, always on). Bucket backups still rely on a bucket lifecycle rule.
+- **`backup.volume.capacity`** (10), **`keepOnUninstall`** (true: the volume set stays after uninstall and is billed until deleted), **`existingVolumeset`** ("": mount an existing one, to reinstall under the same name or to restore another release's backups).
+- **Restore job** `{release}-db-restore` (suspended cron, present whenever backups are on, for every destination): `cpln workload cron start {release}-db-restore --gvc G --location L`, options by `--env` (`RESTORE_DUMP`, `RESTORE_FROM`, `RESTORE_ALLOW_UNVERIFIED`, `RESTORE_ALLOW_NONEMPTY`). It refuses a database that already holds tables, a dump from a newer release series, and a dump from the other vendor. The name is short on purpose: it is not longer than the backup job's, so a release name that fits today still fits.
+- **`capacityAI`** (false) on the database workload. With it on the platform accepts a minimum far below the maximum; switching it restarts the database.
+- **Drift fix:** the database workload now declares the full `defaultOptions.autoscaling` block (`maxConcurrency`, `scaleToZeroDelay`, `target`), which the API was filling in. No behaviour change.
+
+Support notes:
+- The restore brings the database back under the name it had. A new release whose secret names another database gets the restored one beside its own, and its application user has no rights on it: use the same `database` value.
+- The backup and restore jobs connect as root over the internal network like any workload: with `internalAccess.type: none` they cannot connect, and with `workload-list` both job workloads must be in the list (the wizard offers to add them).
+- `RESTORE FAILED: no verified backup in ...` on a new release = its own folder is empty; the message lists the other folders, pass one as `RESTORE_FROM`.
+- `Disk quota exceeded` = volume full: `cpln volumeset expand {release}-maria-dumps --gvc G --location L --new-size N`.
+- A values file that pins `backup.image` to 1.0.0 keeps working for bucket backups, but the restore job cannot run and `volume` is refused by the wizard.
+
+Tested live (2026-12-31): volume backup; database dropped and restored by the restore job (rows, checksum and a stored routine equal); rendered vs stored clean; second no-op upgrade all `Unchanged`. Relies on the mysql round for the cross-release restore and Capacity AI. Not run live: backup and restore on a bucket with the new image (the image's CI covers an S3-compatible store).
+

@@ -33,8 +33,8 @@ checks:
       A row written through the proxy in one location reads back from every member directly, so it was
       replicated to all three locations. Each member is first given time to replay WAL up to the write's
       LSN (pg_last_wal_replay_lsn), so a member still catching up after an upgrade's restart is waited for
-      instead of read too early. A miss prints the member's recovery state, WAL receiver, timeline and
-      Patroni view, plus the leader's replication slots and Patroni's cluster and history, so a rare stall
+      instead of read too early. A miss prints the member's recovery state, WAL receiver, timeline, connection
+      settings and Patroni view, plus the leader's replication slots and Patroni's cluster and history, so a rare stall
       (#6111) explains itself; a second attempt shows whether the member recovered.
     issue: "#6026"
     exec:
@@ -97,6 +97,11 @@ checks:
             echo "TIMELINE: $(q "$h" "select timeline_id from pg_control_checkpoint()")"
             echo "WALRECV: $(q "$h" "select status, sender_host, slot_name, received_tli, flushed_lsn, latest_end_lsn, last_msg_receipt_time from pg_stat_wal_receiver")"
             echo "SLOTNAME: $(q "$h" "show primary_slot_name")"
+            # Where the member's WAL receiver is told to connect: only these keys, never the password.
+            echo "CONNINFO: $(q "$h" "select string_agg(m[1], ' ') from pg_settings, regexp_matches(setting, '((host|hostaddr|port|application_name|target_session_attrs)=[^ ]*)', 'g') as m where name = 'primary_conninfo'")"
+            echo "RECOVERY-CONF: $(q "$h" "select name || '=' || case when name = 'restore_command' then (setting <> '')::text else setting end from pg_settings where name in ('recovery_target_timeline', 'restore_command', 'wal_retrieve_retry_interval', 'hot_standby') order by name")"
+            # What the startup process (WAL replay) and any WAL receiver are waiting on.
+            echo "PROCS: $(q "$h" "select backend_type, state, wait_event_type, wait_event, backend_start from pg_stat_activity where backend_type in ('startup', 'walreceiver')")"
             echo "MEMBER-PATRONI: $(curl -s --max-time 5 "$h:8008/patroni" | tr '\n' ' ' | cut -c1-700)"
           done
         fi

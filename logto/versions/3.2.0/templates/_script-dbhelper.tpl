@@ -170,12 +170,28 @@ async function bootstrapAdmin(c) {
   log(`admin account "${username}" created; Admin Console sign-up is now closed`);
 }
 
+// Logto 1.46+ alterations build indexes with `create index concurrently` outside a transaction. A dropped
+// connection mid-build (a database member restarting in the same upgrade) leaves an INVALID index with
+// the alteration unrecorded, and every later deploy fails with "relation ... already exists". An invalid
+// index is never used by a query, and only this boot (under the lock) runs alterations, so drop any
+// before deploying; the alteration then rebuilds it.
+async function dropInvalidIndexes(c) {
+  const { rows } = await c.query(`select n.nspname as schema, i.relname as name from pg_index x
+    join pg_class i on i.oid = x.indexrelid join pg_namespace n on n.oid = i.relnamespace
+    where not x.indisvalid and n.nspname = 'public'`);
+  for (const r of rows) {
+    log(`dropping invalid index ${r.name} left by an interrupted alteration`);
+    await c.query(`drop index concurrently if exists "${r.schema}"."${r.name.replace(/"/g, '""')}"`);
+  }
+}
+
 async function boot(role) {
   const c = await client();
   log('waiting for the boot lock');
   await c.query(`select pg_advisory_lock(${LOCK})`);
   try {
     cli(['db', 'seed', '--swe']);
+    await dropInvalidIndexes(c);
     cli(['db', 'alteration', 'deploy', 'latest']);
     if (role === 'core') await bootstrapAdmin(c);
   } finally {

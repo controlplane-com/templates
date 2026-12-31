@@ -1192,7 +1192,10 @@ checks:
         cat > /tmp/e2e-lock.mjs <<'EOF'
         import net from 'node:net';
         import { createRequire } from 'node:module';
+        // Logto 1.47 keeps pg only in pnpm's hidden hoist; older images hoist it to /etc/logto/node_modules.
         const require = createRequire('/etc/logto/');
+        const pgRequire = createRequire('/etc/logto/node_modules/.pnpm/');
+        const loadPg = () => { try { return require('pg'); } catch { return pgRequire('pg'); } };
         const ssl = (host) => new Promise((resolve) => {
           const s = net.connect({ host: host, port: 5432 });
           const done = (v) => { s.destroy(); resolve(v); };
@@ -1210,7 +1213,7 @@ checks:
         };
         const appdb = async () => {
           try {
-            const { Client } = require('pg');
+            const { Client } = loadPg();
             const c = new Client({ connectionString: process.env.DB_URL, connectionTimeoutMillis: 10000 });
             await c.connect();
             const r = await c.query('select count(*)::int as n from users');

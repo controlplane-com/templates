@@ -1,8 +1,8 @@
 # QSCS — Maintainer Briefing
 
 ## What it is
-- QSCS (QSCSCore 4.3.48 in chart 1.0.1) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
-- **Contributed by the vendor** (templates PR #773); they maintain the image and bump the pin after testing new releases (1.0.1 = image bump from #855, no chart setting changed).
+- QSCS (QSCSCore 4.3.69 in chart 1.1.0) by Spook Systems Ltd: a self-hosted CDN. An HTTP edge cache in front of an existing web application; nodes in several locations join one cluster ("substrate") and replicate the cache between them. Vendor image `docker.io/spooksystems/qscs`, pinned by tag and digest, amd64 only.
+- **Contributed by the vendor** (templates PRs #773, #855, #930); they maintain the image and send version bumps. We carry their commits on a same-repo branch so CI can run, and trim to what we can test.
 - **License: proprietary, closed source.** Free for development and testing with no limit on nodes or origins; **production use requires an Enterprise license** (£300/month at the time of writing). Listed as a one-off partner exception to the license rule (maintainer ruling 2026-12-09); the README, catalog entry and docs state the requirement.
 - Replaces: a hosted CDN (Cloudflare, CloudFront, Fastly) or a self-run Varnish tier.
 
@@ -17,19 +17,20 @@
 | `{rel}-qscs` (stateful, one replica per node) | `qscs` container: HTTP :8080 (public endpoint), replication :4443 and join :4444 (this workload's own replicas only), health :8081 (probe only), optional metrics :9464 |
 | `{rel}-qscs-data` volumeset (xfs, 10 GiB per node) | node identity (UUID, keys) and saved cache at `/var/lib/qscs`; `filesystemGroupId: 10001` |
 
-- No identity, policy or secret: the image's `auto-cpln` mode needs none. Replica 0 in `initialLocation` enrolls with `spooksystems.org` and becomes the master; other replicas prove themselves to it with a nonce callback and join as thin nodes.
+- No identity, policy or secret: the image's `auto-cpln` mode needs none. Replica 0 in `initialLocation` creates the cluster and becomes the master; other replicas prove themselves to it with a nonce callback and join as thin nodes.
 - Thin nodes serve from their own cache and fetch misses **through the master**, so the master is on the path of every uncached request.
 - Placement: `defaultOptions` min/max 0, one `localOptions` entry per listed location with its node count.
-- Vendor dependency: enrollment at install and when adding nodes needs `spooksystems.org`. Running and restarted nodes keep serving without it on their last verified membership (fixed in 4.3.41 after our test; on 4.3.40 a restarted master did not start).
-- Telemetry to `monitoring.spooksystems.org` is on by default (`telemetryEnabled`).
+- **Enrollment (1.1.0):** `localEnrollment: true` is the default for a NEW install: replica 0 is the issuer (`Authority: local (issuer)`, `Account link: unlinked`) and admits the others with no call to `spooksystems.org`. `false` = hosted enrollment, as in 1.0.x (needed for control-panel management after claiming). The chart only sends `QSCS_LOCAL_ENROLLMENT=false`; it never sends `true`, so a 1.0.x cluster upgraded with default values keeps hosted enrollment (proven live and in CI).
+- **Telemetry is OFF by default from 1.1.0** (maintainer ruling 2026-12-30; it was on in 1.0.x). The vendor states that locally enrolled nodes with telemetry on send visitor IPs and request paths. `telemetryEnabled` sets both `QSCS_DISABLE_TELEMETRY` and `QSCS_DISABLE_INVENTORY`.
+- **InstantAuth (1.1.0, `instantAuth: true`, install-time):** every node answers 401 with a sign-in page until the visitor signs in. The reader directory lives on replica 0; `qscs instant-auth user add HOST USER` (password on stdin) works there by exec with no key or grant, and is refused on thin nodes (`run_on_directory_issuer`).
 
 ## Key knobs
-`origin` · `initialLocation` · `additionalNodes` · `browserNavigation` (adds two script tags to HTML pages; off for strict CSP) · `corsAllowedOrigins` · `telemetryEnabled` · `metrics.enabled` · `publicCIDRs` · `volumeset.capacity`
+`origin` · `initialLocation` · `additionalNodes` · `localEnrollment` · `instantAuth` · `browserNavigation` (adds two script tags to HTML pages; off for strict CSP) · `corsAllowedOrigins` · `telemetryEnabled` · `metrics.enabled` · `publicCIDRs` · `volumeset.capacity`
 
 ## Troubleshooting / considerations
 - Node status, role and peers: `cpln workload exec {rel}-qscs --gvc GVC --location LOC --replica {rel}-qscs-0 --container qscs -- qscs status`.
 - 503 with `x-qscs-mode: headless` → the node could not reach the origin (or the master) and has no saved copy of that URL. A few of these in the first two minutes after install are normal (seen on every test install); 30 of 30 requests succeeded once settled.
-- New node stuck "Waiting to join" → the master is not ready, or `spooksystems.org` is unreachable.
+- New node stuck "Waiting to join" → the master is not ready; with hosted enrollment also check that `spooksystems.org` is reachable.
 - Uninstall deletes the volumes and the node identities; a reinstall is a new, separate deployment. Node records may remain on the vendor's side.
 - Adding a node after the deployment is claimed needs no invitation (vendor, 2026-12-10): add it to `additionalNodes` and upgrade; the first node authorizes it (must be running, `spooksystems.org` reachable) and it appears under the same domain in the vendor's control panel. Not exercised in testing (claim flow needs a vendor account).
 - Other workloads in the GVC cannot reach the nodes internally (firewall is this workload only); use the public URL.
@@ -41,6 +42,9 @@
 - Slow origin (measured 2026-12-10): the node gives up after about 2.5 s waiting for the origin's first byte (503 `origin_unreachable`); that limit is inside QSCS, no chart setting. A response that has started is cut with a platform 504 at `requestTimeoutSeconds` (default 60; a 9 s response failed at 5 and passed at 60). QSCS buffers the whole response before sending it.
 - The vendor's `QSCS_PUBLIC_TOPOLOGY` option is not exposed: no published URL could be found in testing.
 - A request whose Host matches no configured frontend gets a 2-byte `ok` with `Access-Control-Allow-Origin: *`.
-- Not tested: nodes in two different locations joining (test slots have one location each; CI covers it) and the claim flow.
-- 1.0.1 (QSCS 4.3.48) is an image bump: fixes for HTTPS origins that close TLS without a shutdown notice and for replication on low-memory nodes. The image also adds InstantAuth (sign-in in front of an origin) and unlimited local API Boost, but **the chart exposes neither**: it passes a fixed set of environment variables and has no setting for `QSCS_INSTANT_AUTH`. Candidate for a 1.1.0.
-- Vendor upgrade order is thin nodes first, master last, and a downgrade is not promised safe on state written by a newer release (vendor docs, Upgrades page).
+- Not tested: the claim flow, linking a locally enrolled cluster to an account, two-factor sign-in, and turning `instantAuth` on after install.
+- **An internal origin does not work** (measured 2026-12-30 on 1.0.1 and 1.1.0): with `origin: http://WORKLOAD.GVC.cpln.local:80` every request returns 503 `origin_unreachable`, although `wget` from inside the node reaches the workload. The mesh address is in 240.0.0.0/4. The image's `QSCS_ALLOW_PRIVATE_BACKEND=true` did not change it, so the chart does not expose that setting. Reported to the vendor.
+- **Left out of 1.1.0 for a later version** (in the vendor's PR #930, untested by us): multiple origins, per-origin primary/fallback with health checks, Identity Gate, federation, the management API, cookie/redirect mapping, response-variant settings.
+- Upgrade 1.0.1 → 1.1.0 (4.3.48 → 4.3.69), two nodes: thin node restarted first, master last, UUIDs and roles kept, public endpoint 200 throughout. A node added afterwards joined on both the upgraded (hosted) and a new (local) cluster.
+- After a scale-out the first no-op upgrade reports the volumeset `Updated` once; the second is `Unchanged` and `drift-diff.py` is clean.
+- A downgrade is not promised safe on state written by a newer release (vendor docs, Upgrades page).

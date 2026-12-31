@@ -1,0 +1,21 @@
+# qscs 1.1.0 — the production shape at the smallest size that runs: two nodes in two locations, local
+# enrollment (the default), caching https://example.com. Needs no secret and no account. The `offline`
+# variant turns on InstantAuth and metrics. The upgrade from 1.0.1 uses default values, as a CLI user would,
+# and must keep the cluster's hosted enrollment.
+locations: [aws-us-east-1, aws-us-east-2]
+timeoutSeconds: 900
+values:
+  origin: https://example.com
+  initialLocation: aws-us-east-1
+  additionalNodes: [aws-us-east-2]
+  volumeset:
+    snapshots:
+      createFinalSnapshot: false
+variants:
+  - name: offline
+    values:
+      instantAuth: true
+      metrics:
+        enabled: true
+upgradeFrom:
+  - version: 1.0.1

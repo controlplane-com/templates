@@ -3,6 +3,7 @@ driftBlocks: true
 checks:
   - id: initializer-serving-and-persistent-identity
     since: 1.0.0
+    scenarios: &public '^(?!.*\[offline\])'
     description: The initializer enrolls, admits its peer and serves the example application.
     exec:
       workload: "{release}-qscs"
@@ -32,6 +33,7 @@ checks:
     timeoutSeconds: 120
   - id: second-location-serving-and-replication
     since: 1.0.0
+    scenarios: *public
     description: The second location joins as a thin node, receives state and serves the application.
     exec:
       workload: "{release}-qscs"
@@ -45,7 +47,11 @@ checks:
         status=$(qscs status)
         printf '%s\n' "$status" | grep -Fx 'Role: thin'
         printf '%s\n' "$status" | grep -Fx 'Can approve claims: no'
-        printf '%s\n' "$status" | grep -Fx 'Registration: unclaimed'
+        if printf '%s\n' "$status" | grep -Fxq 'Authority: local (member)'; then
+          printf '%s\n' "$status" | grep -Fx 'Registration: check local issuer'
+        else
+          printf '%s\n' "$status" | grep -Fx 'Registration: unclaimed'
+        fi
         printf '%s\n' "$status" | grep -Fx 'Replication peers (1)'
         uuid=$(printf '%s\n' "$status" | sed -n 's/^Node UUID: //p')
         test -n "$uuid"
@@ -68,6 +74,7 @@ checks:
     timeoutSeconds: 120
   - id: default-response-shape
     since: 1.0.0
+    scenarios: *public
     description: By default a page is served with the QSCS browser scripts added and no CORS header from QSCS.
     exec:
       workload: "{release}-qscs"
@@ -90,3 +97,127 @@ checks:
     retries: 6
     retryDelaySeconds: 15
     timeoutSeconds: 120
+  - id: enrollment-and-reporting
+    since: 1.1.0
+    until: 1.1.0
+    scenarios: *public
+    description: The initializer runs QSCS 4.3.69 with telemetry off, the chart default, on new and upgraded releases.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        qscs enrollment status | grep -q '"monitoring_enabled":false'
+        qscs --version
+    expect: {exitCode: 0, stdout: '^QSCSCore QSCS-4\.3\.69$'}
+  - id: local-issuer
+    since: 1.1.0
+    scenarios: '^install [^ ]+$'
+    description: The default install enrolls locally, unlinked, with inventory reporting off.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        status=$(qscs status)
+        printf '%s\n' "$status" | grep -Fxq 'Authority: local (issuer)'
+        printf '%s\n' "$status" | grep -Fxq 'Account link: unlinked'
+        printf '%s\n' "$status" | grep -Fxq 'Inventory: off on this node'
+        echo QSCS_LOCAL_OK
+    expect: {exitCode: 0, stdout: '^QSCS_LOCAL_OK$'}
+  - id: offline-instantauth-issuer
+    since: 1.1.0
+    scenarios: &offline '^install [^ ]+ \[offline\]$'
+    description: The issuer challenges anonymous visitors and exports storage metrics with reporting off.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: &offlineProbe |
+        set -eu
+        test "$(wget -q -T 10 -O- http://127.0.0.1:8081/serving)" = serving
+        status=$(qscs status)
+        printf '%s\n' "$status" | grep -Fxq 'Replication peers (1)'
+        printf '%s\n' "$status" | grep -Fxq 'Inventory: off on this node'
+        qscs enrollment status | grep -q '"monitoring_enabled":false'
+        frontend=$(printf '%s\n' "$status" | sed -n '/^Origins (1)$/{n;s/^  //;s/ .*//;p;}')
+        test -n "$frontend"
+        # BusyBox wget discards the body of a 401 response.
+        reply=$(printf 'GET / HTTP/1.1\r\nHost: %s\r\nAccept: text/html\r\nConnection: close\r\n\r\n' "$frontend" |
+          nc -w 10 127.0.0.1 8080 | tr -d '\r')
+        printf '%s\n' "$reply" | grep -Fxq 'HTTP/1.1 401 Unauthorized'
+        printf '%s\n' "$reply" | grep -Fxq 'Content-Type: text/html; charset=utf-8'
+        printf '%s\n' "$reply" | grep -Fxq 'Cache-Control: private, no-store'
+        printf '%s\n' "$reply" | grep -Fq '/.qscs/instant-auth/page.js'
+        if printf '%s\n' "$reply" | grep -Fq 'Example Domain'; then exit 1; fi
+        metrics=$(wget -q -T 10 -O- http://127.0.0.1:9464/metrics)
+        printf '%s\n' "$metrics" | grep -Fxq 'qscs_telemetry_reporting_enabled 0'
+        printf '%s\n' "$metrics" | grep -Fxq 'qscs_storage_sample_valid 1'
+        printf '%s\n' "$metrics" | grep -Eq '^qscs_storage_available_bytes [1-9][0-9]*$'
+        printf '%s\n' "$metrics" | grep -Eq '^qscs_storage_reserve_bytes [1-9][0-9]*$'
+        printf '%s\n' "$metrics" | grep -Eq '^qscs_storage_pressure [012]$'
+        echo QSCS_OFFLINE_OK
+    expect: {exitCode: 0, stdout: '^QSCS_OFFLINE_OK$'}
+    retries: 6
+  - id: offline-instantauth-member
+    since: 1.1.0
+    scenarios: *offline
+    description: The second location enforces the same challenge and reports storage locally.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.1}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: *offlineProbe
+    expect: {exitCode: 0, stdout: '^QSCS_OFFLINE_OK$'}
+    retries: 6
+  - id: offline-reader
+    since: 1.1.0
+    scenarios: *offline
+    description: The unclaimed issuer can create and list a reader on this disposable install.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        status=$(qscs status)
+        printf '%s\n' "$status" | grep -Fxq 'Authority: local (issuer)'
+        printf '%s\n' "$status" | grep -Fxq 'Registration: unclaimed'
+        frontend=$(printf '%s\n' "$status" | sed -n '/^Origins (1)$/{n;s/^  //;s/ .*//;p;}')
+        test -n "$frontend"
+        readers=$(qscs instant-auth user list "$frontend")
+        if ! printf '%s\n' "$readers" | grep -Fq '"username":"template-e2e"'; then
+          head -c 32 /dev/urandom | base64 | qscs instant-auth user add "$frontend" template-e2e --2fa optional >/dev/null
+          readers=$(qscs instant-auth user list "$frontend")
+        fi
+        printf '%s\n' "$readers" | grep -Eq '"username":"template-e2e"[^}]*"authenticator_enrolled":false[^}]*"2fa":"optional"'
+        echo QSCS_READER_OK
+    expect: {exitCode: 0, stdout: '^QSCS_READER_OK$'}
+  - id: retain-hosted-enrollment
+    since: 1.1.0
+    scenarios: '^upgrade 1\.0\.'
+    description: A 1.0.x cluster upgraded with default values keeps hosted enrollment.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        status=$(qscs status)
+        if printf '%s\n' "$status" | grep -q '^Authority: local'; then exit 1; fi
+        echo QSCS_HOSTED_OK
+    expect: {exitCode: 0, stdout: '^QSCS_HOSTED_OK$'}

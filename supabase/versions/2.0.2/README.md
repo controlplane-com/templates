@@ -577,6 +577,10 @@ A restore means `wal-g backup-fetch` into an **empty** data directory plus WAL r
 
 ## Upgrading
 
+### Upgrading from 2.0.1
+
+2.0.2 moves the backup image to `postgres-backup:17.2.0`, rebuilt with the Brotli security update (CVE-2026-111497). There are no values to add or rename. If your values pin `backup.logical.image` to `postgres-backup:17.1.0`, change it to `17.2.0` or remove it.
+
 ### Upgrading from 1.x
 
 2.0.0 turns sign-up off by default (`auth.disableSignup: true`). 1.x defaulted to open sign-up with

@@ -322,7 +322,7 @@ aws s3 cp "s3://BUCKET_NAME/PREFIX/BACKUP_FILE.sql.gz" backup.sql.gz
 # the databases the backup holds
 gunzip -c backup.sql.gz | grep '^CREATE DATABASE'
 
-# once for each database listed
+# once for each database listed, except template_postgis (the server keeps it)
 psql --host=$H --port=5432 --username=USERNAME --dbname=template1 -c 'DROP DATABASE "DATABASE" WITH (FORCE)'
 
 # only if you also keep data in the postgres database

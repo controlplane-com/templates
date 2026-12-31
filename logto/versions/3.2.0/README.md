@@ -52,7 +52,7 @@ All three values must be URL-safe (letters, digits, `-`, `_`, `.`). Secret names
 ### Logto
 
 ```yaml
-image: ghcr.io/logto-io/logto:1.45.0
+image: ghcr.io/logto-io/logto:1.47.0
 
 # Logto replicas (sign-in pages, OIDC and the Management API). All state lives in
 # PostgreSQL, so replicas are interchangeable. 2 keeps sign-in up through restarts and
@@ -263,6 +263,15 @@ Logto serves two URLs. Give each audience only its own:
 | Admin Console without public access | `cpln port-forward RELEASE_NAME-logto 3001:3001 3002:3002 --gvc GVC_NAME`, then `http://localhost:3002/console` | Only with `adminConsole.publicAccess.enabled: false`. |
 
 Find a canonical endpoint with `cpln workload get RELEASE_NAME-logto --gvc GVC_NAME -o yaml` (`status.canonicalEndpoint`).
+
+## Upgrading from 3.1.1
+
+3.2.0 runs Logto 1.47.0 (from 1.45.0), with security fixes, among them a critical account takeover through the Apple connector (GHSA-gfg4-7mg4-wpm2), MFA bypasses, a SAML audience bypass and a SQL injection in the Management API. No values change; `helm upgrade` in place. Logto applies its database alterations when it starts, and they do not go back, so back up the database first. After the upgrade:
+
+- Review every standard OAuth 2.0 and Microsoft Azure AD social connector: turn on **Disable Email Sync** when the provider does not verify the email addresses it returns.
+- For enterprise SSO, check that each connector's **Enterprise email domains** lists every domain it serves; a first sign-in links to an existing account by email only on a listed domain.
+- SAML applications now send array claims as one `AttributeValue` per item; update service providers that expect one JSON array string.
+- Users whose imported password digests exceed the new cost limits must reset their password.
 
 ## Upgrading from 3.1.0
 

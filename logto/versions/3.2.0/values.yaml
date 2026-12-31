@@ -1,4 +1,4 @@
-image: ghcr.io/logto-io/logto:1.45.0
+image: ghcr.io/logto-io/logto:1.47.0
 
 # Logto replicas (sign-in pages, OIDC and the Management API). All state lives in
 # PostgreSQL, so replicas are interchangeable. 2 keeps sign-in up through restarts and

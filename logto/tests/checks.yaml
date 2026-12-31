@@ -1247,3 +1247,16 @@ checks:
       stdout: "^HAProxy version 3\\.0\\.33[- ]"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: runs-logto-1-47
+    description: The Logto server reports 1.47.0 (3.2.0 moves the image from 1.45.0).
+    since: 3.2.0
+    exec:
+      workload: "{release}-logto"
+      container: logto
+      script: |
+        cd /etc/logto && node -p '"LOGTO " + require("./packages/core/package.json").version'
+    expect:
+      stdout: "^LOGTO 1\\.47\\.0$"
+    retries: 4
+    retryDelaySeconds: 15

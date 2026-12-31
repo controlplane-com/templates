@@ -10,48 +10,7 @@ frontend: "" # public hostname visitors use; empty = this workload's generated e
 upstream: "" # Host header sent to the origin; empty = the origin's own host
 requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
 
-# Keep the existing private-network policy with "". Fresh installs block private IPs.
-# Use "true" for a trusted private origin or "false" to revoke the exception.
-allowPrivateBackend: ""
-
-# ─── Optional startup routing (fresh local deployments) ────────────────────────
-# Additional applications require explicit frontend hostnames and corresponding
-# Control Plane domain routes. This list seeds public sites once per volume.
-additionalOrigins: []
-#  - frontend: api.example.com
-#    origin: https://backend.example.com
-#    upstream: api.example.com       # optional Host override
-#    allowPrivateBackend: false      # optional, applies to this backend only
-#    browserNavigation: false        # optional, defaults to true on each site
-
-# Select nodes as location/ordinal (zero-based within each location). Use only
-# locations and ordinals deployed below. A standby needs three nodes in total.
-fallbackReplica: ""                 # e.g. aws-us-east-1/0 for eligible origins
-originRoutes: []                    # origin = an existing frontend, not a URL
-#  - origin: app.example.com
-#    primary: aws-eu-central-1/0
-#    fallback: aws-us-east-1/0      # omit to pin this site to the primary
-#    healthcheck_uri: /ready        # read-only GET, expects 200 unless overridden
-#    expected_status: 204
-#    fallback_backend: https://standby.example.com  # optional, requires fencing
-#    fallback_host: app.example.com                 # optional Host override
-
-# ─── Delivery and proxy settings for the main frontend ─────────────────────────
-deltaRegistry: auto                 # force only for responses safe to share
-variantLimit: 16                    # 1–128 variants per URL
-headlessCookies: "off"              # anonymous allows matching public copies
-cookieDomainMapping: false          # requires a matching QSCS-Frontend response header
-redirectMapping: false              # same upstream consent requirement
-trustedProxyHeaders: "off"          # off, http or https (public scheme)
-
-# ─── Optional signed administration and application identities ────────────────
-enableMgmtApi: false                # grant publishers separately, never put keys here
-managementHost: ""                  # default is the frontend
-customerDirectoryZone: ""           # optional delegated hostname suffix
-identityGate: false                 # application accounts instead of InstantAuth
-identityAuthUrl: ""                 # HTTPS verifier on the application
-federatedIdentityAudiences: []      # issuer rules, e.g. "api.example.com Issuer=app.example.com Paths=/api/"
-trustedAuthOrigins: []              # API rules, e.g. "api.example.com = app.example.com Paths=/api/ ResponseCacheTTL=off"
+allowPrivateBackend: "" # "true" = the origin may be a private address (another workload in the GVC); "false" = block; "" = keep the current policy (new installs block)
 
 # ─── Nodes ────────────────────────────────────────────────────────────────────
 initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
@@ -62,7 +21,7 @@ localEnrollment: true # choose at install. false = hosted enrollment, including 
 instantAuth: false # choose at install. true = require reader sign-in for the whole origin
 browserNavigation: true # false disables navigation scripts and deltas on the main site. InstantAuth keeps its sign-in scripts.
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
-telemetryEnabled: true # false = disable telemetry and local inventory on every replica
+telemetryEnabled: false # true = send telemetry and node inventory to Spook Systems; with local enrollment that includes visitor IPs and request paths
 metrics:
   enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
 

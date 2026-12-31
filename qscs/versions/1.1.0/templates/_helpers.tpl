@@ -31,6 +31,22 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 
 {{/* Validation */}}
 
+{{- define "qscs.checkAddress" -}}
+{{- $authority := "(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?" -}}
+{{- if or (not (kindIs "string" .)) (gt (len .) 255) (not (regexMatch (printf "^(https?://%s/?|%s)$" $authority $authority) .)) -}}
+{{- fail "qscs: origin must be an http(s) URL or a bare hostname/IP with an optional port, without credentials, path, query or fragment — e.g. https://origin.example.com or 203.0.113.110:80" -}}
+{{- end -}}
+{{- $endpoint := trimSuffix "/" (regexReplaceAll "^https?://" . "") -}}
+{{- with regexFind ":[0-9]+$" $endpoint -}}
+  {{- $port := int (trimPrefix ":" .) -}}
+  {{- if or (lt $port 1) (gt $port 65535) }}{{ fail "qscs: backend port must be 1–65535" }}{{ end -}}
+{{- end -}}
+{{- $host := regexReplaceAll ":[0-9]+$" $endpoint "" -}}
+{{- if and (not (hasPrefix "[" $host)) (or (gt (len $host) 253) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?$" $host))) -}}
+{{- fail "qscs: invalid backend hostname" -}}
+{{- end -}}
+{{- end }}
+
 {{- define "qscs.validate" -}}
 {{/* Upgrades reusing 1.0.x values can omit the enrollment and InstantAuth keys. Reject quoted booleans. */}}
 {{- range $key := list "localEnrollment" "instantAuth" "browserNavigation" "telemetryEnabled" -}}
@@ -41,18 +57,13 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- if gt (len .Values.additionalNodes) 199 -}}
 {{- fail "qscs: a cluster supports one initial node and up to 199 additional nodes" -}}
 {{- end -}}
-{{- if and (hasKey .Values "additionalOrigins") (not (kindIs "slice" .Values.additionalOrigins)) -}}
-{{- fail "qscs: additionalOrigins must be a list" -}}
+{{- $private := .Values.allowPrivateBackend | toString -}}
+{{- if not (has $private (list "" "true" "false")) -}}
+{{- fail "qscs: allowPrivateBackend must be empty, \"true\" or \"false\"" -}}
 {{- end -}}
-{{- if or .Values.additionalOrigins .Values.originRoutes .Values.fallbackReplica -}}
-{{- if or (not .Values.localEnrollment) .Values.instantAuth .Values.identityGate .Values.customerDirectoryZone -}}
-{{- fail "qscs: startup routing and additional origins require fresh local enrollment without identity gates or directory zones" -}}
-{{- end -}}
-{{- end -}}
-{{- $advanced := or .Values.identityGate .Values.enableMgmtApi (include "qscs.deliveryEnv" . | trim) -}}
-{{/* An older image could silently ignore the requested enrollment or sign-in policy. Allow mirrors of the pinned digest. */}}
-{{- if and (or .Values.localEnrollment .Values.instantAuth $advanced) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
-{{- fail "qscs: use the chart's pinned image digest for local enrollment, identity or delivery options" -}}
+{{/* An older image could silently ignore the requested enrollment, sign-in or backend policy. Allow mirrors of the pinned digest. */}}
+{{- if and (or .Values.localEnrollment .Values.instantAuth $private) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
+{{- fail "qscs: use the chart's pinned image digest for local enrollment, InstantAuth or allowPrivateBackend" -}}
 {{- end -}}
 {{- if gt (len .Release.Name) 44 -}}
 {{- fail "qscs: the release name must be at most 44 characters" -}}

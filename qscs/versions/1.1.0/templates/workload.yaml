@@ -19,29 +19,9 @@ spec:
       cpu: {{ .Values.resources.cpu | quote }}
       memory: {{ .Values.resources.memory | quote }}
       inheritEnv: false
-      {{- if .Values.additionalOrigins }}
-      # Keep the image's listener, storage and asset defaults. The config data
-      # passes through a variable, never through shell interpolation of values.
-      command: /bin/sh
-      args:
-        - -ec
-        - |
-          umask 077
-          QSCS_INITIAL_CONFIG="$(mktemp)"
-          export QSCS_INITIAL_CONFIG
-          cat /usr/share/qscs/minimal.conf > "$QSCS_INITIAL_CONFIG"
-          printf '\n[Origins]\n%s\n' "$QSCS_TEMPLATE_ORIGINS" >> "$QSCS_INITIAL_CONFIG"
-          unset QSCS_TEMPLATE_ORIGINS
-          exec /usr/local/bin/entrypoint foreground
-      {{- end }}
       env:
-        {{- if .Values.additionalOrigins }}
-        - name: QSCS_TEMPLATE_ORIGINS
-          value: {{ include "qscs.originLines" . | quote }}
-        {{- else }}
         - name: ORIGIN
           value: {{ .Values.origin | quote }}
-        {{- end }}
         - name: QSCS_BOOTSTRAP_MODE
           value: auto-cpln
         - name: QSCS_INITIAL_LOCATION
@@ -52,9 +32,9 @@ spec:
         - name: FRONTEND
           value: {{ . | quote }}
         {{- end }}
-        {{- if and .Values.upstream (not .Values.additionalOrigins) }}
+        {{- with .Values.upstream }}
         - name: UPSTREAM
-          value: {{ .Values.upstream | quote }}
+          value: {{ . | quote }}
         {{- end }}
         - name: QSCS_DISABLE_BROWSER_NAVIGATION
           value: {{ ternary "0" "1" .Values.browserNavigation | quote }}
@@ -76,10 +56,10 @@ spec:
         - name: QSCS_INSTANT_AUTH
           value: "true"
         {{- end }}
-        {{- range $helper := list "qscs.routeEnv" "qscs.identityEnv" "qscs.deliveryEnv" }}
-        {{- with (include $helper $ | trim) }}
-        {{- . | nindent 8 }}
-        {{- end }}
+        {{- /* Empty keeps the stored policy, so an upgrade from 1.0.x changes nothing. */}}
+        {{- with (.Values.allowPrivateBackend | toString) }}
+        - name: QSCS_ALLOW_PRIVATE_BACKEND
+          value: {{ . | quote }}
         {{- end }}
         - name: QSCS_DISABLE_TELEMETRY
           value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}

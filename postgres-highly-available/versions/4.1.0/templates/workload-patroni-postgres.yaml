@@ -213,7 +213,7 @@ spec:
       minScale: {{ .Values.replicas }}
       scaleToZeroDelay: 300
       target: 100
-    capacityAI: false
+    capacityAI: {{ .Values.capacityAI }}
     debug: false
     multiZone:
       enabled: {{ .Values.multiZone }}

@@ -29,6 +29,74 @@ Postgres HA Workload Logical Backup Name
 {{- end }}
 
 {{/*
+Restore job (suspended cron, started on demand) and the dump volume set of backup.provider volume
+*/}}
+{{- define "pg-ha.restore.name" -}}
+{{- printf "%s-postgres-ha-restore" .Release.Name }}
+{{- end }}
+
+{{- define "pg-ha.dumps.volume.name" -}}
+{{- printf "%s-postgres-ha-dumps" .Release.Name }}
+{{- end }}
+
+{{- define "pg-ha.dumps.mounted.name" -}}
+{{- .Values.backup.volume.existingVolumeset | default (include "pg-ha.dumps.volume.name" .) }}
+{{- end }}
+
+{{/*
+Environment shared by the logical backup job and the restore job: the database
+(through HAProxy, so always the leader) and the backup destination.
+*/}}
+{{- define "pg-ha.backup.env" -}}
+- name: PG_HOST
+  value: {{ include "pg-ha.proxy.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+- name: PG_PORT
+  value: '5432'
+- name: PG_USER
+  value: cpln://secret/{{ .Values.config.credentialsSecretName }}.username
+- name: PG_PASSWORD
+  value: cpln://secret/{{ .Values.config.credentialsSecretName }}.password
+{{- if ne .Values.backup.provider "volume" }}
+- name: BACKUP_BUCKET
+  value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.backup-bucket
+{{- end }}
+{{- if eq .Values.backup.provider "aws" }}
+- name: AWS_REGION
+  value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.aws-region
+- name: BACKUP_PROVIDER
+  value: aws
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.aws.prefix }}
+{{- end }}
+{{- if eq .Values.backup.provider "gcp" }}
+- name: BACKUP_PROVIDER
+  value: gcp
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.gcp.prefix }}
+{{- end }}
+{{- if eq .Values.backup.provider "minio" }}
+- name: BACKUP_PROVIDER
+  value: minio
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.minio.prefix }}
+- name: MINIO_ENDPOINT
+  value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.minio-endpoint
+- name: MINIO_ACCESS_KEY
+  value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.accessKey
+- name: MINIO_SECRET_KEY
+  value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.secretKey
+{{- end }}
+{{- if eq .Values.backup.provider "volume" }}
+- name: BACKUP_DIR
+  value: /backup
+- name: BACKUP_PROVIDER
+  value: volume
+- name: BACKUP_PREFIX
+  value: {{ .Release.Name }}-postgres-ha
+{{- end }}
+{{- end }}
+
+{{/*
 Postgres HA Secret Database Config Name
 */}}
 {{- define "pg-ha.secretDatabase.name" -}}
@@ -118,6 +186,7 @@ names a workload that does not exist (pml `pg-ml.ownWorkloadLinks` precedent).
 {{- end -}}
 {{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") -}}
 {{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.backup.name" .)) -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.restore.name" .)) -}}
 {{- end -}}
 {{- $links | uniq | sortAlpha | toJson -}}
 {{- end }}
@@ -186,6 +255,7 @@ otherwise cut PgBouncer and the backups off while every replica reports ready.
 {{- end -}}
 {{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") -}}
 {{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.backup.name" .)) -}}
+{{- $links = append $links (printf "//gvc/%s/workload/%s" $gvc (include "pg-ha.restore.name" .)) -}}
 {{- end -}}
 {{- $links | uniq | sortAlpha | toJson -}}
 {{- end }}
@@ -210,9 +280,10 @@ Validate backup configuration - when backup is enabled, backup.provider must be 
 {{- include "pg-ha.validateBackupMode" . -}}
 {{- if .Values.backup.enabled -}}
   {{- $provider := .Values.backup.provider -}}
-  {{- if not (or (eq $provider "aws") (eq $provider "gcp") (eq $provider "minio")) -}}
-    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws', 'gcp', or 'minio'." -}}
+  {{- if not (or (eq $provider "aws") (eq $provider "gcp") (eq $provider "minio") (eq $provider "volume")) -}}
+    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws', 'gcp', 'minio', or 'volume'." -}}
   {{- end -}}
+  {{- include "pg-ha.validateVolumeBackup" . -}}
   {{- if eq $provider "aws" -}}
     {{- if not .Values.backup.aws.bucket -}}
       {{- fail "Invalid backup configuration: backup.aws.bucket is required when provider is 'aws'." -}}
@@ -260,6 +331,9 @@ before anything is applied.
 */}}
 {{- define "pg-ha.validate" -}}
 {{- include "pg-ha.validateImage" . -}}
+{{- if not (kindIs "bool" .Values.capacityAI) -}}
+{{- fail "postgres-highly-available: capacityAI must be true or false (unquoted)." -}}
+{{- end -}}
 {{- if .Values.postgres -}}
 {{- fail "postgres-highly-available: the `postgres` block was REMOVED in 2.5.0. `postgres.username`, `postgres.password` and `postgres.database` are now a `dictionary` secret you create, named by `config.credentialsSecretName`, holding the keys `username`, `password` and `database`. Delete the `postgres:` block from your values. See Prerequisites in the README." -}}
 {{- end -}}
@@ -367,3 +441,36 @@ most hourly when its minute field is a single fixed minute.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "pg-ha.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 .) (floor .))) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+backup.provider volume: dumps go to a shared volume set. Logical mode only (WAL-G
+archives to object storage), and the job must be able to delete old dumps.
+*/}}
+{{- define "pg-ha.validateVolumeBackup" -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") -}}
+  {{- $v := .Values.backup.volume -}}
+  {{- $r := .Values.backup.retention -}}
+  {{- if ne .Values.backup.mode "logical" -}}
+    {{- fail "postgres-highly-available: backup.provider 'volume' works with backup.mode 'logical' only. WAL-G archives to a bucket: use aws, gcp or minio with backup.mode 'wal-g'." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ha.isInteger" $v.capacity) (ge (int $v.capacity) 10)) -}}
+    {{- fail "postgres-highly-available: backup.volume.capacity must be a whole number of GiB, at least 10." -}}
+  {{- end -}}
+  {{- if not (kindIs "bool" $v.keepOnUninstall) -}}
+    {{- fail "postgres-highly-available: backup.volume.keepOnUninstall must be true or false (unquoted)." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ha.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
+    {{- fail "postgres-highly-available: backup.retention.keepDaily must be a whole number, at least 1." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ha.isInteger" $r.keepWeekly) (ge (int $r.keepWeekly) 0)) -}}
+    {{- fail "postgres-highly-available: backup.retention.keepWeekly must be a whole number, 0 or more." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ha.isInteger" $r.maxAgeHours) (ge (int $r.maxAgeHours) 1)) -}}
+    {{- fail "postgres-highly-available: backup.retention.maxAgeHours must be a whole number of hours, at least 1." -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}

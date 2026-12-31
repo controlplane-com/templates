@@ -14,7 +14,7 @@ targetLinks:
   - //secret/{{ include "pg-ha.secretStartup.name" . }}
   {{- /* The user's prerequisite credentials secret. */}}
   - //secret/{{ .Values.config.credentialsSecretName }}
-  {{- if .Values.backup.enabled }}
+  {{- if and .Values.backup.enabled (ne .Values.backup.provider "volume") }}
   - //secret/{{ include "pg-ha.secretDatabase.name" . }}
   {{- end }}
   {{- if and .Values.backup.enabled (eq .Values.backup.provider "minio") }}

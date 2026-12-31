@@ -6,6 +6,8 @@ resources:
   maxCpu: 1
   maxMemory: 2Gi
 
+capacityAI: false # true: the platform sizes each replica from its usage, between the min and max resources above
+
 # Patroni's Prometheus metrics are scraped by the platform automatically on the
 # REST API port — no knob, no exporter. See "Cluster metrics" in the README.
 image: controlplanecorporation/patroni-postgres:0.9 # PostgreSQL 18 for new clusters (bundles 14-18); tags 0.1-0.7 are refused (CVE-2026-103484)
@@ -113,7 +115,7 @@ backup:
     memory: 512Mi # 128Mi OOMKills wal-g mid-backup (exitCode 137) and silently produces no base backup
 
   logical: # logical backup settings
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.2.0 # backs up PostgreSQL 17 and 18 clusters
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:18.5.0 # backs up PostgreSQL 17 and 18 clusters
     schedule: "0 2 * * *" # cron schedule, default is daily at 2am UTC
 
   walg: # wal-g backup settings
@@ -127,7 +129,7 @@ backup:
       targetTime: "" # optional point in time to stop at, e.g. "2026-11-23 15:30:00+00"; empty replays all WAL
 
   # storage settings are applied to whichever mode is enabled
-  provider: aws # Options: aws, gcp, or minio
+  provider: aws # Options: aws, gcp, minio, or volume (volume: logical mode only)
 
   aws:
     bucket: pg-ha-backup-bucket
@@ -148,3 +150,13 @@ backup:
     # secret holding `accessKey` and `secretKey`. See Backup setup in the README.
     credentialsSecretName: my-postgres-ha-minio-credentials
     prefix: postgres/backups # folder name where your backups will be stored
+
+  volume: # Backup to a shared volume set in this GVC: no bucket, cloud account or credential. Logical mode only.
+    capacity: 10 # GiB, the size of the dump volume set; a full volume fails the backup
+    keepOnUninstall: true # keep the dump volume set (and its backups) when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one, e.g. one kept from an earlier release
+
+  retention: # provider volume only: the backup job deletes old verified backups after each backup
+    keepDaily: 7 # keep the newest backup of each of the last N days that have one
+    keepWeekly: 4 # and the newest of each of the last N weeks that have one
+    maxAgeHours: 36 # delete nothing when the newest verified backup is older than this

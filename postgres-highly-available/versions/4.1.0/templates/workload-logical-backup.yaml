@@ -13,41 +13,27 @@ spec:
       memory: {{ .Values.backup.resources.memory | quote }}
       inheritEnv: false
       env:
-        - name: PG_HOST
-          value: {{ include "pg-ha.proxy.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-        - name: PG_PORT
-          value: '5432'
-        - name: PG_USER
-          value: cpln://secret/{{ .Values.config.credentialsSecretName }}.username
-        - name: PG_PASSWORD
-          value: cpln://secret/{{ .Values.config.credentialsSecretName }}.password
-        - name: BACKUP_BUCKET
-          value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.backup-bucket
-      {{- if eq .Values.backup.provider "aws" }}
-        - name: AWS_REGION
-          value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.aws-region
-        - name: BACKUP_PROVIDER
-          value: aws
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.aws.prefix }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "gcp" }}
-        - name: BACKUP_PROVIDER
-          value: gcp
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.gcp.prefix }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "minio" }}
-        - name: BACKUP_PROVIDER
-          value: minio
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.minio.prefix }}
-        - name: MINIO_ENDPOINT
-          value: cpln://secret/{{ include "pg-ha.secretDatabase.name" . }}.minio-endpoint
-        - name: MINIO_ACCESS_KEY
-          value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.accessKey
-        - name: MINIO_SECRET_KEY
-          value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.secretKey
+        {{- include "pg-ha.backup.env" . | nindent 8 }}
+      {{- if eq .Values.backup.provider "volume" }}
+        {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        {{- if not .Values.backup.volume.existingVolumeset }}
+        - name: BACKUP_VOLUME_CAPACITY_GIB
+          value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        {{- end }}
+        - name: RETENTION_DRY_RUN
+          value: "false"
+        - name: RETENTION_INLINE
+          value: "true"
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "pg-ha.dumps.mounted.name" . }}'
       {{- end }}
   identityLink: //identity/{{ include "pg-ha.identity.name" . }}
   defaultOptions:
@@ -67,9 +53,11 @@ spec:
     external:
       inboundAllowCIDR: []
       inboundBlockedCIDR: []
+      {{- if ne .Values.backup.provider "volume" }}
       outboundAllowPort:
         - number: 443
           protocol: tcp
+      {{- end }}
       {{- if eq .Values.backup.provider "aws" }}
       outboundAllowHostname:
         - s3.{{ .Values.backup.aws.region }}.amazonaws.com

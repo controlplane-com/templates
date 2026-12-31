@@ -1,7 +1,8 @@
 {{/*
 Node helper the start script writes to /tmp/logto-db.mjs. The image has no psql, curl
-or bash, but it does have node 22 and the `pg` client Logto itself uses (hoisted at
-/etc/logto/node_modules/pg). Credentials arrive only as env vars resolved from
+or bash, but it does have node and the `pg` client Logto itself uses (hoisted at
+/etc/logto/node_modules/pg up to Logto 1.44; from 1.47 only in pnpm's hidden hoist,
+/etc/logto/node_modules/.pnpm/node_modules/pg, so both roots are tried). Credentials arrive only as env vars resolved from
 cpln://secret references; nothing here prints them.
 
   node /tmp/logto-db.mjs gate        wait until the database answers a Postgres SSLRequest
@@ -16,6 +17,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import net from 'node:net';
 
 const require = createRequire('/etc/logto/');
+const pgRequire = createRequire('/etc/logto/node_modules/.pnpm/');
 const log = (m) => console.log(`[logto-boot] ${m}`);
 const fatal = (m) => { console.error(`[logto-boot] FATAL ${m}`); process.exit(1); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,7 +25,9 @@ const dbUrl = new URL(process.env.DB_URL);
 const LOCK = "hashtext('logto-template-boot')";
 
 async function client() {
-  const { Client } = require('pg');
+  let pg;
+  try { pg = require('pg'); } catch { pg = pgRequire('pg'); }
+  const { Client } = pg;
   const c = new Client({ connectionString: process.env.DB_URL, connectionTimeoutMillis: 10000 });
   await c.connect();
   return c;
@@ -49,7 +53,11 @@ async function gate() {
     if (await sslRequest()) {
       // Patroni answers before it accepts SQL; wait for a real query too.
       try { const c = await client(); await c.query('select 1'); await c.end(); log(`database ${dbUrl.hostname} is ready`); return; }
-      catch (e) { if (n % 10 === 0) log(`database answers but is not accepting queries yet (${e.code || e.message})`); }
+      catch (e) {
+        // A missing pg client is an image change, not a slow database: fail now, not after the deadline.
+        if (e.code === 'MODULE_NOT_FOUND') fatal(`cannot load the pg client from the Logto image: ${e.message}`);
+        if (n % 10 === 0) log(`database answers but is not accepting queries yet (${e.code || e.message})`);
+      }
     } else if (n % 10 === 0) log(`waiting for database ${dbUrl.hostname}:${dbUrl.port || 5432}`);
     n++;
     await sleep(3000);

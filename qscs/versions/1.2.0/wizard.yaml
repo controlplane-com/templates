@@ -24,7 +24,7 @@ steps:
       patternMessage: Enter an http(s) URL or a host with an optional port from 1 to 65535, without credentials,
         path, query or fragment.
       description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80.
-        A bare address uses HTTP. Use a public address; a workload's internal cpln.local name does not work.
+        A bare address uses HTTP. For a trusted internal workload, set allowPrivateBackend to true in YAML.
     - path: frontend
       type: string
       label: Frontend hostname
@@ -127,8 +127,8 @@ steps:
     fields:
     - type: note
       severity: warning
-      text: Sites and routes are read once, when the cluster first starts. Changing these two lists later has
-        no effect, so decide them before you install. They need local enrollment on and InstantAuth off.
+      text: Choose sites and routes when installing a new locally enrolled cluster. Keep both lists unchanged
+        on upgrades. Sign-in supports one site with a primary and standby, or one site without a route.
     - path: additionalOrigins
       type: list
       label: Additional sites
@@ -198,6 +198,14 @@ steps:
           absent: true
           pattern: '^[a-z0-9-]+/[0-9]+$'
           patternMessage: Enter location/number, such as aws-us-east-1/0.
+        - path: failover_policy
+          type: enum
+          label: Failover policy
+          absent: true
+          options: [automatic, fenced, manual]
+          description: Leave blank for automatic failover on a shared origin or fencing on a separate or
+            loopback origin. Manual requires approval. Use automatic on an alternate only if the application
+            prevents conflicting writes.
         - path: healthcheck_uri
           type: string
           label: Health check path
@@ -226,6 +234,9 @@ steps:
         - rule: "!has(item.fallback) || item.fallback == '' || item.fallback != item.primary"
           paths: [fallback]
           message: Choose a standby node other than the primary.
+        - rule: "!has(item.failover_policy) || item.failover_policy == '' || (has(item.fallback) && item.fallback != '')"
+          paths: [failover_policy]
+          message: A failover policy needs a standby node.
         - rule: "!has(item.fallback_backend) || item.fallback_backend == '' || (has(item.fallback) && item.fallback != '')"
           paths: [fallback_backend]
           message: A standby origin needs a standby node.
@@ -279,7 +290,7 @@ steps:
       format: image
       label: Container image
       advanced: true
-      description: Keep the pinned digest when local enrollment or InstantAuth is on. A registry mirror of the
+      description: Keep the pinned digest for local enrollment, sign-in or private backend settings. A registry mirror of the
         same digest also works.
   - title: Access
     fields:
@@ -303,9 +314,9 @@ rules:
   paths: [additionalNodes]
   mirrors: qscs.validate
 - rule: >-
-    !(self.localEnrollment || self.instantAuth) ||
-    self.image.endsWith('@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f')
-  message: Keep the pinned QSCS image digest when local enrollment or InstantAuth is on.
+    !(self.localEnrollment || self.instantAuth || self.identityGate || self.allowPrivateBackend != '') ||
+    self.image.endsWith('@sha256:3626fbf1d26ddbab210c522660d3503fc89bdf3e088f5647a41c1a18008f8f9b')
+  message: Keep the pinned QSCS image digest for local enrollment, sign-in or private backend settings.
   paths: [image]
   mirrors: qscs.validate
 - rule: self.upstream == '' || self.upstream.matches('^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$')
@@ -317,10 +328,22 @@ rules:
     ones.
   paths:
   - volumeset.capacity
-- rule: (size(self.additionalOrigins) == 0 && size(self.originRoutes) == 0) || (self.localEnrollment && !self.instantAuth)
-  message: Additional sites and routes need local enrollment on and InstantAuth off.
+- rule: (size(self.additionalOrigins) == 0 && size(self.originRoutes) == 0) || self.localEnrollment
+  message: Additional sites and routes require local enrollment.
   paths: [additionalOrigins, originRoutes]
   mirrors: qscs.validate
+- rule: "size(self.additionalOrigins) == 0 || !(self.instantAuth || self.identityGate)"
+  message: Sign-in supports one site. Leave Additional sites empty.
+  paths: [additionalOrigins, instantAuth]
+  mirrors: qscs.validate
+- rule: "!(self.instantAuth && self.identityGate)"
+  message: Choose either InstantAuth or the application's Identity Gate.
+  paths: [instantAuth]
+  mirrors: qscs.validate
+- rule: "!(self.instantAuth || self.identityGate) || self.originRoutes.all(r, has(r.fallback) && r.fallback != '')"
+  message: A route for a site with sign-in needs a primary and standby.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
 - rule: (size(self.additionalOrigins) == 0 && size(self.originRoutes) == 0) || self.frontend.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')
   message: Set the first application's Frontend hostname (lowercase, with a dot) when you add sites or routes.
   paths: [frontend]
@@ -349,6 +372,13 @@ rules:
 - rule: oldSelf == null || size(self.additionalOrigins) == 0 || (self.origin == oldSelf.origin && self.frontend == oldSelf.frontend && self.upstream == oldSelf.upstream)
   message: With additional sites, the first application's origin, hostname and Host header are also read only when the cluster first starts. Keep them as installed.
   paths: [origin, frontend, upstream]
+yamlOnly:
+- path: allowPrivateBackend
+  reason: Private access is scoped to a specific application and can inherit its existing policy.
+- path: identityGate
+  reason: Application sign-in requires a verifier configured alongside the origin.
+- path: identityAuthUrl
+  reason: The verifier URL belongs with the application's Identity Gate settings.
 migrations:
 - fromVersions: "<1.1.0"
   assume: { localEnrollment: false, instantAuth: false }
@@ -357,4 +387,4 @@ migrations:
   valueExpr: self.telemetryEnabled
   note: Telemetry stays as installed. New installs default to off.
 - fromVersions: "<1.2.0"
-  assume: { additionalOrigins: [], originRoutes: [] }
+  assume: { additionalOrigins: [], originRoutes: [], allowPrivateBackend: "", identityGate: false, identityAuthUrl: "" }

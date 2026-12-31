@@ -113,6 +113,22 @@ checks:
         qscs enrollment status | grep -q '"monitoring_enabled":false'
         qscs --version
     expect: {exitCode: 0, stdout: '^QSCSCore QSCS-4\.3\.69$'}
+  - id: enrollment-and-reporting-1-2
+    since: 1.2.0
+    until: 1.2.0
+    scenarios: *public
+    description: The initializer runs QSCS 4.3.70 with telemetry off, the chart default, on new and upgraded releases.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-0"
+      shell: sh
+      script: |
+        set -eu
+        qscs enrollment status | grep -q '"monitoring_enabled":false'
+        qscs --version
+    expect: {exitCode: 0, stdout: '^QSCSCore QSCS-4\.3\.70$'}
   - id: local-issuer
     since: 1.1.0
     scenarios: '^install [^ ]+$'
@@ -144,12 +160,35 @@ checks:
       script: &offlineProbe |
         set -eu
         test "$(wget -q -T 10 -O- http://127.0.0.1:8081/serving)" = serving
-        status=$(qscs status)
-        printf '%s\n' "$status" | grep -Fxq 'Replication peers (1)'
+        if test -n "${QSCS_ORIGIN_ROUTES:-}"; then
+          frontend=members.routing.test
+          # Wait for the signed assignment and the first live serving lease.
+          for i in $(seq 1 45); do
+            status=$(qscs status)
+            primary=$(printf '%s\n' "$status" | sed -n 's/^  members\.routing\.test primary=\([^ ]*\) fallback=.* serving=on$/\1/p')
+            if test -n "$primary" && printf '%s\n' "$status" | grep -Fq "$frontend serving holder=$primary term="; then break; fi
+            sleep 2
+          done
+          test -n "$primary"
+          printf '%s\n' "$status" | grep -Fq "$frontend serving holder=$primary term="
+          self=$(printf '%s\n' "$status" | awk '/^Node UUID:/ {print $3}')
+          test -n "$self"
+          case "$CPLN_LOCATION/$QSCS_REPLICA_NAME" in
+            */{locations.0}/{release}-qscs-0) printf '%s\n' "$status" | grep -Fxq 'Authority: local (issuer)' ;;
+            */{locations.1}/{release}-qscs-0) test "$primary" = "$self" ;;
+            */{locations.0}/{release}-qscs-1) printf '%s\n' "$status" | grep -Fq "$frontend primary=$primary fallback=$self " ;;
+            *) exit 1 ;;
+          esac
+          printf '%s\n' "$status" | grep -Fxq 'Replication peers (2)'
+        else
+          # The 1.1.0 baseline uses the generated endpoint and two replicas.
+          status=$(qscs status)
+          printf '%s\n' "$status" | grep -Fxq 'Replication peers (1)'
+          frontend=$(printf '%s\n' "$status" | sed -n '/^Origins (1)$/{n;s/^  //;s/ .*//;p;}')
+          test -n "$frontend"
+        fi
         printf '%s\n' "$status" | grep -Fxq 'Inventory: off on this node'
         qscs enrollment status | grep -q '"monitoring_enabled":false'
-        frontend=$(printf '%s\n' "$status" | sed -n '/^Origins (1)$/{n;s/^  //;s/ .*//;p;}')
-        test -n "$frontend"
         # BusyBox wget discards the body of a 401 response.
         reply=$(printf 'GET / HTTP/1.1\r\nHost: %s\r\nAccept: text/html\r\nConnection: close\r\n\r\n' "$frontend" |
           nc -w 10 127.0.0.1 8080 | tr -d '\r')
@@ -180,6 +219,20 @@ checks:
       script: *offlineProbe
     expect: {exitCode: 0, stdout: '^QSCS_OFFLINE_OK$'}
     retries: 6
+  - id: offline-instantauth-standby
+    since: 1.2.0
+    scenarios: *offline
+    description: The standby challenges anonymous visitors while the thin primary holds the lease.
+    exec:
+      workload: "{release}-qscs"
+      container: qscs
+      location: "{locations.0}"
+      replica: "{release}-qscs-1"
+      shell: sh
+      script: *offlineProbe
+    expect: {exitCode: 0, stdout: '^QSCS_OFFLINE_OK$'}
+    retries: 2
+    timeoutSeconds: 120
   - id: offline-reader
     since: 1.1.0
     scenarios: *offline

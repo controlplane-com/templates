@@ -83,7 +83,7 @@ prerequisites:
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket, backup.minio.bucket]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws, gcp or minio
     description: Object storage bucket for the logical dumps or WAL-G archives; for wal-g with MinIO it must be reachable from every location.
   - kind: cloud-account
     valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
@@ -129,7 +129,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: backup.mode logical (needs proxy.enabled); nightly pg_dumpall from backup.location
+    note: backup.mode logical (needs proxy.enabled); pg_dumpall to a bucket or a volume set in backup.location; restore job
   - method: wal-archive
     destinations: [s3, gcs, minio]
     pointInTimeRestore: true

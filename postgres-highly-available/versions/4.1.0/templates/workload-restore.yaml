@@ -1,0 +1,74 @@
+{{- /*
+Restore job: suspended, so it never runs on its schedule. It is started on demand
+(README, "Restoring Backup") and replays a verified logical backup into this cluster
+through HAProxy, so into the leader.
+*/ -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") }}
+kind: workload
+name: {{ include "pg-ha.restore.name" . }}
+description: Restore of a logical backup (suspended; started on demand)
+tags:
+  {{- include "pg-ha.tags" . | nindent 2 }}
+spec:
+  type: cron
+  containers:
+    - name: restore
+      command: /usr/local/bin/restore
+      image: {{ .Values.backup.logical.image }}
+      cpu: {{ .Values.backup.resources.cpu | quote }}
+      memory: {{ .Values.backup.resources.memory | quote }}
+      inheritEnv: false
+      env:
+        {{- include "pg-ha.backup.env" . | nindent 8 }}
+        {{- /* Patroni owns the replication role: its password stays as this cluster has it */}}
+        - name: RESTORE_KEEP_ROLES
+          value: repl
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "pg-ha.dumps.mounted.name" . }}'
+      {{- end }}
+  identityLink: //identity/{{ include "pg-ha.identity.name" . }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: true
+    multiZone:
+      enabled: false
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      {{- if ne .Values.backup.provider "volume" }}
+      outboundAllowPort:
+        - number: 443
+          protocol: tcp
+      {{- end }}
+      {{- if eq .Values.backup.provider "aws" }}
+      outboundAllowHostname:
+        - s3.{{ .Values.backup.aws.region }}.amazonaws.com
+        - s3.amazonaws.com
+      {{- end }}
+      {{- if eq .Values.backup.provider "gcp" }}
+      outboundAllowHostname:
+        - storage.googleapis.com
+      {{- end }}
+      {{- if eq .Values.backup.provider "minio" }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- end }}
+  job:
+    schedule: "0 0 1 1 *"
+    concurrencyPolicy: Forbid
+    restartPolicy: Never
+    historyLimit: 5
+{{- end }}

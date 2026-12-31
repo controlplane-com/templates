@@ -445,3 +445,17 @@ Image-only patch from 3.0.1: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-
 ## 3.0.3 (2026-12-29, work item 6103)
 
 Image-only patch from 3.0.2: backup image `postgres-backup 17.2.0`, rebuilt on current Debian packages (CVE-2026-111497, Brotli, on CISA's known-exploited list). Database image `image` moves to `controlplanecorporation/patroni-postgres:0.8.1`: the published 0.8 plus the Brotli package update only (built FROM 0.8, because 0.8's pinned pgvector build has left PGDG; Dockerfile kept as images/patroni/dockerfile.0.8.1). Same backup script; the upgrade restarts the Patroni members (README upgrade section).
+
+## 3.1.0 (2026-12-31, work item 6113)
+
+Defaults render as 3.0.3. Logical backup image `postgres-backup:17.3.0` (was 17.2.0): bucket dumps are now verified and get a `.manifest.json`; the job reads the stored object back, which the documented policies already allow.
+
+- **`backup.provider: volume`** (logical mode only; refused with `wal-g`): dumps go to a shared volume set `{release}-postgres-dumps`, folder `{release}-postgres`, **in `backup.location` only** (each location of the GVC has its own volume). No bucket, credential or outbound access. The backup job prunes after each backup (`backup.retention.keepDaily` 7, `keepWeekly` 4, `maxAgeHours` 36; `volume` only).
+- **`backup.volume.capacity`** (10), **`keepOnUninstall`** (true), **`existingVolumeset`** ("").
+- **Restore job** `{release}-pg-restore` (suspended in every location; the short name keeps release names that fit today fitting): `cpln workload cron start {release}-pg-restore --gvc G --location {backup.location}`, options by `--env` (`RESTORE_DUMP`, `RESTORE_FROM`, `RESTORE_ALLOW_UNVERIFIED`, `RESTORE_ALLOW_NONEMPTY`). It replays through the proxy into the primary and leaves the superuser and Patroni's `repl` role as the target has them.
+- **`capacityAI`** (false) on the Patroni workload, in the default and every location's options. Switching it restarts every member together (stop writes first, as for any upgrade).
+
+Troubleshooting: `RESTORE FAILED: no verified backup in ...` right after starting a backup by hand = the backup had not finished (a cron start can take a minute or more to begin); `Disk quota exceeded` = volume full, `cpln volumeset expand {release}-postgres-dumps --gvc G --location L --new-size N`.
+
+Tested live (2026-12-31, three locations across two clouds): volume backup in `backup.location`; table dropped and restored by the restore job (rows and checksum equal, both remote members streaming); upgrade renaming the restore job. Relies on postgres-highly-available 4.1.0's round for the restore into a second release with another password and for Capacity AI. Not run live: restore from a bucket.
+

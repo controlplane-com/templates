@@ -163,3 +163,17 @@
 ## 4.0.2 (2026-12-28, work item 5729)
 
 Image-only patch from 4.0.1: PgBouncer `edoburu/pgbouncer:v1.25.2-p0` (CVE-2026-6665 in 1.25.1); HAProxy `haproxy:3.0.33` (3.0 LTS; 2.9 is end of life and carries CVE-2026-55203; same config, `haproxy -c` clean). No value or template changes; upgrades in place.
+
+## 4.1.0 (2026-12-31, work item 6113)
+
+Defaults render as 4.0.2. Logical backup image `postgres-backup:18.5.0` (was 18.2.0): bucket dumps are now verified and get a `.manifest.json`; the job reads the stored object back, which the documented policies already allow.
+
+- **`backup.provider: volume`** (logical mode only; the chart refuses it with `wal-g`): dumps go to a shared volume set `{release}-postgres-ha-dumps`, folder `{release}-postgres-ha`. No bucket, credential or outbound access. The backup job prunes after each backup (`backup.retention.keepDaily` 7, `keepWeekly` 4, `maxAgeHours` 36; these apply to `volume` only, buckets still use lifecycle rules).
+- **`backup.volume.capacity`** (10), **`keepOnUninstall`** (true), **`existingVolumeset`** (""). A kept volume set blocks a fresh install under the same release name unless `existingVolumeset` names it.
+- **Restore job** `{release}-postgres-restore` (suspended cron, logical mode, every destination): `cpln workload cron start ... --location L`, options by `--env`: `RESTORE_DUMP`, `RESTORE_FROM`, `RESTORE_ALLOW_UNVERIFIED`, `RESTORE_ALLOW_NONEMPTY`. It replays through HAProxy into the leader and leaves the superuser AND Patroni's `repl` role as the target has them (`RESTORE_KEEP_ROLES=repl`): both share the secret's password, so a dump from a release with another password would otherwise stop replication.
+- **`capacityAI`** (false) on the Patroni workload. On, a floor past 4:1 is accepted (100m under 1 CPU); switching it restarts the members one at a time.
+
+Troubleshooting: backup fails with `Disk quota exceeded` = volume full, `cpln volumeset expand {release}-postgres-ha-dumps --gvc G --location L --new-size N` (the value alone only sizes a new volume). `RESTORE FAILED: no verified backup in ...` on a release that adopted a volume set: pass `--env RESTORE_FROM={old release}-postgres-ha`.
+
+Tested live (2026-12-31): volume backup; restore into a second release with another password through `existingVolumeset` (rows and checksum equal, both replicas streaming afterwards); rendered vs stored clean; Capacity AI on by upgrade with data. Not run live: restore from a bucket.
+

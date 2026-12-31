@@ -108,3 +108,93 @@ checks:
       notStdout: "_NOAUTH=PONG"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: redis-8-every-instance
+    description: >-
+      4.1.0 moves both tiers from redis:7.4 to redis:8.12.2: the Redis instance and the Sentinel in every
+      location report 8.12.2, and every Redis instance, replicas included, holds the key written on the
+      version this scenario installed first.
+    since: 4.1.0
+    scenarios: "^(?!.*\\[valkey\\])"
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        r8=0; s8=0; keys=0
+        for loc in {locations.0} {locations.1} {locations.2}; do
+          R="replica-0.{release}-redis.$loc.{gvc}.cpln.local"
+          S="replica-0.{release}-sentinel.$loc.{gvc}.cpln.local"
+          rv=$(redis-cli -h "$R" -p 6379 --no-auth-warning -a '{redis_password}' INFO server | tr -d '\r' | sed -n 's/^redis_version://p')
+          sv=$(redis-cli -h "$S" -p 26379 --no-auth-warning -a '{sentinel_password}' INFO server | tr -d '\r' | sed -n 's/^redis_version://p')
+          k=$(redis-cli -h "$R" -p 6379 --no-auth-warning -a '{redis_password}' EXISTS "e2e:{installed_version}")
+          echo "$loc redis=$rv sentinel=$sv key=$k"
+          [ "$rv" = 8.12.2 ] && r8=$((r8+1)); [ "$sv" = 8.12.2 ] && s8=$((s8+1)); [ "$k" = 1 ] && keys=$((keys+1))
+        done
+        echo "REDIS8=$r8 SENTINEL8=$s8 KEYS=$keys"
+    expect:
+      stdout: "^REDIS8=3 SENTINEL8=3 KEYS=3$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: valkey-every-instance
+    description: >-
+      With engine valkey, 4.1.0 runs valkey/valkey:8.1.13 on both tiers (was 8.1.9): the Redis instance and
+      the Sentinel in every location report valkey_version 8.1.13, and every Redis instance, replicas
+      included, holds the key written on the version this scenario installed first.
+    since: 4.1.0
+    scenarios: "\\[valkey\\]"
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        rv8=0; sv8=0; keys=0
+        for loc in {locations.0} {locations.1} {locations.2}; do
+          R="replica-0.{release}-redis.$loc.{gvc}.cpln.local"
+          S="replica-0.{release}-sentinel.$loc.{gvc}.cpln.local"
+          rv=$(redis-cli -h "$R" -p 6379 --no-auth-warning -a '{redis_password}' INFO server | tr -d '\r' | sed -n 's/^valkey_version://p')
+          sv=$(redis-cli -h "$S" -p 26379 --no-auth-warning -a '{sentinel_password}' INFO server | tr -d '\r' | sed -n 's/^valkey_version://p')
+          k=$(redis-cli -h "$R" -p 6379 --no-auth-warning -a '{redis_password}' EXISTS "e2e:{installed_version}")
+          echo "$loc redis=$rv sentinel=$sv key=$k"
+          [ "$rv" = 8.1.13 ] && rv8=$((rv8+1)); [ "$sv" = 8.1.13 ] && sv8=$((sv8+1)); [ "$k" = 1 ] && keys=$((keys+1))
+        done
+        echo "VALKEY=$rv8 SENTINEL_VALKEY=$sv8 KEYS=$keys"
+    expect:
+      stdout: "^VALKEY=3 SENTINEL_VALKEY=3 KEYS=3$"
+    retries: 6
+    retryDelaySeconds: 20
+
+  - id: failover-on-redis-8
+    description: >-
+      Sentinel still fails over on Redis 8: a forced failover moves the master to another location, and a
+      write on the new master is acknowledged by both replicas. Runs last, so the checks above see the
+      master the scenario started with.
+    since: 4.1.0
+    exec:
+      workload: "{release}-sentinel"
+      container: sentinel
+      script: |
+        s() { redis-cli -p 26379 --no-auth-warning -a '{sentinel_password}' "$@"; }
+        r() { h=$1; shift; redis-cli -h "$h" -p 6379 --no-auth-warning -a '{redis_password}' "$@"; }
+        OLD=$(s SENTINEL get-master-addr-by-name mymaster | head -1)
+        echo "OLD $OLD"
+        s SENTINEL FAILOVER mymaster
+        NEW=$OLD
+        for i in $(seq 1 30); do
+          NEW=$(s SENTINEL get-master-addr-by-name mymaster | head -1)
+          [ "$NEW" != "$OLD" ] && [ "$(r "$NEW" ROLE | head -1)" = master ] && break
+          sleep 2
+        done
+        echo "NEW $NEW"
+        [ "$NEW" != "$OLD" ] && echo MOVED
+        V="fo-$(date +%s%N)"
+        r "$NEW" SET e2e:failover "$V" >/dev/null
+        for i in $(seq 1 30); do
+          n=$(r "$NEW" WAIT 2 2000); [ "$n" = 2 ] && break; sleep 2
+        done
+        echo "REPLICATED $n"
+    expect:
+      stdout: "^MOVED$(.|\\n)*^REPLICATED 2$"
+    retries: 3
+    retryDelaySeconds: 30
+    timeoutSeconds: 240
+

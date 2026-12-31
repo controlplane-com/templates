@@ -75,7 +75,7 @@ mode: production                  # production | dev. dev = ONE Redis node, NO S
 engine: redis                     # redis | valkey
 # Used for BOTH tiers when engine is valkey; redis.image / sentinel.image are
 # then ignored. Only the Debian-based tags are supported.
-valkeyImage: valkey/valkey:8.1.9
+valkeyImage: valkey/valkey:8.1.13
 ```
 
 **Suspend** — stops every workload in the release (Redis, Sentinel and the backup job) without deleting anything:

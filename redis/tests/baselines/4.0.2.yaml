@@ -29,6 +29,12 @@ values:
     persistence:
       enabled: true
 
+# Valkey engine: same shape, valkey/valkey:8.1.13 on both tiers (`valkey-pinned`).
+variants:
+  - name: valkey
+    values:
+      engine: valkey
+
 # 4.0.1 is the previous version (floating redis:8; 4.0.2 pins redis:8.12.2). The others carry their values,
 # as `helm upgrade -f my-values.yaml` would. None turns public access on.
 #  - 3.4.1: the most-used version since the 3.1.1 rename, on Redis 7.4, so it also proves 7.4 data loads

@@ -1426,7 +1426,7 @@ steps:
             paths: [valkeyImage]
             message: >-
               The -alpine Valkey tags have no bash, which the chart's health probes need. Use a Debian-based
-              tag such as valkey/valkey:8.1.9.
+              tag such as valkey/valkey:8.1.13.
           - rule: oldSelf == null || self.engine != 'valkey' || self.valkeyImage == oldSelf.valkeyImage
             severity: info
             paths: [valkeyImage]

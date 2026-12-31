@@ -1,7 +1,7 @@
 # PostgreSQL
 
 A single PostgreSQL server on a persistent volume, with an optional PgBouncer
-connection pooler and optional scheduled backups to object storage. For an automatically
+connection pooler and optional scheduled backups to object storage or to a volume set. For an automatically
 failing-over cluster use `postgres-highly-available`, or `postgres-multi-location` to span regions.
 
 ## Architecture
@@ -13,7 +13,7 @@ failing-over cluster use `postgres-highly-available`, or `postgres-multi-locatio
 - **Backup cleanup workload** (`{release}-postgres-backup-cleanup`, cron) — deletes old verified backups on a daily/weekly policy, with its own identity and credential. Optional (`backup.retention.enabled`, S3 and MinIO). With `volume` the backup job deletes them itself.
 - **Restore workload** (`{release}-postgres-restore`, cron, suspended) — replays a verified backup into this release's database when you start it. Present when `backup.enabled`.
 - **Dump volume set** (`{release}-postgres-dumps`, shared file system) — holds the backups when `backup.provider` is `volume`. It stays when the release is uninstalled, unless you turn that off.
-- **Identities and policies** — `reveal` on exactly the secrets each workload uses, plus a bucket-scoped cloud binding when backups are on. The backup job can write but not delete; only the cleanup can delete.
+- **Identities and policies** — `reveal` on exactly the secrets each workload uses, plus a bucket-scoped cloud binding when backups go to AWS or GCP. Writing to a bucket, the backup job can write but not delete; only the cleanup can delete.
 
 No secret is created by this chart: the database credentials are a secret you create yourself.
 
@@ -38,7 +38,7 @@ No secret is created by this chart: the database credentials are a secret you cr
    secret and the workload recovers on its own after a few minutes; to start it right away, run
    `cpln workload force-redeployment {release}-postgres`.
 
-2. **For backups only** — a bucket and, for AWS or GCP, a Control Plane
+2. **For backups to a bucket only** (nothing is needed for `backup.provider: volume`) — a bucket and, for AWS or GCP, a Control Plane
    [cloud account](https://docs.controlplane.com/guides/create-cloud-account):
    - **AWS S3** — bucket + cloud account + a prefix-scoped IAM policy for the backup job, and a second
      one for the cleanup when retention is on.
@@ -339,7 +339,8 @@ backup:
 - **A bucket is the safer place for production backups.** Deleting the GVC deletes the volume set and
   every dump on it, the volume takes no snapshots, and nothing stops a job that mounts it from deleting
   dumps. In a GVC with several locations each location has its own volume, so a restore sees the dumps
-  of the location it runs in.
+  of the location it runs in. A BYOK location needs shared storage set up before it can hold a shared
+  volume set.
 
 ### Bucket versioning (recommended)
 
@@ -477,12 +478,12 @@ cpln workload cron get RELEASE_NAME-postgres-restore --gvc GVC_NAME
 cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres-restore"} |= "RESTORE"' --since 30m
 ```
 
-The job picks the newest verified backup, reads it in full and compares its size and checksum with the
+The restore job and the `volume` destination need backup image `18.4.0` or later (the default). The job picks the newest verified backup, reads it in full and compares its size and checksum with the
 manifest, and only then replays it. The run is `Successful` and the log ends with `RESTORE COMPLETE`
 when every statement was applied; otherwise the last line is `RESTORE FAILED:` with the reason.
 
 - **It restores into an empty database.** A target that already holds tables is refused. Restore into
-  a new release, or drop the databases first (see [By hand](#by-hand)).
+  a new release.
 - **The superuser keeps the password in this release's secret.** Every other role comes back with the
   password it had when the backup was taken.
 - **A backup restores into the same PostgreSQL major or a newer one.** A dump from a newer major is refused.
@@ -492,7 +493,7 @@ Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
 | Variable | Use |
 |---|---|
 | `RESTORE_DUMP` | The backup to restore, by file name (`postgres-2027-01-31T02-00-00Z.sql.gz`). **Required with `aws` and `minio`**, where the backup credential cannot list the bucket; with `gcp` and `volume` the default is the newest verified backup. |
-| `RESTORE_FROM` | Read another folder: the `prefix` of another release in the same bucket, or `OTHER_RELEASE-postgres` on a shared dump volume set. |
+| `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-postgres` on a dump volume set this release mounts, or with `gcp` another `prefix` in the same bucket. With `aws` and `minio` the backup credential reads only its own prefix. |
 | `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by a version without verified backups). It must still be a complete dump. |
 | `RESTORE_ALLOW_NONEMPTY` | `true` replays over a database that holds tables. Existing tables are not rolled back; expect errors. |
 
@@ -501,7 +502,7 @@ new PostgreSQL major): install the new release with the old dump volume set, the
 with the old release's folder.
 
 ```bash
-cpln helm install NEW_RELEASE postgres --gvc GVC_NAME \
+cpln helm install NEW_RELEASE CHART --gvc GVC_NAME \
   --set config.credentialsSecretName=my-postgres-credentials \
   --set backup.enabled=true --set backup.provider=volume \
   --set backup.retention.enabled=true --set backup.retention.dryRun=false \

@@ -36,8 +36,11 @@
 | `image` | `postgres:19` | A 3.x release must pin `postgres:18`; the wizard keeps the installed image on upgrade |
 | `config.credentialsSecretName` | `my-postgres-credentials` | REQUIRED dictionary secret: `username`, `password`, `database` |
 | `volumeset.capacity` | `10` GiB | `autoscaling.*` off |
-| `internalAccess.type` | `same-gvc` | `none` also blocks PgBouncer and the backup job |
-| `backup.image` | `postgres-backup:19.2.0` (4.2.0) | The 19 client also dumps a server pinned to 17 or 18; 19.1.0 has no verification or cleanup |
+| `internalAccess.type` | `same-gvc` | `none` also blocks PgBouncer, the backup job and the restore job |
+| `backup.image` | `postgres-backup:19.3.0` (4.4.0; `18.4.0` in 3.6.0) | The 19 client also dumps a server pinned to 17 or 18; 19.1.0 has no verification or cleanup |
+| `capacityAI` | `false` | Postgres workload only; on, the 4:1 floor rule no longer applies |
+| `backup.provider` | `aws` | `aws`, `gcp`, `minio`, `volume` (4.4.0 / 3.6.0) |
+| `backup.volume.capacity` / `keepOnUninstall` / `existingVolumeset` | `10` / `true` / `""` | Dump volume set; `volume` needs retention on with dry run off |
 | `backup.retention.enabled` | `false` | Cleanup cron; refused with `gcp` (chart `fail` + wizard rule) |
 | `backup.retention.dryRun` | `true` | Logs `KEEP` / `WOULD DELETE` only; set `false` to delete |
 | `backup.retention.keepDaily` / `keepWeekly` | `7` / `4` | Newest per UTC day / ISO week; union kept |

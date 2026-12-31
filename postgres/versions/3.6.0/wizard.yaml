@@ -351,6 +351,28 @@ steps:
             advanced: true
         rules:
           - rule: >-
+              self.backup.provider != 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^1[789]\\.[0-9]+\\.[0-9]+$') ||
+              (!self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('17.') &&
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1],
+              self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('19.') ? '19.3.0' : '18.4.0') >= 0)
+            severity: warning
+            paths: [backup.image]
+            message: >-
+              This backup image cannot write to a volume set. The volume set destination needs backup
+              image 18.4.0 or later (19.3.0 or later for PostgreSQL 19).
+          - rule: >-
+              self.backup.provider == 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^1[789]\\.[0-9]+\\.[0-9]+$') ||
+              (!self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('17.') &&
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1],
+              self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].startsWith('19.') ? '19.3.0' : '18.4.0') >= 0)
+            severity: info
+            paths: [backup.image]
+            message: >-
+              This backup image has no restore command, so the restore job cannot run. It needs backup
+              image 18.4.0 or later (19.3.0 or later for PostgreSQL 19).
+          - rule: >-
               imageMajor(self.image) < 0 || imageMajor(self.backup.image) < 0 ||
               imageMajor(self.backup.image) >= imageMajor(self.image)
             severity: warning
@@ -549,7 +571,8 @@ steps:
           each recent day and week. Backups without a manifest, including every backup taken before
           3.5.0, are never deleted. Not available with Google Cloud Storage yet.
           With a volume set there is no separate job: the backup job deletes them after each backup.
-          Turn it on after the first backup has run: with no verified backup yet, the job fails.
+          With a bucket, turn it on after the first backup has run: with no verified backup yet, the
+          job fails.
         fields:
           - type: note
             severity: warning
@@ -563,8 +586,8 @@ steps:
             label: Dry run (log only)
             description: Logs what it would delete and deletes nothing.
             help: >-
-              Read the job's log (`WOULD DELETE` lines and the `RESULT` summary) after a few runs, then
-              turn this off to start deleting.
+              With a bucket, read the job's log (`WOULD DELETE` lines and the `RESULT` summary) after a
+              few runs, then turn this off to start deleting. With a volume set it must be off.
           - path: backup.retention.schedule
             type: string
             format: cron
@@ -594,8 +617,7 @@ steps:
             suggestions: [36, 60]
             description: >-
               When there is no verified backup, or the newest is older than this, the job deletes nothing
-              and fails, so stopped backups never cost you the last good ones. Turn retention on after
-              the first backup has run.
+              and fails, so stopped backups never cost you the last good ones.
           - path: backup.retention.aws.policyName
             type: string
             label: Cleanup IAM policy name

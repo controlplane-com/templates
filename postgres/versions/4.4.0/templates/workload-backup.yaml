@@ -14,8 +14,10 @@ spec:
         {{- include "postgres.backup.providerEnv" . | nindent 8 }}
       {{- if eq .Values.backup.provider "volume" }}
         {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        {{- if not .Values.backup.volume.existingVolumeset }}
         - name: BACKUP_VOLUME_CAPACITY_GIB
           value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        {{- end }}
         - name: RETENTION_DRY_RUN
           value: "false"
         - name: RETENTION_INLINE

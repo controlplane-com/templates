@@ -137,7 +137,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: scheduled pg_dump; optional retention job prunes old dumps
+    note: scheduled pg_dump to a bucket or, with backup.provider volume, to a volume set in the GVC; optional retention prunes old dumps; a restore job replays one
   - method: volume-snapshot
     destinations: [platform]
     pointInTimeRestore: false

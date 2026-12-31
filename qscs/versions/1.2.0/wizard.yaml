@@ -206,7 +206,13 @@ steps:
           type: enum
           label: Failover policy
           absent: true
-          options: [automatic, fenced, manual]
+          options:
+          - value: automatic
+            label: Automatic
+          - value: fenced
+            label: Fenced (confirm isolation)
+          - value: manual
+            label: Manual (approve each time)
           description: Leave blank for automatic failover on a shared origin or fencing on a separate or
             loopback origin. Manual requires approval. Use automatic on an alternate only if the application
             prevents conflicting writes.
@@ -349,7 +355,7 @@ rules:
   message: Choose either InstantAuth or the application's Identity Gate.
   paths: [instantAuth]
   mirrors: qscs.validate
-- rule: "!(self.instantAuth || self.identityGate) || self.originRoutes.all(r, has(r.fallback) && r.fallback != '')"
+- rule: "!(self.instantAuth || self.identityGate) || self.originRoutes.all(r, r.fallback != null && r.fallback != '')"
   message: A route for a site with sign-in needs a primary and standby.
   paths: [originRoutes]
   mirrors: qscs.routeEnv

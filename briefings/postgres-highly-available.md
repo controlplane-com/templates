@@ -175,5 +175,5 @@ Defaults render as 4.0.2. Logical backup image `postgres-backup:18.5.0` (was 18.
 
 Troubleshooting: backup fails with `Disk quota exceeded` = volume full, `cpln volumeset expand {release}-postgres-ha-dumps --gvc G --location L --new-size N` (the value alone only sizes a new volume). `RESTORE FAILED: no verified backup in ...` on a release that adopted a volume set: pass `--env RESTORE_FROM={old release}-postgres-ha`.
 
-Tested live (2026-12-31): volume backup; restore into a second release with another password through `existingVolumeset` (rows and checksum equal, both replicas streaming afterwards); rendered vs stored clean; Capacity AI on by upgrade with data. Not run live: restore from a bucket; multi-location (`global.locations`) with a volume set.
+Tested live (2026-12-31): volume backup; restore into a second release with another password through `existingVolumeset` (rows and checksum equal, both replicas streaming afterwards); rendered vs stored clean; Capacity AI on by upgrade with data. Not run live: restore from a bucket.
 

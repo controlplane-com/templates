@@ -487,3 +487,20 @@ checks:
       stdout: "^KC 26\\.8\\.4$"
     retries: 8
     retryDelaySeconds: 15
+
+  - id: ha-proxy-haproxy-3
+    description: >-
+      The bundled HA database's proxy runs HAProxy 3.0.33 (3.4.1 moves postgres-highly-available 4.0.0 to
+      4.0.2; 4.0.0 shipped haproxy:2.9, end of life with the critical CVE-2026-55203).
+    since: 3.4.1
+    scenarios: "^(?!.*\\[single\\])"
+    exec:
+      workload: "{release}-postgres-ha-proxy"
+      container: haproxy
+      shell: sh
+      script: |
+        haproxy -v | head -1
+    expect:
+      stdout: "^HAProxy version 3\\.0\\.33[- ]"
+    retries: 6
+    retryDelaySeconds: 15

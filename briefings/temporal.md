@@ -92,3 +92,7 @@
 - Wizard excludes the new `postgresHA.adopt` (yamlOnly). Single-instance: postgres 4.2.0 verified backups (manifest) and optional `postgres.backup.retention`; the parent's `postgres.backup.image` default moves to `postgres-backup:19.2.0`.
 - **E2E:** `patroni-rest-write-needs-auth` and `database-internals-closed-to-app` (from the admin sidecar with busybox nc/wget: cluster SERVING + proxy reached, member and etcd blocked), `since: 4.0.0`, upgrade from 3.1.0.
 - **4.1.0** (2026-12, work item 5864): bundled `postgres` 4.2.0 → 4.3.0, which adds the in-place major upgrade: `postgres.majorUpgrade.enabled: true` for one upgrade converts an older data directory to PostgreSQL 19 with pgautoupgrade, then turned off. README upgrade section, NOTES and the guard's log name it; the wizard's major-change warning is bypassed while it is on.
+
+## 4.1.1 (2026-12-30, work item 6103)
+
+Dependency-only patch from 4.1.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 4.1.1`) reads `haproxy -v` in the database proxy.

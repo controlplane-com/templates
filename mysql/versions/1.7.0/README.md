@@ -1,6 +1,6 @@
 # MySQL
 
-MySQL is the world's most widely used open-source relational database. This template deploys a single MySQL instance on a persistent volume, with an optional phpMyAdmin console and optional scheduled dumps to S3 or GCS.
+MySQL is the world's most widely used open-source relational database. This template deploys a single MySQL instance on a persistent volume, with an optional phpMyAdmin console and optional scheduled dumps to S3, GCS or a volume set in the GVC.
 
 ## Architecture
 
@@ -8,7 +8,8 @@ MySQL is the world's most widely used open-source relational database. This temp
 - **Volume set** — `ext4` volume mounted at `/var/lib/mysql`, holding all database data.
 - **Identity + policy** — grants the database and backup workloads `reveal` on exactly the two credential secrets you created; nothing else.
 - **phpMyAdmin workload** (`serverless`, optional) — browser admin console on port 80. Off by default, and internal-only when enabled. It holds no identity and reads no secret.
-- **Backup workload** (`cron`, optional) — scheduled `mysqldump` to an S3 or GCS bucket via a Control Plane cloud account.
+- **Backup workload** (`cron`, optional) — scheduled, verified `mysqldump` of the database to an S3 or GCS bucket via a Control Plane cloud account, or to a shared volume set (`{release}-mysql-dumps`) with no bucket.
+- **Restore workload** (`{release}-db-restore`, `cron`, suspended) — replays a backup into the database when you start it. Present when backups are on.
 - **No template-created secret** — every credential lives in your own prerequisite secrets.
 
 ## Prerequisites
@@ -55,6 +56,8 @@ resources:
   maxCpu: 400m
   minMemory: 128Mi
   maxMemory: 512Mi
+
+capacityAI: false # true: the platform sizes the database from its usage, between the min and max above
 
 timeoutSeconds: 15
 
@@ -109,14 +112,14 @@ phpMyAdmin is off by default, and internal-only when turned on. It presents a lo
 ```yaml
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/mysql-backup:1.0.0 # compatible with all MySQL image versions
+  image: ghcr.io/controlplane-com/backup-images/mysql-backup:2.0.0 # MySQL 8.0 and later
   schedule: "0 2 * * *"       # daily at 2am UTC
 
   resources:
     cpu: 100m
     memory: 128Mi
 
-  provider: aws               # Options: aws or gcp
+  provider: aws               # options: aws, gcp, volume
 
   aws:
     bucket: my-backup-bucket
@@ -129,11 +132,64 @@ backup:
     bucket: my-backup-bucket
     cloudAccountName: my-backup-cloudaccount
     prefix: mysql/backups     # folder name where your backups will be stored
+
+  volume:                     # a shared volume set in this GVC, instead of a bucket (provider: volume)
+    capacity: 10              # GiB (minimum is 10)
+    keepOnUninstall: true     # keep the dump volume set, and the backups on it, when the release is uninstalled
+    existingVolumeset: ""     # mount this volume set instead of creating one
+
+  retention:                  # provider volume only: the backup job deletes old backups after each backup
+    keepDaily: 7              # the newest backup of each of the last 7 days that have one
+    keepWeekly: 4             # the newest backup of each of the last 4 weeks that have one
+    maxAgeHours: 36           # delete nothing when the newest verified backup is older than this
 ```
+
+Each backup is one consistent dump of the database named in your credentials secret: its tables, views,
+triggers, stored routines and events. It holds no user accounts. The job checks the dump while it writes
+it, and once the stored copy is verified it writes `BACKUP_FILE.sql.gz.manifest.json` next to it. A dump
+without a manifest is a failed run, or was taken by a version before 1.7.0.
+
+`capacityAI: true` lets the platform size the database between `resources.minCpu` / `minMemory` and the
+maximums; the minimum may then be far below the maximum.
 
 ## Storage setup
 
-Only needed when `backup.enabled: true`.
+Only needed when `backup.enabled: true`. A volume set needs nothing created first; a bucket needs the steps under AWS S3 or GCS.
+
+### Volume set (no bucket)
+
+With `backup.provider: volume` the chart creates a shared volume set, `{release}-mysql-dumps`, and the
+backup job writes each dump and its manifest to the folder `{release}-mysql` on it. No cloud account,
+bucket or credential is involved, and the backup job has no outbound internet access.
+
+```yaml
+backup:
+  enabled: true
+  provider: volume
+  volume:
+    capacity: 10
+```
+
+- **The backup job deletes old backups itself.** After each backup it keeps the newest verified backup of
+  each of the last `backup.retention.keepDaily` days and `keepWeekly` weeks and deletes the rest. When the
+  newest verified backup is older than `maxAgeHours` it deletes nothing.
+- **Size it for the backups you keep.** With the defaults that is up to 11 dumps. Each run logs
+  `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup
+  fails without leaving a partial dump. To grow an existing volume, run
+  `cpln volumeset expand RELEASE_NAME-mysql-dumps --gvc GVC_NAME --location LOCATION --new-size 20`,
+  and set `backup.volume.capacity` to the same number: the value alone only sizes a new volume.
+- **The volume set outlives the release.** With `backup.volume.keepOnUninstall: true` (the default),
+  `cpln helm uninstall` leaves `{release}-mysql-dumps` in the GVC, and it is billed until you delete it:
+  `cpln volumeset delete RELEASE_NAME-mysql-dumps --gvc GVC_NAME`.
+- **Reuse a volume set with `backup.volume.existingVolumeset`.** The chart then creates none and mounts
+  the one you name. Use it to install again after an uninstall (an install under the same release name
+  fails while the kept volume set exists, unless you set this), and to restore another release's backups
+  into a new one (see [Restoring a Backup](#restoring-a-backup)). A release never deletes a volume set it
+  mounts this way.
+- **A bucket is the safer place for production backups.** Deleting the GVC deletes the volume set and
+  every dump on it, the volume takes no snapshots, and nothing stops a job that mounts it from deleting
+  dumps. In a GVC with several locations each location has its own volume. A BYOK location needs shared
+  storage set up before it can hold a shared volume set.
 
 ### AWS S3
 
@@ -183,7 +239,7 @@ upgrading</b>; if it already matches, no action is needed. Nothing else changes.
 
 ### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+With `backup.provider: volume` the backup job prunes old backups itself (see above); the rest of this section is for buckets. On a bucket the backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy with its manifest next to it (the same prefix, so one rule covers both), so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `mysql/backups/`; change it if you changed `backup.<provider>.prefix`.
 
@@ -223,7 +279,53 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ## Restoring a Backup
 
-Each backup is a gzip-compressed `mysqldump --databases` script, so it recreates the database it contains and is loaded as `root` without naming one. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-mysql 3306:3306 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname (replace `aws s3 cp` with `gsutil cp` for GCS). The root password is the payload of your `rootPasswordSecretName` secret.
+### With the restore job
+
+The release has a suspended job, `RELEASE_NAME-db-restore`, whenever backups are on. It replays a verified
+backup into this release's database. Start it, then read its result and log:
+
+```bash
+cpln workload cron start RELEASE_NAME-db-restore --gvc GVC_NAME --location LOCATION
+
+cpln workload cron get RELEASE_NAME-db-restore --gvc GVC_NAME
+
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-db-restore"}' --since 15m
+```
+
+The job picks the newest backup that has a manifest, reads it in full and compares its size and checksum
+with the manifest, and only then replays it. The run is `Successful` and the log ends with
+`RESTORE COMPLETE` when every statement was applied; otherwise the last line is `RESTORE FAILED:` with the
+reason.
+
+- **It restores into an empty database.** If the database the backup holds already has tables in this
+  release, the job refuses. Restore into a new release, or drop that database first.
+- **The database comes back under the name it had.** A new release whose credentials secret names
+  another database gets the restored one beside its own, and its application user has no rights on it.
+  Use the same `database` value in the new release's secret.
+- **User accounts are not in a backup.** The release keeps its own root and application user and their
+  passwords. Accounts you created by hand, and their grants, are not restored.
+- **A backup restores into the same MySQL release series or a newer one**, and never into the other of
+  MySQL and MariaDB.
+- **The job connects like any other workload.** With `internalAccess.type: workload-list`, add
+  `//gvc/GVC_NAME/workload/RELEASE_NAME-db-restore` to `internalAccess.workloads`; with `none` it cannot
+  connect.
+
+Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
+
+| Variable | Use |
+|---|---|
+| `RESTORE_DUMP` | The backup to restore, by file name (`mysql-2027-01-31T02-00-00Z.sql.gz`). Default: the newest verified backup. |
+| `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-mysql` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by an earlier version). It must still be a complete dump. |
+| `RESTORE_ALLOW_NONEMPTY` | `true` replays over a database that holds tables. Existing tables are replaced by the backup's. |
+
+To restore another release's volume backups into a new release, install the new release with
+`backup.volume.existingVolumeset=OLD_RELEASE-mysql-dumps`, wait until the database is ready, then start
+its restore job with `--env RESTORE_FROM=OLD_RELEASE-mysql`.
+
+### By hand
+
+Each backup is a gzip-compressed SQL script that recreates the database it contains, so it is loaded as `root` without naming one. Restore a backup that has a manifest. Run it from a client that can reach both the bucket and the server — a workload inside the GVC, or your own machine with `cpln port-forward RELEASE_NAME-mysql 3306:3306 --gvc GVC_NAME` open and `--host=127.0.0.1` in place of the internal hostname (replace `aws s3 cp` with `gsutil cp` for GCS; a backup on a volume set is restored with the restore job). The root password is the payload of your `rootPasswordSecretName` secret.
 
 ```sh
 export MYSQL_PWD='ROOT_PASSWORD'
@@ -240,6 +342,9 @@ unset MYSQL_PWD
 
 ## Important Notes
 
+- **Capacity AI (`capacityAI: true`) restarts the database when you turn it on or off**, like any change to the workload.
+- **The dump volume set of `backup.provider: volume` is kept on uninstall and keeps being billed** until you delete it (`backup.volume.keepOnUninstall`).
+- **Upgrading from 1.6.0 moves the backup image to `mysql-backup:2.0.0`.** Bucket backups are now verified and get a manifest next to each dump, the dump also holds stored routines and events, and a suspended restore job is added when backups are on. If your values set `backup.image`, move it to 2.0.0: the restore job needs it.
 - **Create both secrets before installing** — the workload wedges waiting on a secret that does not exist, and looks broken.
 - **Credentials are read only when the volume is first initialized.** Rotating either secret afterwards does not change the stored passwords; change them with `ALTER USER` inside MySQL instead.
 - **Do not scale past one replica.** This is a single-instance MySQL on one volume; extra replicas would mount nothing and corrupt nothing usefully.

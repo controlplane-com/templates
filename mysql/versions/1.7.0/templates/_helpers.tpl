@@ -15,6 +15,72 @@ MySQL Backup Workload Name
 {{- end }}
 
 {{/*
+Restore Workload Name (not longer than the backup workload's, so a release name that fits today still fits)
+*/}}
+{{- define "mysql.restore.name" -}}
+{{- printf "%s-db-restore" .Release.Name }}
+{{- end }}
+
+{{/*
+Dump volume set the chart creates for backup.provider volume
+*/}}
+{{- define "mysql.dumps.volume.name" -}}
+{{- printf "%s-mysql-dumps" .Release.Name }}
+{{- end }}
+
+{{/*
+Dump volume set the backup and restore jobs mount: an existing one, or the chart's
+*/}}
+{{- define "mysql.dumps.mounted.name" -}}
+{{- .Values.backup.volume.existingVolumeset | default (include "mysql.dumps.volume.name" .) }}
+{{- end }}
+
+{{/*
+Environment the backup and the restore job share: the database and the destination.
+On a volume the dumps are in the folder named after the release's database workload.
+*/}}
+{{- define "mysql.backup.env" -}}
+{{- if eq .Values.backup.provider "aws" }}
+- name: AWS_REGION
+  value: {{ .Values.backup.aws.region | quote }}
+- name: BACKUP_PROVIDER
+  value: aws
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.aws.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.aws.prefix | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "gcp" }}
+- name: BACKUP_PROVIDER
+  value: gcp
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.gcp.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.gcp.prefix | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "volume" }}
+- name: BACKUP_PROVIDER
+  value: volume
+- name: BACKUP_DIR
+  value: /backup
+- name: BACKUP_PREFIX
+  value: {{ include "mysql.name" . }}
+{{- end }}
+- name: MYSQL_DATABASE
+  value: 'cpln://secret/{{ .Values.credentialsSecretName }}.database'
+- name: MYSQL_HOST
+  value: {{ include "mysql.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+- name: MYSQL_ROOT_PASSWORD
+  value: 'cpln://secret/{{ .Values.rootPasswordSecretName }}.payload'
+- name: MYSQL_PASSWORD
+  value: 'cpln://secret/{{ .Values.credentialsSecretName }}.password'
+- name: MYSQL_PORT
+  value: '3306'
+- name: MYSQL_USER
+  value: 'cpln://secret/{{ .Values.credentialsSecretName }}.username'
+{{- end }}
+
+{{/*
 MySQL PHP Admin Workload Name
 */}}
 {{- define "mysql.phpAdmin.name" -}}
@@ -86,13 +152,13 @@ Validate an internal-access block: the enum, and workload-list needing workloads
 {{- end }}
 
 {{/*
-Validate backup configuration - when backup is enabled, backup.provider must be set to 'aws' or 'gcp'
+Validate backup configuration - when backup is enabled, backup.provider must be 'aws', 'gcp' or 'volume'
 */}}
 {{- define "mysql.validateBackupConfig" -}}
 {{- if .Values.backup.enabled -}}
   {{- $provider := .Values.backup.provider -}}
-  {{- if not (or (eq $provider "aws") (eq $provider "gcp")) -}}
-    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws' or 'gcp'." -}}
+  {{- if not (has $provider (list "aws" "gcp" "volume")) -}}
+    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws', 'gcp' or 'volume'." -}}
   {{- end -}}
   {{- if eq $provider "aws" -}}
     {{- if not .Values.backup.aws.bucket -}}
@@ -119,6 +185,44 @@ Validate backup configuration - when backup is enabled, backup.provider must be 
 {{- end -}}
 {{- end }}
 
+{{- define "mysql.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 .) (floor .))) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+backup.provider volume: the dump volume set and the retention the backup job applies to it.
+*/}}
+{{- define "mysql.validateVolumeBackup" -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") -}}
+  {{- $v := .Values.backup.volume -}}
+  {{- $r := .Values.backup.retention -}}
+  {{- if not (and (include "mysql.isInteger" $v.capacity) (ge (int $v.capacity) 10)) -}}
+    {{- fail "mysql: backup.volume.capacity must be a whole number of GiB, at least 10." -}}
+  {{- end -}}
+  {{- if not (kindIs "bool" $v.keepOnUninstall) -}}
+    {{- fail "mysql: backup.volume.keepOnUninstall must be true or false (unquoted)." -}}
+  {{- end -}}
+  {{- if not (and (include "mysql.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
+    {{- fail "mysql: backup.retention.keepDaily must be a whole number, at least 1." -}}
+  {{- end -}}
+  {{- if not (and (include "mysql.isInteger" $r.keepWeekly) (ge (int $r.keepWeekly) 0)) -}}
+    {{- fail "mysql: backup.retention.keepWeekly must be a whole number, 0 or more." -}}
+  {{- end -}}
+  {{- if not (and (include "mysql.isInteger" $r.maxAgeHours) (ge (int $r.maxAgeHours) 1)) -}}
+    {{- fail "mysql: backup.retention.maxAgeHours must be a whole number of hours, at least 1." -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+capacityAI is a switch on the database workload.
+*/}}
+{{- define "mysql.validateCapacityAI" -}}
+{{- if not (kindIs "bool" .Values.capacityAI) -}}
+{{- fail "mysql: capacityAI must be true or false (unquoted)." -}}
+{{- end -}}
+{{- end }}
+
 {{/*
 Everything above, in one call.
 */}}
@@ -130,6 +234,8 @@ Everything above, in one call.
 {{- include "mysql.validateInternalAccess" (dict "access" .Values.phpMyAdmin.internalAccess "path" "phpMyAdmin.internalAccess") -}}
 {{- end -}}
 {{- include "mysql.validateBackupConfig" . -}}
+{{- include "mysql.validateVolumeBackup" . -}}
+{{- include "mysql.validateCapacityAI" . -}}
 {{- end }}
 
 

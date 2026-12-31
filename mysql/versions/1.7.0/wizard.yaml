@@ -131,7 +131,6 @@ steps:
             label: Resources
             required: true
             docs: "#resources"
-            maxRatio: 4
             cpu: { min: 25m }
             memory: { min: 32Mi }
           - path: timeoutSeconds
@@ -142,7 +141,31 @@ steps:
             unit: s
             min: 1
             suggestions: [5, 15, 30, 60]
+          - path: capacityAI
+            type: boolean
+            label: Capacity AI
+            description: >-
+              Sizes the database from its usage, between the minimum and the maximum above. Turning it on or
+              off restarts the database.
         rules:
+          - rule: self.capacityAI == true || self.capacityAI == false
+            mirrors: mysql.validateCapacityAI
+            paths: [capacityAI]
+            message: Capacity AI must be on or off.
+          - rule: >-
+              self.capacityAI == true ||
+              cpuMillicores(self.resources.maxCpu) <= 4 * cpuMillicores(self.resources.minCpu)
+            paths: [resources]
+            message: >-
+              With Capacity AI off, the maximum CPU can be at most 4 times the minimum. Raise the minimum,
+              lower the maximum, or turn Capacity AI on.
+          - rule: >-
+              self.capacityAI == true ||
+              memoryBytes(self.resources.maxMemory) <= 4 * memoryBytes(self.resources.minMemory)
+            paths: [resources]
+            message: >-
+              With Capacity AI off, the maximum memory can be at most 4 times the minimum. Raise the
+              minimum, lower the maximum, or turn Capacity AI on.
           - rule: >-
               oldSelf == null || imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
               imageMajor(self.image) == imageMajor(oldSelf.image)
@@ -404,15 +427,16 @@ steps:
 
   - id: backup
     title: Backups
-    description: Scheduled mysqldump backups to object storage.
+    description: Scheduled, verified dumps to object storage or to a volume set, and a restore job.
     sections:
       - id: backup
         title: Scheduled backups
         toggle: backup.enabled
         description: >-
-          Adds one cron workload that dumps the database and uploads it to your S3 or GCS bucket through a
-          Control Plane cloud account. The bucket and the cloud account (for S3 also the IAM policy) must
-          exist before you turn it on.
+          Adds a cron workload that dumps the database on a schedule, checks the dump and stores it, and a
+          suspended restore job that replays a backup when you start it. A bucket destination needs the
+          bucket and a Control Plane cloud account (for S3 also the IAM policy) before you turn it on; a
+          volume set needs nothing.
         docs: "#backup"
         fields:
           - path: backup.provider
@@ -423,6 +447,7 @@ steps:
             options:
               - { value: aws, label: AWS S3 }
               - { value: gcp, label: Google Cloud Storage }
+              - { value: volume, label: Volume set (no bucket), description: A shared volume set in this GVC. }
           - path: backup.schedule
             type: string
             format: cron
@@ -434,16 +459,44 @@ steps:
             label: Backup image
             required: true
             advanced: true
+            description: The volume set destination and the restore job need tag 2.0.0 or later.
           - path: backup.resources
             type: resources
             label: Backup job resources
             required: true
             advanced: true
         rules:
-          - rule: self.backup.provider in ['aws', 'gcp']
+          - rule: self.backup.provider in ['aws', 'gcp', 'volume']
             mirrors: mysql.validateBackupConfig
             paths: [backup.provider]
-            message: The backup destination must be AWS S3 or Google Cloud Storage.
+            message: The backup destination must be AWS S3, Google Cloud Storage or a volume set.
+          - rule: >-
+              self.backup.provider != 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '2.0.0') >= 0
+            severity: warning
+            paths: [backup.image]
+            message: This backup image cannot write to a volume set. The volume set destination needs backup image 2.0.0 or later.
+          - rule: >-
+              self.backup.provider == 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '2.0.0') >= 0
+            severity: info
+            paths: [backup.image]
+            message: This backup image has no restore command, so the restore job cannot run. It needs backup image 2.0.0 or later.
+          - when: self.internalAccess.type == 'workload-list' && context.gvc != null && context.releaseName != null
+            rule: ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-db-restore') in self.internalAccess.workloads
+            severity: info
+            paths: [backup.enabled]
+            messageExpression: >-
+              'The restore job connects to the database like any other workload. Add //gvc/' + context.gvc +
+              '/workload/' + context.releaseName + '-db-restore to Allowed workloads (Network and admin console step) before you run a restore.'
+            message: >-
+              The restore job connects to the database like any other workload. Add it to Allowed workloads
+              (Network and admin console step) before you run a restore.
+            fix:
+              path: internalAccess.workloads
+              items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-db-restore']"
           # The database firewall is set on the previous step; these show here, where backups are turned on.
           - when: self.internalAccess.type == 'none'
             rule: "false"
@@ -465,6 +518,69 @@ steps:
             fix:
               path: internalAccess.workloads
               items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-mysql-backup']"
+      - title: Volume set
+        when: self.backup.enabled && self.backup.provider == 'volume'
+        docs: "#volume-set-no-bucket"
+        description: >-
+          Dumps go to a shared volume set in this GVC, with no bucket, cloud account or credential. The
+          backup job deletes old backups itself after each backup. Deleting the GVC deletes the volume set
+          and every backup on it.
+        fields:
+          - path: backup.volume.capacity
+            type: integer
+            label: Dump volume size
+            unit: GiB
+            min: 10
+            required: true
+            when: self.backup.volume.existingVolumeset == ''
+            description: Room for every backup the retention keeps. Each backup run logs how full it is.
+          - path: backup.volume.keepOnUninstall
+            type: boolean
+            label: Keep the volume set on uninstall
+            when: self.backup.volume.existingVolumeset == ''
+            description: >-
+              The backups outlive the release. The volume set is billed until you delete it, and a new
+              install under the same release name must name it below.
+          - path: backup.volume.existingVolumeset
+            type: string
+            label: Existing dump volume set
+            placeholder: old-release-mysql-dumps
+            description: >-
+              Mount this volume set instead of creating one: a volume set kept from an earlier release,
+              or another release's, to restore its backups here. The release never deletes it.
+          - path: backup.retention.keepDaily
+            type: integer
+            label: Daily backups to keep
+            min: 1
+            required: true
+            description: The newest backup of each of the last days that have one.
+          - path: backup.retention.keepWeekly
+            type: integer
+            label: Weekly backups to keep
+            min: 0
+            required: true
+            description: The newest backup of each of the last weeks that have one.
+          - path: backup.retention.maxAgeHours
+            type: integer
+            label: Newest backup no older than
+            unit: hours
+            min: 1
+            required: true
+            advanced: true
+            description: >-
+              When the newest verified backup is older than this, the job deletes nothing and fails, so
+              stopped backups never cost you the last good ones.
+        rules:
+          - rule: >-
+              self.backup.volume.capacity >= 10 &&
+              (self.backup.volume.keepOnUninstall == true || self.backup.volume.keepOnUninstall == false) &&
+              self.backup.retention.keepDaily >= 1 && self.backup.retention.keepWeekly >= 0 &&
+              self.backup.retention.maxAgeHours >= 1
+            mirrors: mysql.validateVolumeBackup
+            paths: [backup.volume.capacity, backup.retention.keepDaily, backup.retention.keepWeekly, backup.retention.maxAgeHours]
+            message: >-
+              The dump volume must be at least 10 GiB, and the retention must keep at least 1 daily backup,
+              0 or more weekly backups, and allow at least 1 hour of age.
       - title: AWS S3
         when: self.backup.enabled && self.backup.provider == 'aws'
         docs: "#aws-s3"

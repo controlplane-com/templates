@@ -9,7 +9,7 @@ topology: single
 summary: >-
   A single MariaDB server, the community-developed MySQL-compatible database, on a persistent
   volume reachable only on the internal network, with an optional phpMyAdmin web console and
-  optional scheduled SQL dump backups to Amazon S3 or Google Cloud Storage. The application user,
+  optional scheduled dumps to Amazon S3, Google Cloud Storage or a volume set in the GVC. The application user,
   its database and the root password come from secrets you create. Pick it for an app that needs
   MariaDB or a MySQL-compatible database in one location, without automatic failover.
 
@@ -67,12 +67,12 @@ prerequisites:
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: S3 or GCS bucket that receives the scheduled SQL dump archives.
   - kind: cloud-account
     valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: Control Plane cloud account for the AWS account or GCP project holding the bucket; on GCP its service account needs the Storage Admin role.
   - kind: other
     valuesPath: backup.aws.policyName
@@ -95,7 +95,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: scheduled mysqldump of the database to a bucket
+    note: scheduled, verified dump of the database to a bucket or a volume set (backup.provider volume); restore job
   - method: volume-snapshot
     destinations: [platform]
     pointInTimeRestore: false

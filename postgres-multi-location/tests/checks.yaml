@@ -33,7 +33,9 @@ checks:
       A row written through the proxy in one location reads back from every member directly, so it was
       replicated to all three locations. Each member is first given time to replay WAL up to the write's
       LSN (pg_last_wal_replay_lsn), so a member still catching up after an upgrade's restart is waited for
-      instead of read too early; a miss reports how far behind the member is and Patroni's view of it.
+      instead of read too early. A miss prints the member's recovery state, WAL receiver, timeline and
+      Patroni view, plus the leader's replication slots and Patroni's cluster and history, so a rare stall
+      (#6111) explains itself; a second attempt shows whether the member recovered.
     issue: "#6026"
     exec:
       workload: "{release}-postgres"
@@ -44,21 +46,30 @@ checks:
         set -e
         export PGPASSWORD='{pg_password}' PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5000'
         P={release}-postgres-proxy.{gvc}.cpln.local
+        ts() { date -u +%H:%M:%S; }
+        # One bounded query, its rows on one line (diagnostics only: an error is printed, never fatal).
+        q() { timeout 15 psql -h "$1" -U {pg_user} -d {pg_db} -qtA -F ' | ' -c "$2" 2>&1 | tr '\n' ' '; echo; }
+        members() {
+          curl -s --max-time 5 localhost:8008/cluster | python3 -c '
+        import json, sys
+        for m in json.load(sys.stdin)["members"]: print("PATRONI", m["name"], m["host"], m["role"], m["state"], "tl", m.get("timeline"), "lag", m.get("lag"))
+        ' || true
+        }
         M="e2e-$(date +%s%N)"
         LSN=$(psql -h "$P" -U {pg_user} -d {pg_db} -v ON_ERROR_STOP=1 -qtA \
           -c "create table if not exists e2e (id serial primary key, version text not null, marker text not null)" \
           -c "insert into e2e (version, marker) values ('{version}', '$M')" \
           -c "select pg_current_wal_lsn()" | tail -1)
-        echo "WRITE_LSN=$LSN"
+        echo "WRITE_LSN=$LSN at $(ts)"
         hosts=$(curl -s localhost:8008/cluster | python3 -c '
         import json, sys
         for m in json.load(sys.stdin)["members"]: print(m["host"])
         ')
-        found=0; total=0; miss=""
+        found=0; total=0; misses=""
         for h in $hosts; do
-          total=$((total + 1)); ok=0; out=""
+          total=$((total + 1)); ok=0; out=""; t0=$(date +%s)
           # Up to about 4 minutes per member: replay first, then the row (a primary is never in recovery).
-          # Every connection and statement is bounded, so an unreachable member ends as a MISS with its error
+          # Every connection and statement is bounded, so an unreachable member ends as a miss with its error
           # rather than hanging the check past its timeout.
           for i in $(seq 1 24); do
             out=$(timeout 15 psql -h "$h" -U {pg_user} -d {pg_db} -qtA -F ' ' -c "select
@@ -69,17 +80,25 @@ checks:
             fi
             sleep 5
           done
-          # On a miss, say which member and what it last answered: an error (unreachable), or the bytes of WAL
-          # it still had to replay and the row count.
-          [ "$ok" = 1 ] || miss="$miss MISS $h: $(printf '%s' "${out:-no answer}" | tr '\n' ' ' | cut -c1-90) (bytes behind, rows);"
+          # The member's last answer: an error (unreachable), or the bytes of WAL it still had to replay and the row count.
+          echo "MEMBER $h ok=$ok waited=$(( $(date +%s) - t0 ))s last=[$(printf '%s' "${out:-no answer}" | tr '\n' ' ' | cut -c1-120)]"
+          [ "$ok" = 1 ] || misses="$misses $h"
         done
-        if [ -n "$miss" ]; then
-          echo "$miss"
-          # Patroni's own view at the time of the miss: role, state and lag per member.
-          curl -s --max-time 5 localhost:8008/cluster | python3 -c '
-        import json, sys
-        for m in json.load(sys.stdin)["members"]: print("PATRONI", m["name"], m["host"], m["role"], m["state"], "lag", m.get("lag"))
-        ' || true
+        if [ -n "$misses" ]; then
+          echo "=== MISS at $(ts):$misses"
+          members
+          echo "HISTORY: $(curl -s --max-time 5 localhost:8008/history | tr '\n' ' ' | cut -c1-600)"
+          echo "LEADER-REPL: $(q "$P" "select application_name, client_addr, state, sent_lsn, replay_lsn, sync_state, reply_time from pg_stat_replication")"
+          echo "LEADER-SLOTS: $(q "$P" "select slot_name, active, restart_lsn, wal_status from pg_replication_slots")"
+          echo "LEADER-TL: $(q "$P" "select timeline_id from pg_control_checkpoint()") LSN $(q "$P" "select pg_current_wal_lsn()")"
+          for h in $misses; do
+            echo "--- $h"
+            echo "RECOVERY: $(q "$h" "select pg_is_in_recovery(), pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn(), pg_is_wal_replay_paused(), pg_last_xact_replay_timestamp()")"
+            echo "TIMELINE: $(q "$h" "select timeline_id from pg_control_checkpoint()")"
+            echo "WALRECV: $(q "$h" "select status, sender_host, slot_name, received_tli, flushed_lsn, latest_end_lsn, last_msg_receipt_time from pg_stat_wal_receiver")"
+            echo "SLOTNAME: $(q "$h" "show primary_slot_name")"
+            echo "MEMBER-PATRONI: $(curl -s --max-time 5 "$h:8008/patroni" | tr '\n' ' ' | cut -c1-700)"
+          done
         fi
         echo "FOUND $found OF $total"
     expect:
@@ -87,6 +106,7 @@ checks:
     retries: 2
     retryDelaySeconds: 15
     timeoutSeconds: 1000
+    logFailedOutput: true
 
   - id: rejects-bad-password
     description: A wrong password is refused through the proxy (the control for the check above).

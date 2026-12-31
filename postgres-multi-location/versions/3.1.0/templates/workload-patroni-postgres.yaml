@@ -209,7 +209,7 @@ spec:
       minScale: 0
       scaleToZeroDelay: 300
       target: 100
-    capacityAI: false
+    capacityAI: {{ $.Values.capacityAI }}
     debug: false
     suspend: false
     timeoutSeconds: 5
@@ -229,7 +229,7 @@ spec:
         minScale: {{ $location.replicas | int }}
         scaleToZeroDelay: 300
         target: 100
-      capacityAI: false
+      capacityAI: {{ $.Values.capacityAI }}
       debug: false
       suspend: false
       timeoutSeconds: 5

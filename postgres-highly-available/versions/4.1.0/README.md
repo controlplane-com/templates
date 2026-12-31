@@ -8,7 +8,7 @@ This app deploys a highly available PostgreSQL 18 cluster using Patroni for auto
 - **etcd**: Distributed key-value store for consensus and configuration allowing high availability
 - **HA Proxy** (optional): Leader-routing proxy that directs write traffic to the current primary replica
 - **PgBouncer** (optional): Connection pooler that sits in front of HAProxy, multiplexing application connections into a smaller pool of real database connections
-- **Backup**: (optional): Logical or native WAL-G backup. Logical backups go to a bucket or to a volume set in the GVC (`{release}-postgres-ha-dumps`), and a suspended restore job (`{release}-postgres-ha-restore`) replays one into the cluster
+- **Backup**: (optional): Logical or native WAL-G backup. Logical backups go to a bucket or to a volume set in the GVC (`{release}-postgres-ha-dumps`), and a suspended restore job (`{release}-postgres-restore`) replays one into the cluster
 
 ## Prerequisites
 
@@ -731,16 +731,16 @@ a failed run, or was taken by a version before 4.1.0.
 
 #### With the restore job
 
-The release has a suspended job, `RELEASE_NAME-postgres-ha-restore`, whenever logical backups are on. It
+The release has a suspended job, `RELEASE_NAME-postgres-restore`, whenever logical backups are on. It
 replays a verified backup into this cluster through HAProxy, so into the leader. Start it, then read its
 result and log:
 
 ```bash
-cpln workload cron start RELEASE_NAME-postgres-ha-restore --gvc GVC_NAME --location LOCATION
+cpln workload cron start RELEASE_NAME-postgres-restore --gvc GVC_NAME --location LOCATION
 
-cpln workload cron get RELEASE_NAME-postgres-ha-restore --gvc GVC_NAME
+cpln workload cron get RELEASE_NAME-postgres-restore --gvc GVC_NAME
 
-cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres-ha-restore"}' --since 15m
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres-restore"}' --since 15m
 ```
 
 The job reads the backup in full and compares its size and checksum with the manifest, and only then
@@ -772,7 +772,7 @@ cpln helm install NEW_RELEASE CHART --gvc GVC_NAME \
   --set backup.enabled=true --set backup.mode=logical --set backup.provider=volume \
   --set backup.volume.existingVolumeset=OLD_RELEASE-postgres-ha-dumps
 
-cpln workload cron start NEW_RELEASE-postgres-ha-restore --gvc GVC_NAME --location LOCATION \
+cpln workload cron start NEW_RELEASE-postgres-restore --gvc GVC_NAME --location LOCATION \
   --env RESTORE_FROM=OLD_RELEASE-postgres-ha
 ```
 

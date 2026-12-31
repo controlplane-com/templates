@@ -32,6 +32,8 @@ resources:
   maxCpu: 1
   maxMemory: 2Gi
 
+capacityAI: false # true: the platform sizes each member from its usage, between the min and max resources above
+
 postgres:
   # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
   # A `dictionary` secret holding exactly three keys: `username`, `password` and
@@ -120,14 +122,14 @@ backup:
     memory: 512Mi
 
   logical:
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.2.0 # 17.2.0 = Postgres 17, 18.2.0 = Postgres 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.3.0 # 17.3.0 = Postgres 17, 18.5.0 = Postgres 18
     schedule: "0 2 * * *" # cron schedule, default is daily at 02:00 UTC
 
   walg:
     intervalSeconds: 21600 # seconds between base backups, default is every 6 hours
 
   # storage settings are applied to whichever mode is enabled
-  provider: aws # options: aws, gcp, minio
+  provider: aws # options: aws, gcp, minio, volume (volume: logical mode only)
 
   aws:
     bucket: my-postgres-bucket
@@ -153,6 +155,18 @@ backup:
     # secret holding `accessKey` and `secretKey`. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder within the bucket
+
+  volume: # a shared volume set in this GVC: no bucket, cloud account or credential. Logical mode only.
+    # The dumps live in backup.location: each location of the GVC has its own
+    # volume, and the backup and restore jobs run in that one location.
+    capacity: 10 # GiB, the size of the dump volume set; a full volume fails the backup
+    keepOnUninstall: true # keep the dump volume set (and its backups) when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one, e.g. one kept from an earlier release
+
+  retention: # provider volume only: the backup job deletes old verified backups after each backup
+    keepDaily: 7 # keep the newest backup of each of the last N days that have one
+    keepWeekly: 4 # and the newest of each of the last N weeks that have one
+    maxAgeHours: 36 # delete nothing when the newest verified backup is older than this
 
 # ─── etcd (subchart: etcd-multi-location) ─────────────────────────────────────
 etcd:

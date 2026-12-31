@@ -17,41 +17,27 @@ spec:
       env:
         # Dump through the proxy so the job always talks to the current primary,
         # in whichever location it currently sits.
-        - name: PG_HOST
-          value: {{ include "pg-ml.proxy.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-        - name: PG_PORT
-          value: "5432"
-        - name: PG_USER
-          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
-        - name: PG_PASSWORD
-          value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
-        - name: BACKUP_PROVIDER
-          value: {{ .Values.backup.provider }}
-      {{- if eq .Values.backup.provider "aws" }}
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.aws.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.aws.prefix | quote }}
-        - name: AWS_REGION
-          value: {{ .Values.backup.aws.region | quote }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "gcp" }}
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.gcp.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.gcp.prefix | quote }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "minio" }}
-        - name: BACKUP_BUCKET
-          value: {{ .Values.backup.minio.bucket | quote }}
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.minio.prefix | quote }}
-        - name: MINIO_ENDPOINT
-          value: {{ .Values.backup.minio.endpoint | quote }}
-        - name: MINIO_ACCESS_KEY
-          value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.accessKey
-        - name: MINIO_SECRET_KEY
-          value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.secretKey
+        {{- include "pg-ml.backup.env" . | nindent 8 }}
+      {{- if eq .Values.backup.provider "volume" }}
+        {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        {{- if not .Values.backup.volume.existingVolumeset }}
+        - name: BACKUP_VOLUME_CAPACITY_GIB
+          value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        {{- end }}
+        - name: RETENTION_DRY_RUN
+          value: "false"
+        - name: RETENTION_INLINE
+          value: "true"
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "pg-ml.dumps.mounted.name" . }}'
       {{- end }}
   identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pg-ml.identity.name" . }}
   # A cron workload runs in EVERY location of its GVC, which would produce one
@@ -94,6 +80,8 @@ spec:
       # so it cannot be resolved to an allowlisted hostname at render time.
       outboundAllowCIDR:
         - 0.0.0.0/0
+      {{- else if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
       {{- else }}
       outboundAllowCIDR: []
       outboundAllowPort:

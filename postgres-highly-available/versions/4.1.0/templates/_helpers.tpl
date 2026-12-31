@@ -31,8 +31,9 @@ Postgres HA Workload Logical Backup Name
 {{/*
 Restore job (suspended cron, started on demand) and the dump volume set of backup.provider volume
 */}}
+{{- /* Not longer than the backup job's name, so a release name that fits today still fits. */ -}}
 {{- define "pg-ha.restore.name" -}}
-{{- printf "%s-postgres-ha-restore" .Release.Name }}
+{{- printf "%s-postgres-restore" .Release.Name }}
 {{- end }}
 
 {{- define "pg-ha.dumps.volume.name" -}}

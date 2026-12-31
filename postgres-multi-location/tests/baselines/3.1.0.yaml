@@ -1,0 +1,65 @@
+# postgres-multi-location 3.1.0 — production shape at the smallest size that runs: three nearby locations
+# (three is what gives automatic failover), one Patroni member and one etcd member per location, HAProxy
+# 2 per location, the credentials in a prerequisite secret. Cross-location checks move a handful of rows.
+locations: [aws-us-east-1, aws-us-east-2, aws-us-west-2]
+timeoutSeconds: 1200
+
+generated:
+  pgpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.pgpw}"
+      database: "9Db_e2e"
+
+vars:
+  pg_user: e2e
+  pg_password: "{gen.pgpw}"
+  pg_db: "9Db_e2e"
+
+values:
+  global:
+    locations:
+      - name: aws-us-east-1
+        replicas: 1
+      - name: aws-us-east-2
+        replicas: 1
+      - name: aws-us-west-2
+        replicas: 1
+  postgres:
+    credentialsSecretName: "{secrets.creds.name}"
+
+# The database name starts with a digit and mixes case: the version quotes it, so it is created and
+# found under exactly that name. 3.0.0 is the previous version (same values); its own baseline
+# installs it with an ordinary name, and the upgrade must keep that database and its rows.
+upgradeFrom:
+  - version: 3.0.3
+  - version: 3.0.2
+  - version: 3.0.1
+  - version: 3.0.0
+
+# Logical backups to a shared volume set in one location, with Capacity AI on and a floor the platform
+# accepts only with it (100m under 1 CPU is past the 4:1 limit of a stateful workload, so the install fails
+# if capacityAI did not reach every location's options). The backup is scheduled once a year: the variant
+# proves the dump volume set, the backup job with its mount and the suspended restore job install
+# drift-free, survive two no-op upgrades and uninstall cleanly. keepOnUninstall is off so the run leaves no
+# volume set behind. Running the jobs is in the test report: the harness cannot start a cron.
+variants:
+  - name: volume
+    values:
+      capacityAI: true
+      resources:
+        minCpu: 100m
+        minMemory: 256Mi
+      backup:
+        enabled: true
+        mode: logical
+        location: aws-us-east-1
+        provider: volume
+        logical:
+          schedule: "0 0 1 1 *"
+        volume:
+          keepOnUninstall: false

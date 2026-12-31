@@ -10,7 +10,8 @@ primary's location is lost. For a single-location cluster, use `postgres-highly-
 - **Patroni workload** (`{release}-postgres`, stateful) — PostgreSQL 17 + Patroni, one or more members per location. Reachable only from this release's own workloads while the proxy is on; the Patroni REST API refuses changes without credentials.
 - **HAProxy workload** (`{release}-postgres-proxy`, standard) — one tier per location, every one routing to the single current primary. Optional (`proxy.enabled`).
 - **PgBouncer workload** (`{release}-postgres-pgbouncer`, standard) — one tier per location, pooling into HAProxy. Optional (`pgbouncer.enabled`).
-- **Logical backup workload** (`{release}-postgres-backup`, cron) — nightly `pg_dumpall` to object storage, in one location. Optional (`backup.mode: logical`).
+- **Logical backup workload** (`{release}-postgres-backup`, cron) — nightly `pg_dumpall` to object storage or to a volume set (`{release}-postgres-dumps`), in one location. Optional (`backup.mode: logical`).
+- **Restore workload** (`{release}-pg-restore`, cron, suspended) — replays a logical backup into the cluster when you start it. Present with `backup.mode: logical`.
 - **WAL-G sidecar** — continuous WAL archiving plus periodic base backups from whichever member is primary. Optional (`backup.mode: wal-g`).
 - **Volume set** (`{release}-postgres-vs`) — `PGDATA`, `ext4`. Snapshotted daily and kept 7 days by default (`volumeset.snapshots`); uninstalling takes one final snapshot.
 - **etcd** (`etcd-multi-location` subchart) — the consensus store, one member per location, reachable only from the Patroni workload.
@@ -66,6 +67,10 @@ member per location. That arithmetic — not Postgres — decides what survives.
 With N locations you survive `floor((N-1)/2)` losses, so an even count buys nothing over the odd
 count below it. Two locations cannot form a symmetric quorum, which is why that topology is a warm
 standby rather than an automatic-failover cluster.
+
+## Upgrading from 3.0.3
+
+3.1.0 moves the logical backup image to `postgres-backup:17.3.0`, which checks each dump and writes a manifest next to it, and adds a suspended restore job, `{release}-pg-restore`, when logical backups are on. PostgreSQL, Patroni and your data are unchanged, and the members are not restarted unless you change their values.
 
 ## Upgrading from 3.0.2
 
@@ -210,6 +215,8 @@ resources:
   maxCpu: 1
   maxMemory: 2Gi
 
+capacityAI: false # true: the platform sizes each member from its usage, between the min and max above
+
 postgres:
   # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
   # A `dictionary` secret holding exactly three keys: `username`, `password` and
@@ -308,7 +315,7 @@ load clients get `remaining connection slots are reserved` rather than being que
 
 ### Backups
 
-Two modes, both optional and both writing to object storage:
+Two modes, both optional. Both write to object storage; `logical` can also write to a volume set in the GVC, with no bucket (`backup.provider: volume`, see [Volume set](#volume-set-no-bucket)):
 
 | Mode | Shape | Runs where | Good for |
 |---|---|---|---|
@@ -343,14 +350,14 @@ backup:
     memory: 512Mi
 
   logical:
-    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.2.0 # 17.2.0 = Postgres 17, 18.2.0 = Postgres 18
+    image: ghcr.io/controlplane-com/backup-images/postgres-backup:17.3.0 # 17.3.0 = Postgres 17, 18.5.0 = Postgres 18
     schedule: "0 2 * * *" # cron schedule, default is daily at 02:00 UTC
 
   walg:
     intervalSeconds: 21600 # seconds between base backups, default is every 6 hours
 
   # storage settings are applied to whichever mode is enabled
-  provider: aws # options: aws, gcp, minio
+  provider: aws # options: aws, gcp, minio, volume (volume: logical mode only)
 
   aws:
     bucket: my-postgres-bucket
@@ -371,6 +378,16 @@ backup:
     # secret holding `accessKey` and `secretKey`. See Storage setup in the README.
     credentialsSecretName: my-postgres-minio-credentials
     prefix: postgres/backups # folder within the bucket
+
+  volume: # a shared volume set in this GVC; logical mode only
+    capacity: 10 # GiB
+    keepOnUninstall: true # keep the dump volume set when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one
+
+  retention: # provider volume only
+    keepDaily: 7
+    keepWeekly: 4
+    maxAgeHours: 36
 ```
 
 ### etcd (subchart)
@@ -486,7 +503,52 @@ No cloud account is needed — credentials are supplied as a secret.
      --entry secretKey=MINIO_SECRET_KEY
    ```
 
+### Volume set (no bucket)
+
+Nothing to create first. With `backup.provider: volume` and `backup.mode: logical` the chart creates a
+shared volume set, `{release}-postgres-dumps`, and the backup job writes each dump and its manifest to the
+folder `{release}-postgres` on it. No cloud account, bucket or credential is involved, and the backup job
+has no outbound internet access.
+
+```yaml
+backup:
+  enabled: true
+  mode: logical
+  location: aws-us-east-1
+  provider: volume
+  volume:
+    capacity: 10
+```
+
+- **The dumps are in `backup.location` only.** Each location of the GVC has its own volume, and the backup
+  and restore jobs run in `backup.location`. Losing that location loses the dumps: use a bucket when the
+  backups must survive it. If you change `backup.location`, the earlier dumps stay in the old location.
+- **The backup job deletes old backups itself.** After each backup it keeps the newest verified backup of
+  each of the last `backup.retention.keepDaily` days and `keepWeekly` weeks and deletes the rest. When the
+  newest verified backup is older than `maxAgeHours` it deletes nothing.
+- **Size it for the backups you keep.** With the defaults that is up to 11 dumps. Each run logs
+  `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup
+  fails without leaving a partial dump. To grow an existing volume, run
+  `cpln volumeset expand RELEASE_NAME-postgres-dumps --gvc GVC_NAME --location LOCATION --new-size 20`,
+  and set `backup.volume.capacity` to the same number: the value alone only sizes a new volume.
+- **The volume set outlives the release.** With `backup.volume.keepOnUninstall: true` (the default),
+  `helm uninstall` leaves `{release}-postgres-dumps` in the GVC, and it is billed until you delete it:
+  `cpln volumeset delete RELEASE_NAME-postgres-dumps --gvc GVC_NAME`.
+- **Reuse a volume set with `backup.volume.existingVolumeset`.** The chart then creates none and mounts
+  the one you name. Use it to install again after an uninstall (an install under the same release name
+  fails while the kept volume set exists, unless you set this), and to restore another release's backups
+  into a new one (see [Restoring a backup](#restoring-a-backup)). A release never deletes a volume set it
+  mounts this way.
+- **A bucket is the safer place for production backups.** Deleting the GVC deletes the volume set and
+  every dump on it, the volume takes no snapshots, and nothing stops a job that mounts it from deleting
+  dumps. A BYOK location needs shared storage set up before it can hold a shared volume set. WAL-G and
+  point-in-time recovery need a bucket.
+
 ### Backup retention
+
+With `backup.provider: volume` the backup job prunes old backups itself (see above). The rest of this
+section is for buckets.
+
 
 The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
@@ -527,11 +589,46 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ## Restoring a backup
 
-**A zero-length backup object is a FAILED run, not a backup.** If `pg_dumpall` cannot reach the cluster,
-the upload pipeline still writes a ~20-byte empty gzip under a normal-looking timestamped filename, and the
-job exits non-zero. Check the object size before restoring from it: a real dump is kilobytes at minimum.
+Each logical backup is checked while it is written, and once the stored copy is verified the job writes
+`BACKUP_FILE.sql.gz.manifest.json` next to it. Restore a backup that has a manifest: a dump without one is
+a failed run, or was taken by a version before 3.1.0.
 
-**Logical** — stream the dump back through the proxy, which writes to the current primary. Run from a
+**With the restore job** — the release has a suspended job, `RELEASE_NAME-pg-restore`, whenever logical
+backups are on. It replays a verified backup into this cluster through the proxy, so into the current
+primary. Start it in `backup.location`, then read its result and log:
+
+```bash
+cpln workload cron start RELEASE_NAME-pg-restore --gvc GVC_NAME --location BACKUP_LOCATION
+
+cpln workload cron get RELEASE_NAME-pg-restore --gvc GVC_NAME
+
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-pg-restore"}' --since 15m
+```
+
+The job reads the backup in full and compares its size and checksum with the manifest, and only then
+replays it. The run is `Successful` and the log ends with `RESTORE COMPLETE` when every statement was
+applied; otherwise the last line is `RESTORE FAILED:` with the reason.
+
+- **It restores into an empty cluster.** A target that already holds tables is refused. Restore into a
+  new release, or drop the databases first (see the commands below).
+- **The superuser and the replication role keep this release's password.** Every other role comes back
+  with the password it had when the backup was taken.
+- **A backup restores into the same PostgreSQL major or a newer one.** A dump from a newer major is refused.
+
+Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
+
+| Variable | Use |
+|---|---|
+| `RESTORE_DUMP` | The backup to restore, by file name (`postgres-2027-01-31T02-00-00Z.sql.gz`). Default: the newest verified backup. |
+| `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-postgres` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by a version before 3.1.0). It must still be a complete dump. |
+| `RESTORE_ALLOW_NONEMPTY` | `true` replays over a cluster that holds tables. Existing tables are not rolled back; expect errors. |
+
+To restore another release's volume backups into a new release, install the new release with
+`backup.volume.existingVolumeset=OLD_RELEASE-postgres-dumps` and the same `backup.location`, wait until
+every member is ready, then start its restore job with `--env RESTORE_FROM=OLD_RELEASE-postgres`.
+
+**By hand** — stream the dump back through the proxy, which writes to the current primary. Run from a
 client workload in the same GVC that has bucket access, using the **fully-qualified** proxy hostname
 (the bare short name does not resolve for a `standard` workload):
 
@@ -709,6 +806,8 @@ this is never needed — losing one location is an automatic failover.
 
 ## Important Notes
 
+- **Capacity AI (`capacityAI: true`) restarts every member when you turn it on or off**, like any upgrade: stop writes first. With it on, the platform sizes each member between `resources.minCpu` / `minMemory` and the maximums, and the minimum may be far below the maximum.
+- **The dump volume set of `backup.provider: volume` is kept on uninstall and keeps being billed** until you delete it (`backup.volume.keepOnUninstall`).
 - **Upgrading from 2.x closes the members and etcd to everything outside the release.** Clients that connected to a member directly or to etcd must move to the proxy or PgBouncer. See [Upgrading from 2.x](#upgrading-from-2x).
 - **Upgrading from 2.1.0 or earlier turns on daily snapshots of the etcd volumes.** Earlier versions never scheduled any. Set `etcd.volumeset.snapshots.schedule: ""` to keep them off.
 - **Never run a plain `helm upgrade` from 1.x onto 2.x.** The chart refuses to render if the 1.x `global.gvc` key is still in your values, because the upgrade would delete the GVC and everything in it. See [Upgrading in place from 1.1.0](#upgrading-in-place-from-110) or [Migrating from 1.x](#migrating-from-1x).

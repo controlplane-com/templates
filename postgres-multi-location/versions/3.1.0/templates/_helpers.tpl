@@ -48,6 +48,70 @@ Logical Backup Cron Workload Name
 {{- end }}
 
 {{/*
+Restore job (suspended cron, started on demand) and the dump volume set of backup.provider volume
+*/}}
+{{- define "pg-ml.restore.name" -}}
+{{- printf "%s-pg-restore" .Release.Name }}
+{{- end }}
+
+{{- define "pg-ml.dumps.volume.name" -}}
+{{- printf "%s-postgres-dumps" .Release.Name }}
+{{- end }}
+
+{{- define "pg-ml.dumps.mounted.name" -}}
+{{- .Values.backup.volume.existingVolumeset | default (include "pg-ml.dumps.volume.name" .) }}
+{{- end }}
+
+{{/*
+Environment shared by the logical backup job and the restore job: the database
+(through the proxy, so always the current primary) and the backup destination.
+*/}}
+{{- define "pg-ml.backup.env" -}}
+- name: PG_HOST
+  value: {{ include "pg-ml.proxy.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+- name: PG_PORT
+  value: "5432"
+- name: PG_USER
+  value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.username
+- name: PG_PASSWORD
+  value: cpln://secret/{{ .Values.postgres.credentialsSecretName }}.password
+- name: BACKUP_PROVIDER
+  value: {{ .Values.backup.provider }}
+{{- if eq .Values.backup.provider "aws" }}
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.aws.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.aws.prefix | quote }}
+- name: AWS_REGION
+  value: {{ .Values.backup.aws.region | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "gcp" }}
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.gcp.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.gcp.prefix | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "minio" }}
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.minio.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.minio.prefix | quote }}
+- name: MINIO_ENDPOINT
+  value: {{ .Values.backup.minio.endpoint | quote }}
+- name: MINIO_ACCESS_KEY
+  value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.accessKey
+- name: MINIO_SECRET_KEY
+  value: cpln://secret/{{ .Values.backup.minio.credentialsSecretName }}.secretKey
+{{- end }}
+{{- if eq .Values.backup.provider "volume" }}
+- name: BACKUP_DIR
+  value: /backup
+- name: BACKUP_PREFIX
+  value: {{ .Release.Name }}-postgres
+{{- end }}
+{{- end }}
+
+{{/*
 WAL-G Sidecar Script Secret Name
 */}}
 {{- define "pg-ml.secretWALG.name" -}}
@@ -123,6 +187,7 @@ postgres-proxy), so the rendered list compares cleanly with the stored one
 - //gvc/{{ $gvc }}/workload/{{ include "pg-ml.name" . }}
 {{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") }}
 - //gvc/{{ $gvc }}/workload/{{ include "pg-ml.backup.name" . }}
+- //gvc/{{ $gvc }}/workload/{{ include "pg-ml.restore.name" . }}
 {{- end }}
 {{- if .Values.pgbouncer.enabled }}
 - //gvc/{{ $gvc }}/workload/{{ include "pg-ml.pgbouncer.name" . }}
@@ -215,6 +280,9 @@ access/credential knobs.
 */}}
 {{- define "pg-ml.validate" -}}
 {{- include "pg-ml.validateNoLegacyGvc" . -}}
+{{- if not (kindIs "bool" .Values.capacityAI) -}}
+{{- fail "postgres-multi-location: capacityAI must be true or false (unquoted)." -}}
+{{- end -}}
 {{- include "pg-ml.validateImage" . -}}
 {{- if not .Values.global.locations -}}
 {{- fail "postgres-multi-location: global.locations is required — it is the cluster roster, and every entry must already exist in the GVC you install into." -}}
@@ -296,9 +364,10 @@ which would silently leave the job suspended everywhere.
 {{- end -}}
 {{- end -}}
 {{- $provider := .Values.backup.provider -}}
-{{- if not (or (eq $provider "aws") (eq $provider "gcp") (eq $provider "minio")) -}}
-{{- fail (printf "backup.provider '%s' is invalid. Use aws, gcp or minio." $provider) -}}
+{{- if not (or (eq $provider "aws") (eq $provider "gcp") (eq $provider "minio") (eq $provider "volume")) -}}
+{{- fail (printf "backup.provider '%s' is invalid. Use aws, gcp, minio or volume." $provider) -}}
 {{- end -}}
+{{- include "pg-ml.validateVolumeBackup" . -}}
 {{- if eq $provider "aws" -}}
 {{- if not .Values.backup.aws.bucket -}}
 {{- fail "backup.aws.bucket is required when backup.provider is 'aws'." -}}
@@ -358,3 +427,36 @@ most hourly when its minute field is a single fixed minute.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "pg-ml.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 .) (floor .))) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+backup.provider volume: dumps go to a shared volume set. Logical mode only (WAL-G
+archives to object storage), and the job must be able to delete old dumps.
+*/}}
+{{- define "pg-ml.validateVolumeBackup" -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") -}}
+  {{- $v := .Values.backup.volume -}}
+  {{- $r := .Values.backup.retention -}}
+  {{- if ne .Values.backup.mode "logical" -}}
+    {{- fail "postgres-multi-location: backup.provider 'volume' works with backup.mode 'logical' only. WAL-G archives to a bucket: use aws, gcp or minio with backup.mode 'wal-g'." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ml.isInteger" $v.capacity) (ge (int $v.capacity) 10)) -}}
+    {{- fail "postgres-multi-location: backup.volume.capacity must be a whole number of GiB, at least 10." -}}
+  {{- end -}}
+  {{- if not (kindIs "bool" $v.keepOnUninstall) -}}
+    {{- fail "postgres-multi-location: backup.volume.keepOnUninstall must be true or false (unquoted)." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ml.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
+    {{- fail "postgres-multi-location: backup.retention.keepDaily must be a whole number, at least 1." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ml.isInteger" $r.keepWeekly) (ge (int $r.keepWeekly) 0)) -}}
+    {{- fail "postgres-multi-location: backup.retention.keepWeekly must be a whole number, 0 or more." -}}
+  {{- end -}}
+  {{- if not (and (include "pg-ml.isInteger" $r.maxAgeHours) (ge (int $r.maxAgeHours) 1)) -}}
+    {{- fail "postgres-multi-location: backup.retention.maxAgeHours must be a whole number of hours, at least 1." -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}

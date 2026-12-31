@@ -10,16 +10,14 @@ frontend: "" # public hostname visitors use; empty = this workload's generated e
 upstream: "" # Host header sent to the origin; empty = the origin's own host
 requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
 
-allowPrivateBackend: "" # "true" = the origin may be a private address (another workload in the GVC); "false" = block; "" = keep the current policy (new installs block)
-
 # ─── Nodes ────────────────────────────────────────────────────────────────────
 initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
 additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
 
 # ─── Behavior ─────────────────────────────────────────────────────────────────
-localEnrollment: true # choose at install. false = hosted enrollment, including upgrades from 1.0.x
-instantAuth: false # choose at install. true = require reader sign-in for the whole origin
-browserNavigation: true # false disables navigation scripts and deltas on the main site. InstantAuth keeps its sign-in scripts.
+localEnrollment: true # set at install only. true = the first node enrolls the others, no Spook Systems connection needed; false = enroll with spooksystems.org. A cluster upgraded from 1.0.x keeps hosted enrollment whatever is set here
+instantAuth: false # set at install only. true = visitors must sign in before any page is served; add readers after install (README)
+browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages); the InstantAuth sign-in page keeps its own scripts
 corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
 telemetryEnabled: false # true = send telemetry and node inventory to Spook Systems; with local enrollment that includes visitor IPs and request paths
 metrics:

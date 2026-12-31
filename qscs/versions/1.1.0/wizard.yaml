@@ -14,8 +14,7 @@ steps:
     - type: note
       severity: warning
       text: QSCS is proprietary software from Spook Systems. It is free for development and testing. Production
-        use requires an Enterprise license. The image runs on linux/amd64 only. New deployments use local enrollment
-        by default. Review Send telemetry before deployment.
+        use requires an Enterprise license. The image runs on linux/amd64 only.
     - path: origin
       type: string
       label: Origin address
@@ -25,7 +24,7 @@ steps:
       patternMessage: Enter an http(s) URL or a host with an optional port, without credentials, path, query or
         fragment.
       description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80.
-        A bare address uses HTTP.
+        A bare address uses HTTP. Use a public address; a workload's internal cpln.local name does not work.
     - path: frontend
       type: string
       label: Frontend hostname
@@ -71,24 +70,24 @@ steps:
     - type: note
       severity: info
       when: context.mode == 'upgrade'
-      text: Keep the first node running to add nodes. Upgrades from 1.0.x keep hosted enrollment and need
-        access to spooksystems.org.
+      text: Keep the first node running to add nodes. A cluster installed with 1.0.x keeps hosted enrollment,
+        so adding a node there needs access to spooksystems.org.
   - title: Behavior
     fields:
     - path: localEnrollment
       type: boolean
       label: Enroll nodes locally
       immutable: The cluster stores its enrollment authority on first start.
-      description: The first node enrolls and renews members without a Spook Systems connection.
-        Link the cluster later for SpookVis, admission and basic origin controls.
-        Turn this off for hosted enrollment with full management, managed DNS and automatic HTTPS after claiming.
+      description: On, the first node enrolls the other nodes itself, with no account and no enrollment call to
+        Spook Systems. Off, nodes enroll with spooksystems.org, which you need to manage the deployment from the
+        Spook Systems control panel after claiming it.
     - path: instantAuth
       type: boolean
       label: Require InstantAuth sign-in
       immutable: The cluster sets the origin's sign-in policy at installation.
-      description: Choose at installation to protect the entire origin with a QSCS reader directory.
-        Add readers on the first node after installation.
-        Keep passwords out of deployment values.
+      description: Visitors must sign in before any page is served. A new install has no readers; add the
+        first one on the first node after install (see the README). Restrict direct access to your origin so
+        visitors cannot go around the sign-in.
     - path: browserNavigation
       type: boolean
       label: Browser navigation deltas
@@ -106,129 +105,15 @@ steps:
         any origin. CORS headers sent by your application are passed through unchanged.
     - path: telemetryEnabled
       type: boolean
-      label: Send telemetry
-      description: On by default. Even before linking, locally enrolled nodes report visitor IPs and request
-        paths to Spook Systems. Inventory includes node and upstream addresses. Turn this off to stop
-        telemetry and inventory. For no Spook Systems connection, also keep local enrollment on and leave
-        the cluster unlinked. Prometheus works independently.
+      label: Send telemetry to Spook Systems
+      description: Off by default. On, nodes send telemetry and node inventory to Spook Systems; on a locally
+        enrolled cluster that includes visitor IP addresses and request paths. The Spook Systems control panel
+        needs it to show live node health. Prometheus metrics work independently.
     - path: metrics.enabled
       type: boolean
       label: Expose Prometheus metrics
       description: Each node serves request, cache, origin-health and replication metrics on port 9464 for Control
         Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
-  - title: Origin delivery
-    advanced: true
-    fields:
-    - path: allowPrivateBackend
-      type: enum
-      label: Private upstream addresses
-      description: New deployments block private IPs by default. Allow them only for an upstream you trust.
-      options:
-      - { value: "", label: Keep existing policy }
-      - { value: "true", label: Allow }
-      - { value: "false", label: Block }
-    - path: deltaRegistry
-      type: enum
-      label: Response storage
-      description: Force allows QSCS to retain and replicate eligible anonymous responses even when the
-        origin sends `no-store`. Use it only on a dedicated public origin.
-      options:
-      - { value: auto, label: Respect origin policy }
-      - { value: force, label: Force }
-    - path: variantLimit
-      type: integer
-      label: Maximum variants per URL
-      min: 1
-      max: 128
-      description: Limit the copies QSCS keeps for different request headers named by `Vary`.
-    - path: headlessCookies
-      type: enum
-      label: Visitors with cookies during outages
-      description: Only serve an anonymous copy if its entire body is safe to share. While the origin
-        is available, requests with cookies still go to the application.
-      options:
-      - { value: "off", label: Require the origin }
-      - { value: anonymous, label: Allow an anonymous copy }
-  - title: Reverse proxy
-    advanced: true
-    description: For cookie or redirect mapping, configure your application to return the public
-      hostname in the `QSCS-Frontend` response header.
-    fields:
-    - path: cookieDomainMapping
-      type: boolean
-      label: Limit origin cookies to the frontend
-      description: Remove a cookie's Domain attribute when it matches the backend hostname exactly.
-    - path: redirectMapping
-      type: boolean
-      label: Keep redirects on the frontend
-      description: Rewrite absolute redirects that match the backend scheme, hostname and port.
-    - path: trustedProxyHeaders
-      type: enum
-      label: Public scheme for forwarded headers
-      description: QSCS supplies the public host, scheme and port. Configure your application to trust
-        these headers only from QSCS.
-      options:
-      - { value: "off", label: "Off" }
-      - { value: http, label: HTTP }
-      - { value: https, label: HTTPS }
-  - title: Application Identity Gate
-    advanced: true
-    toggle: identityGate
-    description: Use your application's accounts for protected requests. Public pages and assets stay
-      accessible. Choose one sign-in method per origin.
-    fields:
-    - path: identityAuthUrl
-      type: string
-      label: Sign-in verifier URL
-      format: url
-      pattern: '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s#]*)?$'
-      patternMessage: Enter an HTTPS URL without credentials or a fragment.
-      description: The verifier receives user credentials and returns an immutable account subject.
-        Leave empty if this origin only accepts federated requests.
-    - path: trustedAuthOrigins
-      type: list
-      label: Trusted issuer rules
-      maxItems: 128
-      description: On the receiving API, list one issuer and its allowed paths per rule.
-      item:
-        type: string
-        label: Issuer rule
-        pattern: '^[^\r\n]+$'
-        patternMessage: Enter one rule per line.
-        placeholder: api.example.org = app.example.org Paths=/api/reports/
-    - path: federatedIdentityAudiences
-      type: list
-      label: Allowed recipient rules
-      maxItems: 128
-      description: On the sign-in origin, list each recipient with the issuer and permitted paths.
-      item:
-        type: string
-        label: Recipient rule
-        pattern: '^[^\r\n]+$'
-        patternMessage: Enter one rule per line.
-        placeholder: api.example.org Issuer=app.example.org Paths=/api/reports/
-  - title: Publisher management API
-    advanced: true
-    toggle: enableMgmtApi
-    description: Allow signed requests to manage reader directories. Grant permissions on the issuer
-      and keep private keys outside deployment values.
-    fields:
-    - path: managementHost
-      type: string
-      label: Management hostname
-      format: hostname
-      maxLength: 253
-      pattern: &dnsName '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
-      patternMessage: Enter a lowercase DNS name such as manage.example.org.
-      description: Leave empty to use the frontend hostname.
-    - path: customerDirectoryZone
-      type: string
-      label: Directory DNS zone
-      format: hostname
-      maxLength: 253
-      pattern: *dnsName
-      patternMessage: Enter a lowercase DNS zone such as readers.example.org.
-      description: Restrict directory management to hostnames in this zone.
 - id: storage
   title: Storage and resources
   sections:
@@ -276,8 +161,8 @@ steps:
       format: image
       label: Container image
       advanced: true
-      description: Keep the pinned digest for local enrollment, sign-in or advanced origin settings.
-        A registry mirror may use the same digest.
+      description: Keep the pinned digest when local enrollment or InstantAuth is on. A registry mirror of the
+        same digest also works.
   - title: Access
     fields:
     - path: publicCIDRs
@@ -299,61 +184,21 @@ rules:
   message: Use up to 199 additional nodes for a maximum of 200 nodes per cluster.
   paths: [additionalNodes]
   mirrors: qscs.validate
-- rule: "!self.instantAuth || !self.identityGate"
-  message: Choose either InstantAuth or the application Identity Gate for this origin.
-  paths: [identityGate]
 - rule: >-
-    self.identityGate || (self.identityAuthUrl == '' && size(self.trustedAuthOrigins) == 0 &&
-      size(self.federatedIdentityAudiences) == 0)
-  message: Enable the application Identity Gate or clear its verifier and federation rules before turning it off.
-  paths: [identityGate]
-- rule: self.enableMgmtApi || (self.managementHost == '' && self.customerDirectoryZone == '')
-  message: Enable the publisher management API or clear its hostname and directory zone before turning it off.
-  paths: [enableMgmtApi]
-- rule: >-
-    !self.identityGate || self.customerDirectoryZone == '' ||
-    !('.' + self.frontend.lowerAscii()).endsWith('.' + self.customerDirectoryZone)
-  message: Use a directory zone that excludes the application Identity Gate frontend.
-  paths: [customerDirectoryZone]
-- rule: size(self.originRoutes) == 0 || self.frontend != ''
-  message: Enter the frontend hostname for the routes in your YAML configuration.
-  paths: [frontend]
-- rule: >-
-    size(self.additionalOrigins) == 0 || (size(self.frontend) <= 253 &&
-      self.frontend.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'))
-  message: Enter a lowercase frontend hostname for the first origin when adding other origins in YAML.
-  paths: [frontend]
-- rule: self.fallbackReplica == '' || size(self.additionalNodes) >= 2
-  message: Add at least two nodes alongside the initial node for automatic fallback.
-  paths: [additionalNodes]
-- rule: >-
-    (size(self.originRoutes) == 0 && self.fallbackReplica == '' && size(self.additionalOrigins) == 0) ||
-    (self.localEnrollment && !self.instantAuth && !self.identityGate && self.customerDirectoryZone == '')
-  message: Startup routing and additional origins require local enrollment, both sign-in methods off
-    and an empty directory zone. Clear the routing and additional origin settings in YAML to use another configuration.
-  paths: [localEnrollment]
-  mirrors: qscs.validate
-- rule: >-
-    !(self.localEnrollment || self.instantAuth || self.identityGate || self.enableMgmtApi ||
-      self.allowPrivateBackend != '' || self.deltaRegistry != 'auto' || self.variantLimit != 16 ||
-      self.headlessCookies != 'off' || self.cookieDomainMapping || self.redirectMapping ||
-      self.trustedProxyHeaders != 'off') ||
+    !(self.localEnrollment || self.instantAuth) ||
     self.image.endsWith('@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f')
-  message: Use the pinned QSCS image digest for local enrollment, sign-in or advanced origin settings.
+  message: Keep the pinned QSCS image digest when local enrollment or InstantAuth is on.
   paths: [image]
   mirrors: qscs.validate
+- rule: self.upstream == '' || self.upstream.matches('^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$')
+  message: Enter a hostname or IP with an optional port, without a scheme or path.
+  paths: [upstream]
+  mirrors: qscs.checkAddress
 - rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
   message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing
     ones.
   paths:
   - volumeset.capacity
-yamlOnly:
-- path: originRoutes
-  reason: Startup routes map upstreams to specific replica locations and ordinals in the deployment plan.
-- path: fallbackReplica
-  reason: The fallback location and ordinal must match a replica in the same YAML routing plan.
-- path: additionalOrigins
-  reason: Multi-origin deployments define each site's hostname, backend and optional network policy together in YAML.
 migrations:
 - fromVersions: "<1.1.0"
   assume: { localEnrollment: false, instantAuth: false }

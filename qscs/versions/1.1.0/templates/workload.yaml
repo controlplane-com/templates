@@ -56,11 +56,6 @@ spec:
         - name: QSCS_INSTANT_AUTH
           value: "true"
         {{- end }}
-        {{- /* Empty keeps the stored policy, so an upgrade from 1.0.x changes nothing. */}}
-        {{- with (.Values.allowPrivateBackend | toString) }}
-        - name: QSCS_ALLOW_PRIVATE_BACKEND
-          value: {{ . | quote }}
-        {{- end }}
         - name: QSCS_DISABLE_TELEMETRY
           value: {{ ternary "0" "1" .Values.telemetryEnabled | quote }}
         {{- if .Values.metrics.enabled }}

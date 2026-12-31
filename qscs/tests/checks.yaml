@@ -101,7 +101,7 @@ checks:
     since: 1.1.0
     until: 1.1.0
     scenarios: *public
-    description: The initializer runs QSCS 4.3.69 with telemetry enabled on new and upgraded releases.
+    description: The initializer runs QSCS 4.3.69 with telemetry off, the chart default, on new and upgraded releases.
     exec:
       workload: "{release}-qscs"
       container: qscs
@@ -110,13 +110,13 @@ checks:
       shell: sh
       script: |
         set -eu
-        qscs enrollment status | grep -q '"monitoring_enabled":true'
+        qscs enrollment status | grep -q '"monitoring_enabled":false'
         qscs --version
     expect: {exitCode: 0, stdout: '^QSCSCore QSCS-4\.3\.69$'}
   - id: local-issuer
     since: 1.1.0
     scenarios: '^install [^ ]+$'
-    description: The default install enrolls locally and enables inventory.
+    description: The default install enrolls locally, unlinked, with inventory reporting off.
     exec:
       workload: "{release}-qscs"
       container: qscs
@@ -127,7 +127,8 @@ checks:
         set -eu
         status=$(qscs status)
         printf '%s\n' "$status" | grep -Fxq 'Authority: local (issuer)'
-        printf '%s\n' "$status" | grep -Fxq 'Inventory: enabled'
+        printf '%s\n' "$status" | grep -Fxq 'Account link: unlinked'
+        printf '%s\n' "$status" | grep -Fxq 'Inventory: off on this node'
         echo QSCS_LOCAL_OK
     expect: {exitCode: 0, stdout: '^QSCS_LOCAL_OK$'}
   - id: offline-instantauth-issuer
@@ -207,7 +208,7 @@ checks:
   - id: retain-hosted-enrollment
     since: 1.1.0
     scenarios: '^upgrade 1\.0\.'
-    description: A 1.0.x upgrade explicitly retains hosted enrollment.
+    description: A 1.0.x cluster upgraded with default values keeps hosted enrollment.
     exec:
       workload: "{release}-qscs"
       container: qscs
@@ -216,7 +217,6 @@ checks:
       shell: sh
       script: |
         set -eu
-        test "$QSCS_LOCAL_ENROLLMENT" = false
         status=$(qscs status)
         if printf '%s\n' "$status" | grep -q '^Authority: local'; then exit 1; fi
         echo QSCS_HOSTED_OK

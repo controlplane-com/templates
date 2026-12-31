@@ -57,13 +57,9 @@ entry. Returned as JSON ({"aws-us-east-1": 2, ...}).
 {{- if gt (len .Values.additionalNodes) 199 -}}
 {{- fail "qscs: a cluster supports one initial node and up to 199 additional nodes" -}}
 {{- end -}}
-{{- $private := .Values.allowPrivateBackend | toString -}}
-{{- if not (has $private (list "" "true" "false")) -}}
-{{- fail "qscs: allowPrivateBackend must be empty, \"true\" or \"false\"" -}}
-{{- end -}}
-{{/* An older image could silently ignore the requested enrollment, sign-in or backend policy. Allow mirrors of the pinned digest. */}}
-{{- if and (or .Values.localEnrollment .Values.instantAuth $private) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
-{{- fail "qscs: use the chart's pinned image digest for local enrollment, InstantAuth or allowPrivateBackend" -}}
+{{/* An older image would silently ignore the requested enrollment or sign-in policy. A mirror of the pinned digest is allowed. */}}
+{{- if and (or .Values.localEnrollment .Values.instantAuth) (not (hasSuffix "@sha256:16d8a56d69429d78a6f69e44c5fb874f4e5900fbedc34ced1e16a4f44c424b6f" (.Values.image | toString))) -}}
+{{- fail "qscs: local enrollment and InstantAuth need the chart's pinned image digest (a registry mirror of the same digest is fine)" -}}
 {{- end -}}
 {{- if gt (len .Release.Name) 44 -}}
 {{- fail "qscs: the release name must be at most 44 characters" -}}

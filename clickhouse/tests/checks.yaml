@@ -112,7 +112,8 @@ checks:
       After an upgrade, the row the starting version wrote is still there, it was written before the
       running server process started (so by the old version, not re-inserted), and 26.8 reads it.
     since: 3.3.0
-    scenarios: "^upgrade "
+    # after the upgrade only: on the starting install ("[before, on OLD]") the row was just written
+    scenarios: "^upgrade (?!.*\\[before, on )"
     exec:
       workload: "{release}-clickhouse-server"
       container: server
@@ -161,4 +162,40 @@ checks:
     expect:
       stdout: '^REPLICA1 1 HOST .*-1$'
     retries: 6
+    retryDelaySeconds: 15
+
+  - id: server-logs-to-container
+    description: >-
+      The server logs to the container's stderr (logger console on), so its startup and fatal errors reach
+      cpln logs; before 3.3.1 it logged nowhere.
+    since: 3.3.1
+    exec:
+      workload: "{release}-clickhouse-server"
+      container: server
+      shell: bash
+      script: |
+        pid=$(pgrep -o -x clickhouse-serv || pgrep -o -f 'clickhouse-server --config-file')
+        echo "CONSOLE $(grep -c '<console>1</console>' /etc/clickhouse-server/config.xml)"
+        [ -n "$pid" ] && [ "$(readlink /proc/$pid/fd/2)" = "$(readlink /proc/1/fd/2)" ] && echo "STDERR_IS_CONTAINER_LOG"
+    expect:
+      stdout: "(?s)^CONSOLE 1$.*^STDERR_IS_CONTAINER_LOG$"
+
+  - id: keeper-ruok-probe
+    description: >-
+      Keeper's probes (3.3.1) rest on the `ruok` four-letter word: it is whitelisted and Keeper answers
+      `imok` on loopback 9181. The same exchange against a port nothing listens on must fail, so the
+      check cannot pass on a probe that always succeeds.
+    since: 3.3.1
+    scenarios: "\\[cluster\\]"
+    exec:
+      workload: "{release}-clickhouse-keeper"
+      container: keeper
+      shell: bash
+      script: |
+        ruok() { r=; exec 3<>"/dev/tcp/127.0.0.1/$1" || return 1; printf ruok >&3; read -t 3 -r r <&3; exec 3<&-; [ "$r" = imok ]; }
+        ruok 9181 && echo "RUOK_9181 imok"
+        ruok 9199 2>/dev/null || echo "RUOK_DEAD_PORT fails"
+    expect:
+      stdout: "(?s)^RUOK_9181 imok$.*^RUOK_DEAD_PORT fails$"
+    retries: 8
     retryDelaySeconds: 15

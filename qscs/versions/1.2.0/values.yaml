@@ -9,7 +9,7 @@ origin: https://origin.example.com # REQUIRED: your application, as an http(s) U
 frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
 upstream: "" # Host header sent to the origin; empty = the origin's own host
 requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
-allowPrivateBackend: "" # empty = keep policy (public by default). Set true for a trusted private origin, false to block private addresses
+allowPrivateBackend: "" # true = the origin may be a private address (an internal workload); false = public addresses only; empty = keep the current policy (public only on a new cluster)
 
 # ─── More sites and routing (read once, at the cluster's first start) ─────────
 # Both lists need local enrollment. Sign-in supports one site with an explicit primary and standby.

@@ -25,7 +25,7 @@ QSCS (QSCSCore, by Spook Systems) is a self-hosted CDN: an HTTP edge cache that 
 origin: https://origin.example.com # REQUIRED: http(s) URL or host[:port] (bare = HTTP); no path, query or credentials
 frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
 upstream: "" # Host header sent to the origin; empty = the origin's own host
-allowPrivateBackend: "" # leave unchanged, true = allow private addresses, false = public only
+allowPrivateBackend: "" # true = the origin may be a private address (an internal workload); false = public addresses only; empty = keep the current policy (public only on a new cluster)
 requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600
 ```
 
@@ -120,7 +120,7 @@ Restrict direct access to the origin with either method, so visitors cannot go a
 - For each sign-in QSCS sends a `POST` to `identityAuthUrl` with JSON `{"uuid": "...", "origin": "<site hostname>", "credentials": "<username>:<password>"}`. Answer `200` with `{"authenticated": true, "subject": "<stable account id>"}` or `{"authenticated": false}`.
 
 
-With `instantAuth: true` every request gets a sign-in page until the visitor signs in. A new install has no readers, so add the first one on the first node. The password is read from standard input and must be at least 12 characters:
+**InstantAuth** (`instantAuth: true`) keeps the readers in QSCS. Every request gets a sign-in page until the visitor signs in. A new install has no readers, so add the first one on the first node. The password is read from standard input and must be at least 12 characters:
 
 ```bash
 cpln workload exec {release}-qscs --gvc {gvc} --location {initialLocation} --replica {release}-qscs-0 --container qscs -- \
@@ -170,7 +170,7 @@ volumeset:
 |---|---|
 | Public URL | `status.canonicalEndpoint` of the workload: `cpln workload get {release}-qscs --gvc {gvc} -o yaml` |
 | Node status (role, peers, account handle) | `cpln workload exec {release}-qscs --gvc {gvc} --location {location} --replica {release}-qscs-0 --container qscs -- qscs status` |
-| Other workloads in the GVC | Use the internal hostname and set `allowPrivateBackend: true` on that site. |
+| Other workloads in the GVC | Not reachable internally; use the public URL. (QSCS itself can use an internal workload as its origin, see `allowPrivateBackend`.) |
 
 Responses carry an `x-qscs-cache` header (`HIT`, `PEER`, `PERSISTED`) when they were served from the cache.
 
@@ -187,6 +187,7 @@ A new install is not linked to any account. To manage a deployment installed wit
 - **Never change `initialLocation` or the release name** of a running cluster, and never copy a volume to another node: each volume holds one node's identity.
 - **Enrollment and sign-in are chosen at install.** A running cluster keeps the enrollment it started with.
 - **Readers are managed on the first node only**; the other nodes refuse `qscs instant-auth user add`.
+- **Upgrading from 1.1.0**: nodes restart one at a time and keep their identities. Remove any `image` override from your values first, because the new settings need this version's image. Sites and routes cannot be added to a running cluster.
 - **Upgrading from 1.0.x**: the cluster keeps hosted enrollment and its node identities, and nodes restart one at a time. Telemetry was on by default in 1.0.x and is off by default now: keep `telemetryEnabled: true` in your values if the Spook Systems control panel should keep showing live node health.
 - **Add nodes with an upgrade**: add entries to `additionalNodes` and upgrade the same release with your complete values. The location must already be in the GVC. The first node admits the new one, so it must be running; with hosted enrollment it must also reach `spooksystems.org`.
 - **Slow origins:** a node waits only a few seconds for the origin to start answering, then returns 503 if it has no saved copy. A response that has started may take up to `requestTimeoutSeconds` (default 60) to finish.

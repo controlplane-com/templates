@@ -167,7 +167,7 @@ steps:
   - title: Routing
     description: By default every node serves every site and fetches what it has not saved through the first
       node. A route gives one site its own primary node, which fetches from that site's origin, and optionally
-      a standby node that takes over when the primary node is lost.
+      a standby node that takes over when the primary node is lost or its health check fails.
     fields:
     - path: originRoutes
       type: list
@@ -199,7 +199,7 @@ steps:
           type: string
           label: Standby node
           absent: true
-          description: Optional. Takes over the site when the primary node is lost. Needs three nodes in the cluster.
+          description: Optional. Takes over the site when the primary node is lost or its health check fails. Needs three nodes in the cluster.
           pattern: '^[a-z0-9-]+/[0-9]+$'
           patternMessage: Enter location/number, such as aws-us-east-1/0.
         - path: failover_policy
@@ -234,8 +234,8 @@ steps:
           type: string
           label: Standby origin
           absent: true
-          description: Optional. A different origin for the standby node. The switch to it is not automatic;
-            an operator confirms it on the standby node (README, More sites and routing).
+          description: Optional. A different origin for the standby node. Unless the failover policy is
+            Automatic, an operator confirms the switch on the standby node (README, More sites and routing).
           pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?)$'
           patternMessage: Enter an http(s) URL or a host with an optional port, without a path.
         - path: fallback_host

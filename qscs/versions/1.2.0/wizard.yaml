@@ -172,6 +172,7 @@ steps:
     - path: originRoutes
       type: list
       label: Routes
+      widget: cards
       immutable: The cluster reads its routes when it first starts.
       maxItems: 64
       uniqueBy: [origin]

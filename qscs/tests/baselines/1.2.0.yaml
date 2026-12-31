@@ -4,6 +4,7 @@
 # and must keep the cluster's hosted enrollment.
 locations: [aws-us-east-1, aws-us-east-2]
 timeoutSeconds: 900
+generated: {browser: hex} # disposable signing seed shared by the two verifier checks
 values:
   origin: https://example.com
   initialLocation: aws-us-east-1
@@ -23,8 +24,8 @@ variants:
           fallback: aws-us-east-1/1
       metrics:
         enabled: true
-  # Two sites, separate primaries, one standby. The second site's two
-  # loopback listeners are disposable read-only fixtures in checks.yaml.
+  # Two policies share the same disposable loopback servers. The mesh path goes
+  # through the other location's HTTP listener to an explicit internal frontend.
   - name: routing
     values:
       additionalNodes: [aws-us-east-2, aws-us-east-1]
@@ -33,6 +34,14 @@ variants:
         - frontend: api.routing.test
           origin: http://127.0.0.1:18081
           allowPrivateBackend: true
+        - frontend: manual.routing.test
+          origin: http://127.0.0.1:18081
+          allowPrivateBackend: true
+        - frontend: mesh.routing.test
+          origin: "http://replica-0.{release}-qscs.{locations.1}.{gvc}.cpln.local:8080"
+          allowPrivateBackend: true
+        - frontend: "replica-0.{release}-qscs.{locations.1}.{gvc}.cpln.local"
+          origin: https://example.com
       originRoutes:
         - origin: www.routing.test
           primary: aws-us-east-1/0
@@ -45,6 +54,29 @@ variants:
           fallback: aws-us-east-1/1
           failover_policy: fenced
           fallback_backend: http://127.0.0.1:18082
+          healthcheck_uri: /ready
+          expected_status: 200
+        - origin: manual.routing.test
+          primary: aws-us-east-2/0
+          fallback: aws-us-east-1/1
+          failover_policy: manual
+          fallback_backend: http://127.0.0.1:18082
+          healthcheck_uri: /ready
+          expected_status: 200
+  - name: verifier
+    values:
+      additionalNodes: [aws-us-east-2, aws-us-east-1]
+      frontend: gated.routing.test
+      origin: http://127.0.0.1:18081
+      allowPrivateBackend: true
+      identityGate: true
+      identityAuthUrl: http://127.0.0.1:18083/verify
+      originRoutes:
+        - origin: gated.routing.test
+          primary: aws-us-east-1/0
+          fallback: aws-us-east-2/0
+          fallback_backend: http://127.0.0.1:18082
+          failover_policy: automatic
           healthcheck_uri: /ready
           expected_status: 200
 upgradeFrom:

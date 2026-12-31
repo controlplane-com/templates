@@ -91,7 +91,9 @@ checks:
     # Runs after a no-wait install and BEFORE the readiness wait: the server cannot become ready until it
     # is initialized. Needs the runner's `phase: setup` (templates PR #809).
     phase: setup
-    scenarios: "^install "
+    # A fresh install, and an upgrade whose starting version is 2.0.0 or later (that step is named
+    # "upgrade OLD → NEW [before, on OLD]"): the runner installs it with no --wait and runs this first.
+    scenarios: "^install |\\[before, on "
     description: >-
       While the server is up and uninitialized, its service address answers nothing for 120 s (the replica
       is not ready, so the mesh has no upstream for it); 1.x answered {"initialized":false} there because

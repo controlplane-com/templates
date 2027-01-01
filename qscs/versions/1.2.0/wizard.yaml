@@ -1,0 +1,425 @@
+# yaml-language-server: $schema=../../../.schema/wizard.v1.schema.json
+apiVersion: template-wizard.controlplane.com/v1
+kind: TemplateWizard
+title: QSCS
+gvc:
+  minLocations: 1
+steps:
+- id: application
+  title: Application and nodes
+  sections:
+  - title: Application
+    description: The application QSCS sits in front of. Nodes fetch from it and serve its responses from their cache.
+    fields:
+    - type: note
+      severity: warning
+      text: QSCS is proprietary software from Spook Systems. It is free for development and testing. Production
+        use requires an Enterprise license. The image runs on linux/amd64 only.
+    - path: origin
+      type: string
+      label: Origin address
+      required: true
+      example: true
+      pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?)$'
+      patternMessage: Enter an http(s) URL or a host with an optional port from 1 to 65535, without credentials,
+        path, query or fragment.
+      description: Your application, as an HTTP(S) URL or a hostname/IP with an optional port, such as 203.0.113.110:80.
+        A bare address uses HTTP. For a trusted internal workload, set allowPrivateBackend to true in YAML.
+    - path: frontend
+      type: string
+      label: Frontend hostname
+      format: hostname
+      advanced: true
+      description: Leave empty for the generated Control Plane global endpoint. A custom hostname also needs a Control
+        Plane domain route. Required when you add sites or routes.
+    - path: upstream
+      type: string
+      label: Upstream Host header
+      advanced: true
+      description: Leave empty to use the origin host. HTTPS SNI and certificate verification use the origin URL.
+    - path: requestTimeoutSeconds
+      type: integer
+      label: Request timeout (seconds)
+      min: 1
+      max: 600
+      advanced: true
+      description: Longest a single response may take end to end. Raise it for large files from a slow origin.
+  - title: Placement
+    description: The first node in the initial location creates the cluster and becomes its master. Add one location
+      entry for each additional node; repeat a location for several nodes there. The initial location and the release
+      name cannot change after install.
+    fields:
+    - path: initialLocation
+      type: ref
+      label: Initial location
+      required: true
+      immutable: The master node lives here; changing it would start a new, separate cluster.
+      ref: &id001
+        kind: location
+        scope: gvc
+        format: name
+        mustExist: error
+    - path: additionalNodes
+      type: list
+      label: Additional nodes
+      item:
+        type: ref
+        label: Location
+        ref: *id001
+      description: Only listed locations run. Adding a GVC region alone does not create another QSCS node.
+    - type: note
+      severity: info
+      when: context.mode == 'upgrade'
+      text: Keep the first node running to add nodes. With hosted enrollment (every cluster installed with
+        1.0.x, and any installed with local enrollment off) adding a node also needs access to spooksystems.org.
+  - title: Behavior
+    fields:
+    - path: localEnrollment
+      type: boolean
+      label: Enroll nodes locally
+      immutable: The cluster stores its enrollment authority on first start.
+      description: On, the first node enrolls the other nodes itself, with no account and no enrollment call to
+        Spook Systems. Off, nodes enroll with spooksystems.org at install and whenever a node is added, which
+        you need to manage the deployment from the Spook Systems control panel after claiming it. Cannot be
+        changed after install.
+    - path: instantAuth
+      type: boolean
+      label: Require InstantAuth sign-in
+      immutable: The cluster sets the origin's sign-in policy at installation.
+      description: Visitors must sign in before any page is served. Cannot be changed after install. A new
+        install has no readers, so nobody can sign in until you add one. In the first node's qscs container
+        (Workloads, Connect) run `qscs status` to read the hostname under Origins, then
+        `qscs instant-auth user add HOSTNAME USERNAME` and enter a password of at least 12 characters.
+        Restrict direct access to your origin so visitors cannot go around the sign-in.
+    - path: browserNavigation
+      type: boolean
+      label: Browser navigation deltas
+      description: Adds two QSCS script tags to every HTML page so repeat page loads transfer only what changed.
+        Turn it off for an API or when your pages use a strict Content-Security-Policy. The InstantAuth
+        sign-in page keeps its own scripts.
+    - path: corsAllowedOrigins
+      type: list
+      label: CORS caller origins
+      advanced: true
+      item:
+        type: string
+        label: HTTP(S) origin
+        pattern: ^(\*|https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?)$
+      description: Origins QSCS answers CORS requests for. With none, QSCS adds no CORS headers. Enter * to allow
+        any origin. CORS headers sent by your application are passed through unchanged.
+    - path: telemetryEnabled
+      type: boolean
+      label: Send telemetry to Spook Systems
+      description: Off by default. On, nodes send telemetry and node inventory to Spook Systems; on a locally
+        enrolled cluster that includes visitor IP addresses and request paths. The Spook Systems control panel
+        needs it to show live node health. Prometheus metrics work independently.
+    - path: metrics.enabled
+      type: boolean
+      label: Expose Prometheus metrics
+      description: Each node serves request, cache, origin-health and replication metrics on port 9464 for Control
+        Plane's metrics collector. Query them from the workload's Metrics page or the org's Grafana.
+- id: sites
+  title: More sites and routing
+  sections:
+  - title: Additional sites
+    description: Serve more than one application from the same cluster. Each site has its own public hostname and
+      its own origin. Leave the list empty to serve one application.
+    fields:
+    - type: note
+      severity: warning
+      text: Sites and routes are read once, when the cluster first starts. Changing these two lists later has
+        no effect, so decide them before you install. With additional sites the first application's origin,
+        hostname and Host header are fixed the same way. Both lists need local enrollment. Sign-in works with
+        one site only; a route on that site then needs a primary and a standby.
+    - path: additionalOrigins
+      type: list
+      label: Additional sites
+      widget: table
+      immutable: The cluster reads its sites when it first starts.
+      maxItems: 63
+      uniqueBy: [frontend]
+      newItem: { frontend: "", origin: "" }
+      itemLabel: item.frontend
+      description: With any site here, the first application's Frontend hostname (Application and nodes step,
+        advanced) must be set too. Every hostname needs a Control Plane domain route to this workload.
+      item:
+        type: object
+        fields:
+        - path: frontend
+          type: string
+          label: Hostname
+          required: true
+          pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+          patternMessage: Enter a lowercase hostname with at least one dot, such as api.example.com.
+        - path: origin
+          type: string
+          label: Origin address
+          required: true
+          pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?)$'
+          patternMessage: Enter an http(s) URL or a host with an optional port from 1 to 65535, without credentials,
+            path, query or fragment.
+        - path: upstream
+          type: string
+          label: Upstream Host header
+          absent: true
+          pattern: '^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$'
+          patternMessage: Enter a hostname or IP with an optional port, without a scheme or path.
+  - title: Routing
+    description: By default every node serves every site and fetches what it has not saved through the first
+      node. A route gives one site its own primary node, which fetches from that site's origin, and optionally
+      a standby node that takes over when the primary node is lost or its health check fails.
+    fields:
+    - path: originRoutes
+      type: list
+      label: Routes
+      widget: cards
+      immutable: The cluster reads its routes when it first starts.
+      maxItems: 64
+      uniqueBy: [origin]
+      newItem: { origin: "", primary: "" }
+      itemLabel: item.origin
+      description: Name a node as location/number, counting from 0 within each location in the order the nodes
+        are listed, such as aws-eu-central-1/0. The first node is number 0 of the initial location. A standby
+        needs at least three nodes in the cluster.
+      item:
+        type: object
+        fields:
+        - path: origin
+          type: string
+          label: Site hostname
+          required: true
+          description: The hostname of the first application or of an additional site.
+        - path: primary
+          type: string
+          label: Primary node
+          required: true
+          description: The node that fetches this site from its origin, as location/number.
+          pattern: '^[a-z0-9-]+/[0-9]+$'
+          patternMessage: Enter location/number, such as aws-eu-central-1/0.
+        - path: fallback
+          type: string
+          label: Standby node
+          absent: true
+          description: Optional. Takes over the site when the primary node is lost or its health check fails. Needs three nodes in the cluster.
+          pattern: '^[a-z0-9-]+/[0-9]+$'
+          patternMessage: Enter location/number, such as aws-us-east-1/0.
+        - path: failover_policy
+          type: enum
+          widget: select
+          label: Failover policy
+          absent: true
+          options:
+          - value: automatic
+            label: Automatic
+          - value: fenced
+            label: Fenced (confirm isolation)
+          - value: manual
+            label: Manual (approve each time)
+          description: Leave blank for automatic failover on a shared origin or fencing on a separate or
+            loopback origin. Manual requires approval. Use automatic on an alternate only if the application
+            prevents conflicting writes.
+        - path: healthcheck_uri
+          type: string
+          label: Health check path
+          absent: true
+          description: Optional. A path on the origin that the primary requests to decide whether the site is healthy.
+          pattern: '^/[A-Za-z0-9/._!$&()+:=@~%-]*$'
+          patternMessage: Enter a path that starts with /, without a query or fragment.
+        - path: expected_status
+          type: integer
+          label: Expected status
+          absent: true
+          description: Optional. The status the health check must return. Empty expects 200.
+          min: 200
+          max: 599
+        - path: fallback_backend
+          type: string
+          label: Standby origin
+          absent: true
+          description: Optional. A different origin for the standby node. Unless the failover policy is
+            Automatic, an operator confirms the switch on the standby node (README, More sites and routing).
+          pattern: '^(https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?)$'
+          patternMessage: Enter an http(s) URL or a host with an optional port, without a path.
+        - path: fallback_host
+          type: string
+          label: Standby Host header
+          absent: true
+          description: Optional. Host header sent to the standby origin. Empty uses its own host.
+          pattern: '^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$'
+          patternMessage: Enter a hostname or IP with an optional port, without a scheme or path.
+        rules:
+        - rule: "item.fallback == null || item.fallback == '' || item.fallback != item.primary"
+          paths: [fallback]
+          message: Choose a standby node other than the primary.
+        - rule: "item.failover_policy == null || item.failover_policy == '' || (item.fallback != null && item.fallback != '')"
+          paths: [failover_policy]
+          message: A failover policy needs a standby node.
+        - rule: "item.fallback_backend == null || item.fallback_backend == '' || (item.fallback != null && item.fallback != '')"
+          paths: [fallback_backend]
+          message: A standby origin needs a standby node.
+        - rule: "item.fallback_host == null || item.fallback_host == '' || (item.fallback_backend != null && item.fallback_backend != '')"
+          paths: [fallback_host]
+          message: A standby Host header needs a standby origin.
+- id: storage
+  title: Storage and resources
+  sections:
+  - title: Storage per node
+    description: Each node has its own volume for its identity and saved cache. Two nodes at 10 GiB allocate 20
+      GiB. Uninstalling deletes the volumes and with them the node identities.
+    fields:
+    - path: volumeset.capacity
+      type: integer
+      label: Capacity per node (GiB)
+      min: 10
+      max: 10000
+    - path: volumeset.fileSystemType
+      type: enum
+      label: Filesystem
+      immutable: The filesystem of existing volumes cannot change.
+      advanced: true
+      options:
+      - value: xfs
+        label: XFS
+      - value: ext4
+        label: ext4
+    - path: volumeset.snapshots.createFinalSnapshot
+      type: boolean
+      label: Snapshot before deleting storage
+      advanced: true
+    - path: volumeset.snapshots.retentionDuration
+      type: string
+      format: retention
+      label: Snapshot retention
+      advanced: true
+      when: self.volumeset.snapshots.createFinalSnapshot
+  - title: Per-node resources
+    fields:
+    - path: resources.cpu
+      type: quantity
+      quantity: cpu
+      label: CPU per node
+    - path: resources.memory
+      type: quantity
+      quantity: memory
+      label: Memory per node
+    - path: image
+      type: string
+      format: image
+      label: Container image
+      advanced: true
+      description: Keep the pinned digest for local enrollment, sign-in or private backend settings. A registry mirror of the
+        same digest also works.
+  - title: Access
+    fields:
+    - path: publicCIDRs
+      type: list
+      label: Public client networks
+      minItems: 1
+      unique: true
+      item:
+        type: string
+        format: cidr
+      advanced: true
+      description: Client networks allowed to reach the public endpoint. Changes can take several minutes to apply.
+        Replication and join traffic between nodes is not affected.
+rules:
+- rule: size(context.releaseName) <= 44
+  message: Use a release name of at most 44 characters to leave room for the workload and volume suffixes.
+  mirrors: qscs.validate
+- rule: size(self.additionalNodes) <= 199
+  message: Use up to 199 additional nodes for a maximum of 200 nodes per cluster.
+  paths: [additionalNodes]
+  mirrors: qscs.validate
+- rule: >-
+    !(self.localEnrollment || self.instantAuth || self.identityGate || self.allowPrivateBackend != '') ||
+    self.image.endsWith('@sha256:3626fbf1d26ddbab210c522660d3503fc89bdf3e088f5647a41c1a18008f8f9b')
+  message: Keep the pinned QSCS image digest for local enrollment, sign-in or private backend settings.
+  paths: [image]
+  mirrors: qscs.validate
+- rule: self.upstream == '' || self.upstream.matches('^(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*[.]?)(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$')
+  message: Enter a hostname or IP with an optional port from 1 to 65535, without a scheme or path.
+  paths: [upstream]
+  mirrors: qscs.checkAddress
+- rule: oldSelf == null || self.volumeset.capacity >= oldSelf.volumeset.capacity
+  message: Keep capacity at or above the installed value. Lowering it changes new volumes without shrinking existing
+    ones.
+  paths:
+  - volumeset.capacity
+- rule: (size(self.additionalOrigins) == 0 && size(self.originRoutes) == 0) || self.localEnrollment
+  message: Additional sites and routes require local enrollment.
+  paths: [additionalOrigins, originRoutes]
+  mirrors: qscs.validate
+- rule: "size(self.additionalOrigins) == 0 || !(self.instantAuth || self.identityGate)"
+  message: Sign-in supports one site. Leave Additional sites empty.
+  paths: [additionalOrigins, instantAuth]
+  mirrors: qscs.validate
+- rule: "!(self.instantAuth && self.identityGate)"
+  message: Choose either InstantAuth or the application's Identity Gate.
+  paths: [instantAuth]
+  mirrors: qscs.validate
+- rule: "!(self.instantAuth || self.identityGate) || self.originRoutes.all(r, r.fallback != null && r.fallback != '')"
+  message: A route for a site with sign-in needs a primary and standby.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: (size(self.additionalOrigins) == 0 && size(self.originRoutes) == 0) || self.frontend.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')
+  message: Set the first application's Frontend hostname (lowercase, with a dot) when you add sites or routes.
+  paths: [frontend]
+  mirrors: qscs.originLines
+- rule: self.additionalOrigins.all(o, o.frontend != self.frontend)
+  message: Give every site its own hostname, different from the first application's.
+  paths: [additionalOrigins]
+  mirrors: qscs.originLines
+- rule: self.originRoutes.all(r, r.origin == self.frontend || self.additionalOrigins.exists(o, o.frontend == r.origin))
+  message: Each route names the hostname of a configured site.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: >-
+    self.originRoutes.all(r, ([self.initialLocation] + self.additionalNodes).exists(l, r.primary.startsWith(l + '/'))
+    && (r.fallback == null || r.fallback == '' || ([self.initialLocation] + self.additionalNodes).exists(l, r.fallback.startsWith(l + '/'))))
+  message: Primary and standby nodes must be in the initial location or a location listed under Additional nodes.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: >-
+    self.originRoutes.all(r, ([self.initialLocation] + self.additionalNodes).all(l, !r.primary.startsWith(l + '/') ||
+    int(r.primary.substring(size(l) + 1)) < size(([self.initialLocation] + self.additionalNodes).filter(n, n == l))))
+  message: The primary node number does not exist. Numbers start at 0 within each location.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: >-
+    self.originRoutes.all(r, r.fallback == null || r.fallback == '' || ([self.initialLocation] + self.additionalNodes).all(l, !r.fallback.startsWith(l + '/') ||
+    int(r.fallback.substring(size(l) + 1)) < size(([self.initialLocation] + self.additionalNodes).filter(n, n == l))))
+  message: The standby node number does not exist. Numbers start at 0 within each location.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: >-
+    self.originRoutes.all(r, r.healthcheck_uri == null || (size(r.healthcheck_uri) <= 256 &&
+    !r.healthcheck_uri.matches('//|/[.]{1,2}(/|$)|%([0189a-fA-F].|2[035eEfF]|3[bBfF]|5[cC]|7[fF])')))
+  message: A health check path has at most 256 characters, no empty or dot segments and no encoded delimiters.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: "!self.originRoutes.exists(r, r.fallback != null && r.fallback != '') || size(self.additionalNodes) >= 2"
+  message: A standby needs at least three nodes. Add nodes on the Application and nodes step.
+  paths: [originRoutes]
+  mirrors: qscs.routeEnv
+- rule: oldSelf == null || (self.additionalOrigins == oldSelf.additionalOrigins && self.originRoutes == oldSelf.originRoutes)
+  message: Sites and routes are read only when the cluster first starts. Keep them as installed.
+  paths: [additionalOrigins, originRoutes]
+- rule: oldSelf == null || size(self.additionalOrigins) == 0 || (self.origin == oldSelf.origin && self.frontend == oldSelf.frontend && self.upstream == oldSelf.upstream)
+  message: With additional sites, the first application's origin, hostname and Host header are also read only when the cluster first starts. Keep them as installed.
+  paths: [origin, frontend, upstream]
+yamlOnly:
+- path: allowPrivateBackend
+  reason: Private access is scoped to a specific application and can inherit its existing policy.
+- path: identityGate
+  reason: Application sign-in requires a verifier configured alongside the origin.
+- path: identityAuthUrl
+  reason: The verifier URL belongs with the application's Identity Gate settings.
+migrations:
+- fromVersions: "<1.1.0"
+  assume: { localEnrollment: false, instantAuth: false }
+- fromVersions: "<1.1.0"
+  to: telemetryEnabled
+  valueExpr: self.telemetryEnabled
+  note: Telemetry stays as installed. New installs default to off.
+- fromVersions: "<1.2.0"
+  assume: { additionalOrigins: [], originRoutes: [], allowPrivateBackend: "", identityGate: false, identityAuthUrl: "" }

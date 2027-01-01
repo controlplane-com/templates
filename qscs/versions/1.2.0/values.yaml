@@ -1,0 +1,46 @@
+# ─── Image and resources ──────────────────────────────────────────────────────
+image: docker.io/spooksystems/qscs:4.3.70@sha256:3626fbf1d26ddbab210c522660d3503fc89bdf3e088f5647a41c1a18008f8f9b
+resources:
+  cpu: 500m # per node
+  memory: 512Mi # per node; size for response sizes and cached state
+
+# ─── Origin ───────────────────────────────────────────────────────────────────
+origin: https://origin.example.com # REQUIRED: your application, as an http(s) URL or host[:port] (bare = HTTP); no path
+frontend: "" # public hostname visitors use; empty = this workload's generated endpoint
+upstream: "" # Host header sent to the origin; empty = the origin's own host
+requestTimeoutSeconds: 60 # longest a single response may take end to end, 1-600; raise it for large files from a slow origin
+allowPrivateBackend: "" # true = the origin may be a private address (an internal workload); false = public addresses only; empty = keep the current policy (public only on a new cluster)
+
+# ─── More sites and routing (read once, at the cluster's first start) ─────────
+# Both lists need local enrollment. Sign-in supports one site with an explicit primary and standby.
+# Set failover_policy on a route with a standby. Defaults are fenced for loopback
+# and explicit alternates, automatic for a shared backend. Manual requires operator approval.
+# With additional sites, set `frontend` above too; every hostname needs a Control Plane domain route.
+additionalOrigins: [] # more sites on the same cluster: frontend (hostname), origin, optional upstream and allowPrivateBackend
+originRoutes: [] # per site: origin (its hostname), primary and optional fallback node as location/number
+
+# ─── Nodes ────────────────────────────────────────────────────────────────────
+initialLocation: aws-eu-central-1 # REQUIRED: a location of YOUR GVC; its first replica creates the cluster. Never change it
+additionalNodes: [] # one GVC location per extra node; repeat a location for several nodes there
+
+# ─── Behavior ─────────────────────────────────────────────────────────────────
+localEnrollment: true # set at install only. true = the first node enrolls the others, no Spook Systems connection needed; false = enroll with spooksystems.org. A cluster upgraded from 1.0.x keeps hosted enrollment whatever is set here
+instantAuth: false # set at install only. true = visitors must sign in before any page is served; add readers after install (README)
+identityGate: false # single origin only. Use the application's own verifier instead of InstantAuth
+identityAuthUrl: "" # required with identityGate, e.g. https://auth.example.com/verify
+browserNavigation: true # false = serve HTML untouched (no QSCS scripts added to pages); the InstantAuth sign-in page keeps its own scripts
+corsAllowedOrigins: [] # origins QSCS answers CORS for; empty = QSCS adds no CORS headers
+telemetryEnabled: false # true = send telemetry and node inventory to Spook Systems; with local enrollment that includes visitor IPs and request paths
+metrics:
+  enabled: false # true = expose Prometheus metrics to the platform collector on port 9464
+
+# ─── Access ───────────────────────────────────────────────────────────────────
+publicCIDRs: ["0.0.0.0/0"] # client networks allowed to reach the public endpoint
+
+# ─── Storage ──────────────────────────────────────────────────────────────────
+volumeset:
+  capacity: 10 # GiB PER NODE; holds the node identity and the saved cache
+  fileSystemType: xfs # xfs or ext4; cannot change after install
+  snapshots:
+    createFinalSnapshot: true # snapshot each volume when it is deleted
+    retentionDuration: 7d

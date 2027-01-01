@@ -142,7 +142,7 @@ cpln volumeset snapshot restore RELEASE_NAME-anythingllm-storage --snapshot-name
 ### Server
 
 ```yaml
-image: mintplexlabs/anythingllm:1.19.0
+image: mintplexlabs/anythingllm:1.21.0
 resources:
   minCpu: 500m
   maxCpu: 2000m

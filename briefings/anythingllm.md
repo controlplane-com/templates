@@ -1,8 +1,8 @@
 # AnythingLLM — Maintainer Briefing
 
 ## What it is
-- AnythingLLM 1.19.0 (Mintplex Labs): document workspaces, each a set of files plus a chat that answers from them with citations, with built-in retrieval (CPU embedder `Xenova/all-MiniLM-L6-v2` + embedded LanceDB), a website chat widget, a developer REST API and agents with MCP tools. MIT license (free, nothing gated).
-- Official image `mintplexlabs/anythingllm:1.19.0`: uid/gid 1000, port 3001, Node 18; a second Node process (the collector) parses files and scrapes pages with a bundled Chromium.
+- AnythingLLM 1.21.0 (Mintplex Labs): document workspaces, each a set of files plus a chat that answers from them with citations, with built-in retrieval (CPU embedder `Xenova/all-MiniLM-L6-v2` + embedded LanceDB), a website chat widget, a developer REST API and agents with MCP tools. MIT license (free, nothing gated).
+- Official image `mintplexlabs/anythingllm:1.21.0`: uid/gid 1000, port 3001, Node 24; a second Node process (the collector) parses files and scrapes pages with a bundled Chromium.
 
 ## Common use cases
 - Chat over a team's PDFs and documents, grouped into workspaces.
@@ -18,7 +18,7 @@
 | identity + policy | `reveal` on exactly the named secrets; the chart creates no secrets |
 
 - **Single replica, by design:** SQLite, LanceDB and the job scheduler are owned by one process; upstream has no multi-instance mode. A restart or upgrade makes it unavailable for 2-4 min (measured: 503 from ~+50 s until the new pod is ready; `helm upgrade` rollouts can take longer to start).
-- **The image entrypoint is replaced** by an inline bash script with the same steps (prisma generate + migrate, server, collector from `/app`) plus: `/app/server/.env` symlinked onto the volume (UI settings survive restarts); the MCP config file written from values (mode 0600, tokens spliced in from env); bootstrap env (`ANYTHINGLLM_ADMIN_*`, `ANYTHINGLLM_MCP_*`, `ANYTHINGLLM_CPLN_MCP_*`) stripped from AnythingLLM's processes; SIGTERM forwarded (exit 143).
+- **The image entrypoint is replaced** by an inline bash script with the same steps (`node prisma/migrate.js`, server, collector from `/app`; since 1.1.0 — the 1.21.0 image has no Prisma CLI, so the old `npx prisma generate/migrate deploy` steps would not work) plus: `/app/server/.env` symlinked onto the volume (UI settings survive restarts); the MCP config file written from values (mode 0600, tokens spliced in from env); bootstrap env (`ANYTHINGLLM_ADMIN_*`, `ANYTHINGLLM_MCP_*`, `ANYTHINGLLM_CPLN_MCP_*`) stripped from AnythingLLM's processes; SIGTERM forwarded (exit 143).
 - **Login from the first start:** on first boot the script signs in over loopback with `AUTH_TOKEN` and calls `enable-multi-user` with the admin secret. An empty `AUTH_TOKEN`/`JWT_SECRET`/`SIG_KEY`/`SIG_SALT` is refused before the server starts (upstream allows every request when `AUTH_TOKEN` or `JWT_SECRET` is empty, so the instance never listens open). Any later failure (bad username, short password, server not up in 240 s) logs `anythingllm-bootstrap: FATAL …` and exits 1, a visible crash-loop rather than a single-user instance. Later boots log "multi-user mode is on; the admin account is unchanged".
 - Fixed env: `EMBED_REQUIRE_ALLOWLIST=true` (an embed without allowed domains refuses every chat with 401; creation is not refused), `ANYTHINGLLM_CHROMIUM_ARGS=--no-sandbox,--disable-setuid-sandbox` (link scraping as non-root), `VECTOR_DB=lancedb`, `DISABLE_TELEMETRY` from `telemetry.enabled` (default off).
 

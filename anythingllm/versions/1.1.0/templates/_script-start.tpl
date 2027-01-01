@@ -59,9 +59,8 @@ for v in $(compgen -e); do
 done
 
 cd /app/server
-export CHECKPOINT_DISABLE=1
-npx prisma generate --schema=./prisma/schema.prisma
-npx prisma migrate deploy --schema=./prisma/schema.prisma
+# The image ships a pre-generated Prisma client and no Prisma CLI; migrate.js applies pending migrations.
+node prisma/migrate.js
 env "${STRIP[@]}" node /app/server/index.js &
 SERVER=$!
 (cd /app && exec env "${STRIP[@]}" node /app/collector/index.js) &

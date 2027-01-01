@@ -3,7 +3,7 @@
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
 # (admin_user, admin_password, auth_token, mcp_token, cpln_key).
 #
-# The checks are Node scripts (the image has Node 18 and no Python) run in the AnythingLLM container against
+# The checks are Node scripts (the image has Node and no Python) run in the AnythingLLM container against
 # its own API on 127.0.0.1:3001. The runner reads any {word} as a placeholder, so the scripts use string
 # concatenation, never template literals, and every object literal has a space after its opening brace.
 checks:
@@ -324,3 +324,33 @@ checks:
       stdout: "^PERSISTED$"
     retries: 3
     retryDelaySeconds: 20
+
+  - id: migrations-applied
+    since: 1.1.0
+    description: >-
+      The start script's prisma/migrate.js has applied every migration the image ships: each migration directory
+      has a finished row in _prisma_migrations and none is left failed. After an upgrade this covers the
+      migrations added since the installed version.
+    exec:
+      workload: "{release}-anythingllm"
+      container: anythingllm
+      script: |
+        cd /app/server && node - <<'JS'
+        const fs = require('fs');
+        const path = require('path');
+        const Database = require('better-sqlite3');
+        const dir = 'prisma/migrations';
+        const want = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(dir, e.name, 'migration.sql'))).map((e) => e.name);
+        const db = new Database(process.env.STORAGE_DIR + '/anythingllm.db', { readonly: true });
+        const rows = db.prepare('SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations').all();
+        const done = new Set(rows.filter((r) => r.finished_at && !r.rolled_back_at).map((r) => r.migration_name));
+        const failed = rows.filter((r) => !r.finished_at && !r.rolled_back_at).map((r) => r.migration_name);
+        const missing = want.filter((n) => !done.has(n));
+        console.log(want.length > 0 && missing.length === 0 ? 'ALL_APPLIED' : 'MISSING ' + missing.join(','));
+        console.log(failed.length === 0 ? 'NONE_FAILED' : 'FAILED ' + failed.join(','));
+        JS
+    expect:
+      stdout: "(?s)^ALL_APPLIED\nNONE_FAILED$"
+    retries: 6
+    retryDelaySeconds: 20
+    timeoutSeconds: 120

@@ -1,5 +1,5 @@
 # ─── Image & Resources ────────────────────────────────────────────────────────
-image: mintplexlabs/anythingllm:1.19.0
+image: mintplexlabs/anythingllm:1.21.0
 
 resources:
   minCpu: 500m

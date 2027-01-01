@@ -264,7 +264,7 @@ checks:
 
   - id: browser-signin-cookie
     description: >-
-      A browser sign-in (one that sends an Origin header) succeeds as the admin but returns no token in the
+      A browser sign-in (one that sends Open WebUI's own origin in an Origin header) succeeds as the admin but returns no token in the
       response body: the session is set only as an HTTP-only `token` cookie. On v0.12.4 the same request returned
       the token in the body.
     issue: "#6103"
@@ -275,9 +275,19 @@ checks:
       container: ollama-ui
       script: |
         python3 - <<'PY'
-        import json, urllib.request, urllib.error
+        import glob, json, urllib.request, urllib.error
         body = json.dumps(dict(email='{admin_email}', password='{admin_password}')).encode()
-        h = dict([('Content-Type', 'application/json'), ('Origin', 'http://127.0.0.1:8080')])
+        # The browser origin Open WebUI expects: its WEBUI_URL (the start script sets it from the canonical
+        # endpoint), read from the server's environment; without one it compares against the request's own URL.
+        origin = 'http://127.0.0.1:8080'
+        for e in glob.glob('/proc/[0-9]*/environ'):
+            try:
+                env = dict(v.split('=', 1) for v in open(e, 'rb').read().decode(errors='replace').split('\0') if '=' in v)
+            except OSError:
+                continue
+            if env.get('WEBUI_URL'):
+                origin = env['WEBUI_URL'].rstrip('/'); break
+        h = dict([('Content-Type', 'application/json'), ('Origin', origin)])
         req = urllib.request.Request('http://127.0.0.1:8080/api/v1/auths/signin', data=body, headers=h)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
@@ -287,7 +297,7 @@ checks:
         if s == 429: print('RATE_LIMITED signin'); raise SystemExit
         tokcookie = [c for c in cookies if c.startswith('token=') and 'httponly' in c.lower()]
         ok = s == 200 and out.get('role') == 'admin' and 'token' not in out and len(tokcookie) == 1
-        print('COOKIE_ONLY' if ok else 'COOKIE_BAD status=%s role=%s body_token=%s cookie=%s' % (s, out.get('role'), 'token' in out, len(tokcookie)))
+        print('COOKIE_ONLY' if ok else 'COOKIE_BAD origin=%s status=%s role=%s body_token=%s cookie=%s' % (origin, s, out.get('role'), 'token' in out, len(tokcookie)))
         PY
     expect:
       stdout: "^COOKIE_ONLY$"

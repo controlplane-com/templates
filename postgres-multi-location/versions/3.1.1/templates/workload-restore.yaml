@@ -1,0 +1,106 @@
+{{- include "pg-ml.validate" . -}}
+{{- /*
+Restore job: suspended in every location, so it never runs on its schedule. It is started on
+demand in backup.location (README, "Restoring") and replays a verified logical backup into
+this cluster through the proxy, so into the current primary.
+*/ -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.mode "logical") }}
+kind: workload
+name: {{ include "pg-ml.restore.name" . }}
+description: Restore of a logical backup for PostgreSQL multi-location (suspended; started on demand)
+gvc: {{ .Values.global.cpln.gvc }}
+tags:
+  {{- include "pg-ml.tags" . | nindent 2 }}
+spec:
+  type: cron
+  containers:
+    - name: restore
+      command: /usr/local/bin/restore
+      image: {{ .Values.backup.logical.image }}
+      inheritEnv: false
+      cpu: {{ .Values.backup.resources.cpu | quote }}
+      memory: {{ .Values.backup.resources.memory | quote }}
+      env:
+        # Dump through the proxy so the job always talks to the current primary,
+        # in whichever location it currently sits.
+        {{- include "pg-ml.backup.env" . | nindent 8 }}
+        {{- /* Patroni owns the replication role: its password stays as this cluster has it */}}
+        - name: RESTORE_KEEP_ROLES
+          value: repl
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "pg-ml.dumps.mounted.name" . }}'
+      {{- end }}
+  identityLink: //gvc/{{ .Values.global.cpln.gvc }}/identity/{{ include "pg-ml.identity.name" . }}
+  # Suspended everywhere, backup.location included: a run is started by hand there.
+  # Both blocks are written in FULL - a partial options block makes the API backfill
+  # its own defaults.
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: true
+    timeoutSeconds: 3600
+  localOptions:
+    - location: //location/{{ .Values.backup.location }}
+      autoscaling:
+        maxConcurrency: 0
+        maxScale: 1
+        metric: disabled
+        minScale: 1
+        scaleToZeroDelay: 300
+        target: 95
+      capacityAI: false
+      debug: false
+      suspend: true
+      timeoutSeconds: 3600
+  firewallConfig:
+    {{- /* the empty lists are API backfills, declared so rendered == stored */}}
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      outboundBlockedCIDR: []
+      {{- if eq .Values.backup.provider "minio" }}
+      # The MinIO/S3-compatible endpoint is an arbitrary user-supplied address,
+      # so it cannot be resolved to an allowlisted hostname at render time.
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- else if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
+      {{- else }}
+      outboundAllowCIDR: []
+      outboundAllowPort:
+        - number: 443
+          protocol: tcp
+      {{- end }}
+      {{- if eq .Values.backup.provider "aws" }}
+      outboundAllowHostname:
+        - s3.{{ .Values.backup.aws.region }}.amazonaws.com
+        - s3.amazonaws.com
+      {{- else if eq .Values.backup.provider "gcp" }}
+      outboundAllowHostname:
+        - storage.googleapis.com
+      {{- else }}
+      outboundAllowHostname: []
+      {{- end }}
+    internal:
+      # Nothing connects INTO a cron, so this is deliberately not wired to
+      # internalAccess.type: the job only makes outbound connections, to the
+      # HAProxy tier (which lists this workload via pg-ml.ownWorkloadLinks).
+      inboundAllowType: same-gvc
+      inboundAllowWorkload: []
+  job:
+    schedule: "0 0 1 1 *"
+    concurrencyPolicy: Forbid
+    restartPolicy: Never
+    historyLimit: 5
+  supportDynamicTags: false
+{{- end }}

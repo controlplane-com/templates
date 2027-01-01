@@ -1,0 +1,249 @@
+# Feature checks for the open-webui template. Each runs after install (and after each upgrade) on every version
+# in its since/until range. Add a check with `since: <new version>` for every change you ship.
+# Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars (admin_email,
+# admin_password, webui_version).
+#
+# The checks are Python (standard library only) run in the Open WebUI container against its own port on
+# 127.0.0.1:8080. The runner reads any {word} as a placeholder, so the scripts build JSON with dict(...) and %
+# formatting, never braces. Open WebUI rate-limits sign-in to 15 attempts per email per 3 minutes. Each check
+# signs in at most twice per attempt, and 4 attempts 45 s apart stay under the limit even when every attempt
+# fails; a 429 prints RATE_LIMITED so it is never mistaken for the behaviour under test.
+checks:
+  - id: seeded-admin
+    description: >-
+      On a fresh install the admin from admin.secretName exists before anyone signs up: signing in with the
+      secret's email and password returns a token for an admin, and a wrong password is refused (400).
+    since: 1.3.0
+    scenarios: "^install "
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        s1, out = post('signin', dict(email='{admin_email}', password='{admin_password}'))
+        s2, _ = post('signin', dict(email='{admin_email}', password='wrong-password'))
+        if 429 in (s1, s2): print('RATE_LIMITED signin=%s wrong=%s' % (s1, s2)); raise SystemExit
+        ok = s1 == 200 and len(out.get('token') or '') > 20 and out.get('role') == 'admin' and s2 == 400
+        print('ADMIN_OK' if ok else 'ADMIN_BAD signin=%s role=%s token=%s wrong=%s' % (s1, out.get('role'), bool(out.get('token')), s2))
+        PY
+    expect:
+      stdout: "^ADMIN_OK$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: signup-refused
+    description: >-
+      Self-service sign-up is closed: POST /api/v1/auths/signup for a new email is refused with 403 and the
+      account does not exist afterwards (its sign-in fails).
+    since: 1.3.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def post(path, body):
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), headers=dict([('Content-Type', 'application/json')]))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        cred = dict(email='e2e-stranger@example.com', password='E2e-stranger-pw-1')
+        s1 = post('signup', dict(name='Stranger', **cred))
+        s2 = post('signin', cred)
+        if 429 in (s1, s2): print('RATE_LIMITED signup=%s signin=%s' % (s1, s2)); raise SystemExit
+        print('SIGNUP_REFUSED' if (s1, s2) == (403, 400) else 'SIGNUP_OPEN signup=%s signin=%s' % (s1, s2))
+        PY
+    expect:
+      stdout: "^SIGNUP_REFUSED$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: cpln-mcp-added
+    description: >-
+      With cplnMcp.enabled (the default) the start script adds the Control Plane MCP server once: the admin
+      tool-server list has exactly one entry with id cpln at https://mcp.cpln.io/mcp, of type mcp with OAuth 2.1
+      and a registered OAuth client, and the once-per-install marker is on the volume.
+    since: 1.4.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, os, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080'
+        def call(path, body=None, tok=None):
+            h = dict([('Content-Type', 'application/json')])
+            if tok: h['Authorization'] = 'Bearer ' + tok
+            req = urllib.request.Request(B + path, data=None if body is None else json.dumps(body).encode(), headers=h)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        s, out = call('/api/v1/auths/signin', dict(email='{admin_email}', password='{admin_password}'))
+        if s == 429: print('RATE_LIMITED signin'); raise SystemExit
+        if s != 200 or not out.get('token'): print('SIGNIN_BAD %s' % s); raise SystemExit
+        s, cfg = call('/api/v1/configs/tool_servers', tok=out['token'])
+        conns = [c for c in (cfg.get('TOOL_SERVER_CONNECTIONS') or []) if (c.get('info') or dict()).get('id') == 'cpln']
+        mark = os.path.exists('/app/backend/data/.cpln-mcp-registered')
+        ok = (s == 200 and len(conns) == 1 and conns[0].get('url') == 'https://mcp.cpln.io/mcp' and conns[0].get('type') == 'mcp'
+              and conns[0].get('auth_type') == 'oauth_2.1' and bool(conns[0]['info'].get('oauth_client_info')) and mark)
+        print('CPLN_MCP_OK' if ok else 'CPLN_MCP_BAD status=%s entries=%s marker=%s' % (s, len(conns), mark))
+        PY
+    expect:
+      stdout: "^CPLN_MCP_OK$"
+    retries: 6
+    retryDelaySeconds: 45
+
+  - id: chat-survives
+    description: >-
+      A chat saved through the API reads back with its message, and after an upgrade the chat saved on the
+      starting version still reads back with its message. Across 1.4.0 → 1.5.0 this crosses Open WebUI v0.13.5,
+      which converts stored chat history to one row per message on its first start.
+    since: 1.4.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, time, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080'
+        def call(path, body=None, tok=None):
+            h = dict([('Content-Type', 'application/json')])
+            if tok: h['Authorization'] = 'Bearer ' + tok
+            req = urllib.request.Request(B + path, data=None if body is None else json.dumps(body).encode(), headers=h)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, None
+        s, out = call('/api/v1/auths/signin', dict(email='{admin_email}', password='{admin_password}'))
+        if s == 429: print('RATE_LIMITED signin'); raise SystemExit
+        if s != 200 or not (out or dict()).get('token'): print('SIGNIN_BAD %s' % s); raise SystemExit
+        tok = out['token']
+        def find(title):
+            s, chats = call('/api/v1/chats/list', tok=tok)
+            return [c['id'] for c in (chats or []) if c.get('title') == title]
+        mine, marker = 'e2e-chat-{version}', 'e2e survives from {version}'
+        if not find(mine):
+            msg = dict(id='e2e-m1', parentId=None, childrenIds=[], role='user', content=marker, timestamp=int(time.time()))
+            chat = dict(title=mine, models=[], messages=[msg], history=dict(currentId='e2e-m1', messages=dict([('e2e-m1', msg)])))
+            s, _ = call('/api/v1/chats/new', dict(chat=chat), tok)
+            if s != 200: print('CREATE_BAD %s' % s); raise SystemExit
+        want = 'e2e survives from {installed_version}'
+        ids = find('e2e-chat-{installed_version}')
+        if len(ids) != 1: print('CHAT_MISSING e2e-chat-{installed_version} found=%s' % len(ids)); raise SystemExit
+        s, got = call('/api/v1/chats/' + ids[0], tok=tok)
+        text = json.dumps((got or dict()).get('chat') or dict())
+        print('CHAT_OK {installed_version}' if s == 200 and want in text else 'CHAT_BAD status=%s has_message=%s' % (s, want in text))
+        PY
+    expect:
+      stdout: "^CHAT_OK "
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: app-version
+    description: >-
+      The running Open WebUI is the version this chart pins: GET /api/version reports webui_version.
+    issue: "#6103"
+    since: 1.5.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request
+        with urllib.request.urlopen('http://127.0.0.1:8080/api/version', timeout=30) as r:
+            v = json.loads(r.read()).get('version')
+        print('VERSION_OK' if v == '{webui_version}' else 'VERSION_GOT %s' % v)
+        PY
+    expect:
+      stdout: "^VERSION_OK$"
+
+  - id: bearer-session
+    description: >-
+      A sign-in sent without browser headers (a script) still gets a short-lived bearer token, and that token
+      authenticates GET /api/v1/auths/ as the admin, while the same call with no token is refused (401).
+    issue: "#6103"
+    since: 1.5.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import json, urllib.request, urllib.error
+        B = 'http://127.0.0.1:8080/api/v1/auths/'
+        def call(path, body=None, tok=None):
+            h = dict([('Content-Type', 'application/json')])
+            if tok: h['Authorization'] = 'Bearer ' + tok
+            req = urllib.request.Request(B + path, data=None if body is None else json.dumps(body).encode(), headers=h)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, dict()
+        s1, out = call('signin', dict(email='{admin_email}', password='{admin_password}'))
+        if s1 == 429: print('RATE_LIMITED signin'); raise SystemExit
+        tok = out.get('token') or ''
+        s2, me = call('', tok=tok) if tok else (0, dict())
+        s3, _ = call('')
+        ok = s1 == 200 and out.get('token_type') == 'Bearer' and s2 == 200 and me.get('role') == 'admin' and me.get('email') == '{admin_email}' and s3 == 401
+        print('BEARER_OK' if ok else 'BEARER_BAD signin=%s token=%s me=%s role=%s anon=%s' % (s1, bool(tok), s2, me.get('role'), s3))
+        PY
+    expect:
+      stdout: "^BEARER_OK$"
+    retries: 4
+    retryDelaySeconds: 45
+
+  - id: browser-signin-cookie
+    description: >-
+      A browser sign-in (one that sends Open WebUI's own origin in an Origin header) succeeds as the admin but returns no token in the
+      response body: the session is set only as an HTTP-only `token` cookie. On v0.12.4 the same request returned
+      the token in the body.
+    issue: "#6103"
+    since: 1.5.0
+    exec:
+      workload: "{release}-open-webui"
+      container: open-webui
+      script: |
+        python3 - <<'PY'
+        import glob, json, urllib.request, urllib.error
+        body = json.dumps(dict(email='{admin_email}', password='{admin_password}')).encode()
+        # The browser origin Open WebUI expects: its WEBUI_URL (the start script sets it from the canonical
+        # endpoint), read from the server's environment; without one it compares against the request's own URL.
+        origin = 'http://127.0.0.1:8080'
+        for e in glob.glob('/proc/[0-9]*/environ'):
+            try:
+                env = dict(v.split('=', 1) for v in open(e, 'rb').read().decode(errors='replace').split('\0') if '=' in v)
+            except OSError:
+                continue
+            if env.get('WEBUI_URL'):
+                origin = env['WEBUI_URL'].rstrip('/'); break
+        h = dict([('Content-Type', 'application/json'), ('Origin', origin)])
+        req = urllib.request.Request('http://127.0.0.1:8080/api/v1/auths/signin', data=body, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                s, out, cookies = r.status, json.loads(r.read()), r.headers.get_all('Set-Cookie') or []
+        except urllib.error.HTTPError as e:
+            s, out, cookies = e.code, dict(), []
+        if s == 429: print('RATE_LIMITED signin'); raise SystemExit
+        tokcookie = [c for c in cookies if c.startswith('token=') and 'httponly' in c.lower()]
+        ok = s == 200 and out.get('role') == 'admin' and 'token' not in out and len(tokcookie) == 1
+        print('COOKIE_ONLY' if ok else 'COOKIE_BAD origin=%s status=%s role=%s body_token=%s cookie=%s' % (origin, s, out.get('role'), 'token' in out, len(tokcookie)))
+        PY
+    expect:
+      stdout: "^COOKIE_ONLY$"
+    retries: 4
+    retryDelaySeconds: 45

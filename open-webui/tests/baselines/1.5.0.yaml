@@ -1,0 +1,36 @@
+# open-webui 1.5.0 — the default shape: one stateful replica running Open WebUI v0.14.3 on the default
+# resources (1 CPU / 2Gi; the first start downloads and loads a ~900 MB embedding model), a 10 GiB volume set with
+# daily snapshots, public endpoint, and the Control Plane MCP server added at first start. The admin account
+# (dictionary: email, password) and the session signing key (opaque) are prerequisite secrets CI creates.
+locations: [aws-us-east-1]
+timeoutSeconds: 1200                # large image pull, the embedding-model download, and on upgrade the migration
+
+generated:
+  secretkey: hex
+
+secrets:
+  admin:
+    type: dictionary
+    keys: [password]
+    entries: {email: e2e-admin@example.com}
+  secretkey:
+    type: opaque
+    payload: "{gen.secretkey}"
+
+vars:
+  admin_email: e2e-admin@example.com
+  admin_password: "{secrets.admin.password}"
+  webui_version: 0.14.3
+
+values:
+  admin:
+    secretName: "{secrets.admin.name}"
+  auth:
+    secretKeyName: "{secrets.secretkey.name}"
+
+upgradeFrom:
+  # 1.4.0 (Open WebUI v0.12.4) takes the same values; the upgrade migrates its database, including the
+  # one-row-per-message chat conversion of v0.13.5. `values: new` (identical values) so the checks after the
+  # upgrade read this baseline's vars (webui_version); the runner loads vars only from the baseline it prepares.
+  - version: 1.4.0
+    values: new

@@ -43,7 +43,8 @@ checks:
       location: "{locations.2}"
       shell: bash
       script: |
-        set -e
+        # pipefail: a write that fails through the proxy ends the check here, not with an empty LSN.
+        set -eo pipefail
         export PGPASSWORD='{pg_password}' PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5000'
         P={release}-postgres-proxy.{gvc}.cpln.local
         ts() { date -u +%H:%M:%S; }

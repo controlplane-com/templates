@@ -104,7 +104,7 @@ steps:
               self.workload.containers.api.image == 'ollama/ollama')
             text: >-
               This release runs the moving image tags of versions before 1.1.2 (`open-webui:main`, untagged
-              `ollama/ollama`), and the upgrade keeps them: moving to this version's pins (`v0.12.4`, `0.32.15`) could
+              `ollama/ollama`), and the upgrade keeps them: moving to this version's pins (`v0.14.3`, `0.32.15`) could
               downgrade a release that already runs a newer Open WebUI, which then cannot read its own database.
               To pin a tag, read the running versions first (Open WebUI's Settings › About, and
               `cpln workload exec RELEASE_NAME-ollama --gvc GVC_NAME --container ollama -- ollama --version`), then
@@ -112,7 +112,7 @@ steps:
               [Upgrading from 1.1.1 or Earlier](/template-catalog/templates/ollama#upgrading-from-1-1-1-or-earlier).
             textExpression: >-
               'This release runs the moving image tags of versions before 1.1.2 (open-webui:main, untagged ollama/ollama), ' +
-              'and the upgrade keeps them: moving to this version\'s pins (v0.12.4, 0.32.15) could downgrade a release that ' +
+              'and the upgrade keeps them: moving to this version\'s pins (v0.14.3, 0.32.15) could downgrade a release that ' +
               'already runs a newer Open WebUI, which then cannot read its own database. To pin a tag, read the running ' +
               'versions first (Open WebUI Settings › About, and `cpln workload exec ' + context.releaseName + '-ollama --gvc ' +
               (context.gvc != null ? context.gvc : 'GVC_NAME') + ' --container ollama -- ollama --version`), then set image ' +
@@ -276,19 +276,27 @@ steps:
               context.mode == 'upgrade' && context.fromVersion != null &&
               semverCompare(context.fromVersion, '1.1.2') >= 0 && semverCompare(context.fromVersion, '1.2.0') < 0
             text: >-
-              This upgrade moves Open WebUI from v0.11.0 to v0.12.4, which migrates its database on the first start:
-              rolling back to 1.1.2 is not supported, so take a volume set snapshot first. Tool servers users saved
-              under Settings › Integrations stop being used in chats until an admin turns on Direct Integrations
-              (Admin Settings › Integrations), and custom functions that install pip packages need versions that
-              support Python 3.12. Every user is signed out once and signs in again. See
+              Custom functions and tools that install pip packages need versions that support Python 3.12, which
+              Open WebUI has run since 1.2.0. See
               [Upgrading from 1.1.2](/template-catalog/templates/ollama#upgrading-from-1-1-2).
+          - type: note
+            severity: warning
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '1.1.2') >= 0 && semverCompare(context.fromVersion, '2.2.0') < 0
+            text: >-
+              This upgrade moves Open WebUI to v0.14.3, which migrates its database on the first start (chat history is
+              converted to one row per message): rolling back is not supported, so take a volume set snapshot first.
+              Everyone signs in again once, because browser sessions move to cookies. Models and tool servers that users
+              added in their own Settings are no longer used, and memories saved in a shared folder become visible to
+              everyone in it. See [Upgrading from 2.1.0](/template-catalog/templates/ollama#upgrading-from-2-1-0).
             textExpression: >-
-              'This upgrade moves Open WebUI from v0.11.0 to v0.12.4, which migrates its database on the first start: ' +
-              'rolling back to 1.1.2 is not supported, so take a volume set snapshot first (`cpln volumeset snapshot create ' +
-              context.releaseName + '-ollama-vs --gvc ' + (context.gvc != null ? context.gvc : 'GVC_NAME') +
-              ' --snapshot-name before-upgrade`). Tool servers users saved under Settings › Integrations stop being used ' +
-              'in chats until an admin turns on Direct Integrations (Admin Settings › Integrations), and custom functions ' +
-              'that install pip packages need versions that support Python 3.12. Every user is signed out once and signs in again.'
+              'This upgrade moves Open WebUI to v0.14.3, which migrates its database on the first start (chat history is ' +
+              'converted to one row per message): rolling back is not supported, so take a volume set snapshot first ' +
+              '(`cpln volumeset snapshot create ' + context.releaseName + '-ollama-vs --gvc ' +
+              (context.gvc != null ? context.gvc : 'GVC_NAME') + ' --snapshot-name before-2-2-0`). Everyone signs in ' +
+              'again once, because browser sessions move to cookies. Models and tool servers that users added in their own ' +
+              'Settings are no longer used, and memories saved in a shared folder become visible to everyone in it.'
           - path: workload.containers.ui.resources
             type: resources
             label: Open WebUI resources
@@ -302,24 +310,24 @@ steps:
             label: Open WebUI image
             required: true
             advanced: true
-            description: Pin a release tag, v0.12.4 or newer; `main` is a moving branch build.
+            description: Pin a release tag, v0.14.3 or newer; `main` is a moving branch build.
         rules:
           - when: context.mode == 'upgrade'
             rule: memoryBytes(self.workload.containers.ui.resources.memory) >= memoryBytes('2Gi')
             severity: info
             paths: [workload.containers.ui.resources]
-            message: Open WebUI v0.12.4 needs at least 2Gi; at 1Gi it is OOM-killed or its API calls fail. Raise the memory to 2Gi.
+            message: Open WebUI needs at least 2Gi; at 1Gi it is OOM-killed or its API calls fail. Raise the memory to 2Gi.
           - rule: >-
               self.workload.containers.ui.image.contains('@') ||
               !(self.workload.containers.ui.image.split(':')[0] in
               ['ghcr.io/open-webui/open-webui', 'openwebui/open-webui', 'docker.io/openwebui/open-webui']) ||
               size(self.workload.containers.ui.image.split(':')) < 2 ||
-              !(self.workload.containers.ui.image.split(':')[1].matches('^v?0[.]([0-9]|1[01])([^0-9]|$)') ||
-              self.workload.containers.ui.image.split(':')[1].matches('^v?0[.]12[.][0-3]([^0-9]|$)'))
+              !(self.workload.containers.ui.image.split(':')[1].matches('^v?0[.]([0-9]|1[0-3])([^0-9]|$)') ||
+              self.workload.containers.ui.image.split(':')[1].matches('^v?0[.]14[.][0-2]([^0-9]|$)'))
             mirrors: ollama.validateImage
             paths: [workload.containers.ui.image]
             message: >-
-              Open WebUI images older than v0.12.4 carry Critical CVEs. Use ghcr.io/open-webui/open-webui:v0.12.4
+              Open WebUI images older than v0.14.3 carry known CVEs. Use ghcr.io/open-webui/open-webui:v0.14.3
               or a newer tag.
 
   - id: storage
@@ -605,7 +613,7 @@ migrations:
     to: workload.containers.ui.image
     valueExpr: self.workload.containers.ui.image
     note: >-
-      The release keeps the Open WebUI image it runs. Moving a newer main build to the pinned v0.12.4 could
+      The release keeps the Open WebUI image it runs. Moving a newer main build to the pinned v0.14.3 could
       downgrade it, and Open WebUI cannot read a database a newer version migrated. Pin a tag at least as new
       as the running version.
   - fromVersions: "<1.1.2"

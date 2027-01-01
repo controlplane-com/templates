@@ -19,11 +19,11 @@ workload:
   containers:
     ui:
       name: ollama-ui
-      image: ghcr.io/open-webui/open-webui:v0.12.4 # pinned: `main` is a moving branch build; v0.12.4 or newer is required
+      image: ghcr.io/open-webui/open-webui:v0.14.3 # pinned: `main` is a moving branch build; v0.14.3 or newer is required
       port: 8080
       resources:
         cpu: 500m
-        memory: 2Gi # Open WebUI v0.12 needs more than 1Gi; at 1Gi it sits at the limit and API calls intermittently fail
+        memory: 2Gi # Open WebUI v0.12 and later need more than 1Gi; at 1Gi it sits at the limit and API calls intermittently fail
     api:
       name: ollama
       image: ollama/ollama:0.32.15 # pinned: an untagged image resolves to `latest`

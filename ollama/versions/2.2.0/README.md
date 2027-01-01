@@ -51,10 +51,10 @@ auth:
 workload:
   containers:
     ui:
-      image: ghcr.io/open-webui/open-webui:v0.12.4 # pinned: `main` is a moving branch build; v0.12.4 or newer is required
+      image: ghcr.io/open-webui/open-webui:v0.14.3 # pinned: `main` is a moving branch build; v0.14.3 or newer is required
       resources:
         cpu: 500m
-        memory: 2Gi # Open WebUI v0.12 needs more than 1Gi; at 1Gi it sits at the limit and API calls intermittently fail
+        memory: 2Gi # Open WebUI v0.12 and later need more than 1Gi; at 1Gi it sits at the limit and API calls intermittently fail
 ```
 
 **API container** — configure the Ollama image, resources, and GPU:
@@ -116,9 +116,22 @@ internal_access:
 
 Add more users from the user menu → Admin Panel → Users, or open self-service sign-up in Settings → Admin → Authentication (New Sign Ups).
 
+### Upgrading from 2.1.0
+
+Version 2.2.0 moves Open WebUI from `v0.12.4` to `v0.14.3`, which fixes CVEs; Ollama stays `0.32.15`. The chart refuses an official Open WebUI tag older than `v0.14.3`, so a `workload.containers.ui.image` in your values that pins one must be changed or removed.
+
+- **Open WebUI migrates its database on the first start, and rolling back to 2.1.0 is not supported.** Chat history is converted to one row per message. Take a volume set snapshot first: `cpln volumeset snapshot create RELEASE_NAME-ollama-vs --gvc GVC_NAME --snapshot-name before-2-2-0`, then wait until `cpln volumeset snapshot get RELEASE_NAME-ollama-vs --gvc GVC_NAME --snapshot-name before-2-2-0` shows `Completed`.
+- **Everyone signs in again once.** Browser sessions now live in HTTP-only cookies, so a browser sign-in no longer returns a token and admins can no longer copy one from Settings › Profile. Scripts should use an API key, or sign in without browser headers to get a short-lived bearer token. Existing API keys keep working; a new one is shown only once, when it is created.
+- **Direct Connections and Direct Integrations are gone.** Models and tool servers that users added in their own Settings are no longer used (they move to the Tether desktop app). External Tool Servers are now called Connectors (Admin Settings › Integrations › Connectors).
+- **Custom tool methods and function hooks must use `async def`.** Compatible ones are converted on load; the load error names any that are not.
+- **Memories saved in a shared folder become visible to everyone in that folder.** Delete any you want to keep private before upgrading.
+- **Retrieval returns 10 chunks per query instead of 3** unless you saved your own Top K, so prompts with knowledge get longer.
+
 ### Upgrading from 2.0.0
 
-No steps. The first start after the upgrade downloads `defaultModel` if it is not on the volume set yet.
+Follow Upgrading from 2.1.0 as well.
+
+The first start after the upgrade downloads `defaultModel` if it is not on the volume set yet.
 
 ### Upgrading from 1.3.0
 
@@ -136,16 +149,16 @@ Version 1.3.0 turned on daily volume snapshots; earlier versions kept snapshots 
 
 ### Upgrading from 1.1.2
 
-Version 1.2.0 moves Open WebUI from `v0.11.0` to `v0.12.4`, whose image fixes Critical CVEs. The chart refuses an official Open WebUI tag older than `v0.12.4`, so a `workload.containers.ui.image` in your values that pins one must be changed or removed.
+Version 1.2.0 moves Open WebUI from `v0.11.0` to `v0.12.4`, whose image fixes Critical CVEs. The chart now refuses an official Open WebUI tag older than `v0.14.3` (see Upgrading from 2.1.0).
 
 - **Open WebUI migrates its database on the first start, and rolling back to 1.1.2 is not supported**: `v0.11.0` cannot read the migrated database. Take a volume set snapshot first: `cpln volumeset snapshot create RELEASE_NAME-ollama-vs --gvc GVC_NAME --snapshot-name before-upgrade`, then wait until `cpln volumeset snapshot get RELEASE_NAME-ollama-vs --gvc GVC_NAME --snapshot-name before-upgrade` shows `Completed`.
-- **Tool servers that users saved under Settings › Integrations stop being used in chats** until an admin turns on Direct Integrations in Admin Settings › Integrations.
+- **Tool servers that users saved under Settings › Integrations are no longer used** (see Upgrading from 2.1.0).
 - **Open WebUI's memory default rises from 1Gi to 2Gi.** A `workload.containers.ui.resources.memory` of 1Gi in your values keeps the old limit, at which v0.12.4 intermittently fails API calls.
 - **Custom functions and tools that install pip packages need versions that support Python 3.12**, which the image now runs.
 
 ### Upgrading from 1.1.1 or earlier
 
-Versions before 1.1.2 ran the moving `open-webui:main` build and an untagged `ollama/ollama`; this version pins `open-webui:v0.12.4` and `ollama/ollama:0.32.15`. A release on `main` may already run a newer Open WebUI than `v0.12.4`, and Open WebUI cannot read a database that a newer version migrated. When upgrading, keep the image the release runs, or pin a tag at least as new as its running version (Open WebUI shows it under Settings › About):
+Versions before 1.1.2 ran the moving `open-webui:main` build and an untagged `ollama/ollama`; this version pins `open-webui:v0.14.3` and `ollama/ollama:0.32.15`. A release on `main` may already run a newer Open WebUI than `v0.14.3`, and Open WebUI cannot read a database that a newer version migrated. When upgrading, keep the image the release runs, or pin a tag at least as new as its running version (Open WebUI shows it under Settings › About):
 
 ```yaml
 workload:

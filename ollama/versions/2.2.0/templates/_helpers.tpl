@@ -71,10 +71,10 @@ and the first visitor to sign up becomes its administrator.
 
 {{/*
 Validate the Open WebUI image - refuse an official Open WebUI tag older than
-v0.12.4, whose images carry Critical CVEs. Values stored by an earlier install
+v0.14.3, whose images carry known CVEs. Values stored by an earlier install
 (the wizard stores the image) would otherwise keep the vulnerable image through
 a helm upgrade -f. Matches ghcr.io/open-webui/open-webui and its Docker Hub
-mirror openwebui/open-webui; a minor-only tag (0.11) counts as that minor's
+mirror openwebui/open-webui; a minor-only tag (0.13) counts as that minor's
 latest patch. Other registries, digests and non-version tags (main) pass.
 */}}
 {{- define "ollama.validateImage" -}}
@@ -87,8 +87,8 @@ latest patch. Other registries, digests and non-version tags (main) pass.
 {{- if regexMatch "^[0-9]+\\.[0-9]+$" $ver -}}
 {{- $ver = printf "%s.9999" $ver -}}
 {{- end -}}
-{{- if and $ver (semverCompare "<0.12.4" $ver) -}}
-{{- fail (printf "ollama: workload.containers.ui.image %s runs Open WebUI older than v0.12.4, whose images carry Critical CVEs. Set workload.containers.ui.image to ghcr.io/open-webui/open-webui:v0.12.4 or a newer tag, or remove it from your values to use the chart default." $raw) -}}
+{{- if and $ver (semverCompare "<0.14.3" $ver) -}}
+{{- fail (printf "ollama: workload.containers.ui.image %s runs Open WebUI older than v0.14.3, whose images carry known CVEs. Set workload.containers.ui.image to ghcr.io/open-webui/open-webui:v0.14.3 or a newer tag, or remove it from your values to use the chart default." $raw) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

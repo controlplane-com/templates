@@ -24,7 +24,7 @@ Does not create a GVC.
 | `admin.secretName` | `my-ollama-admin` | REQUIRED prerequisite dictionary (`email`, `password`): Open WebUI admin, seeded at first boot (2.0.0) |
 | `auth.secretKeyName` | `my-ollama-secret-key` | REQUIRED prerequisite opaque secret: `WEBUI_SECRET_KEY` (2.0.0) |
 | `defaultModel` | `llama3` | the model Open WebUI preselects; downloaded at startup when missing (2.1.0); `""` = none |
-| UI image | `ghcr.io/open-webui/open-webui:v0.12.4` | pinned in 1.1.2 (`v0.11.0`), bumped in 1.2.0; was the moving `main` branch build. `ollama.validateImage` refuses official tags below `v0.12.4` |
+| UI image | `ghcr.io/open-webui/open-webui:v0.14.3` | pinned in 1.1.2 (`v0.11.0`), bumped in 1.2.0 (`v0.12.4`) and 2.2.0; was the moving `main` branch build. `ollama.validateImage` refuses official tags below `v0.14.3` |
 | API image | `ollama/ollama:0.32.15` | pinned in 1.1.2; was **untagged**, so it resolved to `latest` |
 | `volumeset` | — | size it for the models you intend to run |
 | `firewall` / `internal_access` | — | the UI is the exposed surface |
@@ -91,3 +91,15 @@ Does not create a GVC.
   for 1.3.0 and 2.0.0, upgrade with `values: new`): sign-up refused (403), seeded admin signs in, and an admin
   created on 1.3.0 survives the upgrade while the secret creates no second account.
 - **2.1.0 (2026-12-29, #5212):** `defaultModel` is downloaded at startup (env on the ollama container, `ollama pull` instead of the single-quoted curl body, tag-aware presence check, `exec ollama serve` so the server is the main process). README and wizard notes no longer tell users to pull by hand. E2E: check `default-model-pulled` (baseline `smollm:135m`), upgrades from 2.0.0 and 1.3.0 with the new values.
+- **2.2.0 (2027-01-01, work item 6103):** Open WebUI `v0.12.4` → `v0.14.3` for security fixes (17 published
+  advisories affect v0.12.4: 15 medium, 2 low; plus undisclosed fixes in v0.14.2/v0.14.3). Ollama stays `0.32.15`.
+  `ollama.validateImage` and the wizard rule refuse tags below `v0.14.3` (minor-only `0.13` counts as refused).
+  No values change. Image contract unchanged (root, `bash start.sh`, 8080, `/health`, `/app/backend/data`, every
+  env var the chart sets). Upstream changes users must act on, in README "Upgrading from 2.1.0": one-way migrations
+  (v0.13.5 converts chat history to one row per message at first start; snapshot first), cookie-only browser
+  sign-in from v0.14.2 (everyone signs in again; header-less clients still get a bearer token), Direct
+  Connections/Integrations removed, External Tool Servers renamed Connectors, `async def` hooks, API keys shown
+  once, folder memories shared, RAG top-k 3 → 10. Memory guidance (2Gi) kept. The stale 1.1.2 "turn on Direct
+  Integrations" advice is replaced in the 2.2.0 README and wizard. New e2e checks: `/api/version` = 0.14.3, bearer
+  sign-in authenticates as admin, browser (Origin) sign-in returns no token and sets an HTTP-only cookie, and a chat
+  saved on 2.1.0 reads back after the upgrade; baseline 2.2.0 adds `upgradeFrom: 2.1.0`.

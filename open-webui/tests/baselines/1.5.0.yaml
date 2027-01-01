@@ -30,5 +30,7 @@ values:
 
 upgradeFrom:
   # 1.4.0 (Open WebUI v0.12.4) takes the same values; the upgrade migrates its database, including the
-  # one-row-per-message chat conversion of v0.13.5.
+  # one-row-per-message chat conversion of v0.13.5. `values: new` (identical values) so the checks after the
+  # upgrade read this baseline's vars (webui_version); the runner loads vars only from the baseline it prepares.
   - version: 1.4.0
+    values: new

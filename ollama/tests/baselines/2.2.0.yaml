@@ -37,8 +37,10 @@ values:
 
 upgradeFrom:
   # 2.1.0 (Open WebUI v0.12.4) takes the same values; the upgrade migrates Open WebUI's database, including the
-  # one-row-per-message chat conversion of v0.13.5.
+  # one-row-per-message chat conversion of v0.13.5. `values: new` (identical values) so the checks after the
+  # upgrade read this baseline's vars (webui_version); the runner loads vars only from the baseline it prepares.
   - version: 2.1.0
+    values: new
   # 2.0.0 is upgraded with this baseline's values so defaultModel is the small model the check looks for.
   - version: 2.0.0
     values: new

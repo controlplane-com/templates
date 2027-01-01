@@ -459,3 +459,15 @@ Troubleshooting: `RESTORE FAILED: no verified backup in ...` right after startin
 
 Tested live (2026-12-31, three locations across two clouds): volume backup in `backup.location`; table dropped and restored by the restore job (rows and checksum equal, both remote members streaming); upgrade renaming the restore job. Relies on postgres-highly-available 4.1.0's round for the restore into a second release with another password and for Capacity AI. Not run live: restore from a bucket.
 
+
+## 3.1.1 (2027-01-01, work item 6111)
+
+Defaults render as 3.1.0; only the startup script changes. Fixes a replica that stopped streaming forever after **every member restarted at once** (upgrade, `force-redeployment`, secret rotation, `capacityAI` switch).
+
+- **Cause:** the preStop switchover can hand the lock to a member that is itself shutting down, which creates a timeline only it holds. After the restart the members cannot reach each other for ~15 s; the first to race promotes blind and picks the same timeline number with different WAL. The peer streams the mismatched WAL (`invalid record length ... expected at least 24, got 0`), its walreceiver is terminated, and Patroni sees equal timelines, so it never rewinds. Writes held only by the other member were lost.
+- **Fix: cold-restart ordering in etcd** (startup script, `[boot-order]` log lines). Skipped on a fresh data directory and when a leader key exists (a single-member restart starts at once, as before). Otherwise each member writes its timeline (pg_controldata plus `pg_wal/*.history`) and WAL position to `/{release}/{release}-boot/{member}`, waits up to 30 s for the others, and the newest (timeline, WAL position, name) starts first; the rest start once it holds the leader lock or after 45 s. etcd unreachable, pg_controldata failing or the script erroring → warning and start normally. Both waits fit inside the liveness window (~110 s).
+- Upgrading from 3.1.0 restarts every member together (stop writes first); the ordering already applies to that restart's boot.
+
+Troubleshooting: `[boot-order] WARNING: the cold-restart ordering step failed` = it fell back to the old behaviour; check etcd. A member logging `has newer data ... waiting` for the full 45 s = the best member did not take the lock; read its log.
+
+Tested (2027-01-01, CI, three AWS locations): 3 runs × 8 rounds of `force-redeployment` on the whole workload, write checked on every location after each round: 24/24 pass, the ordering ran on every round (the newest member started first each time), no fallback or time-limit hits; 3.1.0 on the same harness stalled in 3 of 3 runs. Round time (restart → all ready) 166-177 s average vs 159-171 s on 3.1.0. PR suite 144/144 (fresh, volume variant, upgrades from 3.1.0, 3.0.3, 3.0.2, 3.0.1, 3.0.0). Not covered: a replica left behind a fork while a leader is running (the 3.0.1 upgrade case seen once in CI); no self-heal for it.

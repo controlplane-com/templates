@@ -48,7 +48,7 @@ Node-RED reads the variables at start, so after changing this secret run `cpln w
 
 ```yaml
 location: aws-us-east-1          # the ONE location of your GVC that Node-RED runs in
-image: nodered/node-red:5.0.9
+image: nodered/node-red:5.0.12
 resources: { minCpu: 250m, maxCpu: 1000m, minMemory: 256Mi, maxMemory: 1Gi }
 timezone: UTC                    # IANA timezone for inject/cron schedules
 contextStorage: localfilesystem  # localfilesystem (survives restarts) | memory

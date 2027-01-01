@@ -1,7 +1,7 @@
 # Node-RED — Maintainer Briefing
 
 ## What it is
-- Node-RED 5.0.9: a low-code tool where you wire boxes ("nodes") into flows for IoT, MQTT (a lightweight device-messaging protocol), webhooks and dashboards, edited in the browser. Official image `nodered/node-red:5.0.9` (Alpine, Node 24, USER `node-red` 1000, port 1880).
+- Node-RED 5.0.12: a low-code tool where you wire boxes ("nodes") into flows for IoT, MQTT (a lightweight device-messaging protocol), webhooks and dashboards, edited in the browser. Official image `nodered/node-red:5.0.12` (Alpine, Node 24, USER `node-red` 1000, port 1880).
 - License: Apache-2.0 (permissive: free to use and modify), OpenJS Foundation. No paid tier or feature gate.
 
 ## Common use cases
@@ -35,4 +35,4 @@
 - Nothing runs anywhere → `location` is not one of the GVC's locations.
 - `palette.packages` failure → a FATAL npm line (300 s cap); entries must be pinned `name@version`. Removing an entry does not uninstall it. npm 11 warns (does not block) about install scripts.
 - busybox `timeout` leaves one zombie `[timeout]` entry under PID 1 after a palette install. It is harmless.
-- MQTT nodes are outbound clients (any broker works). Inbound raw TCP/UDP ports (TCP In, an embedded broker) are not exposed in 1.0.0.
+- MQTT nodes are outbound clients (any broker works). Inbound raw TCP/UDP ports (TCP In, an embedded broker) are not exposed (1.0.0 and 1.1.0).

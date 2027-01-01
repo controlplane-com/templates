@@ -1,8 +1,8 @@
 # Logto — Maintainer Briefing
 
 ## What it is
-- Logto OSS 1.45.0: open-source sign-in and user management over OIDC (the standard login protocol apps speak) and OAuth, with an Admin Console and a Management API. MPL-2.0 (weak copyleft: changes to Logto's own files must be shared; apps using it are unaffected).
-- Image `ghcr.io/logto-io/logto:1.45.0` (digest `sha256:9a9aff94…5854`, same on Docker Hub `svhd/logto`). Runs as root, alpine/busybox, node 22; no curl, psql or bash.
+- Logto OSS 1.47.0: open-source sign-in and user management over OIDC (the standard login protocol apps speak) and OAuth, with an Admin Console and a Management API. MPL-2.0 (weak copyleft: changes to Logto's own files must be shared; apps using it are unaffected).
+- Image `ghcr.io/logto-io/logto:1.47.0` (same on Docker Hub `svhd/logto`). Runs as root, alpine/busybox, node 26; no curl, psql or bash.
 
 ## Common use cases
 - Add sign-in and sign-up to web, mobile and single-page apps.
@@ -51,3 +51,7 @@
 ## 3.1.1 (2026-12-30, work item 6103)
 
 Dependency-only patch from 3.1.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 3.1.1`) reads `haproxy -v` in the database proxy.
+
+## 3.2.0 (2026-12-31, work item 6103)
+
+Logto 1.45.0 → 1.47.0 for the security fixes (critical GHSA-gfg4-7mg4-wpm2 Apple connector account takeover; MFA bypasses, SAML audience bypass, Management API SQL injection, several unauthenticated DoS). Image entrypoint/user unchanged; Node 22 → 26. Alterations run at boot under the existing db-helper lock (`schema-current` proves none left). No value changes; upgrades in place from 3.1.1. Post-upgrade admin reviews (README "Upgrading from 3.1.1"): OAuth 2.0 / Azure AD Disable Email Sync, enterprise SSO email domains, SAML array claims, oversize imported password digests. 1.47 no longer hoists `pg` to `/etc/logto/node_modules`; the db-helper falls back to pnpm's hidden hoist (`node_modules/.pnpm/node_modules/pg`) and now exits on `MODULE_NOT_FOUND` instead of retrying until the boot deadline. Logto 1.46+ alterations build indexes `concurrently` outside a transaction; a database member restarting in the same upgrade (pgha 4.0.0 → 4.0.2 from 3.0.0/3.1.0) can cut a build, leaving an INVALID index and the alteration unrecorded, after which every deploy fails with `relation ... already exists` (seen in CI and reproduced live). The boot reconciles before and after `alteration deploy` (retrying, at most 8 times): it drops INVALID indexes in `public` under the boot lock; a failed deploy whose error names an existing index (`relation X already exists`) drops X so the alteration rebuilds it (upstream's own advice); one naming a missing index (`index X does not exist`, a drop that finished) gets a placeholder X for the drop. Anything else still fails the boot. Alteration state in `systems` is never edited. E2E: `runs-logto-1-47` (`since: 3.2.0`).

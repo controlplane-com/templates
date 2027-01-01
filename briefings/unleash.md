@@ -56,3 +56,7 @@
 ## 3.1.1 (2026-12-30, work item 6103)
 
 Dependency-only patch from 3.1.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 3.1.1`) reads `haproxy -v` in the database proxy.
+
+## 3.2.0 (2026-12-31, work item 6103)
+
+Unleash 8.0.3 → 8.4.0 for the security fixes (critical GHSA-8x9f-5p9p-qw3g admin email-preview XSS; integration takeover by Project Owners, segment privilege escalation, prototype pollution, several authenticated DoS). Image entrypoint/user unchanged; Node 22 → 24. Migrations run at start and are one-way. From 8.3 new API tokens are stored hashed (`v2_`, shown once); legacy and `INIT_*_API_TOKENS`-seeded tokens keep working. No value changes; upgrades in place from 3.1.1. E2E: `runs-unleash-8-4` and `seeded-token-works` (fresh install, seeded backend token 200 vs wrong token 401), both `since: 3.2.0`; the 3.2.0 baseline now sets `apiTokens.secretName`.

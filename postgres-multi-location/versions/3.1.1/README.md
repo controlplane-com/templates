@@ -68,6 +68,10 @@ With N locations you survive `floor((N-1)/2)` losses, so an even count buys noth
 count below it. Two locations cannot form a symmetric quorum, which is why that topology is a warm
 standby rather than an automatic-failover cluster.
 
+## Upgrading from 3.1.0
+
+3.1.1 changes how the members start after a restart of the whole cluster, such as an upgrade. A member with existing data that finds no leader first compares its newest timeline and WAL position with the other members' through etcd. The member with the newest data starts first and becomes the primary, and the others join it. Before, the first member to start could become primary with older data; a member holding newer data then stopped replicating for good. When a leader is already running, or a location does not answer within 30 s, the members start as before. The upgrade restarts every member, so stop writes before you start.
+
 ## Upgrading from 3.0.3
 
 3.1.0 moves the logical backup image to `postgres-backup:17.3.0`, which checks each dump and writes a manifest next to it, and adds a suspended restore job, `{release}-pg-restore`, when logical backups are on. PostgreSQL, Patroni and your data are unchanged, and the members are not restarted unless you change their values.
@@ -821,6 +825,7 @@ this is never needed — losing one location is an automatic failover.
 - **Switching `backup.mode` to or from `wal-g` restarts Postgres**, because it changes `archive_mode`. Plan it like any other restart.
 - **A `helm upgrade` interrupts writes in EVERY location for about two minutes.** Members do not restart one at a time: the chart asks for that (`rolloutOptions.maxUnavailableReplicas`) but the platform does not retain the field, so nothing limits the rollout and all members go down together, even on an upgrade that changes nothing. Treat any upgrade as a planned write outage.
 - **A `helm upgrade` can lose acknowledged writes. Stop writes before you start and keep them stopped until the cluster is healthy.** All members restart together, so the leader has no caught-up replica to hand over to. A member that is still up can keep acknowledging writes after the others have stopped, and the member promoted next may not have them (replication is asynchronous). Writes acknowledged while the upgrade rolls are then gone; the old primary rewinds and rejoins as a replica.
+- **After every member restarts at once, the member with the newest data becomes the primary.** Members that find no leader wait up to 30 s to compare their data through etcd, and the others then wait up to 45 s for that member to take the leader lock. A member that finds a running leader starts at once.
 - **A restart of the etcd tier costs about 20 seconds of writes.** `failsafe_mode` is enabled, which lets the primary keep serving while the DCS is unreachable, but it requires the primary to reach *every* member's REST API, and once replica readiness flips that precondition is lost and the primary demotes. The cluster recovers automatically.
 - **Enabling `wal-g` on a running cluster can take ~10 minutes to settle in one location**, during which that location may still run the previous spec (the leader can briefly hold `archive_mode: off` while wal-g is considered enabled, so nothing is archived). Verify `archive_mode` is on in every location before relying on the archive.
 - **Never suspend a location.** Suspending and resuming one permanently withdraws its endpoints from the other locations' service discovery while every status surface still reads healthy. To remove a location, remove it from `global.locations` **and** from the GVC.

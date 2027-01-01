@@ -32,8 +32,8 @@ steps:
           semverCompare(context.fromVersion, '1.4.0') < 0
         textExpression: >-
           'Version 1.4.0 moved the database credentials out of the values and into the secret below. ' +
-          'Before you upgrade, read the credentials the database already uses, because the upgrade removes them ' +
-          'from the secret that holds them: `cpln secret reveal ' + context.releaseName + '-mongo-config -o yaml` ' +
+          'Before you upgrade, read the credentials the database already uses, because the upgrade deletes ' +
+          'the secret that holds them: `cpln secret reveal ' + context.releaseName + '-mongo-config -o yaml` ' +
           '(keys `username` and `password`). Create the secret below with those same values, and set `database` ' +
           'to the database your applications use (the old default was `test`): MongoDB keeps the user stored ' +
           'on its volume. Earlier versions shipped the published default user `username` with the password ' +
@@ -42,8 +42,7 @@ steps:
           '[Upgrading from earlier versions](/template-catalog/templates/mongodb#upgrading-from-earlier-versions).'
         text: >-
           Version 1.4.0 moved the database credentials out of the values and into the secret below. Before
-          you upgrade, read the credentials the database already uses, because the upgrade removes them from
-          the secret that holds them: `cpln secret reveal RELEASE_NAME-mongo-config -o yaml` (keys `username`
+          you upgrade, read the credentials the database already uses, because the upgrade deletes the secret that holds them: `cpln secret reveal RELEASE_NAME-mongo-config -o yaml` (keys `username`
           and `password`). Create the secret below with those same values, and set `database` to the database
           your applications use (the old default was `test`): MongoDB keeps the user stored on its volume.
           Earlier versions shipped the published default user `username` with the password `password`, shared
@@ -164,13 +163,29 @@ steps:
       - rule: >-
           oldSelf == null || imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) == imageMajor(oldSelf.image) ||
-          imageMajor(self.image) == imageMajor(oldSelf.image) + 1
+          imageMajor(self.image) == imageMajor(oldSelf.image) + 1 ||
+          (imageMajor(oldSelf.image) == 9 && self.image.matches(':8\\.3\\.'))
         severity: warning
         paths: [image]
         message: >-
           MongoDB upgrades one major version at a time and does not start a newer data directory on an
           older major. Move up one major per upgrade, each after setFeatureCompatibilityVersion, or migrate
           with mongodump and mongorestore.
+      - rule: >-
+          oldSelf == null || !oldSelf.image.matches(':8\\.[0-2]\\.') || imageMajor(self.image) != 9
+        severity: warning
+        paths: [image]
+        message: >-
+          The installed release runs MongoDB 8.2 or earlier, and MongoDB 9.0 does not start on its data.
+          Set the image to mongo:8.3.18 for this upgrade, raise the feature compatibility version to 8.3,
+          then upgrade again with the 9.0 image.
+      - rule: >-
+          oldSelf == null || imageMajor(oldSelf.image) != 9 || !self.image.matches(':8\\.3\\.')
+        severity: info
+        paths: [image]
+        message: >-
+          MongoDB 8.3 starts on data that ran MongoDB 9.0 only while the feature compatibility version is
+          still 8.3.
       - rule: >-
           oldSelf == null || imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) != imageMajor(oldSelf.image) + 1
@@ -390,7 +405,7 @@ steps:
               self.backup.retention.keepDaily >= 1 && self.backup.retention.keepWeekly >= 0 &&
               self.backup.retention.maxAgeHours >= 1
             mirrors: mongo.validateVolumeBackup
-            paths: [backup.volume.capacity, backup.retention.keepDaily, backup.retention.keepWeekly, backup.retention.maxAgeHours]
+            paths: [backup.volume.capacity, backup.volume.keepOnUninstall, backup.retention.keepDaily, backup.retention.keepWeekly, backup.retention.maxAgeHours]
             message: >-
               The dump volume must be at least 10 GiB, and the retention must keep at least 1 daily backup,
               0 or more weekly backups, and allow at least 1 hour of age.

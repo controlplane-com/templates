@@ -50,13 +50,13 @@ This version moves MongoDB from 8.3.18 to 9.0.9. **MongoDB 9.0 starts only on da
      mongosh --quiet -u USERNAME -p 'PASSWORD' --authenticationDatabase admin \
      --eval 'db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version'
    ```
-3. If it is `8.2`, raise it to `8.3` while the release still runs 1.6.x. After this, 1.5.0 no longer starts on the data.
+3. If it is `8.2`, raise it to `8.3` while the database still runs MongoDB 8.3. After this, 1.5.0 no longer starts on the data.
    ```bash
    cpln workload exec RELEASE_NAME-mongo --gvc GVC_NAME --container mongo -- \
      mongosh --quiet -u USERNAME -p 'PASSWORD' --authenticationDatabase admin \
      --eval 'db.adminCommand({setFeatureCompatibilityVersion: "8.3", confirm: true})'
    ```
-4. Remove `image` and `backup.image` from your values if you set them, then upgrade the release to this version. The replica restarts on 9.0.9 with the same data and the FCV stays at `8.3`. While it does, upgrading the release back to 1.6.x returns it to 8.3.18.
+4. Remove `image` and `backup.image` from your values if you set them, then upgrade the release to this version. The replica restarts on 9.0.9 with the same data and the FCV stays at `8.3`. As long as the FCV is `8.3`, upgrading the release back to 1.6.x returns it to 8.3.18.
 5. Once your applications work on 9.0, raise the FCV to `9.0` with the command of step 3 and `"9.0"`. After this, 1.6.x no longer starts on the data.
 
 **A release on 1.5.0 or earlier (MongoDB 8.2.3)** takes the same path with one more step: upgrade to this version with `--set image=mongo:8.3.18`, do steps 2 and 3, then upgrade again without the image. Releases on 1.1.x or older first need a new release (see [Important Notes](#important-notes)).

@@ -35,7 +35,7 @@ evolving schema where a single instance is enough.
 
 ## What 2.0.0 changed (work item 6113)
 
-- **MongoDB 8.3.18 → 9.0.9.** 9.0 starts only on FCV 8.3 (or 8.0) data. A release installed on 1.6.x is at
+- **MongoDB 8.3.18 → 9.0.9.** 9.0 starts only on FCV 8.3 data. A release installed on 1.6.x is at
   8.3; one upgraded from 1.5.0 or earlier is at 8.2 until the user raises it. Major version because of this
   manual step.
 - **Boot guard.** On FCV 8.2 data `mongod` exits 62 before changing anything. The boot wrapper then writes

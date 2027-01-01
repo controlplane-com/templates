@@ -1,4 +1,4 @@
-image: mongo:9.0.9 # MongoDB 9.0 starts only on data at feature compatibility version (FCV) 8.3 or 8.0; see "Upgrading from 1.6.x" in the README
+image: mongo:9.0.9 # MongoDB 9.0 starts only on data at feature compatibility version (FCV) 8.3; see "Upgrading from 1.6.x" in the README
 
 resources:
   minCpu: 200m

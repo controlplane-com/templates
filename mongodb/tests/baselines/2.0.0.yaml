@@ -28,7 +28,7 @@ values:
 # 9.0.9 and the FCV stays 8.3. 1.5.0 runs MongoDB 8.2.3 at FCV 8.2, which 9.0 does not start on: the
 # plain upgrade must be held by the boot guard with the data untouched, and the same upgrade with the
 # 8.3 image the guard names must start on that data (the README path; the later FCV raise and the second
-# upgrade are in the test report). 1.0.0 is the version almost every customer runs. 1.3.2 (MongoDB 8.2.3,
+# upgrade are in the test report). 1.0.0 is the oldest version, from before the 1.2.0 rename. 1.3.2 (MongoDB 8.2.3,
 # plaintext credentials) is not listed: its move to the credentials secret is covered by the 1.6.1
 # baseline, and its server needs the same 8.3 step as 1.5.0.
 upgradeFrom:

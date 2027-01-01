@@ -97,10 +97,18 @@ while kill -0 "$pid" 2>/dev/null; do code=0; wait "$pid" || code=$?; done
 if [ "$code" -ne 62 ]; then exit "$code"; fi
 {
   echo "[mongo-guard] REFUSING TO START: the data on this volume is at a feature compatibility version (FCV) that ${CPLN_IMAGE:-this MongoDB image} does not accept (mongod exited 62)."
-  echo "[mongo-guard] MongoDB 9.0 starts only on data at FCV 8.3 or 8.0. mongod stopped before changing anything. Your data is intact."
-  echo "[mongo-guard] FIX: run your upgrade again with a MongoDB 8.3 image, which starts on this data:"
-  echo "[mongo-guard]   cpln helm upgrade {{ .Release.Name }} <chart> --gvc {{ .Values.global.cpln.gvc }} -f <your values> --set image=mongo:8.3.18"
-  echo "[mongo-guard] Then raise the FCV to 8.3 and upgrade once more without the image (README, \"Upgrading from 1.6.x\")."
+  case "${CPLN_IMAGE##*:}" in
+    9.*)
+      echo "[mongo-guard] MongoDB 9.0 starts only on data at FCV 8.3. mongod stopped before changing anything. Your data is intact."
+      echo "[mongo-guard] FIX: run your upgrade again with a MongoDB 8.3 image, which starts on this data:"
+      echo "[mongo-guard]   cpln helm upgrade {{ .Release.Name }} <chart> --gvc {{ .Values.global.cpln.gvc }} -f <your values> --set image=mongo:8.3.18"
+      echo "[mongo-guard] Then raise the FCV to 8.3 and upgrade once more without the image (README, \"Upgrading from 1.6.x\")."
+      ;;
+    *)
+      echo "[mongo-guard] mongod stopped before changing anything. Your data is intact."
+      echo "[mongo-guard] FIX: run your upgrade again with the image this data last ran on (--set image=...). Data whose FCV was raised to a newer release series does not start on an older one."
+      ;;
+  esac
 } > "$G"
 # Hold and repeat the message. Exiting instead would not bring the fix sooner: the
 # platform replaces a replica that never became ready only when its startup window
@@ -235,7 +243,7 @@ app.cpln.io/name: {{ .Release.Name }}
 app.cpln.io/instance: {{ .Release.Name }}
 {{- end }}
 
-{{/* Validation — runs from every resource template, so a bad value fails before anything is applied. */}}
+{{/* Validation — included from identity.yaml, so a bad value fails the render before anything is applied. */}}
 {{- define "mongo.validate" -}}
 {{- if or (hasKey .Values.config "username") (hasKey .Values.config "password") -}}
 {{- fail "mongodb: config.username and config.password were REMOVED — they are now a `dictionary` secret you create, named by config.credentialsSecretName, holding the keys `username`, `password` and `database`. Delete them from your values. See Prerequisites in the README." -}}

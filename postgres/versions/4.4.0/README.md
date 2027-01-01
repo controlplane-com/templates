@@ -613,7 +613,7 @@ Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
 |---|---|
 | `RESTORE_DUMP` | The backup to restore, by file name (`postgres-2027-01-31T02-00-00Z.sql.gz`). **Required with `aws` and `minio`**, where the backup credential cannot list the bucket; with `gcp` and `volume` the default is the newest verified backup. |
 | `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-postgres` on a dump volume set this release mounts, or with `gcp` another `prefix` in the same bucket. With `aws` and `minio` the backup credential reads only its own prefix. |
-| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by a version without verified backups). It must still be a complete dump. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true`, together with `RESTORE_DUMP`, restores a backup that has no manifest (taken by a version without verified backups). It must still be a complete dump. The job never picks a backup without a manifest by itself. |
 | `RESTORE_ALLOW_NONEMPTY` | `true` replays over a database that holds tables. Existing tables are not rolled back; expect errors. |
 
 **Restore another release's volume backups into a new release** (after an uninstall, or to move to a

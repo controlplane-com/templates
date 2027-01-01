@@ -2,7 +2,7 @@
 
 ## What it is
 - Runs **Redis (default) or Valkey** — one `engine` knob, chosen at install. Valkey is the BSD-3-Clause (permissive: use, modify, redistribute, no strings) fork of Redis 7.2 stewarded by the Linux Foundation; no paid edition exists, so nothing in it is feature-gated.
-- Master-replica Redis with a Redis Sentinel quorum in front: automatic leader election, automatic failover, and Sentinel-based master discovery for clients. Optional persistence, metrics exporter, scheduled S3/GCS backups, and public TCP exposure.
+- Master-replica Redis with a Redis Sentinel quorum in front: automatic leader election, automatic failover, and Sentinel-based master discovery for clients. Optional persistence, metrics exporter, scheduled verified backups to S3, GCS or a shared volume set with a restore job (4.1.0), and public TCP exposure.
 - **`mode: dev` (3.8.0)** is the other shape: one Redis node booting as a plain master, no Sentinel tier at all. It replaced the `redis-standalone` template (work item 5256), which was deleted in the same PR with no migration path: it was days old and had no users.
 - License: the shipped Redis 8 image (`redis:8.12.2` from 4.0.2) is tri-licensed **RSALv2 / SSPLv1 / AGPLv3** — Redis 8 added the AGPLv3 option, which is why 3.5.0 moved the default off 7.4 (dual RSALv2/SSPL, neither OSI-approved). Free to self-host either way; no registration, no paid edition.
 - Doubles as catalog infrastructure: seven other templates take this chart as a dependency, so a change here has blast radius beyond its own installs (see the dependent-pin note below).
@@ -21,8 +21,10 @@
 | `{release}-redis-config` / `{release}-sentinel-config` (opaque, `encoding: plain`) | file-mounted `redis.conf` / `sentinel.conf` |
 | `{release}-redis-auth-password` / `{release}-sentinel-auth-password` (dictionary) | only when inline `auth.password.enabled` |
 | `{release}-redis-vs` / `{release}-sentinel-vs` volumesets | opt-in; AOF+RDB data at `redis.dataDir`, sentinel `CONFIG REWRITE` state at `/etc/sentinel` |
-| `{release}-redis-identity` / `-sentinel-identity` + matching policies | `reveal` on exactly the config + both tiers' password secrets; the redis identity also carries the backup cloud binding |
-| `{release}-redis-backup` (cron) + `-backup-config` secret + `-backup-policy` | opt-in scheduled RDB dump to S3/GCS via `redis-backup:1.0.0` |
+| `{release}-redis-identity` / `-sentinel-identity` + matching policies | `reveal` on exactly the config + both tiers' password secrets; the redis identity is also the backup and restore jobs' identity and carries the Cloud Account binding when backups go to a bucket |
+| `{release}-redis-backup` (cron, optional) | scheduled RDB dump + manifest to S3, GCS or the dump volume set via `redis-backup:8.12.0`; no secret or policy of its own from 4.1.0 |
+| `{release}-redis-restore` (cron, suspended, with backups) | started on demand with `cpln workload cron start`; finds the master through Sentinel (production) or uses the single node (dev) |
+| `{release}-redis-dumps` volumeset (shared, `backup.provider: volume`) | kept on uninstall by default |
 | `kind: domain` ×2 + `{release}-redis-dashboard` | opt-in: public TCP exposure (one port per replica) and a `GrafanaDashboard` CRD |
 
 - Both workloads carry `cpln/publishNotReadyAddresses: "true"` and `rolloutOptions.scalingPolicy: Parallel`. **3.9.1** also declares `rolloutOptions.minReadySeconds: 0` and `terminationGracePeriodSeconds: 90`, which the API backfills (drift-diff on a template bundling 3.9.0). Its policies build `targetLinks` de-duplicated and sorted (a shared Redis/Sentinel auth secret was listed twice), and volume sets declare `snapshots.createFinalSnapshot: true`. The tag is a no-op (the platform refuses inbound connections to a NotReady replica with or without it; measured on tidb 2026-10-02) and is kept only because removing it gains nothing. A cold parallel boot forms because replicas dial OUT to the master, which is ready once it answers PING (confirmed on every 3.9.0 install, 2026-10-19). Never make the sentinel readiness probe depend on peers or quorum: NotReady sentinels cannot reach each other and would deadlock.
@@ -37,6 +39,7 @@
 | `redis.image` / `sentinel.image` | `redis:8.12.2` (both) | exact patch from 4.0.2 (floating `redis:8` through 4.0.1); `redis:7.4` still renders if you must pin back |
 | `redis.replicas` / `sentinel.replicas` | `3` / `3` | sentinel must be odd; `1`+`1` proven. Both ignored in `mode: dev` (always 1 Redis node) |
 | `redis.resources.*` / `sentinel.resources.*` | `maxCpu: 200m` `minCpu: 80m` · `maxMemory: 256Mi` `minMemory: 128Mi` | **renamed in 3.6.0**: the limit is `maxCpu`/`maxMemory`. A values file still carrying bare `cpu`/`memory` is refused at render with a named `fail` |
+| `redis.capacityAI` | `false` | **4.1.0.** Redis workload only (Sentinel and the cron jobs stay off); `true` also lifts the 4:1 limit of the stateful workload |
 | `redis.auth.password.{enabled,value}` | `false` / `change-me-redis-password` | template-created secret; sentinel side is `change-me-sentinel-password` |
 | `redis.auth.fromSecret.{enabled,name,passwordKey}` | `false` / `example-redis-auth-password` / `password` | user-supplied dictionary secret; only one auth method may be enabled per tier |
 | `suspend` | `false` | **3.9.0.** One switch: `defaultOptions.suspend` on Redis, Sentinel (production) and the backup cron. Volume sets and secrets kept |
@@ -47,9 +50,12 @@
 | `sentinel.quorumAutoCalculation` / `quorumOverride` | `true` / `null` | override only with auto-calculation off |
 | `*.firewall.internal_inboundAllowType` | `same-gvc` | `same-org` / `workload-list` (+ `inboundAllowWorkload`) both proven |
 | `*.publicAccess.enabled` / `.address` | `false` / `redis-test.example-cpln.com`, `redis-sentinel-test.example-cpln.com` | **4.0.0:** each public tier needs its own auth (`redis.validatePublicAccess`); render-verified only — see notes |
-| `backup.enabled` / `.schedule` / `.provider` | `false` / `"0 2 * * *"` / `aws` | AWS and GCS both verified end to end against real buckets |
+| `backup.enabled` / `.schedule` / `.provider` | `false` / `"0 2 * * *"` / `aws` | `aws`, `gcp` or `volume` (4.1.0) |
+| `backup.volume.*` | `capacity: 10`, `keepOnUninstall: true`, `existingVolumeset: ""` | `existingVolumeset` mounts another release's dumps |
+| `backup.retention.*` | `keepDaily: 7`, `keepWeekly: 4`, `maxAgeHours: 36` | volume provider only; buckets use lifecycle rules |
+| `backup.restore.resources` | `cpu: 200m` `memory: 512Mi` | the restore job holds the whole dataset in memory; raise it before a restore |
 | `backup.aws.*` / `backup.gcp.*` | `my-backup-bucket`, `us-east-1`, `my-backup-cloudaccount`, `my-backup-policy`, `redis/backups` | keyless via cloud account; every field render-validated with a named `fail` |
-| `backup.image` / `backup.resources` | `…/backup-images/redis-backup:1.0.0` / `cpu: 100m` `memory: 128Mi` | version-agnostic; produced a valid `redis-ver8.10.0` RDB |
+| `backup.image` / `backup.resources` | `…/backup-images/redis-backup:8.12.0` / `cpu: 100m` `memory: 128Mi` | built on `redis:8.12.2` with `valkey-server` 8.1.13; restores into Redis 8.12 and Valkey 8.1 |
 | `grafana.dashboard.enabled` / `folder` / `datasource` | `false` / `Redis` / `metrics` | K8s + Grafana Operator only; not a cpln kind |
 
 Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's example name is `my-redis-secret`, one secret per tier):
@@ -156,3 +162,36 @@ Image-only patch from 4.0.0: backup image `redis-backup 1.0.1`, rebuilt on curre
 - **Valkey 8.1.9 → 8.1.13** (`valkeyImage`; newest 8.1.x GA, 2026-12-09). 8.1.10-8.1.13 are security and bug-fix releases, no breaking change in the notes; 8.1.13 fixes Sentinel hello-message password disclosure and config injection (CVE-2026-125944/125945) and announces the dual-channel RDB channel at `replica-announce-ip` (valkey#2846, the stale-replica symptom behind the `dual-channel-replication-enabled` warning below; the warning stays, untested). `sanitize-dump-payload` became a no-op (the chart never sets it). Image contents identical for what the chart uses (trixie, bash 5.2.37, perl, timeout, redis-* symlinks, uid 999). Default render byte-identical.
 - E2E: variant `valkey` (`engine: valkey`) with check `valkey-pinned` (every node and the Sentinel report `valkey_version` 8.1.13, every node holds the starting key); `server-version-pinned` scoped off it.
 
+## 4.1.0 (work item 6113)
+
+- **Volume backups + restore job + Capacity AI**, same design as postgres/mysql/mongodb: `backup.provider: volume`
+  writes to the shared volume set `{release}-redis-dumps` (folder `{release}-redis`), retention runs in the
+  backup job, the jobs' outbound firewall is closed on `volume`, and render refuses bad capacity, retention or
+  `redis.capacityAI`. Default render is byte-identical to 4.0.2 apart from the chart-version tags.
+- **Backup image `redis-backup:1.0.1` → `8.12.0`** (shared backup library): every backup is verified and gets a
+  manifest, on buckets too; same file names (`redis-<UTC stamp>.rdb.gz`), same bucket and prefix.
+- **Restore job `{release}-redis-restore`** (suspended cron, `backup.restore.resources`). It loads the dump
+  into a temporary server inside the job and copies every key (with its expiry) and the function libraries to
+  the master with DUMP/RESTORE; the release stays up and replicas get the keys by replication. Production:
+  `REDIS_SENTINEL_HOST` = the Sentinel service address, master name `mymaster`; dev: `REDIS_HOST` only.
+- **Restore limits:** empty server only unless `RESTORE_ALLOW_NONEMPTY=true` (same-named keys replaced, others
+  kept); refuses a replica target and a Redis Cluster node; target must read Redis 8.12's format (a release
+  on `redis:7.4` is refused with a message; a Redis 8.12 dump is refused by a Valkey target; a Valkey dump
+  restores into Redis 8.12 and Valkey 8.1); search indexes, configuration, ACL users and passwords are not
+  copied; dumps from `redis-backup:1.0.x` (no manifest) restore only with `RESTORE_DUMP` +
+  `RESTORE_ALLOW_UNVERIFIED=true`; the job needs memory for the whole dataset (default 512Mi).
+- **Removed on upgrade:** secret `{release}-redis-backup-config` (bucket and region are plain env values now)
+  and policy `{release}-redis-backup-policy` (`{release}-redis-policy` already grants the redis identity
+  `reveal` on the Redis and Sentinel password secrets, so the jobs need no new grant).
+- **Still true:** the backup job, and now the restore job, cannot run while Redis public access is on (they dial
+  6379; Redis then listens on 6380+). The restore job also cannot run with Sentinel public access on (26380+).
+  The wizard warns on the first and informs on the second.
+- **Firewall:** with `workload-list`, `-redis-backup` and `-redis-restore` go in the Redis list and `-redis-restore`
+  in the Sentinel list; the chart adds neither.
+- **Values file that pins `backup.image`** to `1.0.x` keeps the old image: backups still run, the restore job
+  and the volume provider do not (wizard info / warning).
+- **The kept dump volume set blocks a same-name reinstall** unless `backup.volume.existingVolumeset` names it,
+  and it is billed until deleted.
+- E2E: baseline `4.1.0` (`upgradeFrom` 4.0.2, 4.0.1, 3.4.1, 3.0.2 knownIssue), variant `volume` (volume
+  backups, `redis.capacityAI: true` at `minCpu: 25m`, `keepOnUninstall: false`). Running the jobs is a live
+  test row: the harness cannot start a cron.

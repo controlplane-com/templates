@@ -491,7 +491,31 @@ steps:
             label: Redis resources
             required: true
             description: Per node.
-            maxRatio: 4
+          - path: redis.capacityAI
+            type: boolean
+            label: Capacity AI
+            description: >-
+              Sizes each Redis node from its usage, between the minimum and the maximum above. Turning it on
+              or off restarts the Redis nodes.
+        rules:
+          - rule: self.redis.capacityAI == true || self.redis.capacityAI == false
+            mirrors: redis.validateCapacityAI
+            paths: [redis.capacityAI]
+            message: Capacity AI must be on or off.
+          - rule: >-
+              self.redis.capacityAI == true ||
+              cpuMillicores(self.redis.resources.maxCpu) <= 4 * cpuMillicores(self.redis.resources.minCpu)
+            paths: [redis.resources]
+            message: >-
+              With Capacity AI off, the maximum CPU of Redis can be at most 4 times the minimum. Raise the
+              minimum, lower the maximum, or turn Capacity AI on.
+          - rule: >-
+              self.redis.capacityAI == true ||
+              memoryBytes(self.redis.resources.maxMemory) <= 4 * memoryBytes(self.redis.resources.minMemory)
+            paths: [redis.resources]
+            message: >-
+              With Capacity AI off, the maximum memory of Redis can be at most 4 times the minimum. Raise the
+              minimum, lower the maximum, or turn Capacity AI on.
       - id: redis-volume
         title: Persistent volume for Redis
         toggle: redis.persistence.enabled
@@ -1021,6 +1045,18 @@ steps:
         message: >-
           The chart does not add its own workloads to the list. In production mode add the Redis and Sentinel
           workloads; in both modes, with backups, add the backup workload, or it cannot reach Redis.
+      - when: self.redis.firewall.internal_inboundAllowType == 'workload-list' && context.gvc != null && self.backup.enabled
+        rule: >-
+          ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-redis-restore') in self.redis.firewall.inboundAllowWorkload
+        severity: info
+        paths: [redis.firewall.inboundAllowWorkload]
+        messageExpression: >-
+          'The restore job connects to Redis like any other workload. Add //gvc/' + context.gvc +
+          '/workload/' + context.releaseName + '-redis-restore before you run a restore.'
+        message: The restore job connects to Redis like any other workload; add it before you run a restore.
+        fix:
+          path: redis.firewall.inboundAllowWorkload
+          items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-redis-restore']"
       - when: self.mode != 'dev' && self.sentinel.firewall.internal_inboundAllowType == 'workload-list' && context.gvc != null
         rule: >-
           ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-sentinel') in self.sentinel.firewall.inboundAllowWorkload &&
@@ -1039,6 +1075,20 @@ steps:
         message: >-
           The chart does not add its own workloads to the list. Add the Sentinel and Redis workloads, or they
           cannot reach Sentinel.
+      - when: >-
+          self.mode != 'dev' && self.sentinel.firewall.internal_inboundAllowType == 'workload-list' &&
+          context.gvc != null && self.backup.enabled
+        rule: >-
+          ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-redis-restore') in self.sentinel.firewall.inboundAllowWorkload
+        severity: info
+        paths: [sentinel.firewall.inboundAllowWorkload]
+        messageExpression: >-
+          'The restore job asks Sentinel for the master. Add //gvc/' + context.gvc + '/workload/' +
+          context.releaseName + '-redis-restore before you run a restore.'
+        message: The restore job asks Sentinel for the master; add it to the list before you run a restore.
+        fix:
+          path: sentinel.firewall.inboundAllowWorkload
+          items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-redis-restore']"
       - when: self.redis.publicAccess.enabled
         rule: >-
           context.gvcSpec == null || (has(context.gvcSpec.loadBalancer) &&
@@ -1193,24 +1243,45 @@ steps:
 
   - id: backup
     title: Backup and monitoring
-    description: Optional scheduled backups to object storage and an optional metrics exporter.
+    description: Optional scheduled backups to object storage or a volume set, with a restore job, and an optional metrics exporter.
     sections:
       - id: backup
         title: Scheduled backups
         toggle: backup.enabled
         description: >-
-          Each run uploads a gzipped RDB file (`redis-TIMESTAMP.rdb.gz`). A restore is manual: load the file
-          into a separate Redis server, then copy the data into this release with your own tooling.
+          Adds a cron workload that takes an RDB dump on a schedule, checks it and stores it as
+          `redis-TIMESTAMP.rdb.gz`, and a suspended restore job that copies a backup into this release when
+          you start it. A bucket destination needs the bucket and a Control Plane cloud account (for S3 also
+          the IAM policy) before you turn it on; a volume set needs nothing.
         docs: "#backup"
         fields:
+          - type: note
+            severity: info
+            when: >-
+              context.mode == 'upgrade' && context.fromVersion != null &&
+              semverCompare(context.fromVersion, '4.1.0') < 0 && oldSelf != null && oldSelf.backup.enabled == true
+            textExpression: >-
+              'This version moves the backup image to `redis-backup:8.12.0`: each backup is now verified and gets ' +
+              'a manifest next to it, in the same bucket and folder. It adds the suspended restore job `' +
+              context.releaseName + '-redis-restore`, which restores a backup taken before this version only ' +
+              'with `RESTORE_DUMP` and `RESTORE_ALLOW_UNVERIFIED=true`. The secret `' + context.releaseName +
+              '-redis-backup-config` and the policy `' + context.releaseName + '-redis-backup-policy` are removed; ' +
+              'no action is needed.'
+            text: >-
+              This version moves the backup image to `redis-backup:8.12.0`: each backup is now verified and
+              gets a manifest next to it, in the same bucket and folder. It adds a suspended restore job, which
+              restores a backup taken before this version only with `RESTORE_DUMP` and
+              `RESTORE_ALLOW_UNVERIFIED=true`. The backup configuration secret and the backup policy are
+              removed; no action is needed.
           - path: backup.provider
             type: enum
             label: Destination
-            widget: segmented
+            widget: cards
             required: true
             options:
               - { value: aws, label: AWS S3 }
               - { value: gcp, label: Google Cloud Storage }
+              - { value: volume, label: Volume set (no bucket), description: A shared volume set in this GVC. }
           - path: backup.schedule
             type: string
             format: cron
@@ -1227,6 +1298,105 @@ steps:
             label: Backup job resources
             required: true
             advanced: true
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+          - path: backup.restore.resources
+            type: resources
+            label: Restore job resources
+            required: true
+            advanced: true
+            description: >-
+              The restore job loads the whole dataset into its own memory before it copies it, so give it
+              at least the memory your data uses in Redis.
+            cpu: { min: 25m }
+            memory: { min: 32Mi }
+        rules:
+          - rule: >-
+              self.backup.provider != 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '8.12.0') >= 0
+            severity: warning
+            paths: [backup.image]
+            message: This backup image cannot write to a volume set. The volume set destination needs backup image 8.12.0 or later.
+          - rule: >-
+              self.backup.provider == 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '8.12.0') >= 0
+            severity: info
+            paths: [backup.image]
+            message: This backup image has no restore command, so the restore job cannot run. It needs backup image 8.12.0 or later.
+          - rule: >-
+              self.engine != 'redis' ||
+              !self.redis.image.split(':')[size(self.redis.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+(\\.[0-9]+)?$') ||
+              semverCompare(self.redis.image.split(':')[size(self.redis.image.split(':')) - 1].split('.')[0] + '.' +
+              self.redis.image.split(':')[size(self.redis.image.split(':')) - 1].split('.')[1] + '.0', '8.12.0') >= 0
+            severity: info
+            paths: [backup.enabled]
+            message: >-
+              The restore job refuses a server older than Redis 8.12, so with this Redis image the backups can
+              be taken but not restored into this release.
+      - title: Volume set
+        when: self.backup.enabled && self.backup.provider == 'volume'
+        description: >-
+          Dumps go to a shared volume set in this GVC, with no bucket, cloud account or credential. The
+          backup job deletes old backups itself after each backup. Deleting the GVC deletes the volume set
+          and every backup on it.
+        fields:
+          - path: backup.volume.capacity
+            type: integer
+            label: Dump volume size
+            unit: GiB
+            min: 10
+            required: true
+            when: self.backup.volume.existingVolumeset == ''
+            description: Room for every backup the retention keeps. Each backup run logs how full it is.
+          - path: backup.volume.keepOnUninstall
+            type: boolean
+            label: Keep the volume set on uninstall
+            when: self.backup.volume.existingVolumeset == ''
+            description: >-
+              The backups outlive the release. The volume set is billed until you delete it, and a new
+              install under the same release name must name it below.
+          - path: backup.volume.existingVolumeset
+            type: string
+            label: Existing dump volume set
+            placeholder: old-release-redis-dumps
+            description: >-
+              Mount this volume set instead of creating one: a volume set kept from an earlier release,
+              or another release's, to restore its backups here. The release never deletes it.
+          - path: backup.retention.keepDaily
+            type: integer
+            label: Daily backups to keep
+            min: 1
+            required: true
+            description: The newest backup of each of the last days that have one.
+          - path: backup.retention.keepWeekly
+            type: integer
+            label: Weekly backups to keep
+            min: 0
+            required: true
+            description: The newest backup of each of the last weeks that have one.
+          - path: backup.retention.maxAgeHours
+            type: integer
+            label: Newest backup no older than
+            unit: hours
+            min: 1
+            required: true
+            advanced: true
+            description: >-
+              A safety limit: the job deletes old backups only when its newest verified backup is newer
+              than this.
+        rules:
+          - rule: >-
+              (self.backup.volume.existingVolumeset != '' || (self.backup.volume.capacity >= 10 &&
+              (self.backup.volume.keepOnUninstall == true || self.backup.volume.keepOnUninstall == false))) &&
+              self.backup.retention.keepDaily >= 1 && self.backup.retention.keepWeekly >= 0 &&
+              self.backup.retention.maxAgeHours >= 1
+            mirrors: redis.validateVolumeBackup
+            paths: [backup.volume.capacity, backup.volume.keepOnUninstall, backup.retention.keepDaily, backup.retention.keepWeekly, backup.retention.maxAgeHours]
+            message: >-
+              The dump volume must be at least 10 GiB, and the retention must keep at least 1 daily backup,
+              0 or more weekly backups, and allow at least 1 hour of age.
       - title: AWS S3
         when: self.backup.enabled && self.backup.provider == 'aws'
         docs: "#aws-s3"
@@ -1372,17 +1542,24 @@ steps:
         paths: [backup.enabled]
         message: >-
           With public access on, Redis listens only on its public ports (6380 and up), but the backup job
-          connects on 6379, so every backup run fails. Turn off one of the two.
-      - rule: "!self.backup.enabled || self.backup.provider in ['aws', 'gcp']"
+          and the restore job connect on 6379, so every run fails. Turn off one of the two.
+      - when: self.backup.enabled && self.mode != 'dev'
+        rule: "!self.sentinel.publicAccess.enabled"
+        severity: info
+        paths: [backup.enabled]
+        message: >-
+          With Sentinel public access on, Sentinel listens only on its public ports (26380 and up), but the
+          restore job asks it for the master on 26379, so a restore cannot run. Backups still run.
+      - rule: "!self.backup.enabled || self.backup.provider in ['aws', 'gcp', 'volume']"
         mirrors: redis.validateBackupConfig
         paths: [backup.provider]
-        message: Backups need a destination, aws or gcp.
+        message: The backup destination must be AWS S3, Google Cloud Storage or a volume set.
       - rule: oldSelf == null || !oldSelf.backup.enabled || self.backup.provider == oldSelf.backup.provider
         severity: info
         paths: [backup.provider]
         message: >-
-          Switching the destination leaves the previous provider's cloud binding on the backup identity
-          until you edit the identity or reinstall.
+          Switching the destination away from a bucket leaves that provider's cloud binding on the Redis
+          identity until you edit the identity or reinstall.
 
   - id: advanced
     title: Advanced

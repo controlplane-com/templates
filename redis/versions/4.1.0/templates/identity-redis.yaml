@@ -1,4 +1,6 @@
 {{- include "redis.validateBackupConfig" . -}}
+{{- include "redis.validateVolumeBackup" . -}}
+{{- include "redis.validateCapacityAI" . -}}
 kind: identity
 name: {{ include "redis.identity.name" . }}
 description: Redis Identity

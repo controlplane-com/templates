@@ -12,35 +12,32 @@ spec:
       cpu: {{ .Values.backup.resources.cpu | quote }}
       memory: {{ .Values.backup.resources.memory | quote }}
       env:
-      {{- if eq .Values.backup.provider "aws" }}
-        - name: AWS_REGION
-          value: cpln://secret/{{ include "redis.secretBackup.name" . }}.aws-region
-        - name: BACKUP_PROVIDER
-          value: aws
-        - name: BACKUP_BUCKET
-          value: cpln://secret/{{ include "redis.secretBackup.name" . }}.backup-bucket
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.aws.prefix | quote }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "gcp" }}
-        - name: BACKUP_PROVIDER
-          value: gcp
-        - name: BACKUP_BUCKET
-          value: cpln://secret/{{ include "redis.secretBackup.name" . }}.backup-bucket
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.gcp.prefix | quote }}
-      {{- end }}
-        - name: REDIS_HOST
-          value: {{ include "redis.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-      {{- if and (hasKey .Values.redis "auth") (hasKey .Values.redis.auth "fromSecret") .Values.redis.auth.fromSecret.enabled }}
-        - name: REDIS_PASSWORD
-          value: cpln://secret/{{ .Values.redis.auth.fromSecret.name }}.{{ .Values.redis.auth.fromSecret.passwordKey }}
-      {{- else if and (hasKey .Values.redis "auth") (hasKey .Values.redis.auth "password") .Values.redis.auth.password.enabled }}
-        - name: REDIS_PASSWORD
-          value: cpln://secret/{{ include "redis.secretPassword.name" . }}.password
-      {{- end }}
+        {{- include "redis.backup.env" . | trim | nindent 8 }}
+        {{- if eq .Values.backup.provider "volume" }}
+        {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        {{- if not .Values.backup.volume.existingVolumeset }}
+        - name: BACKUP_VOLUME_CAPACITY_GIB
+          value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        {{- end }}
+        - name: RETENTION_DRY_RUN
+          value: "false"
+        - name: RETENTION_INLINE
+          value: "true"
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+        {{- end }}
       image: {{ .Values.backup.image }}
       inheritEnv: false
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "redis.dumps.mounted.name" . }}'
+      {{- end }}
   defaultOptions:
     autoscaling:
       maxConcurrency: 0
@@ -57,8 +54,12 @@ spec:
     external:
       inboundAllowCIDR: []
       inboundBlockedCIDR: []
+      {{- if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
+      {{- else }}
       outboundAllowCIDR:
         - 0.0.0.0/0
+      {{- end }}
       outboundAllowHostname: []
       outboundAllowPort: []
       outboundBlockedCIDR: []

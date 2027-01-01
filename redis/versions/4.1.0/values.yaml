@@ -23,7 +23,8 @@ engine: redis                     # redis | valkey
 valkeyImage: valkey/valkey:8.1.13
 
 # ─── Suspend ──────────────────────────────────────────────────────────────────
-# true stops every workload in the release: Redis, Sentinel and the backup job.
+# true stops every workload in the release: Redis, Sentinel and the backup job
+# (the restore job is always suspended and runs only when you start it).
 # Volume sets and secrets are kept; set back to false to start it again.
 suspend: false
 
@@ -34,6 +35,7 @@ redis:
     maxMemory: 256Mi
     minCpu: 80m
     minMemory: 128Mi
+  capacityAI: false # true: the platform sizes each Redis node from its usage, between the min and max above
   replicas: 3                     # ignored in dev mode (always 1)
   timeoutSeconds: 15
   multiZone: false
@@ -52,7 +54,7 @@ redis:
     enabled: false                # true requires redis.auth (fromSecret, or a password of your own); refused at render otherwise
     address: redis-test.example-cpln.com
   firewall:
-    internal_inboundAllowType: "same-gvc" # Options: same-org / same-gvc(Recommended) / workload-list
+    internal_inboundAllowType: "same-gvc" # Options: same-org / same-gvc(Recommended) / workload-list. With workload-list and backups on, list RELEASE_NAME-redis-backup and RELEASE_NAME-redis-restore too
     # external_inboundAllowCIDR: 203.0.113.0/24 # Your clients' addresses, comma-separated
     # # You can specify additional workloads with either same-gvc or workload-list:
     # inboundAllowWorkload:
@@ -197,14 +199,19 @@ sentinel:                         # production mode only; ignored in dev mode
 
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/redis-backup:1.0.1
+  image: ghcr.io/controlplane-com/backup-images/redis-backup:8.12.0 # for Redis 8.12 and Valkey 8.1; it restores into these, not into an older Redis
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
     cpu: 100m
     memory: 128Mi
 
-  provider: aws # Options: aws or gcp
+  restore: # the suspended restore job (RELEASE_NAME-redis-restore)
+    resources: # the job loads the whole dataset into memory, and writes the uncompressed dump to its disk first
+      cpu: 200m
+      memory: 512Mi
+
+  provider: aws # options: aws, gcp, volume
 
   aws:
     bucket: my-backup-bucket
@@ -217,6 +224,16 @@ backup:
     bucket: my-backup-bucket
     cloudAccountName: my-backup-cloudaccount
     prefix: redis/backups # folder name where your backups will be stored
+
+  volume: # a shared volume set in this GVC, instead of a bucket (provider: volume)
+    capacity: 10 # GiB (minimum is 10)
+    keepOnUninstall: true # keep the dump volume set, and the backups on it, when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one
+
+  retention: # provider volume only: the backup job deletes old backups after each backup
+    keepDaily: 7 # the newest backup of each of the last 7 days that have one
+    keepWeekly: 4 # the newest backup of each of the last 4 weeks that have one
+    maxAgeHours: 36 # safety limit: delete only when the newest verified backup is newer than this
 
 grafana:
   dashboard:

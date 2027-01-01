@@ -340,7 +340,7 @@ spec:
       maxScale: {{ include "redis.replicaCount" . }}
       scaleToZeroDelay: 300
       target: 100
-    capacityAI: false
+    capacityAI: {{ .Values.redis.capacityAI }}
     debug: false
     suspend: {{ .Values.suspend | default false }}
     timeoutSeconds: {{ .Values.redis.timeoutSeconds }}

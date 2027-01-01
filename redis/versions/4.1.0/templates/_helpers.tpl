@@ -93,17 +93,90 @@ Redis Backup Workload Name
 {{- end }}
 
 {{/*
-Redis Backup Secret Config Name
+Restore Workload Name
 */}}
-{{- define "redis.secretBackup.name" -}}
-{{- printf "%s-redis-backup-config" .Release.Name }}
+{{- define "redis.restore.name" -}}
+{{- printf "%s-redis-restore" .Release.Name }}
 {{- end }}
 
 {{/*
-Redis Backup Policy Name
+Dump volume set the chart creates for backup.provider volume
 */}}
-{{- define "redis.backupPolicy.name" -}}
-{{- printf "%s-redis-backup-policy" .Release.Name }}
+{{- define "redis.dumps.volume.name" -}}
+{{- printf "%s-redis-dumps" .Release.Name }}
+{{- end }}
+
+{{/*
+Dump volume set the backup and restore jobs mount: an existing one, or the chart's
+*/}}
+{{- define "redis.dumps.mounted.name" -}}
+{{- .Values.backup.volume.existingVolumeset | default (include "redis.dumps.volume.name" .) }}
+{{- end }}
+
+{{/*
+Environment the backup and the restore job share: the destination and the server.
+On a volume the dumps are in the folder named after the release's Redis workload.
+REDIS_HOST is the service address: any node for a backup, the single node in dev mode.
+*/}}
+{{- define "redis.backup.env" -}}
+{{- if eq .Values.backup.provider "aws" }}
+- name: AWS_REGION
+  value: {{ .Values.backup.aws.region | quote }}
+- name: BACKUP_PROVIDER
+  value: aws
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.aws.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.aws.prefix | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "gcp" }}
+- name: BACKUP_PROVIDER
+  value: gcp
+- name: BACKUP_BUCKET
+  value: {{ .Values.backup.gcp.bucket | quote }}
+- name: BACKUP_PREFIX
+  value: {{ .Values.backup.gcp.prefix | quote }}
+{{- end }}
+{{- if eq .Values.backup.provider "volume" }}
+- name: BACKUP_PROVIDER
+  value: volume
+- name: BACKUP_DIR
+  value: /backup
+- name: BACKUP_PREFIX
+  value: {{ include "redis.name" . }}
+{{- end }}
+- name: REDIS_HOST
+  value: {{ include "redis.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+{{- if and (hasKey .Values.redis "auth") (hasKey .Values.redis.auth "fromSecret") .Values.redis.auth.fromSecret.enabled }}
+- name: REDIS_PASSWORD
+  value: cpln://secret/{{ .Values.redis.auth.fromSecret.name }}.{{ .Values.redis.auth.fromSecret.passwordKey }}
+{{- else if and (hasKey .Values.redis "auth") (hasKey .Values.redis.auth "password") .Values.redis.auth.password.enabled }}
+- name: REDIS_PASSWORD
+  value: cpln://secret/{{ include "redis.secretPassword.name" . }}.password
+{{- end }}
+{{- end }}
+
+{{/*
+What the restore job needs besides redis.backup.env in production mode: it asks
+Sentinel for the master, because a restore must go to the master and the service
+address reaches any node.
+*/}}
+{{- define "redis.restore.sentinelEnv" -}}
+{{- if ne (include "redis.mode" .) "dev" }}
+- name: REDIS_MASTER_NAME
+  value: mymaster
+- name: REDIS_SENTINEL_HOST
+  value: {{ include "redis.sentinel.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
+{{- if and (hasKey .Values.sentinel "auth") (hasKey .Values.sentinel.auth "fromSecret") .Values.sentinel.auth.fromSecret.enabled }}
+- name: REDIS_SENTINEL_PASSWORD
+  value: cpln://secret/{{ .Values.sentinel.auth.fromSecret.name }}.{{ .Values.sentinel.auth.fromSecret.passwordKey }}
+{{- else if and (hasKey .Values.sentinel "auth") (hasKey .Values.sentinel.auth "password") .Values.sentinel.auth.password.enabled }}
+- name: REDIS_SENTINEL_PASSWORD
+  value: cpln://secret/{{ include "redis.sentinelSecretPassword.name" . }}.password
+{{- end }}
+- name: REDIS_SENTINEL_PORT
+  value: '26379'
+{{- end }}
 {{- end }}
 
 {{/*
@@ -145,14 +218,14 @@ Redis-Sentinel/Valkey-server hybrid is untested and unsupported.
 {{/* Validation */}}
 
 {{/*
-Validate backup configuration - when backup is enabled, backup.provider must be set to 'aws' or 'gcp'
+Validate backup configuration - when backup is enabled, backup.provider must be 'aws', 'gcp' or 'volume'
 */}}
 {{- define "redis.validateBackupConfig" -}}
 {{- include "redis.validateResourceKnobs" . -}}
 {{- if .Values.backup.enabled -}}
   {{- $provider := .Values.backup.provider -}}
-  {{- if not (or (eq $provider "aws") (eq $provider "gcp")) -}}
-    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws' or 'gcp'." -}}
+  {{- if not (has $provider (list "aws" "gcp" "volume")) -}}
+    {{- fail "Invalid backup configuration: backup.provider must be set to 'aws', 'gcp' or 'volume'." -}}
   {{- end -}}
   {{- if eq $provider "aws" -}}
     {{- if not .Values.backup.aws.bucket -}}
@@ -176,6 +249,46 @@ Validate backup configuration - when backup is enabled, backup.provider must be 
       {{- fail "All fields are required for GCP backup. Missing: backup.gcp.cloudAccountName" -}}
     {{- end -}}
   {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{- define "redis.isInteger" -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (and (kindIs "float64" .) (eq (float64 .) (floor .))) -}}true{{- end -}}
+{{- end }}
+
+{{/*
+backup.provider volume: the dump volume set and the retention the backup job applies to it.
+*/}}
+{{- define "redis.validateVolumeBackup" -}}
+{{- if and .Values.backup.enabled (eq .Values.backup.provider "volume") -}}
+  {{- $v := .Values.backup.volume -}}
+  {{- $r := .Values.backup.retention -}}
+  {{- if not $v.existingVolumeset -}}
+  {{- if not (and (include "redis.isInteger" $v.capacity) (ge (int $v.capacity) 10)) -}}
+    {{- fail "redis: backup.volume.capacity must be a whole number of GiB, at least 10." -}}
+  {{- end -}}
+  {{- if not (kindIs "bool" $v.keepOnUninstall) -}}
+    {{- fail "redis: backup.volume.keepOnUninstall must be true or false (unquoted)." -}}
+  {{- end -}}
+  {{- end -}}
+  {{- if not (and (include "redis.isInteger" $r.keepDaily) (ge (int $r.keepDaily) 1)) -}}
+    {{- fail "redis: backup.retention.keepDaily must be a whole number, at least 1." -}}
+  {{- end -}}
+  {{- if not (and (include "redis.isInteger" $r.keepWeekly) (ge (int $r.keepWeekly) 0)) -}}
+    {{- fail "redis: backup.retention.keepWeekly must be a whole number, 0 or more." -}}
+  {{- end -}}
+  {{- if not (and (include "redis.isInteger" $r.maxAgeHours) (ge (int $r.maxAgeHours) 1)) -}}
+    {{- fail "redis: backup.retention.maxAgeHours must be a whole number of hours, at least 1." -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+redis.capacityAI is a switch on the Redis workload.
+*/}}
+{{- define "redis.validateCapacityAI" -}}
+{{- if not (kindIs "bool" .Values.redis.capacityAI) -}}
+{{- fail "redis: redis.capacityAI must be true or false (unquoted)." -}}
 {{- end -}}
 {{- end }}
 

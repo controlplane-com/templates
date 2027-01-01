@@ -1,16 +1,18 @@
 ## Redis Sentinel
 
-Creates a Redis Sentinel cluster on Control Plane with automatic leader election, failover, and an optional backup configuration. With `mode: dev` it runs a single Redis node with no Sentinel instead, for development and testing.
+Creates a Redis Sentinel cluster on Control Plane with automatic leader election and failover, and optional scheduled backups to a bucket or a volume set with a job that restores them. With `mode: dev` it runs a single Redis node with no Sentinel instead, for development and testing.
 
 ### Architecture
 
 - **Stateful Redis workload** — one primary plus replicas, each on its own volume set; a single node in dev mode.
 - **Stateful Sentinel workload** *(production mode only)* — monitors the primary and promotes a replica on failure; clients discover the current primary through it.
 - **Secrets** — Redis and Sentinel configuration, plus password secrets created only for a password set in values.
-- **Identities and policies** — one identity for Redis, shared by the backup job (it also carries the backup cloud binding), and one for Sentinel in production mode; each policy grants `reveal` on only the secrets its tier needs.
+- **Identities and policies** — one identity for Redis, shared by the backup and restore jobs (it also carries the Cloud Account binding when backups go to a bucket), and one for Sentinel in production mode; each policy grants `reveal` on only the secrets its tier needs.
 - **Domains** *(optional)* — created when public access is enabled, for external TCP reach.
 - **Volume sets** *(optional)* — persistence for Redis, and for Sentinel in production mode.
-- **Backup cron workload** *(optional)* — a scheduled backup to S3 or GCS.
+- **Backup cron workload** (`RELEASE_NAME-redis-backup`, optional) — a scheduled, verified RDB dump to S3, GCS or a volume set.
+- **Restore cron workload** (`RELEASE_NAME-redis-restore`, with backups) — suspended; started on demand to restore a backup.
+- **Dump volume set** (`RELEASE_NAME-redis-dumps`, with `backup.provider: volume`) — a shared volume set holding the backups.
 - **Grafana dashboard** — shipped with the template.
 
 This template does not create a GVC.
@@ -39,7 +41,10 @@ Public access requires a password on every tier you expose (the chart refuses it
 - **Public access requires a password on each tier you expose.** `redis.publicAccess.enabled` without `redis.auth`, or `sentinel.publicAccess.enabled` without `sentinel.auth`, is refused at render, and so are the shipped `change-me-…` example passwords.
 - **Traffic on the public ports is not encrypted.** The password and the data cross the internet in plain text; allow only your clients' addresses in `external_inboundAllowCIDR`.
 - **The Redis 8 data modules are not loaded.** The image bundles JSON, Search, Time Series and Bloom, but the chart starts `redis-server` directly, so their commands (`JSON.SET`, `FT.SEARCH`, `TS.ADD`, `BF.ADD`) are refused as unknown.
-- **Switching `backup.provider` between `aws` and `gcp` keeps the previous provider's cloud access on the Redis identity.** Remove it by editing the identity or reinstalling the release.
+- **Switching `backup.provider` away from `aws` or `gcp` keeps that provider's cloud access on the Redis identity.** Remove it by editing the identity or reinstalling the release.
+- **The backup and restore jobs cannot run while Redis public access is on:** they connect on 6379, and Redis then listens only on 6380 and up. In production mode the restore job also asks Sentinel on 26379, so it cannot run while Sentinel public access is on either.
+- **Capacity AI (`redis.capacityAI: true`) restarts the Redis nodes when you turn it on or off**, like any change to the workload.
+- **The dump volume set of `backup.provider: volume` is kept on uninstall and keeps being billed** until you delete it (`backup.volume.keepOnUninstall`).
 
 ### Mode: production or dev
 
@@ -78,7 +83,7 @@ engine: redis                     # redis | valkey
 valkeyImage: valkey/valkey:8.1.13
 ```
 
-**Suspend** — stops every workload in the release (Redis, Sentinel and the backup job) without deleting anything:
+**Suspend** — stops every workload in the release (Redis, Sentinel and the backup job; the restore job runs only when you start it) without deleting anything:
 ```yaml
 suspend: false                    # true = stop all nodes; volume sets and secrets are kept
 ```
@@ -93,11 +98,14 @@ redis:
     minMemory: 128Mi
     maxCpu: 200m
     maxMemory: 256Mi
+  capacityAI: false # true: the platform sizes each Redis node from its usage, between the min and max above
 
 sentinel:
   replicas: 3
   quorumAutoCalculation: true  # calculates as (replicas/2)+1
 ```
+
+`redis.capacityAI: true` lets the platform size each Redis node between `redis.resources.minCpu` / `minMemory` and the maximums; the CPU minimum may then be more than 4 times below the maximum. It applies to the Redis workload only.
 
 **Authentication** — off by default; enable one method per tier. In production mode apply the same config under both `redis.auth` and `sentinel.auth`; dev mode uses `redis.auth` only and refuses `sentinel.auth`. Recommended — read the password from the secret created in [Prerequisites](#prerequisites):
 ```yaml
@@ -227,6 +235,8 @@ sentinel:
     internal_inboundAllowType: same-gvc
 ```
 
+With `workload-list` and backups on, add `//gvc/GVC_NAME/workload/RELEASE_NAME-redis-backup` and `//gvc/GVC_NAME/workload/RELEASE_NAME-redis-restore` to `redis.firewall.inboundAllowWorkload`, and in production mode add the restore workload to `sentinel.firewall.inboundAllowWorkload` too: the jobs connect like any other workload.
+
 ### Public Access (External TCP)
 
 Redis and Sentinel can be exposed over the internet via TCP using Control Plane's domain resource with per-replica port routing. Sentinel public access is production mode only; dev mode refuses it.
@@ -328,14 +338,69 @@ redis-cli -h $MASTER_HOST -p $MASTER_PORT SET my-key "value"
 
 ### Backing Up
 
-Set `backup.enabled` to `true`, configure your provider, and set your desired schedule. The backup image is compatible with all Redis versions.
+Set `backup.enabled` to `true`, choose where the backups go, and set your schedule:
+
+```yaml
+backup:
+  enabled: false
+  image: ghcr.io/controlplane-com/backup-images/redis-backup:8.12.0 # for Redis 8.12 and Valkey 8.1; it restores into these, not into an older Redis
+  schedule: "0 2 * * *"   # daily at 2am UTC
+
+  resources:
+    cpu: 100m
+    memory: 128Mi
+
+  restore: # the suspended restore job (RELEASE_NAME-redis-restore)
+    resources: # the job loads the whole dataset into memory, and writes the uncompressed dump to its disk first
+      cpu: 200m
+      memory: 512Mi
+
+  provider: aws # options: aws, gcp, volume
+
+  aws:
+    bucket: my-backup-bucket
+    region: us-east-1
+    cloudAccountName: my-backup-cloudaccount
+    policyName: my-backup-policy
+    prefix: redis/backups # folder name where your backups will be stored
+
+  gcp:
+    bucket: my-backup-bucket
+    cloudAccountName: my-backup-cloudaccount
+    prefix: redis/backups # folder name where your backups will be stored
+
+  volume: # a shared volume set in this GVC, instead of a bucket (provider: volume)
+    capacity: 10 # GiB (minimum is 10)
+    keepOnUninstall: true # keep the dump volume set, and the backups on it, when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one
+
+  retention: # provider volume only: the backup job deletes old backups after each backup
+    keepDaily: 7 # the newest backup of each of the last 7 days that have one
+    keepWeekly: 4 # the newest backup of each of the last 4 weeks that have one
+    maxAgeHours: 36 # safety limit: delete only when the newest verified backup is newer than this
+```
+
+Each backup is the server's RDB snapshot, gzip compressed (`redis-TIMESTAMP.rdb.gz`): every database with its keys and their expiry times, and the function libraries. It holds no configuration, users (ACL) or passwords. The job checks the dump while it writes it, and once the stored copy is verified it writes `BACKUP_FILE.rdb.gz.manifest.json` next to it. A dump without a manifest is a failed run, or was taken by a version before 4.1.0.
+
+A volume set needs nothing created first; a bucket needs the steps under AWS S3 or GCS.
+
+#### Volume set (no bucket)
+
+With `backup.provider: volume` the chart creates a shared volume set, `RELEASE_NAME-redis-dumps`, and the backup job writes each dump and its manifest to the folder `RELEASE_NAME-redis` on it. No cloud account, bucket or credential is involved, and the backup job has no outbound internet access.
 
 ```yaml
 backup:
   enabled: true
-  schedule: "0 2 * * *"  # daily at 2am UTC
-  provider: aws           # Options: aws or gcp
+  provider: volume
+  volume:
+    capacity: 10
 ```
+
+- **The backup job deletes old backups itself.** After each backup it keeps the newest verified backup of each of the last `backup.retention.keepDaily` days and `keepWeekly` weeks and deletes the rest. `maxAgeHours` is a safety limit: the job deletes nothing unless its newest verified backup is newer than that.
+- **Size it for the backups you keep.** With the defaults and a daily schedule that is up to 11 dumps; nothing is deleted until backups exist on `keepDaily` different days. For a volume set the chart created, each run logs `Volume usage: N MiB of N GiB` and warns from 80%. A full volume refuses the write, and the backup fails without leaving a partial dump. To grow an existing volume, run `cpln volumeset expand RELEASE_NAME-redis-dumps --gvc GVC_NAME --location LOCATION --new-size 20`, and set `backup.volume.capacity` to the same number: the value alone only sizes a new volume.
+- **The volume set outlives the release.** With `backup.volume.keepOnUninstall: true` (the default), `cpln helm uninstall` leaves `RELEASE_NAME-redis-dumps` in the GVC, and it is billed until you delete it: `cpln volumeset delete RELEASE_NAME-redis-dumps --gvc GVC_NAME`.
+- **Reuse a volume set with `backup.volume.existingVolumeset`.** The chart then creates none and mounts the one you name. Use it to install again after an uninstall (an install under the same release name fails while the kept volume set exists, unless you set this), and to restore another release's backups into a new one (see [Restoring a Backup](#restoring-a-backup)). A release never deletes a volume set it mounts this way.
+- **A bucket is the safer place for production backups.** Deleting the GVC deletes the volume set and every dump on it, the volume takes no snapshots, and nothing stops a job that mounts it from deleting dumps. In a GVC with several locations each location has its own volume. A BYOK location needs shared storage set up before it can hold a shared volume set.
 
 #### AWS S3
 
@@ -386,7 +451,7 @@ For the backup cron job to access a GCS bucket, complete the following in your G
 
 #### Backup retention
 
-The backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy, so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
+With `backup.provider: volume` the backup job prunes old backups itself (see above); the rest of this section is for buckets. On a bucket the backup job only uploads; it never deletes old backups. To keep a fixed window, add a lifecycle rule on the bucket that expires objects under the backup prefix. Each backup is a complete, standalone copy with its manifest next to it (the same prefix, so one rule covers both), so expiring old ones never affects restoring a newer one. Set the window to at least your retention plus one backup interval, and note that an age rule keeps no minimum: if backups stop running, the last ones expire too.
 
 The rules below use the default prefix `redis/backups/`; change it if you changed `backup.<provider>.prefix`.
 
@@ -416,22 +481,58 @@ Lifecycle rules run in the background; objects are removed within about a day of
 
 ### Restoring a Backup
 
-Each backup is a standard gzipped RDB file (`redis-TIMESTAMP.rdb.gz`). This template does not provide an in-place restore into a running release.
+#### With the restore job
 
-To use a backup, decompress it and start a standalone Redis or Valkey server with AOF disabled and the file in place as its `dump.rdb` (for example locally with Docker). From there, inspect the data or replay it into your cluster with your own tooling.
+The release has a suspended job, `RELEASE_NAME-redis-restore`, whenever backups are on. It copies a verified backup into this release's master while the release stays up: in production mode it asks Sentinel for the master, in dev mode it uses the single node. Start it, then read its result and log:
 
-- Placing a `dump.rdb` in the cluster's data directory has no effect: the cluster runs with AOF enabled, and Redis loads the AOF at startup.
+```bash
+cpln workload cron start RELEASE_NAME-redis-restore --gvc GVC_NAME --location LOCATION
+
+cpln workload cron get RELEASE_NAME-redis-restore --gvc GVC_NAME
+
+cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-redis-restore"}' --since 15m
+```
+
+The job picks the newest backup that has a manifest, reads it in full and compares its size and checksum with the manifest. It then loads the dump into a temporary server inside the job and copies every key to the master, with its remaining time to live, and the function libraries; the replicas receive them by replication. The run is `Successful` and the log ends with `RESTORE COMPLETE` when every key was accepted; otherwise the last line is `RESTORE FAILED:` with the reason.
+
+- **It restores into an empty server.** If any database already holds a key, the job refuses. Restore into a new release, or see `RESTORE_ALLOW_NONEMPTY` below.
+- **Give the job memory for the whole dataset.** It holds every key in memory and first writes the uncompressed dump to its own disk. Before you start it, raise `backup.restore.resources.memory` to at least the memory your data uses in Redis.
+- **Configuration, users (ACL) and passwords are not in a backup,** so the release keeps its own. Search indexes are not copied.
+- **The server must read Redis 8.12's format.** A release whose `redis.image` is older than 8.12 (for example `redis:7.4`) is refused with a message. A Valkey release (`engine: valkey`) restores backups taken from Valkey, and refuses one taken from Redis 8.12. A backup taken from Valkey restores into Redis 8.12.
+- **The job connects like any other workload.** See Firewall under [Configuration](#configuration) for `workload-list`, and [Important Notes](#important-notes) for public access.
+
+Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
+
+| Variable | Use |
+|---|---|
+| `RESTORE_DUMP` | The backup to restore, by file name (`redis-2027-01-31T02-00-00Z.rdb.gz`). Default: the newest verified backup. |
+| `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-redis` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true`, together with `RESTORE_DUMP`, restores a backup that has no manifest (taken by a version before 4.1.0). It must still be a complete RDB file. The job never picks a backup without a manifest by itself. |
+| `RESTORE_ALLOW_NONEMPTY` | `true` restores into a server that holds keys. Each key in the backup replaces the key of the same name; other keys are kept. |
+
+To restore another release's volume backups into a new release, install the new release with `backup.volume.existingVolumeset=OLD_RELEASE-redis-dumps`, wait until Redis is ready, then start its restore job with `--env RESTORE_FROM=OLD_RELEASE-redis`.
+
+#### By hand
+
+Each backup is a standard gzipped RDB file (`redis-TIMESTAMP.rdb.gz`). To use one without the restore job, download it from the bucket, decompress it and start a standalone Redis or Valkey server with AOF disabled and the file in place as its `dump.rdb` (for example locally with Docker). From there, inspect the data or copy it into your release with your own tooling. A backup on a volume set is restored with the restore job.
+
+- Placing a `dump.rdb` in the release's data directory has no effect: the nodes run with AOF enabled, and Redis loads the AOF at startup.
 - `redis-cli --rdb FILE` downloads a dump from a server; it does not load one, and pointing it at your backup file overwrites it.
 
 ### Upgrading
 
+- **From 4.0.x (4.1.0):** a release without backups upgrades with no change. With backups on:
+  - The backup image moves from `redis-backup:1.0.x` to `redis-backup:8.12.0`. Backups keep going to the same bucket and prefix under the same file names; each is now verified and gets a manifest next to it. If your values file sets `backup.image`, remove that line: the earlier image has no restore command and cannot write to a volume set.
+  - A suspended restore job, `RELEASE_NAME-redis-restore`, is added. It restores a backup taken before this version only with `RESTORE_DUMP` and `RESTORE_ALLOW_UNVERIFIED=true` (see [Restoring a Backup](#restoring-a-backup)).
+  - The `RELEASE_NAME-redis-backup-config` secret and the `RELEASE_NAME-redis-backup-policy` policy are removed: the backup job reads the bucket name from its own settings, and the Redis policy already covers the password secrets. No action is needed.
+  - With `workload-list` firewalls, add the restore workload to the lists (see Firewall under [Configuration](#configuration)).
 - **From 4.0.1 (4.0.2):** `redis.image` and `sentinel.image` are pinned to `redis:8.12.2` instead of the floating `redis:8`, so a restart never changes the server version. Nodes that last started on an earlier Redis 8 restart on 8.12.2 during the upgrade. Like the move to Redis 8, this is one-way: an earlier 8.x image cannot load data that 8.12 has written, so snapshot the volume set first if you want a rollback path.
 - **From 3.9.2 (4.0.0):** public access now requires a password on each exposed tier, and the example passwords this chart has shipped (`change-me-redis-password`, `change-me-sentinel-password`, and `your-password` from 3.0.0 to 3.4.3) count as none. A release without public access, or with a password of its own on every public tier, upgrades with no change. Any other release with public access on is refused at render:
   - **Dev mode:** set `redis.auth.fromSecret` (or `redis.auth.password` with a value of your own) in the same upgrade; the single node restarts with it.
   - **Production mode:** turning authentication on, or changing the password, in a running release stops the rollout, because restarted nodes cannot replicate from a primary that has not restarted yet. Reinstall instead:
-    1. Copy the data from a client your inbound CIDRs allow: `redis-cli -h redis.your-domain.com -p 6380 -a '<current password, if any>' --rdb dump.rdb`. The chart's backup job cannot run while Redis public access is on: it connects on 6379, and Redis then listens only on 6380 and up.
+    1. Copy the data from a client your inbound CIDRs allow: `redis-cli -h redis.your-domain.com -p 6380 -a '<current password, if any>' --rdb dump.rdb`. The chart's backup and restore jobs cannot run while Redis public access is on: they connect on 6379, and Redis then listens only on 6380 and up.
     2. Uninstall the release, and install 4.0.0 with `redis.auth` and `sentinel.auth` set.
-    3. Load `dump.rdb` with your own tooling, as in [Restoring a Backup](#restoring-a-backup); the chart has no in-place restore.
+    3. Load `dump.rdb` with your own tooling, as under By hand in [Restoring a Backup](#restoring-a-backup).
 
     Until then, keep the release on its installed version and limit `external_inboundAllowCIDR` to your clients' addresses.
 - **From 3.4.x:** the default image is Redis 8, which reads 7.4 data directly. The upgrade is one-way: once a node writes under Redis 8, a 7.4 image cannot load its data. Snapshot the volume set first if you want a rollback path, or pin `redis.image` and `sentinel.image` to `redis:7.4`.

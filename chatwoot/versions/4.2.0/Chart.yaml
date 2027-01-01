@@ -2,12 +2,12 @@ apiVersion: v2
 name: chatwoot
 description: Chatwoot customer engagement platform — live chat and shared inbox, backed by PostgreSQL and Redis
 type: application
-version: 4.1.1
-appVersion: "4.16.2-ce"
+version: 4.2.0
+appVersion: "4.21.0-ce"
 
 annotations:
   created: "2026-08-05"
-  lastModified: "2026-12-30"
+  lastModified: "2027-01-01"
   createsGvc: false
 
 dependencies:

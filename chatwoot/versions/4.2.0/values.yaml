@@ -2,7 +2,7 @@
 chatwoot:
   # Community Edition image (MIT core). The `-ce` tag family excludes the
   # commercially licensed enterprise/ directory. Pin a released tag; never latest.
-  image: chatwoot/chatwoot:v4.16.2-ce
+  image: chatwoot/chatwoot:v4.21.0-ce
   # Stateless web tier over shared Postgres/Redis. >=1. Setting >1 REQUIRES
   # storage.type s3 or s3-compatible — local attachments are per-replica.
   replicas: 1

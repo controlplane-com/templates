@@ -88,7 +88,7 @@ Chatwoot is an open-source customer engagement platform — a live-chat widget, 
 
 ```yaml
 chatwoot:
-  image: chatwoot/chatwoot:v4.16.2-ce   # Community Edition (MIT core); pin a released tag
+  image: chatwoot/chatwoot:v4.21.0-ce   # Community Edition (MIT core); pin a released tag
   replicas: 1                 # >1 requires object storage — local attachments are per-replica
   frontendUrl: ""             # empty = derive from the canonical *.cpln.app endpoint; set (with https://) for a custom domain
   resources:
@@ -399,6 +399,13 @@ Redis keeps no password on disk: it takes the password from the secret each time
 3. Then redeploy `RELEASE_NAME-chatwoot-worker`, then `RELEASE_NAME-chatwoot`, the same way. The web workload must restart after Redis in any case (see Important Notes).
 
 Chatwoot cannot reach Redis from step 2 until its own redeploys finish, so expect a few minutes of interruption and rotate in a quiet window.
+
+## Upgrading from 4.1.1
+
+4.2.0 moves Chatwoot to `v4.21.0-ce` (Rails 8, Ruby 3.4), which fixes a help center portal spoofing through a forged `Host` header (CVE-2026-158804). Your values, secrets and attachment storage settings stay the same; no new value is needed.
+
+1. **Back up the database first** (see [Database backups](#database-backups), or take a volume snapshot): the web tier runs the new version's database migrations when it starts, and there is no way back to 4.16 on migrated data.
+2. `helm upgrade` in place. Chatwoot is unavailable while the new web container migrates and starts; the worker picks up the new version alongside it.
 
 ## Upgrading from 4.1.0
 

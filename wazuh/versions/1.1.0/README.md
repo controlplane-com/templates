@@ -153,6 +153,10 @@ sudo systemctl enable --now wazuh-agent
 
 The dashboard's **Deploy new agent** page builds the same command for every operating system, with the host already filled in. The agent then appears under **Endpoints**.
 
+## Upgrading from 1.0.0
+
+1.1.0 moves the manager, indexer, dashboard and demo agent from Wazuh 4.14.10 to 4.14.12 together (all four images must stay on the same version), and stops the enrollment service (port 1515) from offering TLS ciphers with static RSA key exchange (`!kRSA`): agents negotiate a forward-secret cipher instead. Agents from 4.x enroll unchanged. Keep the same values file and credentials secret and `helm upgrade` in place; each workload restarts once, so the dashboard and agent connections drop briefly and agents resend what the manager had not acknowledged.
+
 ## Important Notes
 
 - **Agent ports are open to the whole GVC while the load balancer is on.** `manager.internalAccess` does not restrict 1514 and 1515 when `manager.publicAccess.enabled` is true; the enrollment password is the gate. It restricts them (and the API) once the load balancer is off.

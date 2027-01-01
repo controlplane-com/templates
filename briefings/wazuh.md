@@ -44,3 +44,8 @@
 
 ## Follow-ups
 - F2 forward alerts into the `opensearch` template; F3 Wazuh 5.0 as a major version; F4 syslog listener if wanted; F5 AWS/GCP modules with a cloud identity; F6 indexer snapshots; F7 SMTP alerts as values; F8 multi-location.
+
+## 1.1.0 (2027-01-01, work item 6103)
+- Manager, indexer, dashboard and agent images 4.14.10 → 4.14.12 in lockstep (values defaults; README "Upgrading from 1.0.0": same values and secret, in-place upgrade, one restart per workload). wazuh-docker's single-node `wazuh_manager.conf` is unchanged between the two tags.
+- Enrollment (authd, 1515) `<ciphers>` gains `!kRSA`: `HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:!kRSA:@STRENGTH`, the manager's built-in `DEFAULT_CIPHERS` (src/os_auth/auth.h); wazuh-docker's conf still ships the string without it, which overrode the safer default.
+- E2E: baseline 1.1.0 upgrades from 1.0.0; `manager-4-14-12` (`wazuh-control info` → `WAZUH_VERSION="v4.14.12"`) and `enrollment-refuses-krsa` (openssl in the manager container to 127.0.0.1:1515: default TLS 1.2 handshake negotiates ECDHE-*, `-cipher AES256-SHA:@SECLEVEL=0` gets the server's handshake alert; a client-side "no cipher match" is reported separately and fails the check).

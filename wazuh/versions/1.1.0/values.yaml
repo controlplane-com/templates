@@ -14,7 +14,7 @@ credentialsSecretName: my-wazuh-credentials
 
 # ─── Wazuh server (manager) ──────────────────────────────────────────────
 manager:
-  image: wazuh/wazuh-manager:4.14.10
+  image: wazuh/wazuh-manager:4.14.12
   resources:
     minCpu: 500m
     minMemory: 1Gi
@@ -61,7 +61,7 @@ manager:
 
 # ─── Wazuh indexer ───────────────────────────────────────────────────────
 indexer:
-  image: wazuh/wazuh-indexer:4.14.10
+  image: wazuh/wazuh-indexer:4.14.12
   replicas: 1 # 1, or an odd number ≥ 3 for a cluster that keeps serving with a node down (3x the cost)
   javaHeap: 2g # JVM heap; keep it at about half of resources.maxMemory
   resources:
@@ -87,7 +87,7 @@ indexer:
 # ─── Wazuh dashboard ─────────────────────────────────────────────────────
 # set indexer.replicas: 3, manager.workers.replicas: 2 and dashboard.replicas: 2 for near-zero-downtime upgrades
 dashboard:
-  image: wazuh/wazuh-dashboard:4.14.10
+  image: wazuh/wazuh-dashboard:4.14.12
   replicas: 1 # 2+ keeps the UI up through restarts
   resources:
     cpu: 1000m
@@ -102,7 +102,7 @@ dashboard:
 # ─── Demo agent (optional) ───────────────────────────────────────────────
 demoAgent:
   enabled: false # a Wazuh agent in this GVC that enrolls and sends sample events; turn off once real agents connect
-  image: wazuh/wazuh-agent:4.14.10
+  image: wazuh/wazuh-agent:4.14.12
   resources:
     cpu: 250m
     memory: 512Mi

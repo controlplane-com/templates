@@ -80,6 +80,14 @@ steps:
             description: >-
               Off, only people you invite get an account. On, anyone who can reach ToolJet can create an account
               and joins your workspace as an end user, whatever ToolJet's own sign-up settings show.
+          - path: tooljet.ssrfProtection
+            type: boolean
+            label: SSRF protection on upgrade
+            description: >-
+              On, a release upgraded from 3.2.0 or earlier turns on ToolJet's SSRF protection, which blocks data
+              source requests to private, loopback and cloud metadata addresses. Off, it keeps it off. A new
+              install is always protected; afterwards a Super Admin changes it in Settings > Security >
+              Outbound requests.
           # The ToolJet workload is type standard, so the platform's 4:1 limit for stateful workloads does not apply.
           - path: tooljet.resources
             type: resources

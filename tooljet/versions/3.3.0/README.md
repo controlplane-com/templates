@@ -67,16 +67,19 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
 
 ```yaml
 tooljet:
-  image: tooljet/tooljet:v3.20.204-lts
+  image: tooljet/tooljet:v3.21.107-lts
   replicas: 1                 # >=2 requires redis.enabled=true
   host: ""                    # empty = http://localhost:3000 while private, the canonical *.cpln.app endpoint once public; set (with https://) for a custom domain
   allowSignups: false         # false = invited users only; true = anyone who reaches ToolJet can sign up and join your workspace
+  ssrfProtection: true        # an install upgraded from 3.2.0 or earlier turns SSRF protection on (false keeps it off); new installs are always on
   resources:
     minCpu: 500m
     maxCpu: 2000m
     minMemory: 1Gi
     maxMemory: 4Gi   # do not lower — first-boot migrations OOM below this
 ```
+
+**SSRF protection** blocks data source and workflow requests to private, loopback, link-local and cloud metadata addresses: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16` (including `169.254.169.254`), `100.64.0.0/10` and other reserved ranges, a host name that resolves to one of them (`localhost` and internal `*.cpln.local` names included), and the `file`, `gopher`, `dict`, `ftp`, `jar`, `data` and `javascript` schemes. Connections to built-in database data sources (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, MongoDB, Redis and a few more) are not checked, so a database in your GVC still connects by its `*.cpln.local` name. For an HTTP-based data source inside Control Plane (a REST API or GraphQL service at `http://WORKLOAD.GVC_NAME.cpln.local:PORT`), a Super Admin adds the exact host name, IP or CIDR range under **Settings → Security → Outbound requests** (no wildcards; up to 200 entries). ToolJet keeps the on/off switch and the allowlist in its database and applies a change within 30 seconds; `tooljet.ssrfProtection` only decides the starting value for a release upgraded from 3.2.0 or earlier.
 
 ### Prerequisite secret
 
@@ -205,6 +208,14 @@ rx 0 redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER default "<OLD_PASSW
 ```
 
 ToolJet is briefly unavailable while it restarts (with `tooljet.replicas` of 2 or more it rolls one replica at a time). Redis and Sentinel need no restart: when they next start they read the new password from the secret.
+
+## Upgrading from 3.2.0
+
+3.3.0 moves ToolJet to `v3.21.107-lts`, which fixes a sign-in-with-SSO account takeover by a matching email address and about 20 other security advisories. Keep the same values file and secrets.
+
+1. **Back up the database first** (see [Backing up the bundled database](#backing-up-the-bundled-database)): the first boot of the new image runs its database migrations before it serves, and there is no way back to 3.20 on migrated data.
+2. Upgrade as usual. ToolJet is unavailable while the new replica migrates and starts.
+3. **SSRF protection turns on** (`tooljet.ssrfProtection: true`). If an app queries an HTTP-based data source at an internal address (`*.cpln.local` or a private IP), add that host under **Settings → Security → Outbound requests** after the upgrade, or its queries fail with `Requests to HOST are blocked`. Database data sources are not affected. To keep the old behaviour, set `tooljet.ssrfProtection: false` for this upgrade; you can turn it on later in the same settings page.
 
 ## Upgrading from 3.0.0
 
@@ -380,6 +391,8 @@ To delete old backups, use the postgres template's retention cleanup (`postgres.
 - **Create the Super Admin before you turn on public access** — until an account exists, whoever completes the setup first becomes it. See [First sign-in](#first-sign-in).
 - **Keep `publicAccess.enabled: true` in your values file once ToolJet is public** — an upgrade with a values file that leaves it out makes ToolJet private (this includes upgrading a public 2.0.0 release). See [Upgrading from 2.0.0](#upgrading-from-200).
 - **Leave `tooljet.allowSignups` off on a public install** — on, anyone on the internet can create a password account in your workspace; ToolJet's own sign-up setting does not stop it.
+- **SSRF protection blocks HTTP data sources at internal addresses** (`*.cpln.local`, private IPs) until a Super Admin allows them under Settings → Security → Outbound requests; database data sources are not checked. See [Configuration](#configuration).
+- **Two-factor authentication is not available**: ToolJet needs a `MFA_MASTER_SECRET` to turn it on, and this template does not set one.
 - **Scaling to `replicas >= 2` requires `redis.enabled: true`** — replicas coordinate the job queue and multiplayer editing through the shared Redis; the install fails validation otherwise.
 - **Keep `redis.redis.replicas` at 1** — ToolJet's Redis client is not Sentinel-aware; more data nodes would route writes to read-only replicas.
 - **First boot takes several minutes** — the entrypoint waits for Postgres, creates both databases, and runs all migrations before serving. Subsequent boots are much faster.

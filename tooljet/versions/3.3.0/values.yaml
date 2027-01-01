@@ -2,7 +2,7 @@
 tooljet:
   # Official LTS image (EE build — runs the free tier, no license key needed; the free tier allows 2 apps).
   # PostgREST and a single-instance fallback Redis are bundled in-image.
-  image: tooljet/tooljet:v3.20.204-lts
+  image: tooljet/tooljet:v3.21.107-lts
   replicas: 1                 # >=2 requires redis.enabled=true (shared job queue + multiplayer coordination)
   # Base URL ToolJet advertises (links, redirects); the UI sends a browser on any other host here.
   # Set WITH https:// for a custom domain. Empty = http://localhost:3000 while publicAccess is off
@@ -11,6 +11,12 @@ tooljet:
   # Off = only people you invite get an account (ToolJet's DISABLE_SIGNUPS). On = anyone who can reach
   # ToolJet can create an account and joins your workspace as an end user.
   allowSignups: false
+  # Blocks data source and workflow requests to private, loopback, link-local and cloud metadata addresses
+  # (ToolJet's SSRF protection, Settings > Security > Outbound requests). ToolJet keeps the setting in its
+  # database and reads this value once: at the first boot of an install upgraded from 3.2.0 or earlier,
+  # where true turns protection on (false keeps it off, the old behaviour). A new install is always
+  # protected. Afterwards a Super Admin changes it, and the allowlist, in that settings page.
+  ssrfProtection: true
   resources:
     minCpu: 500m
     maxCpu: 2000m

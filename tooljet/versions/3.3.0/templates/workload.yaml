@@ -14,8 +14,8 @@ spec:
       # image's wait-for-it.sh is a no-op here (the mesh completes bare TCP
       # handshakes), so migrations otherwise race PG and the container exits 1 on
       # first boot. The startup script waits (real SSLRequest bytes), then execs
-      # /app/server/entrypoint.sh npm run start:prod — the image entrypoint still
-      # boots PostgREST, creates both databases and runs migrations, then execs args.
+      # the image's tini + /app/server/ee-entrypoint.sh npm run start:prod — the image
+      # entrypoint still boots PostgREST, creates the databases and runs migrations.
       command: /bin/bash
       args:
         - /cpln/start.sh
@@ -35,6 +35,12 @@ spec:
         #    sign-up, so allowSignups: true never depends on how ToolJet reads "false". The first-user
         #    setup is not affected: it is guarded only by "no user exists yet". ──
         - name: DISABLE_SIGNUPS
+          value: "true"
+        {{- end }}
+        {{- if .Values.tooljet.ssrfProtection }}
+        # ── SSRF protection. The EE image keeps it in instance_settings; a 3.21 migration seeds an
+        #    upgraded install from this env (unset = off, the old behaviour). New installs are on. ──
+        - name: SSRF_PROTECTION_ENABLED
           value: "true"
         {{- end }}
         # ── Root-of-trust keys (user prerequisite dictionary secret) ──

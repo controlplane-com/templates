@@ -415,3 +415,58 @@ checks:
       stdout: "(?s)^DATA=19$.*^SERVER_VERSION_NUM=19[0-9]{4}$.*^NO_LEFTOVERS$"
     retries: 8
     retryDelaySeconds: 15
+
+  # ── ToolJet 3.21.107-lts (3.3.0, work item 6103) ──
+  - id: runs-3-21-107-under-tini
+    issue: "#6103"
+    description: >-
+      The server runs ToolJet 3.21.107-lts (the image's own /app/server/.version) under tini, which the startup
+      script now execs like the image's ENTRYPOINT, and the in-image Redis refuses a client without its
+      per-boot password (3.20 accepted any local client; the server itself, already healthy, uses it).
+    since: 3.3.0
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        echo "VERSION=$(cat /app/server/.version)"
+        echo "PID1=$(cat /proc/1/comm)"
+        echo "REDIS_NOAUTH=$(redis-cli -h 127.0.0.1 -p 6379 ping 2>&1 | head -c 80)"
+    expect:
+      stdout: "(?s)^VERSION=3\\.21\\.107-lts$.*^PID1=tini$.*^REDIS_NOAUTH=NOAUTH"
+    retries: 3
+
+  - id: ssrf-protection-on
+    issue: "#6103"
+    description: >-
+      ToolJet's SSRF protection (Settings > Security > Outbound requests) is on, as the Super Admin reads it
+      from the settings API. On a fresh install that is ToolJet's new-install default; on an upgrade from 3.2.0
+      it is the chart's SSRF_PROTECTION_ENABLED (tooljet.ssrfProtection: true), which the 3.21 migration reads:
+      without it an upgraded install is seeded off. 3.2.0 has no such API (404).
+    since: 3.3.0
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        echo "ENV=[$SSRF_PROTECTION_ENABLED]"
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        (async () => {
+          const r = await fetch(U + "/authenticate", { method: "POST", headers: J,
+            body: JSON.stringify({ email: process.env.EMAIL, password: process.env.PW }) });
+          const body = await r.json();
+          console.log("LOGIN " + r.status);
+          const org = body.current_organization_id || body.currentOrganizationId;
+          const H = { ...J, Cookie: r.headers.getSetCookie().map((x) => x.split(";")[0]).join("; "), "tj-workspace-id": org };
+          const g = await fetch(U + "/instance-settings/ssrf", { headers: H });
+          const t = await g.text();
+          let s = {};
+          try { s = JSON.parse(t); } catch (e) {}
+          console.log("SSRF " + g.status + " enabled=" + s.enabled + " " + t.slice(0, 200));
+        })().catch((e) => console.log("ERR " + e));'
+    expect:
+      stdout: "(?s)^ENV=\\[true\\]$.*^LOGIN 20[01]$.*^SSRF 200 enabled=true "
+    retries: 6
+    retryDelaySeconds: 15

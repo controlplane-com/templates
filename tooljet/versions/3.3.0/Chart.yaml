@@ -2,12 +2,12 @@ apiVersion: v2
 name: tooljet
 description: ToolJet low-code platform for building internal tools, backed by Postgres and optional Redis
 type: application
-version: 3.2.0
-appVersion: "3.20.204-lts"
+version: 3.3.0
+appVersion: "3.21.107-lts"
 
 annotations:
   created: "2026-07-31"
-  lastModified: "2026-12-15"
+  lastModified: "2027-01-01"
   createsGvc: false
 
 dependencies:

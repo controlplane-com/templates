@@ -78,8 +78,8 @@ steps:
             type: boolean
             label: Allow self sign-up
             description: >-
-              Off, only people you invite get an account. On, anyone who can reach ToolJet can create an account
-              and joins your workspace as an end user, whatever ToolJet's own sign-up settings show.
+              Off, only people you invite get an account. On, ToolJet's own sign-up settings decide (off until an
+              admin turns them on); with sign-up on there, anyone who can reach ToolJet can create an account.
           - path: tooljet.ssrfProtection
             type: boolean
             label: SSRF protection on upgrade
@@ -328,8 +328,8 @@ steps:
         severity: warning
         paths: [tooljet.allowSignups]
         message: >-
-          With public access and self sign-up both on, anyone on the internet can create an account in your
-          workspace. Invite users instead, or keep ToolJet private.
+          With public access and self sign-up both on, ToolJet's own sign-up settings are all that stop anyone on
+          the internet from creating an account. Invite users instead, or keep ToolJet private.
       - when: context.mode == 'install'
         rule: "!self.publicAccess.enabled"
         severity: warning

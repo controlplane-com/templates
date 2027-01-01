@@ -8,8 +8,9 @@ tooljet:
   # Set WITH https:// for a custom domain. Empty = http://localhost:3000 while publicAccess is off
   # (the port-forward first sign-in), the platform canonical endpoint once it is on.
   host: ""
-  # Off = only people you invite get an account (ToolJet's DISABLE_SIGNUPS). On = anyone who can reach
-  # ToolJet can create an account and joins your workspace as an end user.
+  # Off = only people you invite get an account (ToolJet's DISABLE_SIGNUPS). On = ToolJet's own sign-up
+  # settings decide (instance and workspace sign-up, both off on a new install): a super admin or
+  # workspace admin who turns one on lets anyone who can reach ToolJet create an account.
   allowSignups: false
   # Blocks data source and workflow requests to private, loopback, link-local and cloud metadata addresses
   # (ToolJet's SSRF protection, Settings > Security > Outbound requests). ToolJet keeps the setting in its

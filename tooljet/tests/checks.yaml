@@ -230,17 +230,19 @@ checks:
       script: &access-probe |
         node -e '
         const ep = (process.env.CPLN_GLOBAL_ENDPOINT || "").replace(/\/+$/, "");
+        // The health body: "works" through ToolJet 3.20, "status":"healthy" from 3.21.
+        const HEALTH = /"works"|"status":"healthy"/;
         async function probe(u, marker) {
           try {
             const r = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(15000) });
             const t = await r.text();
-            return r.status + (t.includes(marker) ? " ok" : " other");
+            return r.status + (marker.test(t) ? " ok" : " other");
           } catch (e) { return "closed " + ((e.cause && e.cause.code) || e.name); }
         }
         (async () => {
-          const ui = await probe("http://127.0.0.1:3000/", "id=\"app-loader\"");
-          const api = await probe("http://127.0.0.1:3000/api/health", "\"works\"");
-          const pub = ep.startsWith("https://") ? await probe(ep + "/api/health", "\"works\"") : "none";
+          const ui = await probe("http://127.0.0.1:3000/", /id="app-loader"/);
+          const api = await probe("http://127.0.0.1:3000/api/health", HEALTH);
+          const pub = ep.startsWith("https://") ? await probe(ep + "/api/health", HEALTH) : "none";
           console.log("LOCAL_UI " + ui + " | LOCAL_API " + api + " | PUBLIC " + pub);
         })();'
     expect:
@@ -332,6 +334,8 @@ checks:
       sign in, while a second /setup is still refused (403). The counterpart of setup-refused-after-admin,
       which asserts the refusal on every other scenario. The admin login is the must-succeed control.
     since: 3.0.0
+    # ToolJet 3.21 (chart 3.3.0) applies its own sign-up settings: see signup-follows-tooljet-settings.
+    until: 3.2.0
     scenarios: "\\[allow-signups\\]"
     exec:
       workload: "{release}-tooljet"
@@ -365,7 +369,8 @@ checks:
       Once the Super Admin exists (admin-login-and-table-row creates it, or the release had it before the
       upgrade), a stranger cannot claim the instance: a second /setup is refused (403), self sign-up is refused
       both instance-wide and into the existing workspace (406, DISABLE_SIGNUPS from tooljet.allowSignups: false;
-      2.0.0 answered 201 to the instance-wide one and let the stranger sign in), and the stranger cannot sign in.
+      2.0.0 answered 201 to the instance-wide one and let the stranger sign in; from ToolJet 3.21 its own guard
+      refuses the instance-wide one first, 403), and the stranger cannot sign in.
       The Super Admin still can (the must-succeed control).
     since: 3.0.0
     scenarios: "^(?!.*\\[allow-signups\\])"
@@ -392,7 +397,7 @@ checks:
           console.log("STRANGER_LOGIN " + s.status);
         })().catch((e) => console.log("ERROR " + e));'
     expect:
-      stdout: "(?s)^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 406 .*^WS_SIGNUP 406 .*^STRANGER_LOGIN 401$"
+      stdout: "(?s)^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 40[36] .*^WS_SIGNUP 406 .*^STRANGER_LOGIN 401$"
     retries: 4
     retryDelaySeconds: 15
 
@@ -469,4 +474,41 @@ checks:
     expect:
       stdout: "(?s)^ENV=\\[true\\]$.*^LOGIN 20[01]$.*^SSRF 200 enabled=true "
     retries: 6
+    retryDelaySeconds: 15
+
+  - id: signup-follows-tooljet-settings
+    issue: "#6103"
+    description: >-
+      With tooljet.allowSignups: true the chart renders no DISABLE_SIGNUPS, and from ToolJet 3.21 ToolJet's own
+      sign-up settings decide, both off on a new install: a stranger's instance-wide sign-up is refused by
+      ToolJet's guard (403, where 3.20 answered 201), the sign-up into the admin's workspace is refused too, and
+      the stranger cannot sign in. A second /setup is still refused; the admin login is the must-succeed control.
+    since: 3.3.0
+    scenarios: "\\[allow-signups\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: |
+        echo "DISABLE_SIGNUPS=[$DISABLE_SIGNUPS]"
+        EMAIL='{admin_email}' PW='{admin_password}' node -e '
+        const U = "http://127.0.0.1:3000/api";
+        const J = { "Content-Type": "application/json" };
+        const post = (p, b) => fetch(U + p, { method: "POST", headers: J, body: JSON.stringify(b) });
+        const msg = async (r) => r.status + " " + (await r.text()).slice(0, 160).replace(/\n/g, " ");
+        const S = { email: "signup-" + Date.now() + "@example.com", name: "Self Signup", password: "Signup-Pass-123" };
+        (async () => {
+          const a = await post("/authenticate", { email: process.env.EMAIL, password: process.env.PW });
+          const body = await a.json();
+          console.log("ADMIN_LOGIN " + a.status);
+          const org = body.current_organization_id || body.currentOrganizationId;
+          console.log("SETUP " + await msg(await post("/onboarding/setup-super-admin", { ...S, workspaceName: "pwned" })));
+          console.log("SIGNUP " + await msg(await post("/onboarding/signup", S)));
+          console.log("WS_SIGNUP " + await msg(await post("/onboarding/signup", { ...S, organizationId: org })));
+          const s = await post("/authenticate", { email: S.email, password: S.password });
+          console.log("SIGNUP_LOGIN " + s.status);
+        })().catch((e) => console.log("ERROR " + e));'
+    expect:
+      stdout: "(?s)^DISABLE_SIGNUPS=\\[\\]$.*^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 403 .*^WS_SIGNUP 4[0-9][0-9] .*^SIGNUP_LOGIN 401$"
+    retries: 4
     retryDelaySeconds: 15

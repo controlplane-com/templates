@@ -3,12 +3,12 @@ name: rabbitmq
 description: Single-node RabbitMQ message broker with persistent storage for queues and messages
 
 type: application
-version: 2.0.0
-appVersion: "4.2.9-management"
+version: 2.1.0
+appVersion: "4.4.2-management"
 
 annotations:
   created: "2024-01-23"
-  lastModified: "2026-12-29"
+  lastModified: "2027-01-01"
   createsGvc: false
 
 dependencies:

@@ -4,9 +4,9 @@ RabbitMQ is a message broker that queues, routes and delivers messages between y
 
 ## Architecture
 
-- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:4.2.9-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
+- **Workload** — a `stateful` RabbitMQ workload running the official `rabbitmq:4.4.2-management` image, serving AMQP on 5672, the management UI on 15672 and Prometheus metrics on 15692.
 - **Volume set** — persistent storage mounted at `/var/lib/rabbitmq` holding the message store, queue definitions, the user database and the Erlang cookie.
-- **Config secret** — an `opaque` secret rendered into `/etc/rabbitmq/rabbitmq.conf` carrying the AMQP listener port.
+- **Config secret** — an `opaque` secret rendered into `/etc/rabbitmq/rabbitmq.conf` carrying the AMQP listener port and the permit for non-durable, non-exclusive queues (see Upgrading).
 - **Identity + policy** — a workload identity granted `reveal` on exactly the config secret and your credentials secret, and nothing else.
 
 ## Prerequisites
@@ -34,7 +34,7 @@ credentialsSecretName: my-rabbitmq-credentials  # dictionary secret with `userna
 **Image**:
 ```yaml
 image:
-  repository: rabbitmq:4.2.9-management
+  repository: rabbitmq:4.4.2-management
 ```
 
 **Resources** — CPU and memory limits for the broker:
@@ -96,7 +96,39 @@ cpln port-forward RELEASE_NAME-rabbitmq 15672:15672 --gvc GVC_NAME
 
 ## Upgrading
 
-**From 1.4.0:** 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The default `memory` rises from 250Mi to 512Mi, because 2.0.0 sets RabbitMQ's memory alarm from `memory` and an idle 4.2 broker is over the alarm at 250Mi; if you set `memory` yourself, raise it to 512Mi or more. Queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again.
+**From 2.0.0:** 2.1.0 moves RabbitMQ from 4.2.9 to 4.4.2. Community support for 4.2 has ended, and 4.4.2 carries the security fixes. Keep the same values file and secret; queues, messages and users carry over.
+
+RabbitMQ moves to 4.4 only from 4.2 with every stable feature flag enabled. 2.0.0 enables them each time the node starts, so check rather than assume: every flag whose stability is `stable` must show `enabled`.
+
+```bash
+cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmq-diagnostics server_version
+cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmqctl list_feature_flags name state stability
+```
+
+If the version is not 4.2, upgrade to 2.0.0 first (a release on 1.x goes to 1.4.0, then 2.0.0, then 2.1.0; RabbitMQ refuses to start 4.4 on data from 4.1 or older). If a stable flag is `disabled`, run `rabbitmqctl enable_feature_flag all` the same way.
+
+The upgrade is one-way: RabbitMQ 4.4 rewrites classic queue files in a format 4.2 cannot read. Snapshot the volume first:
+
+```bash
+cpln volumeset snapshot create RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-1-0
+cpln volumeset snapshot get RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME
+```
+
+Wait until its stage is `Completed`, then upgrade. To go back, find the revision to return to with `cpln helm history RELEASE_NAME --gvc GVC_NAME`, then stop the workload, restore the snapshot and roll back:
+
+```bash
+cpln workload stop RELEASE_NAME-rabbitmq --gvc GVC_NAME
+cpln volumeset snapshot restore RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-1-0 --location LOCATION_NAME --volume-index 0
+cpln helm rollback RELEASE_NAME REVISION --gvc GVC_NAME
+```
+
+What changes for clients and scripts in RabbitMQ 4.3 and 4.4:
+- Non-durable (transient) queues that are not exclusive keep working: RabbitMQ 4.3 and later refuse them by default, and this chart permits them in `rabbitmq.conf` (`deprecated_features.permit.transient_nonexcl_queues = true`). As before, they are gone after a restart; declare queues durable, or use quorum queues, where messages must survive.
+- Global QoS (`basic.qos` with `global=true`) and the `queue_master_locator` queue argument and policy key are refused. Use per-consumer prefetch, and drop `queue_master_locator` from declarations and policies.
+- Classic queues are version 2 only: a declaration or policy asking for version 1 (`x-queue-version: 1`) or for `x-queue-mode` is refused. Remove those arguments.
+- Management HTTP API: `GET /api/auth` is removed, and `/api/auth/hash_password` takes POST instead of GET.
+
+**From 1.4.0:** upgrade to 2.0.0 first, then to 2.1.0. 2.0.0 moves RabbitMQ from 3.13.7 to 4.2.9 (4.2 is the furthest 3.13 can move in one step). The default `memory` rises from 250Mi to 512Mi, because 2.0.0 sets RabbitMQ's memory alarm from `memory` and an idle 4.2 broker is over the alarm at 250Mi; if you set `memory` yourself, raise it to 512Mi or more. Queues, messages and users carry over. Once the upgraded node is running it turns on every stable feature flag, as a new 4.2 node has, including the Khepri metadata store. After that the data cannot run on 3.13 again.
 
 RabbitMQ moves to 4.2 only from 3.13 with every stable feature flag enabled. Confirm the running broker is on 3.13 (if it is older, upgrade to 1.4.0 first), then enable the flags:
 
@@ -105,25 +137,7 @@ cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmq-diagnostics 
 cpln workload exec RELEASE_NAME-rabbitmq --gvc GVC_NAME -- rabbitmqctl enable_feature_flag all
 ```
 
-Then snapshot the volume before you upgrade:
-
-```bash
-cpln volumeset snapshot create RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0
-cpln volumeset snapshot get RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME
-```
-
-Wait until its stage is `Completed`, then upgrade. To go back, find the revision to return to with `cpln helm history RELEASE_NAME --gvc GVC_NAME`, then stop the workload, restore the snapshot and roll back:
-
-```bash
-cpln workload stop RELEASE_NAME-rabbitmq --gvc GVC_NAME
-cpln volumeset snapshot restore RELEASE_NAME-rabbitmq-vs --gvc GVC_NAME --snapshot-name before-2-0-0 --location LOCATION_NAME --volume-index 0
-cpln helm rollback RELEASE_NAME REVISION --gvc GVC_NAME
-```
-
-What changes for clients and scripts in RabbitMQ 4.x:
-- Non-durable (transient) queues that are not exclusive are deprecated; they still work in 4.2 and, as before, are gone after a restart. Declare queues durable, or use quorum queues.
-- Classic queue mirroring is removed (it never applied to this single-node broker).
-- The image's `rabbitmqadmin` is version 2, with a new command syntax (`rabbitmqadmin --non-interactive -u USERNAME -p PASSWORD list queues`); scripts written for the old Python `rabbitmqadmin` need updating. `rabbitmqctl` and `rabbitmq-diagnostics` are unchanged.
+Snapshot the volume as above (name it `before-2-0-0`) before you upgrade to 2.0.0. RabbitMQ 4.x removes classic queue mirroring (it never applied to this single-node broker), and the image's `rabbitmqadmin` is version 2, with a new command syntax (`rabbitmqadmin --non-interactive -u USERNAME -p PASSWORD list queues`); scripts written for the old Python `rabbitmqadmin` need updating. `rabbitmqctl` and `rabbitmq-diagnostics` are unchanged.
 
 **From 1.1.x:** 1.2.0 takes the default user from the credentials secret instead of `rabbitmq_conf.default_user`/`default_pass`, replaces the `firewall` block with `internalAccess.type`, and removes `diskCapacity` (it was never read). Drop those keys from your values, or the upgrade is refused before anything changes.
 

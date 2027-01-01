@@ -1,0 +1,27 @@
+# rabbitmq 2.1.0 — the default user in a prerequisite secret, default sizes.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+generated:
+  rmqpw: hex
+
+secrets:
+  creds:
+    type: dictionary
+    entries:
+      username: e2e
+      password: "{gen.rmqpw}"
+
+vars:
+  rmq_workload: "{release}-rabbitmq"
+  rmq_user: e2e
+  rmq_password: "{gen.rmqpw}"
+
+values:
+  credentialsSecretName: "{secrets.creds.name}"
+
+# 2.0.0 is the previous version (same values): RabbitMQ 4.2.9 -> 4.4.2, a supported direct step because 2.0.0
+# enables every stable feature flag at start. The durable queue and its message carry over. Releases before 2.0.0
+# run RabbitMQ 3.13 or older, which 4.4 refuses to start on, so they upgrade through 2.0.0 (the wizard blocks it).
+upgradeFrom:
+  - version: 2.0.0

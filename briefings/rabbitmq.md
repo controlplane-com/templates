@@ -42,6 +42,14 @@ Every run of the e2e CI installs 1.2.0 fresh and upgrades to it from 1.1.1 and 1
 
 Still not measured: an AMQP client connection (the checks use the management API, which authenticates against the same user database), and whether `defaultOptions.timeoutSeconds: 30` disturbs long-lived AMQP connections.
 
+## What 2.1.0 changed (work item 6103, security)
+
+- RabbitMQ 4.2.9 → **4.4.2** (`rabbitmq:4.4.2-management`). 4.2 community support ended 2026-07-31; 4.4.2 fixes CVE-2026-144233, CVE-2026-137016, CVE-2026-160624 and the December batch. 4.2 → 4.4 is a supported direct step once every stable flag is on, which 2.0.0's postStart hook guarantees (the hook is unchanged).
+- **Only from 2.0.0.** RabbitMQ 4.4 refuses data from 3.13/4.0/4.1, so a release below 2.0.0 upgrades to 2.0.0 first. Wizard: top-level error rule blocks fromVersion 1.1.0-1.x (the 1.0.0 rule still covers 1.0.0); the image info rule now warns on a 4.2 → other change (one-way: classic queue v2 files). No render guard (the chart cannot see the installed version). Baseline `upgradeFrom: [2.0.0]` only.
+- **rabbitmq.conf permits transient non-exclusive queues** (`deprecated_features.permit.transient_nonexcl_queues = true`, same line plane ships): 4.3+ denies them by default with `541 ... Feature transient_nonexcl_queues is deprecated`, which would break Celery mailboxes and many client defaults. Global QoS and `queue_master_locator` (also denied from 4.3) are NOT permitted; README lists them, plus classic queue v1 / `x-queue-mode` refused, `GET /api/auth` removed, `hash_password` POST.
+- README "Upgrading": new "From 2.0.0" (version + `list_feature_flags` check, snapshot `before-2-1-0`, rollback), "From 1.4.0" now says go through 2.0.0.
+- **E2E (`since: 2.1.0`):** `rabbitmq-4-4-2` (server_version; `rabbitmq-4-2-9` capped `until: 2.0.0`), `transient-nonexclusive-queue-permitted` (declares a durable=false auto_delete=false queue via rabbitmqadmin v2, reads it back from `list_queues`, and `is_permitted(transient_nonexcl_queues)` = true). Not measured live by the builder: CI is the first deploy of 4.4.2.
+
 ## What 2.0.0 changed (work item 5729, MAJOR)
 
 - RabbitMQ 3.13.7 → **4.2.9**. 3.13.7 has CVE-2026-57216, CVE-2026-67231 and CVE-2026-67404 (fixed in 3.13.15), but community images stop at 3.13.7, so the fix is the 4.x move. 4.2 is the furthest 3.13 can go in one step (RabbitMQ's upgrade matrix: 3.13 → 4.0/4.1/4.2; 4.3+ needs 4.2 first). MAJOR because it is one-way.

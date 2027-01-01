@@ -48,7 +48,7 @@ cpln secret create-dictionary --name my-plane-minio-credentials \
 location: aws-us-east-1   # the ONE location of your GVC that Plane runs in; it must already be a GVC location
 
 plane:
-  imageTag: v1.5.2        # one tag for all six Plane images
+  imageTag: v1.5.3        # one tag for all six Plane images
   replicas: 1             # the whole HTTP tier; 2+ keeps Plane up through a rolling restart
   appUrl: ""              # empty = canonical endpoint; a custom domain with its scheme, e.g. https://plane.example.com
   fileSizeLimit: 5242880  # max upload in bytes (5 MiB)
@@ -101,10 +101,10 @@ postgres:
   backup:
     enabled: false        # scheduled backups to object storage, see Backups
 redis:
-  image: valkey/valkey:8.1.11
+  image: valkey/valkey:8.1.13
   credentialsSecretName: my-plane-redis-credentials  # Prerequisites 3
 rabbitmq:
-  image: rabbitmq:4.3.7-management-alpine
+  image: rabbitmq:4.4.2-management-alpine
   credentialsSecretName: my-plane-mq-credentials     # Prerequisites 4; read on first boot only
   vhost: plane
 ```
@@ -160,7 +160,7 @@ Plane has no bootstrap credential: whoever completes `/god-mode` first becomes t
 cpln port-forward {release}-plane 8080:80 --gvc {gvc}
 # open http://localhost:8080/god-mode/ and create the admin, then http://localhost:8080/ for your workspace
 # (after each form submit Plane redirects to the public URL, which is closed until you publish: reopen the localhost URL)
-cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 3.2.0 --gvc {gvc} \
+cpln helm upgrade {release} oci://ghcr.io/controlplane-com/templates/plane --version 3.3.0 --gvc {gvc} \
   -f values.yaml --set publicAccess.enabled=true   # the public firewall can take a few minutes to open
 ```
 
@@ -234,9 +234,17 @@ cpln secret create-dictionary --name my-plane-backup-minio-credentials \
 
 The job only uploads and never deletes old backups; expire them with a lifecycle rule on the `plane/backups/` prefix. On the single-instance database with AWS S3 or MinIO, `postgres.backup.retention` can instead run a separate cleanup job with its own delete-only credential. Retention rules and restore steps are in the [`postgres`](https://github.com/controlplane-com/templates/blob/main/postgres/versions/4.2.0/README.md) and [`postgres-highly-available`](https://github.com/controlplane-com/templates/blob/main/postgres-highly-available/versions/4.0.0/README.md) READMEs.
 
+## Upgrading from 3.2.0
+
+3.3.0 moves Plane from v1.5.2 to v1.5.3, a security release (access control, sessions, sanitized API comments), the bundled RabbitMQ from 4.3.7 to 4.4.2 and Valkey from 8.1.11 to 8.1.13. Keep the same values file and secrets; there are no database migrations. If your values set `plane.imageTag`, set it to `v1.5.3`: this version refuses tags older than v1.5.3. If they set `rabbitmq.image` or `redis.image`, set them to the images above.
+
+- **God Mode admins sign in again:** the admin API now accepts only sessions created by the God Mode sign-in.
+- **Accounts with an unverified email:** the first magic-code, OAuth or password-reset sign-in to such an account replaces its password, ends its other sessions and turns off its API tokens. Changing an account's email now signs out every session.
+- **RabbitMQ 4.4 is one-way:** once the broker has started on 4.4.2 its data cannot run on 4.3 again, and the RabbitMQ volume is not snapshotted, so going back to 3.2.0 means starting RabbitMQ on a fresh volume. It holds only queued background tasks, not Plane data. From this version the broker turns on every stable feature flag each time it starts, so the next RabbitMQ release series can start on its data.
+
 ## Upgrading from 3.1.0
 
-3.2.0 moves Plane from v1.4.3 to v1.5.2, a security release (access control between workspaces and projects, invitations, stored XSS). Keep the same values file and secrets. If your values set `plane.imageTag`, set it to `v1.5.2`: this version refuses tags older than v1.5.0.
+3.2.0 moves Plane from v1.4.3 to v1.5.2, a security release (access control between workspaces and projects, invitations, stored XSS). Keep the same values file and secrets. If your values set `plane.imageTag`, set it to `v1.5.3`: this version refuses tags older than v1.5.3. The notes for 3.2.0 above apply as well.
 
 - **Take a backup first.** On its next start the scheduler applies three database migrations; one removes two unused API-token columns. Run a backup (see [Backups](#backups)) before you upgrade.
 - **Going back to 3.1.0** needs those migrations undone first. Run this against the 3.2.0 release right before you upgrade to 3.1.0, or restore the backup instead:
@@ -266,7 +274,7 @@ cpln logs '{gvc="GVC_NAME", workload="RELEASE_NAME-postgres"} |= "pg-guard"' --s
 **Stay on PostgreSQL 16:** run the upgrade with the image pinned, and keep `postgres.image: postgres:16` in your values file for every later upgrade (`cpln helm upgrade` does not reuse the installed values). The Console upgrade wizard keeps the installed image for you (Datastores, PostgreSQL image).
 
 ```bash
-cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 3.2.0 --gvc GVC_NAME \
+cpln helm upgrade RELEASE_NAME oci://ghcr.io/controlplane-com/templates/plane --version 3.3.0 --gvc GVC_NAME \
   -f my-values.yaml --set postgres.image=postgres:16
 ```
 

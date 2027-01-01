@@ -377,16 +377,21 @@ deployment wedges with no logs), which is why the README and values say so.
 {{- end -}}
 
 {{/*
-From v1.5.0 the admin image serves with Caddy on a listen address fixed in
-/etc/caddy/Caddyfile, and this chart replaces that file to move admin to 3002
-(secret-admin-caddyfile.yaml). A v1.4.x or older admin image is nginx: it
-ignores that file, listens on 3000 next to web, and the workload never becomes
-ready. Only version-shaped tags are judged; anything else is the user's call.
+The floor is v1.5.3. From v1.5.0 the admin image serves with Caddy on a listen
+address fixed in /etc/caddy/Caddyfile, and this chart replaces that file to move
+admin to 3002 (secret-admin-caddyfile.yaml). A v1.4.x or older admin image is
+nginx: it ignores that file, listens on 3000 next to web, and the workload never
+becomes ready. v1.5.0-v1.5.2 run, but lack the v1.5.3 security fixes this
+chart version exists to ship. Only version-shaped tags are judged; anything
+else is the user's call.
 */}}
 {{- define "plane.validateImageTag" -}}
 {{- $tag := .Values.plane.imageTag | toString -}}
 {{- if regexMatch "^v?(0|1\\.[0-4])\\." $tag -}}
-{{- fail (printf "plane: plane.imageTag '%s' is older than v1.5.0. This chart version serves God Mode with the Caddy-based admin image of Plane v1.5.0 and later; use v1.5.2, or stay on chart 3.1.0 for Plane v1.4.x." $tag) -}}
+{{- fail (printf "plane: plane.imageTag '%s' is older than v1.5.0. This chart version serves God Mode with the Caddy-based admin image of Plane v1.5.0 and later; use v1.5.3, or stay on chart 3.1.0 for Plane v1.4.x." $tag) -}}
+{{- end -}}
+{{- if regexMatch "^v?1\\.5\\.[0-2]([^0-9]|$)" $tag -}}
+{{- fail (printf "plane: plane.imageTag '%s' is older than v1.5.3. This chart version ships the v1.5.3 security fixes; use v1.5.3, or stay on chart 3.2.0 for Plane v1.5.2." $tag) -}}
 {{- end -}}
 {{- end }}
 

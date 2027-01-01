@@ -7,7 +7,7 @@ location: aws-us-east-1
 plane:
   # ONE tag for all six Plane images (proxy, frontend, space, admin, live, backend);
   # they are released together and never mixed.
-  imageTag: v1.5.2
+  imageTag: v1.5.3
   replicas: 1             # the whole HTTP tier; 2+ keeps Plane up through a rolling restart
   appUrl: ""              # empty = the canonical endpoint; a custom domain WITH its scheme, e.g. https://plane.example.com
   fileSizeLimit: 5242880  # max upload in bytes (5 MiB), enforced by the proxy and the object store
@@ -207,7 +207,7 @@ postgresHA:
 
 # ─── Redis (Valkey) — Django cache and live-editor sync; required ─────────────
 redis:
-  image: valkey/valkey:8.1.11
+  image: valkey/valkey:8.1.13
   # REQUIRED — MUST EXIST BEFORE INSTALL: a `dictionary` secret with one URL-safe key, password.
   credentialsSecretName: my-plane-redis-credentials
   resources:
@@ -218,7 +218,7 @@ redis:
 
 # ─── RabbitMQ — the Celery broker; required ───────────────────────────────────
 rabbitmq:
-  image: rabbitmq:4.3.7-management-alpine
+  image: rabbitmq:4.4.2-management-alpine
   # REQUIRED — MUST EXIST BEFORE INSTALL: a `dictionary` secret with the URL-safe keys
   # username and password. Read on the broker's FIRST boot only.
   credentialsSecretName: my-plane-mq-credentials

@@ -218,7 +218,11 @@ spec:
         {{- /*
           register_instance (the image's entrypoint) records this as the
           instance version God Mode shows; from v1.5.2 it is read only from
-          APP_VERSION. Bare, because God Mode prints "v" in front of it.
+          APP_VERSION. From v1.5.3 the backend image also bakes its own tag in
+          (`v1.5.3`); this value overrides it so the version follows
+          plane.imageTag. Bare: register_instance stores a release tag without
+          its "v", and God Mode puts it back (formatInstanceVersion), so
+          `1.5.3` shows as v1.5.3, never vv1.5.3.
         */}}
         - name: APP_VERSION
           value: {{ trimPrefix "v" .Values.plane.imageTag | quote }}

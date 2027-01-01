@@ -373,10 +373,19 @@ steps:
           - type: note
             severity: warning
             when: >-
+              context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.3.0') < 0
+            text: >-
+              This upgrade moves Plane to v1.5.3 and RabbitMQ to 4.4.2. God Mode admins sign in again. The first
+              magic-code, OAuth or password-reset sign-in to an account whose email is not verified resets its
+              password, ends its other sessions and turns off its API tokens. The RabbitMQ upgrade is one-way, and
+              its volume is not snapshotted. See "Upgrading from 3.2.0" in the README.
+          - type: note
+            severity: warning
+            when: >-
               context.mode == 'upgrade' && context.fromVersion != null && semverCompare(context.fromVersion, '3.2.0') < 0
             text: >-
-              This upgrade moves Plane to v1.5.2, and the scheduler applies three database migrations on its next
-              start. Take a database backup first. Going back to the previous version needs the migrations undone
+              Plane v1.5.2 and later apply three database migrations, which the scheduler runs on its next
+              start. Take a database backup first. Going back to 3.1.0 needs the migrations undone
               first (python manage.py migrate db 0122 in the api container) or the backup restored. See "Upgrading
               from 3.1.0" in the README.
           - path: plane.imageTag
@@ -459,12 +468,15 @@ steps:
             mirrors: plane.validateAppUrl
             paths: [plane.appUrl]
             message: The public URL needs its scheme, for example https://plane.example.com.
-          - rule: "!self.plane.imageTag.matches('^v?(0|1[.][0-4])[.]')"
+          - rule: >-
+              !self.plane.imageTag.matches('^v?(0|1[.][0-4])[.]') &&
+              !self.plane.imageTag.matches('^v?1[.]5[.][0-2]([^0-9]|$)')
             mirrors: plane.validateImageTag
             paths: [plane.imageTag]
             message: >-
-              This chart version needs Plane v1.5.0 or later (God Mode is served by the Caddy-based admin image).
-              Use v1.5.2, or stay on the previous chart version for Plane v1.4.x.
+              This chart version needs Plane v1.5.3 or later: it ships the v1.5.3 security fixes, and God Mode is
+              served by the Caddy-based admin image of v1.5.0 and later. Use v1.5.3, or stay on chart 3.2.0 for
+              Plane v1.5.2 (3.1.0 for Plane v1.4.x).
       - title: Background jobs
         description: >-
           The Celery workers send notifications and run imports and exports. The scheduler is always one replica:
@@ -905,6 +917,12 @@ steps:
             cpu: { min: 25m }
             memory: { min: 32Mi }
         rules:
+          - rule: oldSelf == null || self.rabbitmq.image == oldSelf.rabbitmq.image
+            paths: [rabbitmq.image]
+            severity: info
+            message: >-
+              A new RabbitMQ image restarts the broker. A move to a newer release series is one-way (the data cannot
+              run on the older one again), and RabbitMQ moves only one series ahead of what the node last ran.
           - rule: oldSelf == null || self.rabbitmq.volumeset.capacity >= oldSelf.rabbitmq.volumeset.capacity
             paths: [rabbitmq.volumeset.capacity]
             message: Keep the capacity at or above the installed value. Lowering it would not shrink the existing volume.

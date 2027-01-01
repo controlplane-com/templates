@@ -1,5 +1,5 @@
 # ─── Image & Resources ────────────────────────────────────────────────────────
-image: ghcr.io/open-webui/open-webui:v0.12.4 # tags below v0.12.4 of this image are refused (Critical CVEs)
+image: ghcr.io/open-webui/open-webui:v0.14.3 # tags below v0.14.3 of this image are refused (known CVEs)
 
 resources:
   maxCpu: 1        # max vCPU

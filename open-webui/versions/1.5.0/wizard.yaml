@@ -12,7 +12,6 @@ steps:
   - id: sign-in
     title: Sign-in
     description: The prerequisite secrets that hold the admin account and the session signing key.
-    docs: "#authentication"
     fields:
       - type: note
         severity: warning
@@ -40,9 +39,23 @@ steps:
           `cpln volumeset snapshot get RELEASE-open-webui-data --snapshot-name before-1-4-0 --gvc GVC` shows `Completed`
           (replace RELEASE and GVC with your release and GVC names). Custom tools and functions now run on Python 3.12,
           and packages the image no longer ships (such as `nltk` and `pymongo`) must be listed in their own requirements.
-          Tool servers that users saved in their own Settings → Integrations stop being used in chats until an
-          admin turns on Direct Integrations in Settings → Admin → Integrations. See
+          Tool servers that users saved in their own Settings → Integrations are no longer used. See
           [Upgrading from 1.3.0](#upgrading-from-1-3-0).
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '1.5.0') < 0
+        text: >-
+          Before you upgrade, take a snapshot of the data volume: 1.5.0 moves Open WebUI to v0.14.3, which
+          migrates the database on its first start (chat history is converted to one row per message), and
+          rolling back afterwards is not supported. Run
+          `cpln volumeset snapshot create RELEASE-open-webui-data --snapshot-name before-1-5-0 --gvc GVC` and wait until
+          `cpln volumeset snapshot get RELEASE-open-webui-data --snapshot-name before-1-5-0 --gvc GVC` shows `Completed`
+          (replace RELEASE and GVC with your release and GVC names). Everyone signs in again once, because browser
+          sessions move to cookies. Models and tool servers that users added in their own Settings are no longer used,
+          and memories saved in a shared folder become visible to everyone in it. See
+          [Upgrading from 1.4.0](#upgrading-from-1-4-0).
       - path: admin.secretName
         type: ref
         label: Admin account secret
@@ -120,7 +133,6 @@ steps:
   - id: models
     title: Model backends
     description: The model servers Open WebUI chats with.
-    docs: "#model-backends"
     sections:
       - fields:
           - type: note
@@ -157,7 +169,6 @@ steps:
         description: >-
           Any OpenAI-compatible endpoint, such as OpenAI, a LiteLLM gateway or a vLLM workload. Off while
           no API key secret is chosen.
-        docs: "#model-backends"
         fields:
           - path: openai.apiKeySecretName
             type: ref
@@ -167,7 +178,7 @@ steps:
               kind: secret
               format: name
               filter: { secretType: [opaque] }
-              mustExist: error
+              mustExist: warning
               allowCreate: true
               create:
                 encoding: plain
@@ -192,7 +203,7 @@ steps:
         fields:
           - type: note
             text: >-
-              In a chat, open Integrations → Tools and switch on Control Plane to sign in. The model needs a
+              In a chat, open the + menu → Tools and switch on Control Plane to sign in. The model needs a
               context of at least 64k tokens, because the tool list alone is about 56k (see the docs for vLLM).
         rules:
           - when: oldSelf != null && context.fromVersion != null && semverCompare(context.fromVersion, '1.3.0') < 0
@@ -201,14 +212,14 @@ steps:
             paths: [cplnMcp.enabled]
             message: >-
               On an existing install the server is added only if the admin secret holds your current admin's
-              email and password; otherwise add it in Settings → Admin → Integrations → External Tool Servers.
+              email and password; otherwise add it in Settings → Admin → Integrations → Connectors.
           - when: oldSelf != null && has(oldSelf.cplnMcp) && oldSelf.cplnMcp.enabled
             rule: self.cplnMcp.enabled
             severity: info
             paths: [cplnMcp.enabled]
             message: >-
               Turning this off does not remove a server already added; remove it in Settings → Admin →
-              Integrations → External Tool Servers.
+              Integrations → Connectors.
     rules:
       - rule: >-
           self.ollama.enabled || (self.openai.apiKeySecretName != null && self.openai.apiKeySecretName != '')
@@ -236,7 +247,6 @@ steps:
   - id: server
     title: Server
     description: The Open WebUI image and the compute of its single stateful replica.
-    docs: "#image-and-resources"
     fields:
       - type: note
         severity: warning
@@ -249,19 +259,19 @@ steps:
         label: Open WebUI image
         required: true
         description: >-
-          Tags of `ghcr.io/open-webui/open-webui` below v0.12.4 carry Critical CVEs and are refused.
+          Tags of `ghcr.io/open-webui/open-webui` below v0.14.3 carry known CVEs and are refused.
         rules:
           - rule: >-
               self.image.split(':')[0] != 'ghcr.io/open-webui/open-webui' ||
               size(self.image.split(':')) < 2 ||
-              !self.image.split(':')[1].matches('^v?0[.](([0-9]|1[01])([.][0-9]+)?|12[.][0-3])(-.*)?$')
+              !self.image.split(':')[1].matches('^v?0[.](([0-9]|1[0-3])([.][0-9]+)?|14[.][0-2])(-.*)?$')
             mirrors: open-webui.validateImage
             messageExpression: >-
-              'Open WebUI before v0.12.4 carries Critical CVEs fixed there. Use ghcr.io/open-webui/open-webui:v0.12.4' +
+              'Open WebUI before v0.14.3 carries CVEs fixed by then. Use ghcr.io/open-webui/open-webui:v0.14.3' +
               (self.image.split(':')[1].matches('-') ? '-' + self.image.split(':')[1].split('-')[1] : '') +
               '.'
             message: >-
-              Open WebUI before v0.12.4 carries Critical CVEs fixed there. Use ghcr.io/open-webui/open-webui:v0.12.4,
+              Open WebUI before v0.14.3 carries CVEs fixed by then. Use ghcr.io/open-webui/open-webui:v0.14.3,
               keeping any -cuda, -ollama or -slim suffix.
       - path: resources
         type: resources
@@ -283,7 +293,6 @@ steps:
   - id: storage
     title: Storage and snapshots
     description: The data volume and its scheduled snapshots.
-    docs: "#persistence-and-backup"
     sections:
       - fields:
           - path: volumeset.capacity
@@ -335,7 +344,6 @@ steps:
   - id: access
     title: Access
     description: Where the chat UI is served and which workloads can call its API.
-    docs: "#access"
     fields:
       - path: publicAccess.enabled
         type: boolean

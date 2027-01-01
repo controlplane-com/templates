@@ -1,12 +1,26 @@
 # Open WebUI
 
+> **Upgrading from 1.4.0:** Open WebUI moves from v0.12.4 to v0.14.3, which fixes CVEs. The database migrates on the
+> first start (chat history is converted to one row per message) and rolling back to 1.4.0 afterwards is not supported,
+> so snapshot the data volume first: `cpln volumeset snapshot create {release}-open-webui-data --snapshot-name before-1-5-0 --gvc {gvc}`,
+> and wait until `cpln volumeset snapshot get {release}-open-webui-data --snapshot-name before-1-5-0 --gvc {gvc}` shows `Completed`.
+> Values that pin `image` to a `ghcr.io/open-webui/open-webui` tag below v0.14.3 are refused; remove `image` or set it to `ghcr.io/open-webui/open-webui:v0.14.3`.
+> Everyone is signed out once and signs in again: browser sessions now live in HTTP-only cookies, so a browser sign-in no longer returns a token and
+> admins can no longer copy one from Settings → Profile. Scripts should use an API key, or sign in without browser headers to get a short-lived bearer token.
+> Existing API keys keep working, but a new one is shown only once, when it is created.
+> Direct Connections and Direct Integrations are gone: models and tool servers that users added in their own Settings are no longer used (they move to the Tether desktop app).
+> External Tool Servers are now called **Connectors** (Settings → Admin → Integrations → Connectors); the Control Plane server is kept.
+> Custom tool methods and function hooks must use `async def` (compatible ones are converted on load; the load error names any that are not). Memories saved in a shared folder become visible to
+> everyone in that folder, so delete any you want to keep private before upgrading. Retrieval now returns 10 chunks per query instead of 3
+> unless you saved your own Top K, so prompts with knowledge get longer.
+
 > **Upgrading from 1.3.0:** Open WebUI moves from v0.11.0 to v0.12.4, which fixes Critical CVEs. The database
 > migrates on the first start and rolling back to 1.3.0 afterwards is not supported, so snapshot the data volume
 > first: `cpln volumeset snapshot create {release}-open-webui-data --snapshot-name before-1-4-0 --gvc {gvc}`, and wait
 > until `cpln volumeset snapshot get {release}-open-webui-data --snapshot-name before-1-4-0 --gvc {gvc}` shows `Completed`.
-> Values that pin `image` to a `ghcr.io/open-webui/open-webui` tag below v0.12.4 are refused; remove `image` or set it to `ghcr.io/open-webui/open-webui:v0.12.4`.
+> Values that pin `image` to an older `ghcr.io/open-webui/open-webui` tag are refused (see Upgrading from 1.4.0).
 > Custom tools and functions now run on Python 3.12, and packages the image no longer ships (such as `nltk` and `pymongo`) must be listed in their own requirements.
-> Tool servers that users saved in their own Settings → Integrations stop being used in chats until an admin turns on Direct Integrations in Settings → Admin → Integrations; the Control Plane server is an admin tool server and is not affected.
+> Tool servers that users saved in their own Settings → Integrations are no longer used (see Upgrading from 1.4.0); the Control Plane server is an admin tool server and is not affected.
 
 > **Upgrading from 1.2.0:** create the admin secret (see Prerequisites) before upgrading — 1.3.0 requires it,
 > though an install that already has accounts ignores it and keeps every login. Remove `auth.enableSignup`
@@ -52,7 +66,7 @@ This app deploys [Open WebUI](https://github.com/open-webui/open-webui), a self-
 ### Image & Resources
 
 ```yaml
-image: ghcr.io/open-webui/open-webui:v0.12.4  # tags below v0.12.4 of this image are refused (Critical CVEs)
+image: ghcr.io/open-webui/open-webui:v0.14.3  # tags below v0.14.3 of this image are refused (known CVEs)
 
 resources:
   maxCpu: 1                      # max vCPU
@@ -140,7 +154,7 @@ Set these at install: the backend settings are read on first boot only (see Impo
 
 With `cplnMcp.enabled: true`, the Control Plane MCP server is ready to use; each user connects their own account, so the tools act with that user's Control Plane permissions:
 
-1. In a chat, click the **Integrations** icon (next to **+**) → **Tools**, and switch on **Control Plane**.
+1. In a chat, open the **+** menu in the message input → **Tools**, and switch on **Control Plane**.
 2. Sign in to Control Plane and approve access; you return to the chat.
 3. Ask, for example, "list my GVCs".
 
@@ -155,7 +169,7 @@ model:
     - '{"max_position_embeddings":65536,"rope_parameters":{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":32768,"rope_theta":1000000.0}}'
 ```
 
-To add the server by hand (for example after an upgrade whose admin secret did not match), open Settings → Admin → Integrations → External Tool Servers → **+**, switch Type to **MCP**, and enter Name `Control Plane`, ID `cpln`, URL `https://mcp.cpln.io/mcp`, Auth **OAuth 2.1**; click **Register Client**, then **Save**.
+To add the server by hand (for example after an upgrade whose admin secret did not match), open Settings → Admin → Integrations → Connectors → **+**, switch Type to **MCP**, and enter Name `Control Plane`, ID `cpln`, URL `https://mcp.cpln.io/mcp`, Auth **OAuth 2.1**; click **Register Client**, then **Save**.
 
 ## Connecting
 

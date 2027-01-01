@@ -61,9 +61,7 @@ steps:
         help: >-
           MongoDB reads the credentials only when the volume is first initialized, and creates the database on
           its first write. To change the password later, run `db.changeUserPassword()` inside MongoDB, then
-          update the secret to match. With backups on, the username and password must not contain : / @ or %,
-          because the backup job puts them into its connection string unescaped and every backup run then
-          fails. Create the secret with:
+          update the secret to match. Create the secret with:
           `cpln secret create-dictionary --name CREDENTIALS_SECRET_NAME --entry username=myuser --entry password='YOUR-STRONG-PASSWORD' --entry database=mydb`
         docs: "#credentials"
         ref:
@@ -108,6 +106,20 @@ steps:
     title: Server
     description: The MongoDB image and the compute of its single stateful replica.
     fields:
+      - type: note
+        severity: warning
+        when: >-
+          context.mode == 'upgrade' && context.fromVersion != null &&
+          semverCompare(context.fromVersion, '2.0.0') < 0
+        text: >-
+          This version moves MongoDB from 8.3 to 9.0. **MongoDB 9.0 starts only on data whose feature
+          compatibility version (FCV) is 8.3.** Read it before you upgrade with
+          `db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1})`. If it is 8.2, raise it while
+          the release still runs MongoDB 8.3:
+          `db.adminCommand({setFeatureCompatibilityVersion: "8.3", confirm: true})`. A release on 1.5.0 or
+          earlier runs MongoDB 8.2: set the image below to `mongo:8.3.18` for this upgrade, raise the FCV,
+          then upgrade again with `mongo:9.0.9`. If the FCV is not 8.3, the database refuses to start, says
+          so in its log and leaves the data unchanged.
       - path: image
         type: string
         format: image
@@ -122,10 +134,33 @@ steps:
         label: Resources
         required: true
         description: A single stateful replica.
-        maxRatio: 4
         cpu: { min: 25m }
         memory: { min: 32Mi }
+      - path: capacityAI
+        type: boolean
+        label: Capacity AI
+        description: >-
+          Sizes the database from its usage, between the minimum and the maximum above. Turning it on or
+          off restarts the database.
     rules:
+      - rule: self.capacityAI == true || self.capacityAI == false
+        mirrors: mongo.validateCapacityAI
+        paths: [capacityAI]
+        message: Capacity AI must be on or off.
+      - rule: >-
+          self.capacityAI == true ||
+          cpuMillicores(self.resources.maxCpu) <= 4 * cpuMillicores(self.resources.minCpu)
+        paths: [resources]
+        message: >-
+          With Capacity AI off, the maximum CPU can be at most 4 times the minimum. Raise the minimum,
+          lower the maximum, or turn Capacity AI on.
+      - rule: >-
+          self.capacityAI == true ||
+          memoryBytes(self.resources.maxMemory) <= 4 * memoryBytes(self.resources.minMemory)
+        paths: [resources]
+        message: >-
+          With Capacity AI off, the maximum memory can be at most 4 times the minimum. Raise the
+          minimum, lower the maximum, or turn Capacity AI on.
       - rule: >-
           oldSelf == null || imageMajor(self.image) < 0 || imageMajor(oldSelf.image) < 0 ||
           imageMajor(self.image) == imageMajor(oldSelf.image) ||
@@ -143,7 +178,7 @@ steps:
         paths: [image]
         message: >-
           A new major version restarts MongoDB on the existing data directory. Take a backup first, and
-          check that setFeatureCompatibilityVersion reports the installed major before you upgrade.
+          check that the feature compatibility version is the installed release series before you upgrade.
 
   - id: storage
     title: Storage
@@ -239,46 +274,38 @@ steps:
 
   - id: backup
     title: Backups
-    description: Scheduled database dumps to object storage.
+    description: Scheduled, verified dumps to object storage or to a volume set, and a restore job.
     sections:
       - id: backup
         title: Scheduled backups
         toggle: backup.enabled
         description: >-
-          A cron workload runs mongodump of every database on a schedule and uploads the gzipped archive to
-          an S3 or GCS bucket through a Control Plane cloud account. The bucket and the cloud account (for S3
-          also the IAM policy) must exist before you turn it on. The archives are never expired; use a bucket
-          lifecycle rule for that.
+          Adds a cron workload that dumps every database on a schedule, checks the dump and stores it, and a
+          suspended restore job that replays a backup when you start it. A bucket destination needs the
+          bucket and a Control Plane cloud account (for S3 also the IAM policy) before you turn it on; a
+          volume set needs nothing.
         docs: "#backup"
         fields:
           - path: backup.provider
             type: enum
             label: Destination
-            widget: segmented
+            widget: cards
             required: true
             options:
               - { value: aws, label: AWS S3 }
               - { value: gcp, label: Google Cloud Storage }
+              - { value: volume, label: Volume set (no bucket), description: A shared volume set in this GVC. }
           - path: backup.schedule
             type: string
             format: cron
             label: Schedule (UTC)
             required: true
-            rules:
-              # templates/workload-backup.yaml writes the schedule unquoted: a value starting with * or @
-              # fails helm template (measured: "*/15 * * * *" and "@daily").
-              - rule: "!self.backup.schedule.matches('^[*@]')"
-                message: >-
-                  This version writes the schedule unquoted, so a schedule starting with * or @ fails to
-                  install. Write the first field as a range instead, such as 0-59/15 for every 15 minutes or 0
-                  for the top of the hour.
           - path: backup.image
             type: string
             format: image
             label: Backup image
             required: true
             advanced: true
-            description: Works with every MongoDB version.
           - path: backup.resources
             type: resources
             label: Backup job resources
@@ -287,10 +314,86 @@ steps:
             cpu: { min: 25m }
             memory: { min: 32Mi }
         rules:
-          - rule: self.backup.provider in ['aws', 'gcp']
+          - rule: self.backup.provider in ['aws', 'gcp', 'volume']
             mirrors: mongo.validateBackupConfig
             paths: [backup.provider]
-            message: Choose AWS S3 or Google Cloud Storage as the backup destination.
+            message: The backup destination must be AWS S3, Google Cloud Storage or a volume set.
+          - rule: >-
+              self.backup.provider != 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '9.0.0') >= 0
+            severity: warning
+            paths: [backup.image]
+            message: This backup image cannot write to a volume set. The volume set destination needs backup image 9.0.0 or later.
+          - rule: >-
+              self.backup.provider == 'volume' ||
+              !self.backup.image.split(':')[size(self.backup.image.split(':')) - 1].matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') ||
+              semverCompare(self.backup.image.split(':')[size(self.backup.image.split(':')) - 1], '9.0.0') >= 0
+            severity: info
+            paths: [backup.image]
+            message: This backup image has no restore command, so the restore job cannot run. It needs backup image 9.0.0 or later.
+      - title: Volume set
+        when: self.backup.enabled && self.backup.provider == 'volume'
+        description: >-
+          Dumps go to a shared volume set in this GVC, with no bucket, cloud account or credential. The
+          backup job deletes old backups itself after each backup. Deleting the GVC deletes the volume set
+          and every backup on it.
+        fields:
+          - path: backup.volume.capacity
+            type: integer
+            label: Dump volume size
+            unit: GiB
+            min: 10
+            required: true
+            when: self.backup.volume.existingVolumeset == ''
+            description: Room for every backup the retention keeps. Each backup run logs how full it is.
+          - path: backup.volume.keepOnUninstall
+            type: boolean
+            label: Keep the volume set on uninstall
+            when: self.backup.volume.existingVolumeset == ''
+            description: >-
+              The backups outlive the release. The volume set is billed until you delete it, and a new
+              install under the same release name must name it below.
+          - path: backup.volume.existingVolumeset
+            type: string
+            label: Existing dump volume set
+            placeholder: old-release-mongo-dumps
+            description: >-
+              Mount this volume set instead of creating one: a volume set kept from an earlier release,
+              or another release's, to restore its backups here. The release never deletes it.
+          - path: backup.retention.keepDaily
+            type: integer
+            label: Daily backups to keep
+            min: 1
+            required: true
+            description: The newest backup of each of the last days that have one.
+          - path: backup.retention.keepWeekly
+            type: integer
+            label: Weekly backups to keep
+            min: 0
+            required: true
+            description: The newest backup of each of the last weeks that have one.
+          - path: backup.retention.maxAgeHours
+            type: integer
+            label: Newest backup no older than
+            unit: hours
+            min: 1
+            required: true
+            advanced: true
+            description: >-
+              A safety limit: the job deletes old backups only when its newest verified backup is newer
+              than this.
+        rules:
+          - rule: >-
+              (self.backup.volume.existingVolumeset != '' || (self.backup.volume.capacity >= 10 &&
+              (self.backup.volume.keepOnUninstall == true || self.backup.volume.keepOnUninstall == false))) &&
+              self.backup.retention.keepDaily >= 1 && self.backup.retention.keepWeekly >= 0 &&
+              self.backup.retention.maxAgeHours >= 1
+            mirrors: mongo.validateVolumeBackup
+            paths: [backup.volume.capacity, backup.retention.keepDaily, backup.retention.keepWeekly, backup.retention.maxAgeHours]
+            message: >-
+              The dump volume must be at least 10 GiB, and the retention must keep at least 1 daily backup,
+              0 or more weekly backups, and allow at least 1 hour of age.
       - title: AWS S3
         when: self.backup.enabled && self.backup.provider == 'aws'
         fields:
@@ -472,7 +575,8 @@ steps:
         severity: warning
         paths: [internalAccess.type]
         message: >-
-          "None" also blocks the backup job, which connects to MongoDB like any other workload.
+          "None" also blocks the backup job and the restore job, which connect to MongoDB like any other
+          workload.
       - when: self.internalAccess.type == 'workload-list' && context.gvc != null && self.backup.enabled
         rule: >-
           ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-mongo-backup') in self.internalAccess.workloads
@@ -485,6 +589,18 @@ steps:
         fix:
           path: internalAccess.workloads
           items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-mongo-backup']"
+      - when: self.internalAccess.type == 'workload-list' && context.gvc != null && self.backup.enabled
+        rule: >-
+          ('//gvc/' + context.gvc + '/workload/' + context.releaseName + '-db-restore') in self.internalAccess.workloads
+        severity: info
+        paths: [internalAccess.workloads]
+        messageExpression: >-
+          'The restore job connects to the database like any other workload. Add //gvc/' + context.gvc +
+          '/workload/' + context.releaseName + '-db-restore before you run a restore.'
+        message: The restore job connects to the database like any other workload; add it before you run a restore.
+        fix:
+          path: internalAccess.workloads
+          items: "['//gvc/' + context.gvc + '/workload/' + context.releaseName + '-db-restore']"
 
 rules:
   - rule: context.mode != 'upgrade' || context.fromVersion == null || semverCompare(context.fromVersion, '1.2.0') >= 0

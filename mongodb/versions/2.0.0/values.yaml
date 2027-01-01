@@ -1,10 +1,12 @@
-image: mongo:8.3.18
+image: mongo:9.0.9 # MongoDB 9.0 starts only on data at feature compatibility version (FCV) 8.3 or 8.0; see "Upgrading from 1.6.x" in the README
 
 resources:
   minCpu: 200m
   minMemory: 256Mi
   maxCpu: 500m
   maxMemory: 512Mi
+
+capacityAI: false # true: the platform sizes the database from its usage, between the min and max above
 
 config:
   # REQUIRED PREREQUISITE SECRET — CREATE IT BEFORE YOU INSTALL.
@@ -25,9 +27,9 @@ volumeset:
     schedule: "0 3 * * *"    # volume snapshots, daily at 3am UTC; at most hourly; "" turns them off
     retentionDuration: 7d    # how long each snapshot is kept
 
-internalAccess: # Sets the internal firewall scope - if set to none, replicas will not be able to reach each other
+internalAccess: # Which workloads may reach MongoDB on port 27017
   type: same-gvc # options: none, same-gvc, same-org, workload-list
-  workloads:  # Note: can only be used if type is same-gvc or workload-list
+  workloads:  # only with same-gvc or workload-list. With workload-list and backups on, list RELEASE_NAME-mongo-backup and RELEASE_NAME-db-restore too
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
     #- //gvc/GVC_NAME/workload/WORKLOAD_NAME
 
@@ -36,14 +38,14 @@ directLoadBalancer:
 
 backup:
   enabled: false
-  image: ghcr.io/controlplane-com/backup-images/mongo-backup:8.0.1
+  image: ghcr.io/controlplane-com/backup-images/mongo-backup:9.0.0 # MongoDB Database Tools 100.20, for MongoDB 9.0 and earlier
   schedule: "0 2 * * *"   # daily at 2am UTC
 
   resources:
     cpu: 100m
     memory: 128Mi
 
-  provider: aws # Options: aws or gcp
+  provider: aws # options: aws, gcp, volume
 
   aws:
     bucket: my-backup-bucket
@@ -56,3 +58,13 @@ backup:
     bucket: my-backup-bucket
     cloudAccountName: my-backup-cloudaccount
     prefix: mongodb/backups # folder name where your backups will be stored
+
+  volume: # a shared volume set in this GVC, instead of a bucket (provider: volume)
+    capacity: 10 # GiB (minimum is 10)
+    keepOnUninstall: true # keep the dump volume set, and the backups on it, when the release is uninstalled
+    existingVolumeset: "" # mount this volume set instead of creating one
+
+  retention: # provider volume only: the backup job deletes old backups after each backup
+    keepDaily: 7 # the newest backup of each of the last 7 days that have one
+    keepWeekly: 4 # the newest backup of each of the last 4 weeks that have one
+    maxAgeHours: 36 # safety limit: delete only when the newest verified backup is newer than this

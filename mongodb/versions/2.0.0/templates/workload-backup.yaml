@@ -1,4 +1,3 @@
-{{- include "mongo.validateBackupConfig" . }}
 {{- if .Values.backup.enabled }}
 kind: workload
 name: {{ include "mongo.backup.name" . }}
@@ -12,32 +11,32 @@ spec:
       cpu: {{ .Values.backup.resources.cpu | quote }}
       memory: {{ .Values.backup.resources.memory | quote }}
       env:
-      {{- if eq .Values.backup.provider "aws" }}
-        - name: AWS_REGION
-          value: cpln://secret/{{ include "mongo.secretDatabase.name" . }}.aws-region
-        - name: BACKUP_PROVIDER
-          value: aws
-        - name: BACKUP_BUCKET
-          value: cpln://secret/{{ include "mongo.secretDatabase.name" . }}.backup-bucket
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.aws.prefix | quote }}
-      {{- end }}
-      {{- if eq .Values.backup.provider "gcp" }}
-        - name: BACKUP_PROVIDER
-          value: gcp
-        - name: BACKUP_BUCKET
-          value: cpln://secret/{{ include "mongo.secretDatabase.name" . }}.backup-bucket
-        - name: BACKUP_PREFIX
-          value: {{ .Values.backup.gcp.prefix | quote }}
-      {{- end }}
-        - name: MONGO_HOST
-          value: {{ include "mongo.name" . }}.{{ .Values.global.cpln.gvc }}.cpln.local
-        - name: MONGO_USER
-          value: cpln://secret/{{ .Values.config.credentialsSecretName }}.username
-        - name: MONGO_PASSWORD
-          value: cpln://secret/{{ .Values.config.credentialsSecretName }}.password
+        {{- include "mongo.backup.env" . | trim | nindent 8 }}
+        {{- if eq .Values.backup.provider "volume" }}
+        {{- /* One job on a volume: it deletes old verified backups after each backup */}}
+        {{- if not .Values.backup.volume.existingVolumeset }}
+        - name: BACKUP_VOLUME_CAPACITY_GIB
+          value: {{ .Values.backup.volume.capacity | int | toString | quote }}
+        {{- end }}
+        - name: RETENTION_DRY_RUN
+          value: "false"
+        - name: RETENTION_INLINE
+          value: "true"
+        - name: RETENTION_KEEP_DAILY
+          value: {{ .Values.backup.retention.keepDaily | int | toString | quote }}
+        - name: RETENTION_KEEP_WEEKLY
+          value: {{ .Values.backup.retention.keepWeekly | int | toString | quote }}
+        - name: RETENTION_MAX_AGE_HOURS
+          value: {{ .Values.backup.retention.maxAgeHours | int | toString | quote }}
+        {{- end }}
       image: {{ .Values.backup.image }}
       inheritEnv: false
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "mongo.dumps.mounted.name" . }}'
+      {{- end }}
   defaultOptions:
     autoscaling:
       maxConcurrency: 0
@@ -54,8 +53,12 @@ spec:
     external:
       inboundAllowCIDR: []
       inboundBlockedCIDR: []
+      {{- if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
+      {{- else }}
       outboundAllowCIDR:
         - 0.0.0.0/0
+      {{- end }}
       outboundAllowHostname: []
       outboundAllowPort: []
       outboundBlockedCIDR: []

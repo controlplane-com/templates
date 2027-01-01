@@ -8,8 +8,9 @@ topology: single
 
 summary: >-
   A single MongoDB server on a persistent volume, with optional scheduled mongodump backups to
-  Amazon S3 or Google Cloud Storage and an optional direct load balancer for clients outside
-  Control Plane. The root user and initial database come from a secret you create. The simplest
+  Amazon S3, Google Cloud Storage or a volume set in the GVC, a restore job, and an optional direct
+  load balancer for clients outside Control Plane. The root user and initial database come from a
+  secret you create. The simplest
   document database for an app in one location, without replication or automatic failover.
 
 keywords:
@@ -55,12 +56,12 @@ prerequisites:
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: S3 or GCS bucket that receives the scheduled mongodump archives.
   - kind: cloud-account
     valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: Control Plane cloud account for the AWS account or GCP project holding the bucket; on GCP its service account needs the Storage Admin role.
   - kind: other
     valuesPath: backup.aws.policyName
@@ -83,7 +84,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: scheduled mongodump archive of every database
+    note: scheduled, verified mongodump to a bucket or a volume set (backup.provider volume); restore job
   - method: volume-snapshot
     destinations: [platform]
     pointInTimeRestore: false
@@ -100,4 +101,5 @@ architecture:
     defaultTotal: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10, scope: per GVC location}
     workloads:
       - {role: mongo, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false}, public: {default: false}, perReplica: {cpu: 0.5, memoryGiB: 0.5, minCpu: 0.2, minMemoryGiB: 0.25, storageGiB: 10}}
+      - {role: db-restore, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
       - {role: mongo-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}

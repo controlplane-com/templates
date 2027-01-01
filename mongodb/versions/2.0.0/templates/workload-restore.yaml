@@ -1,0 +1,64 @@
+{{- /*
+Restore job: suspended, so it never runs on its schedule. It is started on demand
+(README, "Restoring a Backup") and replays a verified backup into this release's
+database.
+*/ -}}
+{{- if .Values.backup.enabled }}
+kind: workload
+name: {{ include "mongo.restore.name" . }}
+description: Restore of a backup (suspended; started on demand)
+tags:
+  {{- include "mongo.tags" . | nindent 2 }}
+spec:
+  type: cron
+  containers:
+    - name: restore
+      command: /usr/local/bin/restore
+      cpu: {{ .Values.backup.resources.cpu | quote }}
+      memory: {{ .Values.backup.resources.memory | quote }}
+      env:
+        {{- include "mongo.backup.env" . | trim | nindent 8 }}
+      image: {{ .Values.backup.image }}
+      inheritEnv: false
+      {{- if eq .Values.backup.provider "volume" }}
+      volumes:
+        - path: /backup
+          recoveryPolicy: retain
+          uri: 'cpln://volumeset/{{ include "mongo.dumps.mounted.name" . }}'
+      {{- end }}
+  defaultOptions:
+    autoscaling:
+      maxConcurrency: 0
+      maxScale: 1
+      metric: disabled
+      minScale: 1
+      scaleToZeroDelay: 300
+      target: 95
+    capacityAI: false
+    debug: false
+    suspend: true
+    timeoutSeconds: 5
+  firewallConfig:
+    external:
+      inboundAllowCIDR: []
+      inboundBlockedCIDR: []
+      {{- if eq .Values.backup.provider "volume" }}
+      outboundAllowCIDR: []
+      {{- else }}
+      outboundAllowCIDR:
+        - 0.0.0.0/0
+      {{- end }}
+      outboundAllowHostname: []
+      outboundAllowPort: []
+      outboundBlockedCIDR: []
+    internal:
+      inboundAllowType: none
+      inboundAllowWorkload: []
+  identityLink: //identity/{{ include "mongo.identity.name" . }}
+  job:
+    concurrencyPolicy: Forbid
+    historyLimit: 5
+    restartPolicy: Never
+    schedule: "0 0 1 1 *"
+  supportDynamicTags: false
+{{- end }}

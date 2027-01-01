@@ -65,6 +65,7 @@ checks:
 
   - id: server-version-and-fcv
     since: 1.6.0
+    until: 1.6.1
     description: >-
       The server runs MongoDB 8.3.18. A fresh install starts at FCV 8.3. After an upgrade from an 8.2 version
       the FCV is still 8.2, and the README's setFeatureCompatibilityVersion step raises it to 8.3; an upgrade from
@@ -102,4 +103,59 @@ checks:
     expect:
       stdout: "(?s)^VERSION 8\\.3\\.18$.*^FCV_AFTER 8\\.3$.*^PATH OK$"
     retries: 4
+    retryDelaySeconds: 15
+
+  - id: server-version-and-fcv-9
+    since: 2.0.0
+    description: >-
+      A fresh install runs MongoDB 9.0.9 at FCV 9.0 (an upgrade from 1.1.x or older starts on a new, empty
+      volume, so it is one too). An upgrade from 1.6.x runs 9.0.9 on the old data with the FCV still 8.3,
+      and the README's last step raises it to 9.0. An upgrade from 1.5.0 or earlier, pinned to the 8.3
+      image after the guard refused 9.0, runs 8.3.18 at FCV 8.2, and the README's step raises it to 8.3.
+    exec:
+      workload: "{mongo_workload}"
+      container: mongo
+      shell: bash
+      script: |
+        H=$(hostname -i | awk '{print $1}')
+        mongosh --quiet "mongodb://{mongo_user}:{mongo_password}@$H:27017/admin?authSource=admin" --eval "
+          const fcv = () => db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion.version;
+          const marker = db.getSiblingDB('e2e').fcv9;
+          const from = '{installed_version}', v = db.version(), before = fcv();
+          const fresh = from === '{version}' || /^1\\.[01]\\./.test(from);
+          const raise = (to) => { marker.insertOne({raisedFrom: before, to: to}); return db.adminCommand({setFeatureCompatibilityVersion: to, confirm: true}).ok === 1; };
+          const raised = (a, b) => marker.countDocuments({raisedFrom: a, to: b}) >= 1;
+          let ok;
+          if (fresh) {
+            ok = v === '9.0.9' && before === '9.0' && marker.countDocuments() === 0;
+          } else if (from.startsWith('1.6.')) {
+            ok = v === '9.0.9' && (before === '8.3' ? raise('9.0') : before === '9.0' && raised('8.3', '9.0'));
+          } else {
+            ok = v === '8.3.18' && (before === '8.2' ? raise('8.3') : before === '8.3' && raised('8.2', '8.3'));
+          }
+          print('FROM ' + from + ' VERSION ' + v + ' FCV_BEFORE ' + before + ' FCV_AFTER ' + fcv());
+          print(ok ? 'PATH OK' : 'PATH WRONG');
+        "
+    expect:
+      stdout: "(?s)FCV_AFTER (9\\.0|8\\.3)$.*^PATH OK$"
+    retries: 4
+    retryDelaySeconds: 15
+
+  - id: fcv-guard-holds
+    since: 2.0.0
+    phase: refused
+    description: >-
+      MongoDB 9.0 on data at FCV 8.2: mongod has exited, the guard says why and names the 8.3 image, and
+      the data files are still on the volume.
+    exec:
+      workload: "{mongo_workload}"
+      container: mongo
+      shell: bash
+      script: |
+        cat /tmp/mongo-fcv-guard
+        grep -qx mongod /proc/[0-9]*/comm && echo MONGOD_RUNNING || echo NO_MONGOD
+        [ -s /data/db/WiredTiger.wt ] && echo DATA_PRESENT || echo DATA_MISSING
+    expect:
+      stdout: "(?s)REFUSING TO START.*--set image=mongo:8\\.3\\.18.*^NO_MONGOD$.*^DATA_PRESENT$"
+    retries: 8
     retryDelaySeconds: 15

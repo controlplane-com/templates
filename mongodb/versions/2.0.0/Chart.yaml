@@ -1,0 +1,17 @@
+apiVersion: v2
+name: mongodb
+description: Single-replica MongoDB document database on a persistent volume with optional scheduled backups and restore
+
+type: application
+version: 2.0.0
+appVersion: "9.0.9"
+
+annotations:
+  created: "2024-11-11"
+  lastModified: "2027-01-01"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

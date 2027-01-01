@@ -185,14 +185,46 @@ async function dropInvalidIndexes(c) {
   }
 }
 
+// `alteration deploy`, reconciling an index step that a dropped connection left unrecorded. Logto runs
+// each index build/drop outside a transaction and records it only afterwards, so a re-run of a step that
+// did finish fails: a create with "relation X already exists" (drop X; the alteration rebuilds it, as
+// Logto's own error advises), a drop with "index X does not exist" (create a placeholder X for it to
+// drop). Both only ever touch the index the error names; anything else still fails the boot.
+async function deployAlterations(c) {
+  const quote = (n) => `"${n.replace(/"/g, '""')}"`;
+  for (let attempt = 1; ; attempt++) {
+    await dropInvalidIndexes(c);
+    const r = spawnSync('timeout', ['300', 'node', '/etc/logto/packages/cli/bin/logto.js', 'db', 'alteration', 'deploy', 'latest'],
+      { cwd: '/etc/logto', env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    process.stdout.write(r.stdout || ''); process.stderr.write(r.stderr || '');
+    if (r.status === 0) return;
+    const out = `${r.stdout}\n${r.stderr}`;
+    const step = /Error occurred while running alteration\s+(\S+)/.exec(out)?.[1];
+    const exists = /relation "([^"]+)" already exists/.exec(out)?.[1];
+    const missing = /index "([^"]+)" does not exist/.exec(out)?.[1];
+    if (attempt > 8 || !step) fatal(`logto db alteration deploy latest exited ${r.status ?? r.signal}`);
+    if (exists) {
+      const k = await c.query(`select c.relkind from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname = $1`, [exists]);
+      if (k.rows[0]?.relkind !== 'i') fatal(`alteration ${step} failed: ${exists} already exists and is not an index`);
+      log(`alteration ${step} was cut off after building index ${exists}; dropping it so the alteration rebuilds it`);
+      await c.query(`drop index concurrently if exists public.${quote(exists)}`);
+    } else if (missing) {
+      log(`alteration ${step} was cut off after dropping index ${missing}; adding a placeholder for it to drop`);
+      await c.query(`create index if not exists ${quote(missing)} on public.systems (key)`);
+    } else {
+      fatal(`logto db alteration deploy latest exited ${r.status ?? r.signal} in ${step}`);
+    }
+  }
+}
+
 async function boot(role) {
   const c = await client();
   log('waiting for the boot lock');
   await c.query(`select pg_advisory_lock(${LOCK})`);
   try {
     cli(['db', 'seed', '--swe']);
-    await dropInvalidIndexes(c);
-    cli(['db', 'alteration', 'deploy', 'latest']);
+    await deployAlterations(c);
     if (role === 'core') await bootstrapAdmin(c);
   } finally {
     await c.query(`select pg_advisory_unlock(${LOCK})`).catch(() => {});

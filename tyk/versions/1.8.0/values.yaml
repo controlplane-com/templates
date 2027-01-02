@@ -1,4 +1,4 @@
-image: tykio/tyk-gateway:v5.10.0
+image: tykio/tyk-gateway:v5.13.9
 
 listenPort: 8080 # REQUIRED - the port the gateway listens on
 

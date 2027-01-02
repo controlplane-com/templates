@@ -110,7 +110,7 @@ Upgrading from 1.3.0, do **not** generate new ones: follow [Upgrading from 1.3.0
 ### Image and port
 
 ```yaml
-image: tykio/tyk-gateway:v5.10.0
+image: tykio/tyk-gateway:v5.13.9
 
 listenPort: 8080 # REQUIRED - the port the gateway listens on
 ```
@@ -235,6 +235,17 @@ for n in 0 1; do rx $n redis-cli --no-auth-warning -a NEW_PASSWORD ACL SETUSER d
 ```
 
 The Sentinel password itself is kept in Sentinel's configuration on its volume, and this template has no procedure for changing it: keep the value it was installed with.
+
+## Upgrading from 1.7.0
+
+1.8.0 moves Tyk Gateway from 5.10.0 to 5.13.9, the current patch of Tyk's 5.13 long-term-support release. 5.10 no longer receives fixes; 5.13.9 carries Tyk's security fixes through December 2026, including the Go 1.27 runtime. Keep the same values file and secrets. Before you upgrade:
+
+- **The admin secret must hold a real key.** The gateway now refuses to start when its secret is empty or Tyk's published sample value (`352d20ee67be67f6340b4c0605b044b7`). If yours is either, put a random value in it first (see Prerequisites) and update every client that calls `/tyk/*`.
+- **Review your API definitions and policies against the stricter checks.** Custom API IDs may contain only letters, digits, `.`, `_`, `-` and `~`, and policy IDs are validated strictly. On Tyk OAS APIs, Allow List and Ignore Authentication entries now match exact operations. Strip Listen Path no longer changes URL Rewrite targets. Body transform and webhook templates load only from the template directory. The [release notes](https://tyk.io/docs/developer-support/release-notes/gateway) list an opt-out for each; the gateway-level ones cannot be set through this template, so bring the definitions in line before upgrading.
+- **TLS defaults to versions 1.2 and 1.3.** An upstream that accepts only TLS 1.0 or 1.1 needs its API definition's TLS settings changed, or the upstream upgraded.
+- **Log lines use a new format** (RFC 3339 timestamps, `message` instead of `msg`). Update any log queries that match on the old field names.
+
+The upgrade restarts the gateway; keys and rate-limit state stay in the bundled Redis.
 
 ## Upgrading from 1.6.0
 

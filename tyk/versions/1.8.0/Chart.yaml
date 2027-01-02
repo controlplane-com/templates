@@ -3,8 +3,8 @@ name: tyk
 description: Tyk API gateway securing and rate-limiting API traffic, with a Redis Sentinel store
 
 type: application
-version: 1.7.0
-appVersion: "5.10.0"
+version: 1.8.0
+appVersion: "5.13.9"
 
 dependencies:
   - name: redis
@@ -16,5 +16,5 @@ dependencies:
 
 annotations:
   created: "2025-10-30"
-  lastModified: "2026-12-29"
+  lastModified: "2027-01-01"
   createsGvc: false

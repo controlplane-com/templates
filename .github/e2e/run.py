@@ -777,6 +777,10 @@ def exec_check(t, c, ctx):
             problems.append(f"stdout matched forbidden /{expect['notStdout']}/")
         if not problems:
             return True, ""
+        if c.get("logFailedOutput"):  # a check that prints its own diagnostics: show them whole
+            log(f"::group::{c.get('id', 'check')} attempt {attempt}/{tries} output")
+            log(out.strip() or err.strip())
+            log("::endgroup::")
         tail = (out.strip() or err.strip())[-300:].replace("\n", " ⏎ ")
         detail = f"{'; '.join(problems)} (attempt {attempt}/{tries}): {tail}"
         if attempt < tries:

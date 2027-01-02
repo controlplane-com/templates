@@ -248,6 +248,8 @@ checks:
     retries: 3                      # default 3
     retryDelaySeconds: 15
     timeoutSeconds: 120
+    logFailedOutput: true           # optional: log a failed attempt's whole output (default: its last
+                                    # 300 characters), for a check that prints diagnostics on a miss
     phase: refused                  # optional: run ONLY in a refused upgrade's held step (default: ready,
                                     # every other step), or setup: run right after a no-wait install,
                                     # BEFORE the readiness wait, for a chart that is never ready until the

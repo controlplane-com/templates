@@ -10,9 +10,9 @@ summary: >-
   Redis or Valkey as one primary with replicas plus a Sentinel quorum that promotes a replica when
   the primary fails, three of each by default, in one location. A dev mode runs a single Redis node
   with no Sentinel for development and testing. Options include password auth, persistent volumes
-  with snapshots, one switch that suspends the whole release, a redis_exporter metrics sidecar, password-protected public TCP access through your own domain and
-  scheduled RDB backups to Amazon S3 or Google Cloud Storage. The default Redis for caching,
-  sessions, job queues and pub/sub in one location.
+  with snapshots, a switch that suspends the release, a redis_exporter metrics sidecar, password-protected
+  public TCP access through your own domain and scheduled RDB backups to S3, GCS or a volume set,
+  with a restore job. The default Redis for caching, sessions, job queues and pub/sub in one location.
 
 keywords:
   - valkey
@@ -82,12 +82,12 @@ prerequisites:
   - kind: bucket
     valuesPath: [backup.aws.bucket, backup.gcp.bucket]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: S3 or GCS bucket that receives the scheduled RDB snapshots.
   - kind: cloud-account
     valuesPath: [backup.aws.cloudAccountName, backup.gcp.cloudAccountName]
     required: false
-    when: backup.enabled
+    when: backup.enabled with backup.provider aws or gcp
     description: Control Plane cloud account for the AWS account or GCP project holding the bucket; on GCP its service account needs the Storage Admin role.
   - kind: other
     valuesPath: backup.aws.policyName
@@ -122,7 +122,7 @@ backups:
     pointInTimeRestore: false
     enabledByDefault: false
     valuesPath: backup.enabled
-    note: scheduled RDB dump uploaded to the bucket
+    note: scheduled, verified RDB dump to a bucket or a volume set (backup.provider volume); restore job
   - method: volume-snapshot
     destinations: [platform]
     pointInTimeRestore: false
@@ -145,9 +145,11 @@ architecture:
       - {role: redis, type: stateful, replicasPerLocation: {default: 3, valuesPath: redis.replicas}, multiZone: {default: false, valuesPath: redis.multiZone}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125}}
       - {role: sentinel, type: stateful, replicasPerLocation: {default: 3, valuesPath: sentinel.replicas}, multiZone: {default: false, valuesPath: sentinel.multiZone}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125}}
       - {role: redis-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
+      - {role: redis-restore, type: cron, perReplica: {cpu: 0.2, memoryGiB: 0.5, minCpu: 0.2, minMemoryGiB: 0.5}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
   dev:
     locations: {default: gvc, note: 'runs in every location of the GVC; each location is a separate copy with its own data, nothing replicates between them'}
     defaultTotal: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125, storageGiB: 0, scope: per GVC location}
     workloads:
       - {role: redis, type: stateful, replicasPerLocation: {default: 1}, multiZone: {default: false, valuesPath: redis.multiZone}, public: {default: false}, perReplica: {cpu: 0.2, memoryGiB: 0.25, minCpu: 0.08, minMemoryGiB: 0.125}}
       - {role: redis-backup, type: cron, perReplica: {cpu: 0.1, memoryGiB: 0.125, minCpu: 0.1, minMemoryGiB: 0.125}, enabledBy: {backup.enabled: true}, enabledByDefault: false}
+      - {role: redis-restore, type: cron, perReplica: {cpu: 0.2, memoryGiB: 0.5, minCpu: 0.2, minMemoryGiB: 0.5}, enabledBy: {backup.enabled: true}, enabledByDefault: false}

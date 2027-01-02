@@ -1,0 +1,75 @@
+# redis 4.1.0 — production mode (three Redis nodes, three Sentinels) with auth from a prerequisite
+# secret and persistence on both tiers, as recommended for production. Default resources.
+locations: [aws-us-east-1]
+timeoutSeconds: 600
+
+secrets:
+  auth:
+    type: dictionary
+    keys: [password]
+
+vars:
+  redis_password: "{secrets.auth.password}"
+
+values:
+  redis:
+    auth:
+      fromSecret:
+        enabled: true
+        name: "{secrets.auth.name}"
+        passwordKey: password
+    persistence:
+      enabled: true
+  sentinel:
+    auth:
+      fromSecret:
+        enabled: true
+        name: "{secrets.auth.name}"
+        passwordKey: password
+    persistence:
+      enabled: true
+
+# Valkey engine: same shape, valkey/valkey:8.1.13 on both tiers (`valkey-pinned`).
+# volume: backups to a shared volume set, with Capacity AI on and a CPU floor the platform accepts only
+# with it (25m is past the 4:1 limit of a stateful workload, so the install fails if redis.capacityAI did
+# not reach the workload). The backup is scheduled once a year: the variant proves the dump volume set, the
+# backup job with its mount and the suspended restore job install drift-free, survive two no-op upgrades
+# and uninstall cleanly. keepOnUninstall is off so the run leaves no volume set behind. Running the jobs
+# is in the test report: the harness cannot start a cron.
+variants:
+  - name: valkey
+    values:
+      engine: valkey
+  - name: volume
+    values:
+      redis:
+        capacityAI: true
+        resources:
+          minCpu: 25m
+      backup:
+        enabled: true
+        provider: volume
+        schedule: "0 0 1 1 *"
+        volume:
+          keepOnUninstall: false
+
+# 4.0.2 is the previous version (same Redis 8.12.2; 4.1.0 adds volume backups, the restore job and
+# Capacity AI, none of them on in this baseline, so the upgrade changes only the version tags). 4.0.1 runs
+# the floating redis:8. The others carry their values, as `helm upgrade -f my-values.yaml` would. None turns
+# public access on.
+#  - 3.4.1: the most-used version since the 3.1.1 rename, on Redis 7.4, so it also proves 7.4 data loads
+#    on 8.12.2 through a rolling upgrade; this path must work, so it blocks.
+#  - 3.0.2: the version customers run most, by far. It crosses the rename, which is a known template
+#    bug, so the whole scenario warns until a redis version fixes it.
+upgradeFrom:
+  - version: 4.0.2
+  - version: 4.0.1
+  - version: 3.4.1
+  - version: 3.0.2
+    timeoutSeconds: 300
+    knownIssue:
+      note: >-
+        Upgrading from 3.1.0 or older with persistence on deletes the old volumesets and identities
+        (3.1.1 renamed them, {release}-redis → {release}-redis-vs). The rollout then never proceeds,
+        even after a forced redeployment: the old replicas keep serving, and a replica that stops
+        does not come back.

@@ -53,7 +53,7 @@ Adding a **second location** does not change quorum arithmetic — it buys geogr
 ### Image and resources
 
 ```yaml
-image: nats:2.11.6-alpine # official NATS image tag — bump to upgrade NATS
+image: nats:2.14.11-alpine # official NATS image tag — bump to upgrade NATS
 
 resources:
   cpu: 100m
@@ -152,6 +152,15 @@ This list governs the route and gateway connections between the servers themselv
 Clients pass the credentials as options (`nats --user USERNAME --password PASSWORD`, or the user/password options of your client library), or in the URL as `nats://USERNAME:PASSWORD@host:4222` with the password URL-encoded. A workload can read them from the same secret with `cpln://secret/SECRET_NAME.username` and `.password` env vars, given `reveal` on the secret.
 
 Read the real public hostname from `status.canonicalEndpoint` in `cpln workload get RELEASE-nats --gvc GVC -o yaml` — never assemble it from parts, as its shape varies between GVCs.
+
+## Upgrading from 4.0.0
+
+4.1.0 moves NATS Server from 2.11.6 to 2.14.11, the current patch of a supported release line. NATS 2.11 no longer receives fixes, and 2.14.11 includes the fixes for the critical and high NATS security advisories published in November 2026 (authorization callouts, leafnode and MQTT permissions, OCSP checks, route handling). Upgrade with the same values file; the servers restart one at a time on their existing data. Before you upgrade:
+
+- **With JetStream on, take a volume snapshot first** (`cpln volumeset snapshot create RELEASE-nats-vs --snapshot-name before-nats-2-14 --gvc GVC`). Going back to 4.0.0 afterwards is not supported; restore the snapshot instead.
+- **JetStream API requests are strict from NATS 2.12 on.** A request carrying a field the server does not know is now refused with an error, where 2.11 only logged a warning. Current client libraries are unaffected; update very old ones before upgrading.
+- **Insecure TLS cipher suites are off by default from 2.12 on.** This matters only if you added a `tls` block in `nats_extra_config`; set `allow_insecure_cipher_suites` there if a client still needs one.
+- **Move to NATS 2.15 only from this version.** NATS recommends upgrading to 2.15 from 2.14.7 or later, so do not set `image` to a 2.15 tag on a 4.0.0 release.
 
 ## Upgrading to 4.0.0
 

@@ -2,12 +2,12 @@ apiVersion: v2
 name: nats
 description: High-performance messaging with clustering, JetStream and cross-region super clusters
 type: application
-version: 4.0.0
-appVersion: "2.11.6-alpine"
+version: 4.1.0
+appVersion: "2.14.11-alpine"
 
 annotations:
   created: "2025-07-04"
-  lastModified: "2026-12-07"
+  lastModified: "2027-01-01"
   createsGvc: false
 
 dependencies:

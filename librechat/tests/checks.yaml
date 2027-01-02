@@ -1,7 +1,7 @@
 # Feature checks for the librechat template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (admin_email, admin_password).
+# (admin_email, admin_password, pg_password).
 #
 # The checks are Node scripts (the image's Node 24, built-in fetch) run in the LibreChat container
 # against its own API on 127.0.0.1:3080. The runner reads any {word} as a placeholder, so the scripts
@@ -337,3 +337,43 @@ checks:
       stdout: "(?s)^DATA=18$.*^NO_POSTGRES$.*REFUSING TO START.*--set pgvector\\.image=pgvector/pgvector:0\\.8\\.7-pg18"
     # an exec can land on the held container's restart
     retries: 8
+
+  - id: runs-librechat-0-8-9
+    description: >-
+      The LibreChat container runs v0.8.9 (the 2.3.0 security update): its package.json reports it and the
+      API answers /health, so it fails on the v0.8.8 image of 2.2.0.
+    issue: "#6103"
+    since: 2.3.0
+    exec:
+      workload: "{release}-librechat"
+      container: librechat
+      script: |
+        node - <<'JS'
+        (async () => {
+          const v = require('/app/package.json').version;
+          const h = await fetch('http://127.0.0.1:3080/health');
+          console.log('APP ' + v + ' HEALTH ' + h.status);
+        })().catch((e) => console.log('ERROR ' + e.message));
+        JS
+    expect:
+      stdout: "^APP v0\\.8\\.9 HEALTH 200$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: mongodb-8-3
+    description: >-
+      The bundled MongoDB runs 8.3.18 (mongodb template 1.6.1, fixing CVE-2026-13072) and serves the
+      LibreChat database: the server reports 8.3.18 and the database holds the admin user.
+    issue: "#6103"
+    since: 2.3.0
+    exec:
+      workload: "{release}-mongo"
+      container: mongo
+      script: |
+        mongod --version | head -1 | sed 's/^/BIN /'
+        mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$MONGO_INITDB_DATABASE" \
+          --eval 'print("SERVER " + db.version()); print("USERS " + db.users.countDocuments({ role: "ADMIN" }))' 2>&1
+    expect:
+      stdout: "(?s)^BIN db version v8\\.3\\.18$.*^SERVER 8\\.3\\.18$.*^USERS [1-9]"
+    retries: 6
+    retryDelaySeconds: 15

@@ -81,3 +81,19 @@ checks:
     expect:
       stdout: "^MSG e2e\\.open 1 (.|\\n)*^RECEIVED e2e-"
       notStdout: "-ERR"
+
+  - id: server-version
+    description: >-
+      Every server answers on the monitoring port with NATS Server 2.14.11 (the 4.1.0 security update), read
+      from /varz on the replica that runs the check.
+    issue: "#6103"
+    since: 4.1.0
+    exec:
+      workload: "{release}-nats"
+      container: nats
+      script: |
+        wget -q -T 8 -O - http://127.0.0.1:8222/varz | tr -d ' \n' | grep -o '"version":"[^"]*"' | head -1 | sed 's/^/VARZ /'
+    expect:
+      stdout: '^VARZ "version":"2\.14\.11"$'
+    retries: 6
+    retryDelaySeconds: 15

@@ -102,3 +102,23 @@ checks:
       stdout: "^DEMO_API_ONLY$"
     retries: 6
     retryDelaySeconds: 15
+
+  - id: gateway-version
+    description: >-
+      The gateway's /hello reports Tyk Gateway v5.13.9 (the 1.8.0 security update) with a passing status, so
+      it fails on the v5.10.0 image of 1.7.0 and on a gateway that did not start.
+    issue: "#6103"
+    since: 1.8.0
+    exec:
+      workload: "{release}-redis"
+      container: redis
+      shell: bash
+      script: |
+        H={release}-tyk-api-gateway.{gvc}.cpln.local
+        exec 3<>/dev/tcp/$H/8080 || exit 1
+        printf 'GET /hello HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$H" >&3
+        timeout 15 cat <&3 | tail -1 | tr -d ' ' | grep -o '"version":"[^"]*"' | sed 's/^/HELLO /'
+    expect:
+      stdout: '^HELLO "version":"v?5\.13\.9"$'
+    retries: 10
+    retryDelaySeconds: 15

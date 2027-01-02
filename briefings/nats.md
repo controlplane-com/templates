@@ -24,6 +24,18 @@ pub/sub across servers, anonymous and wrong-password CONNECT refused, anonymous 
 Comments (`#`, `//`) in `nats_extra_config` are stripped before the auth match, so a commented-out block
 does not count.
 
+**4.1.0 is a security update (work item 6103): NATS Server 2.11.6 → 2.14.11.** 2.11 is end of life
+(last patch 2.11.17); 2.14.11 carries every fix from the November 2026 advisory batch (the newest
+`patched` entries there are 2.14.10 / 2.15.3). 2.14, not 2.15: the 2.15 upgrade guide recommends arriving
+from 2.14.7+ and warns that `js_raft_delete_range` (on by default in 2.15) "may cause problems" when
+upgrading directly from 2.12 or earlier; 4.1.0 puts every release on 2.14, so a later bump to 2.15 is the
+supported hop. The 2.14.x alpine Dockerfile is unchanged from 2.11.x (same entrypoint, busybox wget, root),
+so the start script is untouched. Behaviour changes users may see: JetStream API strict mode (2.12), TLS
+insecure ciphers off by default (2.12; only matters with a `tls` block in `nats_extra_config`). No values
+key changed; the render differs only in the image and chart-version tags. Rollback to 4.0.0 is not
+supported (NATS documents downgrades from 2.12 only to 2.11.9+); the README says snapshot first. New check
+`server-version` (since 4.1.0) reads `/varz` on 8222 and must report `2.14.11`.
+
 **Common use cases.** Low-latency service-to-service messaging, request/reply between services, and
 durable streams via JetStream where a full Kafka deployment is more than the workload needs.
 
@@ -51,7 +63,7 @@ durable streams via JetStream where a full Kafka deployment is more than the wor
 | Knob | Default | Notes |
 |---|---|---|
 | `locations[]` | 1 × `aws-us-east-1`, `replicas: 3` | **Was `gvc.locations`, 3 locations × 2, in 2.x.** Must already exist in the GVC |
-| `image` | `nats:2.11.6-alpine` | Pinned. **No curl in this image** — the boot GVC check uses busybox wget |
+| `image` | `nats:2.14.11-alpine` | Pinned. **No curl in this image** — the boot GVC check uses busybox wget |
 | `resources` | `100m` / `256Mi` | Small; raise for real throughput |
 | `nats_defaults.*.port` | 4222 / 6222 / 7222 / 8080 | Validated at render against reserved ports and collisions |
 | `allowCIDR` | `[]` | Closed by default. From 4.0.0 a non-empty list without auth fails at render (`nats.validatePublicAccess`) |

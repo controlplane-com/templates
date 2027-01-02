@@ -1,0 +1,16 @@
+apiVersion: v2
+name: weaviate
+description: AI-native vector database with hybrid search and built-in ML module support
+type: application
+version: 1.4.0
+appVersion: "1.39.18"
+
+annotations:
+  created: "2026-05-27"
+  lastModified: "2027-01-01"
+  createsGvc: false
+
+dependencies:
+  - name: cpln-common
+    version: 1.0.0
+    repository: "oci://ghcr.io/controlplane-com/templates"

@@ -16,6 +16,8 @@ generated:
   k6: hex
   k7: hex
   k8: hex
+  k9: hex
+  k10: hex
   adminpw: hex
 
 secrets:
@@ -25,6 +27,8 @@ secrets:
       SECRET_KEY_BASE: "{gen.k1}{gen.k2}{gen.k3}{gen.k4}"
       LOCKBOX_MASTER_KEY: "{gen.k5}{gen.k6}"
       PGRST_JWT_SECRET: "{gen.k7}{gen.k8}"
+      # Read only with mfa.enabled: true (the allow-signups variant); harmless otherwise.
+      MFA_MASTER_SECRET: "{gen.k9}{gen.k10}"
   db:
     type: dictionary
     keys: [password]
@@ -41,13 +45,17 @@ values:
     config:
       credentialsSecretName: "{secrets.db.name}"
 
-# allowSignups: true (sign-up open to anyone who reaches ToolJet): signup-open-when-allowed proves a stranger's
-# sign-up is accepted there; setup-refused-after-admin proves it refused everywhere else.
+# allowSignups: true (ToolJet's own sign-up settings decide): signup-follows-tooljet-settings covers it there;
+# setup-refused-after-admin proves sign-up refused everywhere else. The same variant turns on mfa.enabled
+# (authenticator-app 2FA, MFA_MASTER_SECRET from the keys secret): mfa-master-secret proves it there and
+# its absence everywhere else.
 variants:
   - name: allow-signups
     values:
       tooljet:
         allowSignups: true
+      mfa:
+        enabled: true
 
 # 3.2.0 upgrades with its own values (the same secrets and values as here). Its first 3.3.0 boot runs the
 # ToolJet 3.21 migrations, which seed SSRF protection from SSRF_PROTECTION_ENABLED (tooljet.ssrfProtection).

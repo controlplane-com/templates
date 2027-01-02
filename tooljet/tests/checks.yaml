@@ -512,3 +512,45 @@ checks:
       stdout: "(?s)^DISABLE_SIGNUPS=\\[\\]$.*^ADMIN_LOGIN 20[01]$.*^SETUP 403 .*^SIGNUP 403 .*^WS_SIGNUP 4[0-9][0-9] .*^SIGNUP_LOGIN 401$"
     retries: 4
     retryDelaySeconds: 15
+
+  # ── Authenticator-app 2FA (3.3.0): MFA_MASTER_SECRET from the keys secret, behind mfa.enabled ──
+  # Both checks load ToolJet's own compiled TotpUtilService from the image and ask it for an authenticator
+  # URL, the call behind 2FA enrolment: it works only with MFA_MASTER_SECRET set, and throws otherwise.
+  - id: mfa-master-secret
+    issue: "#6103"
+    description: >-
+      With mfa.enabled: true the server has the 64-character MFA_MASTER_SECRET from the keys secret, and
+      ToolJet's TOTP service issues an otpauth:// URL with it (the counterpart of mfa-off-by-default).
+    since: 3.3.0
+    scenarios: "\\[allow-signups\\]"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: &totp-probe |
+        echo "MFA_LEN=$(printf '%s' "$MFA_MASTER_SECRET" | wc -c | tr -d ' ')"
+        F=$(find /app/server/dist -name totp-util.service.js | head -1)
+        echo "FILE=$F"
+        cd /app/server && F="$F" node -e '
+        const t = new (require(process.env.F).TotpUtilService)({ get: (k) => process.env[k] });
+        try { console.log("TOTP " + t.generateOtpAuthUrl("e2e@example.com").otpauthUrl.split("?")[0]); }
+        catch (e) { console.log("TOTP_ERR " + e.message); }'
+    expect:
+      stdout: "(?s)^MFA_LEN=64$.*^TOTP otpauth://totp/"
+    retries: 3
+
+  - id: mfa-off-by-default
+    issue: "#6103"
+    description: >-
+      With mfa.enabled: false (the default) the chart renders no MFA_MASTER_SECRET, even though the CI keys
+      secret holds the key, and ToolJet's TOTP service refuses to issue an authenticator URL.
+    since: 3.3.0
+    scenarios: "^(?!.*\\[allow-signups\\])"
+    exec:
+      workload: "{release}-tooljet"
+      container: tooljet
+      shell: bash
+      script: *totp-probe
+    expect:
+      stdout: "(?s)^MFA_LEN=0$.*^TOTP_ERR MFA_MASTER_SECRET is not configured"
+    retries: 3

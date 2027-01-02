@@ -32,8 +32,19 @@ tooljet:
 #   SECRET_KEY_BASE    — openssl rand -hex 64
 #   LOCKBOX_MASTER_KEY — openssl rand -hex 32
 #   PGRST_JWT_SECRET   — openssl rand -hex 32
+# Optional key, read only with mfa.enabled: true:
+#   MFA_MASTER_SECRET  — openssl rand -hex 32
 secrets:
   name: my-tooljet-secrets
+
+# ─── Two-factor authentication with an authenticator app (optional) ─
+# ToolJet derives each user's authenticator (TOTP) secret from MFA_MASTER_SECRET, so
+# without it ToolJet refuses to turn on authenticator-app 2FA. true = add the key
+# MFA_MASTER_SECRET to the keys secret (secrets.name) BEFORE the install or upgrade
+# that turns this on. WRITE-ONCE once anyone enrols: a new value breaks every enrolled
+# authenticator.
+mfa:
+  enabled: false
 
 # ─── SMTP / email (optional) ──────────────────────────────────────
 # Off by default → zero-config install works; the Super Admin is created in the

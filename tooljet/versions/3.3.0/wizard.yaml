@@ -118,11 +118,22 @@ steps:
               filter: { secretType: [dictionary] }
               mustExist: error
               allowCreate: true
-              requiredKeys: [SECRET_KEY_BASE, LOCKBOX_MASTER_KEY, PGRST_JWT_SECRET]
+              requiredKeysFrom: >-
+                ['SECRET_KEY_BASE', 'LOCKBOX_MASTER_KEY', 'PGRST_JWT_SECRET'] +
+                (self.mfa.enabled ? ['MFA_MASTER_SECRET'] : [])
               create:
                 secretType: dictionary
                 suggestName: "context.releaseName + '-tooljet-secrets'"
                 hint: "SECRET_KEY_BASE: openssl rand -hex 64. LOCKBOX_MASTER_KEY and PGRST_JWT_SECRET: openssl rand -hex 32"
+          - path: mfa.enabled
+            type: boolean
+            label: Authenticator-app 2FA
+            description: >-
+              On, users can turn on two-factor authentication with an authenticator app. The keys secret must then
+              also hold `MFA_MASTER_SECRET` (`openssl rand -hex 32`), added before you install or upgrade.
+            help: >-
+              ToolJet derives each user's authenticator code from `MFA_MASTER_SECRET`, so never change it once
+              anyone has enrolled. Off, ToolJet refuses to turn on authenticator-app 2FA.
         rules:
           - rule: oldSelf == null || self.secrets.name == oldSelf.secrets.name
             severity: info

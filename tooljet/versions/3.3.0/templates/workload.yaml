@@ -50,6 +50,11 @@ spec:
           value: cpln://secret/{{ .Values.secrets.name }}.LOCKBOX_MASTER_KEY
         - name: PGRST_JWT_SECRET
           value: cpln://secret/{{ .Values.secrets.name }}.PGRST_JWT_SECRET
+        {{- if .Values.mfa.enabled }}
+        # ── Authenticator-app 2FA: each user's TOTP secret is derived from this key ──
+        - name: MFA_MASTER_SECRET
+          value: cpln://secret/{{ .Values.secrets.name }}.MFA_MASTER_SECRET
+        {{- end }}
         # ── App database (postgres subchart) ──
         # Credentials come from the user's prerequisite secret (the same one the
         # postgres subchart initializes from). PGRST_DB_URI below is assembled at

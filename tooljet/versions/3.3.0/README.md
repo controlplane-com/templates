@@ -43,6 +43,8 @@ ToolJet is an open-source low-code platform for building internal tools: a visua
     --entry PGRST_JWT_SECRET=$(openssl rand -hex 32)
   ```
 
+  **(Optional, only for authenticator-app 2FA, `mfa.enabled: true`)** the same secret also holds `MFA_MASTER_SECRET` (`openssl rand -hex 32`); add `--entry MFA_MASTER_SECRET=$(openssl rand -hex 32)` to the command above. To add it to an existing secret, export it with `cpln secret reveal my-tooljet-secrets -o yaml > secret.yaml`, add the key under `data:`, then `cpln apply -f secret.yaml`; leave every other key as it is. It is **write-once once anyone enrols**: ToolJet derives each user's authenticator code from it, so a new value breaks every enrolled authenticator.
+
 - **(Optional, only for authenticated SMTP)** a dictionary secret with `SMTP_USERNAME` + `SMTP_PASSWORD`, referenced via `smtp.auth.secretName`. Leave `smtp.auth.secretName` empty for unauthenticated relays / mail catchers. **Decide before installing:** a first-boot migration seeds the SMTP settings — they only take effect when configured at initial install; enabling them via a later upgrade has no effect.
 
   ```bash
@@ -87,6 +89,15 @@ tooljet:
 secrets:
   name: my-tooljet-secrets    # dictionary secret with SECRET_KEY_BASE + LOCKBOX_MASTER_KEY + PGRST_JWT_SECRET — MUST exist before install
 ```
+
+### Two-factor authentication (optional)
+
+```yaml
+mfa:
+  enabled: false              # true = authenticator-app 2FA; the keys secret must also hold MFA_MASTER_SECRET (write-once once users enrol)
+```
+
+With it off, ToolJet refuses to turn on authenticator-app 2FA. Add the key to the keys secret first (see Prerequisites), then install or upgrade with `mfa.enabled: true`; a missing key holds the deployment like a missing secret.
 
 ### SMTP / email (optional)
 
@@ -216,7 +227,8 @@ ToolJet is briefly unavailable while it restarts (with `tooljet.replicas` of 2 o
 1. **Back up the database first** (see [Backing up the bundled database](#backing-up-the-bundled-database)): the first boot of the new image runs its database migrations before it serves, and there is no way back to 3.20 on migrated data.
 2. Upgrade as usual. ToolJet is unavailable while the new replica migrates and starts.
 3. **Self sign-up follows ToolJet's settings.** With `tooljet.allowSignups: true`, 3.2.0 let anyone sign up whatever ToolJet's sign-up settings said; 3.21 applies those settings, which are off unless an admin turned them on. With `allowSignups: false` (the default) nothing changes: invited users only.
-4. **SSRF protection turns on** (`tooljet.ssrfProtection: true`). If an app queries an HTTP-based data source at an internal address (`*.cpln.local` or a private IP), add that host under **Settings → Security → Outbound requests** after the upgrade, or its queries fail with `Requests to HOST are blocked`. Database data sources are not affected. To keep the old behaviour, set `tooljet.ssrfProtection: false` for this upgrade; you can turn it on later in the same settings page.
+4. **Authenticator-app 2FA is new in ToolJet 3.21** and needs a `MFA_MASTER_SECRET`. To offer it, add that key to the keys secret before the upgrade and set `mfa.enabled: true` (see [Two-factor authentication](#two-factor-authentication-optional)); otherwise leave it off.
+5. **SSRF protection turns on** (`tooljet.ssrfProtection: true`). If an app queries an HTTP-based data source at an internal address (`*.cpln.local` or a private IP), add that host under **Settings → Security → Outbound requests** after the upgrade, or its queries fail with `Requests to HOST are blocked`. Database data sources are not affected. To keep the old behaviour, set `tooljet.ssrfProtection: false` for this upgrade; you can turn it on later in the same settings page.
 
 ## Upgrading from 3.0.0
 
@@ -393,7 +405,7 @@ To delete old backups, use the postgres template's retention cleanup (`postgres.
 - **Keep `publicAccess.enabled: true` in your values file once ToolJet is public** — an upgrade with a values file that leaves it out makes ToolJet private (this includes upgrading a public 2.0.0 release). See [Upgrading from 2.0.0](#upgrading-from-200).
 - **Leave `tooljet.allowSignups` off on a public install** — on, ToolJet's own sign-up settings decide, and once an admin turns sign-up on there, anyone on the internet can create a password account.
 - **SSRF protection blocks HTTP data sources at internal addresses** (`*.cpln.local`, private IPs) until a Super Admin allows them under Settings → Security → Outbound requests; database data sources are not checked. See [Configuration](#configuration).
-- **Two-factor authentication is not available**: ToolJet needs a `MFA_MASTER_SECRET` to turn it on, and this template does not set one.
+- **Authenticator-app 2FA needs `mfa.enabled: true`** and the `MFA_MASTER_SECRET` key in the keys secret; never change that key once users have enrolled. See [Two-factor authentication](#two-factor-authentication-optional).
 - **Scaling to `replicas >= 2` requires `redis.enabled: true`** — replicas coordinate the job queue and multiplayer editing through the shared Redis; the install fails validation otherwise.
 - **Keep `redis.redis.replicas` at 1** — ToolJet's Redis client is not Sentinel-aware; more data nodes would route writes to read-only replicas.
 - **First boot takes several minutes** — the entrypoint waits for Postgres, creates both databases, and runs all migrations before serving. Subsequent boots are much faster.

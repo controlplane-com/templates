@@ -381,3 +381,22 @@ checks:
       stdout: "^HAProxy version 3\\.0\\.33[- ]"
     retries: 6
     retryDelaySeconds: 15
+
+  # ── 3.2.0: Grafana 13.1.13 (security fixes, work item 6103) ──
+  - id: grafana-13-1-13
+    description: >-
+      Grafana runs 13.1.13 (CVE-2026-142621 and the rest of the 13.1 security patches; 3.1.1 shipped 13.1.1)
+      and reports its database ok, read from /api/health in the Grafana container itself, in both database
+      modes.
+    since: 3.2.0
+    exec:
+      workload: "{release}-grafana"
+      container: grafana
+      shell: sh
+      script: |
+        curl -s -m 10 http://127.0.0.1:3000/api/health | tr -d ' \r\n'
+    expect:
+      stdout: '"database":"ok".*"version":"13\.1\.13"|"version":"13\.1\.13".*"database":"ok"'
+    # After an upgrade the exec can land on the old replica while the new one takes over.
+    retries: 8
+    retryDelaySeconds: 15

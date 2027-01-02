@@ -58,8 +58,8 @@
 | `backup.image` / `backup.resources` | `…/backup-images/redis-backup:8.12.0` / `cpu: 100m` `memory: 128Mi` | built on `redis:8.12.2` with `valkey-server` 8.1.13; restores into Redis 8.12 and Valkey 8.1 |
 | `grafana.dashboard.enabled` / `folder` / `datasource` | `false` / `Redis` / `metrics` | K8s + Grafana Operator only; not a cpln kind |
 
-Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's example name is `my-redis-secret`, one secret per tier):
-`cpln secret create-dictionary --name my-redis-secret --entry password=$(openssl rand -hex 24)`
+Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's example name is `my-redis-password`, one secret per tier):
+`cpln secret create-dictionary --name my-redis-password --entry password=$(openssl rand -hex 32)`
 (the entry key must match `passwordKey`, default `password`)
 
 ## Availability posture
@@ -97,7 +97,7 @@ Optional prerequisite secret for `auth.fromSecret` (dictionary; the README's exa
 - **Only the Debian-based Valkey tags work here.** `valkey/valkey:8.1.9` has `bash 5.2.37` (confirmed), which the readiness probe and the `publicAccess` liveness probe (`exec 3<>/dev/tcp/...`) both require; the `-alpine` tags do not.
 - **Do not set `dual-channel-replication-enabled yes` via `extraArgs` on Valkey** — [valkey-io/valkey#2338](https://github.com/valkey-io/valkey/issues/2338) makes Sentinel see duplicate replicas. It defaults to `no` and the chart never sets it.
 - The image runs as **root** with the entrypoint bypassed (`uid=0`, confirmed), same as `redis:*`, so the volumesets need no `securityOptions.filesystemGroupId`. `io-threads` defaults to `1`, so the 200m CPU floor is unchanged.
-- The backup image is engine-agnostic: it drives `redis-cli --rdb`, `INFO replication` and `CLUSTER INFO`, all of which behave identically on Valkey (`CLUSTER INFO` errors the same way on a standalone server, so the script's standalone branch is taken).
+- Backups work the same on both engines (`redis-cli --rdb` against either server). Restores are engine-specific from 4.1.0: see the 4.1.0 section.
 - **Adding persistence to a running release needs a suspend (3.9.0).** On its own the upgrade stalls indefinitely: replicas sit on `Replica N will be restarted shortly`, the volumes stay `unbound` (27 min observed 2026-08-26; reproduced 2026-10-16, still stuck at 10 min). Neither a forced redeployment nor `cpln workload replica stop` clears it — a stopped replica was simply not recreated for 5+ min. **A full stop does:** `suspend: true` in the same upgrade as `persistence.enabled: true`, then `suspend: false` → both volume sets `bound`, all nodes on their volumes ~2 min after resume (2026-10-16, verified as one combined upgrade and as persistence-then-suspend). Cost: every node stops with nothing on disk, so the in-memory dataset is lost (500 → 0 keys). There is no rolling path that keeps the data; the wizard's error rule now passes only when `suspend` is set in that upgrade.
 - **A hung exec readiness probe does not show up in per-replica `ready`.** Reproduced on both engines (2:15 Valkey, 2:30 Redis) while the pod refused every command. The chart's probe body is correct — it exits 0 on a healthy master and a synced replica and hangs on a paused one — so do not read `ready` as proof a Redis node is serving; ask the node.
 
@@ -162,7 +162,7 @@ Image-only patch from 4.0.0: backup image `redis-backup 1.0.1`, rebuilt on curre
 - **Valkey 8.1.9 → 8.1.13** (`valkeyImage`; newest 8.1.x GA, 2026-12-09). 8.1.10-8.1.13 are security and bug-fix releases, no breaking change in the notes; 8.1.13 fixes Sentinel hello-message password disclosure and config injection (CVE-2026-125944/125945) and announces the dual-channel RDB channel at `replica-announce-ip` (valkey#2846, the stale-replica symptom behind the `dual-channel-replication-enabled` warning below; the warning stays, untested). `sanitize-dump-payload` became a no-op (the chart never sets it). Image contents identical for what the chart uses (trixie, bash 5.2.37, perl, timeout, redis-* symlinks, uid 999). Default render byte-identical.
 - E2E: variant `valkey` (`engine: valkey`) with check `valkey-pinned` (every node and the Sentinel report `valkey_version` 8.1.13, every node holds the starting key); `server-version-pinned` scoped off it.
 
-## 4.1.0 (work item 6113)
+## 4.1.0 (2027-01-01, work item 6113)
 
 - **Volume backups + restore job + Capacity AI**, same design as postgres/mysql/mongodb: `backup.provider: volume`
   writes to the shared volume set `{release}-redis-dumps` (folder `{release}-redis`), retention runs in the
@@ -195,3 +195,4 @@ Image-only patch from 4.0.0: backup image `redis-backup 1.0.1`, rebuilt on curre
 - E2E: baseline `4.1.0` (`upgradeFrom` 4.0.2, 4.0.1, 3.4.1, 3.0.2 knownIssue), variant `volume` (volume
   backups, `redis.capacityAI: true` at `minCpu: 25m`, `keepOnUninstall: false`). Running the jobs is a live
   test row: the harness cannot start a cron.
+- **Live-tested 2027-01-01 (image build `pr-24`):** production with both passwords: volume backup, restore refused on a non-empty master, flush + restore through Sentinel (20,007 keys, two databases, TTL, fingerprint equal, both replicas synced; the cron resolves the short master name Sentinel returns). Dev mode: backup, flush, restore, and `RESTORE_ALLOW_NONEMPTY` (same-named key replaced, other key kept). `minCpu: 25m` is rejected by the API without Capacity AI and accepted with it. 4.0.2 → 4.1.0 with aws backups: the config secret and backup policy are deleted, nodes stay ready, data kept. Uninstall keeps the dump volume set. drift-diff clean; third no-op upgrade all `Unchanged` (the first two re-apply a few resources). Not tested live: a real bucket with the new image, `existingVolumeset` + `RESTORE_FROM` (same chart logic as mongodb 2.0.0, proven there), a restore of a `1.0.x` dump, a dataset near the restore job's memory limit.

@@ -44,7 +44,6 @@ Public access requires a password on every tier you expose (the chart refuses it
 - **Switching `backup.provider` away from `aws` or `gcp` keeps that provider's cloud access on the Redis identity.** Remove it by editing the identity or reinstalling the release.
 - **The backup and restore jobs cannot run while Redis public access is on:** they connect on 6379, and Redis then listens only on 6380 and up. In production mode the restore job also asks Sentinel on 26379, so it cannot run while Sentinel public access is on either.
 - **Capacity AI (`redis.capacityAI: true`) restarts the Redis nodes when you turn it on or off**, like any change to the workload.
-- **The dump volume set of `backup.provider: volume` is kept on uninstall and keeps being billed** until you delete it (`backup.volume.keepOnUninstall`).
 
 ### Mode: production or dev
 

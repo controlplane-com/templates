@@ -60,6 +60,14 @@ live in the shared database. There is no volume, no session affinity and nothing
    **AWS S3**, **Google Cloud Storage**, and **MinIO / any S3-compatible endpoint**. See
    [Storage setup](#storage-setup).
 
+## Upgrading to 3.2.0 (from 3.1.2)
+
+3.2.0 moves Grafana from 13.1.3 to 13.1.13, the latest patch of the same 13.1 line, for its security fixes: CVE-2026-142621 (critical, SQL expressions), CVE-2026-130388 (an Editor moving a dashboard into a folder they administer), CVE-2026-100105 and CVE-2026-107561 (contact-point protected fields), CVE-2026-102589 (image renderer token), CVE-2026-111024 (Git Sync folder permissions), and a Go 1.26.12 and Alpine 3.24.4 rebuild. The database subchart, your values and secrets are unchanged; `helm upgrade` in place with the same values file.
+
+- Both Grafana tiers roll to the new image in every location; the database's spec does not change. Grafana applies any new schema migrations to the shared database when the first new instance starts, and they cannot be undone by going back to 3.1.2.
+- As with every upgrade of this chart, stop alert-rule and dashboard edits before you start and keep them stopped until every location serves the new version (see Important Notes).
+- The default `redisML.valkeyImage` moves from `valkey/valkey:8.1.9` to `8.1.13` (security fixes). It applies only with `alerting.highAvailability.enabled: true` and `redisML.engine: valkey`, and then restarts the Redis and Sentinel tiers.
+
 ## Upgrading to 3.1.2 (from 3.1.1)
 
 3.1.2 moves the bundled high-availability database to `postgres-multi-location` 3.0.3, whose proxy runs HAProxy 3.0.33 (2.9 is end of life and carries the critical CVE-2026-55203) and whose optional PgBouncer runs 1.25.2 (CVE-2026-6665). Grafana, your values and your data are unchanged; `helm upgrade` in place. With `alerting.highAvailability.enabled: true`, the upgrade restarts the Patroni members, which interrupts writes in every location, and edits saved while it rolls can be lost, so stop alert-rule and dashboard edits before you start and keep them stopped until the cluster is healthy.
@@ -208,7 +216,7 @@ The list lives under `global` so both subcharts get it automatically. Extra loca
 ### Grafana UI tier
 
 ```yaml
-image: grafana/grafana:13.1.3
+image: grafana/grafana:13.1.13
 
 replicas: 1 # Grafana UI instances PER LOCATION
 
@@ -391,7 +399,7 @@ Rendered **only** when `alerting.highAvailability.enabled` is true.
 ```yaml
 redisML:
   engine: redis # redis | valkey — chosen at INSTALL time; data cannot move between engines
-  valkeyImage: valkey/valkey:8.1.9 # used for both tiers when engine is valkey
+  valkeyImage: valkey/valkey:8.1.13 # used for both tiers when engine is valkey
 
   firewall: # Grafana is not added automatically; workload-list must name it
     internalAllowType: same-gvc # options: same-gvc, same-org, workload-list

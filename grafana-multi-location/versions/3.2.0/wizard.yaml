@@ -721,7 +721,7 @@ steps:
             paths: [redisML.valkeyImage]
             message: >-
               An -alpine tag fails at start with "Bad directive": both tiers build their config in a way busybox
-              does not support. Use a Debian-based tag such as valkey/valkey:8.1.9.
+              does not support. Use a Debian-based tag such as valkey/valkey:8.1.13.
           - when: self.redisML.engine == 'redis'
             rule: self.redisML.redis.image == null || !self.redisML.redis.image.matches(':[^:/@]*alpine')
             paths: [redisML.redis.image]

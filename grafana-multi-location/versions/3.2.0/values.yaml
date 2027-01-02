@@ -30,7 +30,7 @@ global:
       replicas: 1
 
 # ─── Grafana UI tier ──────────────────────────────────────────────────────────
-image: grafana/grafana:13.1.3
+image: grafana/grafana:13.1.13
 
 replicas: 1 # Grafana UI instances PER LOCATION
 
@@ -249,7 +249,7 @@ redisML:
   # compatibility symlinks, so Grafana's Sentinel client is unchanged. Chosen at
   # INSTALL time: a data directory cannot be moved between engines.
   engine: redis # redis | valkey
-  valkeyImage: valkey/valkey:8.1.9 # used for both tiers when engine is valkey
+  valkeyImage: valkey/valkey:8.1.13 # used for both tiers when engine is valkey
 
   # Same rule as postgresML.internalAccess above: Grafana is not added to this
   # list automatically, and blocked from Sentinel it boots fine and every

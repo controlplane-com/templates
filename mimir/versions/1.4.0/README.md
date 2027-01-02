@@ -47,7 +47,7 @@ An existing bucket in one of the supported backends, and access setup for it (st
 ### Mimir
 
 ```yaml
-image: grafana/mimir:3.1.3
+image: grafana/mimir:3.1.12
 
 resources:            # memory governs how many active series you can ingest
   maxCpu: 1000m
@@ -151,6 +151,12 @@ Metric blocks are stored in your bucket and the volume holds only the write-ahea
 1. Create the bucket on your server and an access key pair that can read/write it.
 2. Create the dictionary secret holding that key pair **before** install (see the snippet at the top of this README) and set `storage.minio.credentialsSecretName` to its name.
 3. Set `storage.minio.*`: endpoint as `host:port` (no scheme — a fully qualified `WORKLOAD_NAME.GVC_NAME.cpln.local:9000` for a server in Control Plane; `insecure: true` for plain HTTP), bucket and region.
+
+## Upgrading from 1.3.0
+
+1.4.0 moves Mimir from 3.1.3 to 3.1.12, the latest patch of the same 3.1 line, for its security fixes: Go 1.26.12 and updated `golang.org/x/net`, go-jose and zstd libraries, covering the critical CVE-2026-39821, CVE-2026-56857 and CVE-2026-78663 among others. The configuration, storage layout and your values are unchanged; `helm upgrade` in place with the same values file. With `replicas: 3` or more the replicas restart one at a time and pushes and queries continue; a single replica is briefly unavailable, and `remote_write` clients buffer and retry.
+
+- **Alertmanager SNS receivers now need explicit credentials.** Mimir's built-in Alertmanager rejects an SNS receiver without an access key and secret key, and one that sets `use_aws_http_client`, including in configurations stored before the upgrade. This only affects tenants whose Alertmanager configuration uses SNS. Until now such a receiver signed its requests with the workload's own AWS credentials; before you upgrade, give it a key pair of its own (`access_key` and `secret_key` in the receiver's `sigv4` block).
 
 ## Connecting
 

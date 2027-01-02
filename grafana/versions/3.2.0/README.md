@@ -55,7 +55,7 @@ Other prerequisites, only if you use the matching feature:
 ### Grafana
 
 ```yaml
-image: grafana/grafana:13.1.1
+image: grafana/grafana:13.1.13
 
 replicas: 1                   # >=2 = HA over the shared Postgres; requires redis.enabled: true
 
@@ -214,6 +214,13 @@ This complements the built-in workload dashboards rather than replacing them —
 | Login | `admin.user` / the payload of the `admin.passwordSecretName` secret |
 | Postgres (internal, HA mode) | `{release}-postgres-ha-proxy.{gvc}.cpln.local:5432`, credentials from your `postgresHA.config.credentialsSecretName` secret (`cpln secret reveal SECRET_NAME -o yaml`) |
 | Postgres (internal, single mode) | `{release}-postgres.{gvc}.cpln.local:5432`, credentials from your `postgres.config.credentialsSecretName` secret |
+
+## Upgrading from 3.1.1
+
+3.2.0 moves Grafana from 13.1.1 to 13.1.13, the latest patch of the same 13.1 line, for its security fixes: CVE-2026-142621 (critical, SQL expressions), CVE-2026-130388 (an Editor moving a dashboard into a folder they administer), CVE-2026-100105 and CVE-2026-107561 (contact-point protected fields), CVE-2026-102589 (image renderer token), CVE-2026-111024 (Git Sync folder permissions), and a Go 1.26.12 and Alpine 3.24.4 rebuild. The databases, Redis, your values and secrets are unchanged; `helm upgrade` in place with the same values file.
+
+- Grafana applies any new schema migrations to its database when the new version starts. They cannot be undone by going back to 3.1.1, so take a backup first if you rely on rolling back.
+- Only the Grafana workload rolls to the new image; the database and Redis workloads do not restart.
 
 ## Upgrading from 3.1.0
 

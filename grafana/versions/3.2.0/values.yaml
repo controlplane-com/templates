@@ -1,4 +1,4 @@
-image: grafana/grafana:13.1.1
+image: grafana/grafana:13.1.13
 
 replicas: 1 # 1 = single instance; >=2 = HA tier over shared Postgres (requires redis.enabled: true)
 

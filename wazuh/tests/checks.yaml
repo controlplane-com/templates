@@ -248,3 +248,43 @@ checks:
         /var/ossec/bin/agent_control -l | grep -q "Name: e2e-keep-{installed_version}," && echo AGENT_KEPT || echo AGENT_LOST
     expect:
       stdout: "^AGENT_KEPT$"
+
+  # ── Wazuh 4.14.12, enrollment without static-RSA ciphers (1.1.0, work item 6103) ──
+  - id: manager-4-14-12
+    issue: "#6103"
+    description: The manager runs Wazuh v4.14.12 (wazuh-control info reads the installed package's version).
+    since: 1.1.0
+    exec:
+      workload: "{release}-wazuh-manager"
+      container: manager
+      shell: bash
+      script: |
+        /var/ossec/bin/wazuh-control info 2>&1 | grep WAZUH_VERSION
+    expect:
+      stdout: '^WAZUH_VERSION="v4\.14\.12"$'
+    retries: 3
+
+  - id: enrollment-refuses-krsa
+    issue: "#6103"
+    description: >-
+      The enrollment service on 1515 completes a TLS 1.2 handshake with a forward-secret cipher (the control)
+      but the server refuses a client offering only AES256-SHA, a static-RSA (kRSA) cipher that 1.0.0 accepted.
+      @SECLEVEL=0 keeps the client's own policy from dropping the cipher first, and the refusal must be the
+      server's handshake alert, not a client-side "no cipher match".
+    since: 1.1.0
+    exec:
+      workload: "{release}-wazuh-manager"
+      container: manager
+      shell: bash
+      script: |
+        def=$(echo | timeout 20 openssl s_client -connect 127.0.0.1:1515 -tls1_2 2>&1 | grep -m1 "Cipher is")
+        krsa=$(echo | timeout 20 openssl s_client -connect 127.0.0.1:1515 -tls1_2 -cipher 'AES256-SHA:@SECLEVEL=0' 2>&1)
+        echo "DEFAULT $def"
+        echo "KRSA $(echo "$krsa" | grep -m1 "Cipher is")"
+        if echo "$krsa" | grep -qi "no cipher match"; then echo KRSA_CLIENT_REFUSED
+        elif echo "$krsa" | grep -qi "alert handshake failure"; then echo KRSA_REFUSED_BY_SERVER
+        else echo KRSA_ACCEPTED; fi
+    expect:
+      stdout: "(?m)^DEFAULT New, TLSv1\\.2, Cipher is ECDHE-[\\s\\S]*^KRSA_REFUSED_BY_SERVER$"
+    retries: 6
+    retryDelaySeconds: 15

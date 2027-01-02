@@ -77,3 +77,7 @@
 ## 4.1.1 (2026-12-30, work item 6103)
 
 Dependency-only patch from 4.1.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 4.1.1`) reads `haproxy -v` in the database proxy.
+
+## 4.2.0 (2027-01-01, work item 6103)
+
+Image `chatwoot/chatwoot:v4.16.2-ce` → `v4.21.0-ce` (Rails 8, Ruby 3.4.13, Alpine 3.23). Fixes CVE-2026-158804 (help center portal spoofing via the `Host` header); the Node Brotli CVE-2026-111497 is build-time only. No new required env; `postgresql-client` is still in the final image (the start scripts' psql probes). 4.21 keeps exports on private Active Storage: our `local`/`amazon`/`s3_compatible` services come from upstream `config/storage.yml`, none sets `public: true`. Worker memory unchanged. Migrations run at web start; README "Upgrading from 4.1.1" says back up first. E2E: baseline 4.2.0 upgrades from 4.1.1; `runs-4-21-0` (`since: 4.2.0`) reads `"version":"4.21.0"` from `/api` in the web container (all scenarios).

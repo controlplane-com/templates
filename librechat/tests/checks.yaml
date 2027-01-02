@@ -1,7 +1,7 @@
 # Feature checks for the librechat template. Each runs after install (and after each upgrade) on every
 # version in its since/until range. Add a check with `since: <new version>` for every change you ship.
 # Placeholders: {release} {gvc} {org} {version} {installed_version}, and the baseline vars
-# (admin_email, admin_password, pg_password, mongo_password).
+# (admin_email, admin_password, pg_password).
 #
 # The checks are Node scripts (the image's Node 24, built-in fetch) run in the LibreChat container
 # against its own API on 127.0.0.1:3080. The runner reads any {word} as a placeholder, so the scripts
@@ -371,7 +371,7 @@ checks:
       container: mongo
       script: |
         mongod --version | head -1 | sed 's/^/BIN /'
-        mongosh --quiet -u librechat -p '{mongo_password}' --authenticationDatabase admin LibreChat \
+        mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$MONGO_INITDB_DATABASE" \
           --eval 'print("SERVER " + db.version()); print("USERS " + db.users.countDocuments({ role: "ADMIN" }))' 2>&1
     expect:
       stdout: "(?s)^BIN db version v8\\.3\\.18$.*^SERVER 8\\.3\\.18$.*^USERS [1-9]"

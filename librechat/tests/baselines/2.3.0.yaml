@@ -58,7 +58,6 @@ vars:
   admin_email: e2e-admin@example.com
   admin_password: "{gen.adminpw}"
   pg_password: "{gen.pgpw}"
-  mongo_password: "{gen.mongopw}"
 
 values:
   keys:

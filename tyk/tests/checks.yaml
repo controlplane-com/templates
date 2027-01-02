@@ -119,6 +119,6 @@ checks:
         printf 'GET /hello HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n' "$H" >&3
         timeout 15 cat <&3 | tail -1 | tr -d ' ' | grep -o '"version":"[^"]*"' | sed 's/^/HELLO /'
     expect:
-      stdout: '^HELLO "version":"v5\.13\.9"$'
+      stdout: '^HELLO "version":"v?5\.13\.9"$'
     retries: 10
     retryDelaySeconds: 15

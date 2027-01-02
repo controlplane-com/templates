@@ -2,7 +2,7 @@
 
 ## What it is
 - Weaviate, the open-source (BSD-3) AI-native vector database: stores objects alongside their vector embeddings and serves hybrid (vector + keyword) search over them. Free to self-host, no registration, no key.
-- Template ships `semitechnologies/weaviate:1.38.25` (appVersion `1.38.25`, from 1.3.0; 1.2.0 shipped 1.38.0) as a 3-replica raft cluster, one persistent volume per replica.
+- Template ships `semitechnologies/weaviate:1.39.18` (appVersion `1.39.18`, from 1.4.0; 1.3.0 shipped 1.38.25, 1.2.0 and earlier 1.38.0) as a 3-replica raft cluster, one persistent volume per replica.
 - Optional AI modules let Weaviate call a provider (OpenAI, Anthropic, Cohere, HuggingFace) to embed on insert and query, instead of the caller supplying vectors.
 
 ## Common use cases
@@ -22,8 +22,13 @@
 
 - **No public endpoint, unconditionally.** `inboundAllowCIDR` is hardcoded empty — not gated on a knob — because Weaviate holds the user's embeddings and its only auth is a single bearer key. Reachability is `internalAccess.type` only (default `same-gvc`).
 
-## Key knobs (shipped 1.3.0 defaults)
+## Key knobs (shipped 1.4.0 defaults; unchanged from 1.3.0 apart from `image`)
 `replicas` (3) | `image` (`semitechnologies/weaviate:1.38.25`) | `apiKeySecretName` (`my-weaviate-api-key`, **must exist before install**) | `apiUser` (`admin@example.com`) | `queryDefaultsLimit` (25) | `defaultVectorizerModule` (`none`) | `modules.enabled` (`[]`) | `modules.{openai,anthropic,cohere,huggingface}.apiKeySecretName` (`""` = off) | `cpu`/`memory` (2 / 4Gi) | `volumes.data.initialCapacity` (20) | `volumes.data.snapshots.schedule` (`"0 3 * * *"`, `""` = off; more often than hourly fails at render, mirrored in the wizard) / `.retentionDuration` (7d) | `multiZone.enabled` (false) | `internalAccess.type` (`same-gvc`) | `backup.enabled` (false)
+
+## What 1.4.0 changed
+- Image 1.38.25 → 1.39.18 (work item 6103; scanner: 1 critical + 3 high in 1.38.25, "fixed in 1.41.0"). 1.38 got no further patches after 1.38.25 and lacks the Go 1.26 / x/net / x/crypto / grpc, zlib (CVE-2026-85091), go-jose and eMudhra fixes; 1.39 received all of them as backports (1.39.11-1.39.18). 1.39, not 1.41: Weaviate's migration guide says upgrade one minor at a time, and 1.40 deprecates and ignores `DEFAULT_VECTORIZER_MODULE`, which this chart renders from `defaultVectorizerModule` (a 1.40+ version needs that knob reworked and a two-hop upgrade: a maintainer decision, not a security bump). 1.39 is inside Weaviate's "latest three minors" support window.
+- 1.39 behaviour changes in the README "Upgrading from 1.3.0": auto-schema (1.39.1) creates a named vector `default` with vectorizer none and does not apply `DEFAULT_VECTORIZER_MODULE`; provider keys from env go only to the provider's default URL (1.39.18, `MODULES_ALLOWED_BASE_URLS`, which the chart does not expose). 1.39.0 dropped restores of pre-1.23 backup formats (irrelevant: every version of this chart ran 1.38).
+- No values key changed; the render differs only in the image and chart-version tags. E2E: baseline `1.4.0` (upgrade from 1.3.0), new check `runs-weaviate-1-39-18`; `runs-weaviate-1-38-25` now ends at 1.3.0.
 
 ## What 1.3.0 changed
 - Image 1.38.0 → 1.38.25 (work item 5872), the newest 1.38 patch on 2026-12-14. Every 1.38.x release lists "Breaking Changes: none"; the patches carry Go-dependency CVE fixes, SSRF validation of module base-URL headers, and Raft/reindex/backup fixes. Stayed on 1.38: 1.39-1.41 are new minors with their own migration notes, not needed for the listing. No chart change beyond the image. New E2E check `runs-weaviate-1-38-25` (every node reports 1.38.25 in `/v1/nodes`). Live round 2026-12-14 in `test-gvc` (3 nodes, 1 CPU / 2Gi): 1.2.0 installed and written to, `helm upgrade` to 1.3.0 rolled the nodes one at a time (2 → 1 → 0) over ~9.5 min, the cluster stayed at ≥2 of 3 HEALTHY throughout and ended 3/3 on 1.38.25 with the 1.2.0 object readable and the wrong key still refused; drift-diff clean ✓; both no-op upgrades all `Unchanged`. Local E2E 22/22.

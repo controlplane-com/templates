@@ -39,7 +39,7 @@ Weaviate is an AI-native vector database for semantic, hybrid and generative sea
 ```yaml
 replicas: 3
 
-image: semitechnologies/weaviate:1.38.25
+image: semitechnologies/weaviate:1.39.18
 ```
 
 ### Authentication
@@ -60,7 +60,7 @@ queryDefaultsLimit: 25          # default result limit for queries
 defaultVectorizerModule: none   # none, or a provider e.g. text2vec-openai
 ```
 
-Leave `defaultVectorizerModule: none` when you supply your own vectors. Set it to a provider module to have Weaviate call that provider's embedding API on insert and query.
+Leave `defaultVectorizerModule: none` when you supply your own vectors. Set it to a provider module to have Weaviate call that provider's embedding API on insert and query, for collections whose definition names no vectorizer. Collections Weaviate creates automatically on the first insert (auto-schema) do not use it; define the collection first, or name the vectorizer in it.
 
 ### AI Modules
 
@@ -238,6 +238,14 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
      http://{release}-weaviate.{gvc}.cpln.local:8080/v1/meta
 ```
 
+## Upgrading from 1.3.0
+
+1.4.0 moves Weaviate from 1.38.25 to 1.39.18, the latest patch of the next minor release. The 1.38 line no longer receives the dependency and base-image security fixes that 1.39 carries. Weaviate supports upgrading one minor version at a time, and this is one step from every earlier version of this template, all of which run 1.38. Upgrade with the same values file; the nodes restart one at a time on their existing data. If your values pin `image`, set it to `semitechnologies/weaviate:1.39.18`, or the upgrade keeps the old version.
+
+- **Take a backup first**, with the backup module or a volume snapshot (`cpln volumeset snapshot create RELEASE-weaviate-data --snapshot-name before-1-39 --gvc GVC`).
+- **Auto-schema no longer applies `defaultVectorizerModule`.** A collection Weaviate creates on the first insert gets a named vector `default` with no vectorizer. If you rely on auto-created collections being vectorized, create the collection with its vectorizer before inserting.
+- **Provider keys from this template's secrets go only to the provider's own URL.** A collection or request that sets a custom base URL must now send its own provider key in a request header.
+
 ## Important Notes
 
 - **Never turn `multiZone.enabled` off once it has been on.** Each replica's volume stays in the zone it was created in, so with multi-zone off a replica whose volume is in another zone cannot be scheduled and the rollout stops at it. Turning it on later is safe. `cpln helm upgrade` does not reuse earlier values, so keep the setting in your values file on every upgrade. To recover, upgrade again with it on, then force a redeployment of the affected workload.
@@ -250,7 +258,6 @@ curl -H "Authorization: Bearer YOUR_API_KEY" \
 - **Upgrading from 1.1.1 or earlier turns on daily volume snapshots, and uninstalling now takes a final snapshot.** Earlier versions took no volume snapshots at all. Set `volumes.data.snapshots.schedule: ""` to keep scheduled ones off.
 - **The cloud identity no longer attaches the `cpln-connector` AWS policy.** Only your own bucket-scoped policy is attached; it is all the workload needs. No action is needed on upgrade.
 - **Every replica now rejoins the cluster after a restart.** In 1.1.1 and earlier, replica 0 started a cluster of its own whenever it restarted after the others (a rolling upgrade, a reschedule), leaving it split from replicas 1 and 2 and the data on them unreadable through it. Each replica now joins through all of its peers. Upgrade to this version before restarting a 1.1.1 cluster.
-- **Upgrading from 1.2.0 moves Weaviate from 1.38.0 to 1.38.25** (patch releases with security and bug fixes, no breaking changes); the nodes restart one at a time on their existing data. If your values pin `image`, set it to `semitechnologies/weaviate:1.38.25`, or the upgrade keeps running 1.38.0.
 
 ## Links
 

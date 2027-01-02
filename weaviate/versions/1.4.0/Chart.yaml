@@ -2,12 +2,12 @@ apiVersion: v2
 name: weaviate
 description: AI-native vector database with hybrid search and built-in ML module support
 type: application
-version: 1.3.0
-appVersion: "1.38.25"
+version: 1.4.0
+appVersion: "1.39.18"
 
 annotations:
   created: "2026-05-27"
-  lastModified: "2026-12-14"
+  lastModified: "2027-01-01"
   createsGvc: false
 
 dependencies:

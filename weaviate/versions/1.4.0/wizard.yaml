@@ -315,16 +315,17 @@ steps:
             required: true
             suggestions: [none, text2vec-openai, text2vec-cohere, text2vec-huggingface]
             description: >-
-              The module new collections use to compute vectors. Keep none when your application supplies
-              the vectors; a provider module calls that provider on every insert and query.
+              The module new collections use to compute vectors when their definition names none. Keep none
+              when your application supplies the vectors; a provider module calls that provider on every insert
+              and query. Collections Weaviate creates automatically on first insert do not use it.
           - path: modules.enabled
             type: list
             label: Modules
             widget: tags
             unique: true
             description: >-
-              Listed for Weaviate's ENABLE_MODULES setting. On Weaviate 1.38 the API-based modules load
-              whether or not they are listed; a provider's key secret is what turns it on. The backup module
+              Listed for Weaviate's ENABLE_MODULES setting. The API-based modules load whether or not
+              they are listed; a provider's key secret is what turns it on. The backup module
               is added for you when backups are on.
             item:
               type: string

@@ -78,6 +78,54 @@ checks:
     retries: 6
     retryDelaySeconds: 15
 
+  - id: mq-rabbitmq-4-4-2
+    description: >-
+      The bundled RabbitMQ runs 4.4.2 (3.2.0 shipped 4.3.7), including after the upgrade from 3.2.0: the
+      broker starts on the 4.3 data.
+    issue: "#6103"
+    since: 3.3.0
+    exec:
+      workload: "{release}-plane-mq"
+      container: rabbitmq
+      script: rabbitmq-diagnostics -q server_version
+    expect:
+      stdout: "^4\\.4\\.2$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: mq-feature-flags-all-enabled
+    description: >-
+      Every stable RabbitMQ feature flag is on, including after the upgrade from 3.2.0 (the postStart hook enables
+      the 4.4 flags RabbitMQ leaves off on an upgraded node; the next release series refuses to start without
+      them). Fails on an upgraded node without the hook.
+    issue: "#6103"
+    since: 3.3.0
+    exec:
+      workload: "{release}-plane-mq"
+      container: rabbitmq
+      shell: bash
+      script: |
+        off=$(rabbitmqctl -q list_feature_flags name state stability | awk '$3=="stable" && $2!="enabled"{print $1}' | tr '\n' ' ')
+        on=$(rabbitmqctl -q list_feature_flags name state | awk '$2=="enabled"' | grep -c .)
+        [ -z "$off" ] && [ "$on" -gt 10 ] && echo "ALL ENABLED ($on)" || echo "DISABLED: $off"
+    expect:
+      stdout: "^ALL ENABLED"
+    retries: 12
+    retryDelaySeconds: 10
+
+  - id: redis-valkey-8-1-13
+    description: The bundled Valkey runs 8.1.13 (3.2.0 shipped 8.1.11), read from INFO server with the release's password.
+    issue: "#6103"
+    since: 3.3.0
+    exec:
+      workload: "{release}-plane-redis"
+      container: redis
+      script: valkey-cli --no-auth-warning -a "$REDIS_PASSWORD" INFO server | tr -d '\r' | grep '^valkey_version:'
+    expect:
+      stdout: "^valkey_version:8\\.1\\.13$"
+    retries: 6
+    retryDelaySeconds: 15
+
   - id: migrations-applied
     description: The scheduler applied every Django migration (migrate --check exits non-zero while any is pending).
     exec:

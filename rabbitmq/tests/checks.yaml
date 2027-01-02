@@ -155,6 +155,7 @@ checks:
       community 3.13 line gets no fix).
     issue: "#5729"
     since: 2.0.0
+    until: 2.0.0
     exec:
       workload: "{rmq_workload}"
       container: rabbitmq
@@ -162,6 +163,47 @@ checks:
       script: rabbitmq-diagnostics -q server_version
     expect:
       stdout: "^4\\.2\\.9$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: rabbitmq-4-4-2
+    description: >-
+      The broker runs RabbitMQ 4.4.2 (community support for 4.2 has ended; 4.4.2 fixes CVE-2026-144233,
+      CVE-2026-137016 and CVE-2026-160624).
+    issue: "#6103"
+    since: 2.1.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: rabbitmq-diagnostics -q server_version
+    expect:
+      stdout: "^4\\.4\\.2$"
+    retries: 6
+    retryDelaySeconds: 15
+
+  - id: transient-nonexclusive-queue-permitted
+    description: >-
+      A non-durable, non-exclusive queue can still be declared: RabbitMQ 4.3 and later deny the deprecated
+      transient_nonexcl_queues feature by default, and the chart's rabbitmq.conf permits it. Declared through
+      the management API and read back as durable=false auto_delete=false exclusive=false. Fails without the
+      permit (the declare is refused with "Feature transient_nonexcl_queues is deprecated" and the broker
+      reports the feature not permitted).
+    issue: "#6103"
+    since: 2.1.0
+    exec:
+      workload: "{rmq_workload}"
+      container: rabbitmq
+      shell: bash
+      script: |
+        a() { rabbitmqadmin --non-interactive -u {rmq_user} -p '{rmq_password}' "$@"; }
+        p=$(rabbitmqctl -q eval 'rabbit_deprecated_features:is_permitted(transient_nonexcl_queues).' 2>&1)
+        d=$(a declare queue --name e2e-transient --durable false --auto-delete false 2>&1)
+        q=$(rabbitmqctl -q list_queues name durable auto_delete exclusive | awk '$1=="e2e-transient"{print $2, $3, $4}')
+        a delete queue --name e2e-transient >/dev/null 2>&1
+        [ "$q" = "false false false" ] && echo "TRANSIENT DECLARED permitted=$p" || echo "REFUSED permitted=$p queue=[$q] $d"
+    expect:
+      stdout: "^TRANSIENT DECLARED permitted=true$"
     retries: 6
     retryDelaySeconds: 15
 

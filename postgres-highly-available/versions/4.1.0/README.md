@@ -65,6 +65,11 @@ config:
   credentialsSecretName: my-postgres-ha-credentials
 ```
 
+<b>Upgrading from 4.0.x:</b> 4.1.0 moves the logical backup image to `postgres-backup:18.5.0`, which checks
+each dump and writes a manifest next to it, and adds a suspended restore job, `{release}-postgres-restore`,
+when logical backups are on. PostgreSQL, Patroni and your data are unchanged. `helm upgrade` in place; there
+is nothing to add to your values.
+
 <b>Upgrading from 3.x:</b> 4.0.0 closes the cluster's internals to everything outside the release. While
 HAProxy or PgBouncer is on (the default), the PostgreSQL members accept connections only from this release's
 own workloads (the members, HAProxy, PgBouncer and the logical backup) and `internal_access` governs those
@@ -759,7 +764,7 @@ Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
 |---|---|
 | `RESTORE_DUMP` | The backup to restore, by file name (`postgres-2027-01-31T02-00-00Z.sql.gz`). Default: the newest verified backup. |
 | `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-postgres-ha` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
-| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by a version before 4.1.0). It must still be a complete dump. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true`, together with `RESTORE_DUMP`, restores a backup that has no manifest (taken by a version before 4.1.0). It must still be a complete dump. The job never picks a backup without a manifest by itself. |
 | `RESTORE_ALLOW_NONEMPTY` | `true` replays over a cluster that holds tables. Existing tables are not rolled back; expect errors. |
 
 **Restore another release's volume backups into a new release** (after an uninstall, or to move to a
@@ -892,7 +897,7 @@ A WAL-G restore creates a new cluster from the backups: install a second release
          targetTime: "" # optional, e.g. "2026-11-23 15:30:00+00"; empty replays all archived WAL
    ```
    ```sh
-   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/4.0.1 --gvc GVC_NAME --dependency-update -f restore-values.yaml
+   cpln helm install NEW_RELEASE ./postgres-highly-available/versions/4.1.0 --gvc GVC_NAME --dependency-update -f restore-values.yaml
    ```
    The first member restores and promotes (on the PostgreSQL major the backup was taken on); the others copy it from that member. The restore setting is used only when the cluster is created, so later upgrades of the new release ignore it.
 3. Wait for one leader and two streaming replicas:
@@ -919,7 +924,7 @@ A single PostgreSQL workload whose data is on a volume set (`ext4` or `xfs`) in 
      capacity: 500 # the adopted volume set's size in GiB; it sizes WAL retention
    ```
    ```sh
-   cpln helm install RELEASE_NAME ./postgres-highly-available/versions/4.0.1 --gvc GVC_NAME --dependency-update -f adopt-values.yaml
+   cpln helm install RELEASE_NAME ./postgres-highly-available/versions/4.1.0 --gvc GVC_NAME --dependency-update -f adopt-values.yaml
    ```
    Until the platform has released the volume set from the deleted workload, the deployment reports `storage resources awaiting cleanup under a different bindingId`; it then continues on its own.
 5. Wait for one leader and two streaming replicas:

@@ -70,7 +70,7 @@ standby rather than an automatic-failover cluster.
 
 ## Upgrading from 3.0.3
 
-3.1.0 moves the logical backup image to `postgres-backup:17.3.0`, which checks each dump and writes a manifest next to it, and adds a suspended restore job, `{release}-pg-restore`, when logical backups are on. PostgreSQL, Patroni and your data are unchanged, and the members are not restarted unless you change their values.
+3.1.0 moves the logical backup image to `postgres-backup:17.3.0`, which checks each dump and writes a manifest next to it, and adds a suspended restore job, `{release}-pg-restore`, when logical backups are on. PostgreSQL, Patroni and your data are unchanged. As for every upgrade of this chart, stop writes first (see Important Notes).
 
 ## Upgrading from 3.0.2
 
@@ -621,7 +621,7 @@ Add `--env NAME=VALUE` to the `cron start` command to change what is restored:
 |---|---|
 | `RESTORE_DUMP` | The backup to restore, by file name (`postgres-2027-01-31T02-00-00Z.sql.gz`). Default: the newest verified backup. |
 | `RESTORE_FROM` | Read another release's backups: `OTHER_RELEASE-postgres` on a dump volume set this release mounts, or another `prefix` in the same bucket. |
-| `RESTORE_ALLOW_UNVERIFIED` | `true` restores a backup that has no manifest (taken by a version before 3.1.0). It must still be a complete dump. |
+| `RESTORE_ALLOW_UNVERIFIED` | `true`, together with `RESTORE_DUMP`, restores a backup that has no manifest (taken by a version before 3.1.0). It must still be a complete dump. The job never picks a backup without a manifest by itself. |
 | `RESTORE_ALLOW_NONEMPTY` | `true` replays over a cluster that holds tables. Existing tables are not rolled back; expect errors. |
 
 To restore another release's volume backups into a new release, install the new release with

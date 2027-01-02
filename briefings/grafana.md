@@ -83,3 +83,7 @@
 ## 3.1.1 (2026-12-30, work item 6103)
 
 Dependency-only patch from 3.1.0: the bundled HA database moves from `postgres-highly-available` 4.0.0 to 4.0.2 (HAProxy 2.9 → 3.0.33, CVE-2026-55203, 2.9 end of life; PgBouncer 1.25.1 → 1.25.2, CVE-2026-6665, off by default; CREATE DATABASE name quoting). No value changes; upgrades in place. E2E: `ha-proxy-haproxy-3` (`since: 3.1.1`) reads `haproxy -v` in the database proxy.
+
+## 3.2.0 (2027-01-01, work item 6103)
+
+Image-only minor from 3.1.1: `grafana/grafana` 13.1.1 → 13.1.13, the newest patch of the 13.1 line, instead of the scanner's 13.4.1. 13.1.13 carries every CVE fix named in 13.2.x-13.4.1 except CVE-2026-103506, which affects only 13.2 with the experimental `kubernetesSsoSettingsApi` toggle; it is built on Go 1.26.12 and Alpine 3.24.4 (13.4.1: Go 1.27.5). Fixes include CVE-2026-142621 (critical, SQL expressions race), CVE-2026-130388, -100105, -107561, -102589, -111024. Image config (USER 472, `/run.sh`, bash + curl) and `conf/defaults.ini` are unchanged apart from new opt-in settings and the removed plugin frontend sandbox, which this chart never set. Subcharts unchanged (pgha 4.0.2, postgres 4.3.0, redis 4.0.0). Upgrades in place; only the Grafana workload rolls. E2E: baseline 3.2.0 (`upgradeFrom` 3.1.1, 3.0.0); `grafana-13-1-13` (`since: 3.2.0`) reads `/api/health` in the Grafana container in both modes.

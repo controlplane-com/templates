@@ -501,3 +501,21 @@ checks:
       stdout: "^HAProxy version 3\\.0\\.33[- ]"
     retries: 6
     retryDelaySeconds: 15
+
+  # ── Chatwoot 4.21.0 (4.2.0, work item 6103) ──
+  - id: runs-4-21-0
+    issue: "#6103"
+    description: >-
+      The web tier serves Chatwoot 4.21.0 (CVE-2026-158804 fixed): /api, read from the web container on its own
+      port, reports that version with its database ok. 4.1.1 reports 4.16.2.
+    since: 4.2.0
+    exec:
+      workload: "{release}-chatwoot"
+      container: chatwoot
+      shell: sh
+      script: |
+        wget -q -T 10 -O - http://127.0.0.1:3000/api 2>&1
+    expect:
+      stdout: '(?s)"version"\s*:\s*"4\.21\.0".*"data_services"\s*:\s*"ok"'
+    retries: 12
+    retryDelaySeconds: 15

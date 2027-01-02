@@ -41,7 +41,7 @@ Optional:
 ### Image, replicas, accounts and database
 
 ```yaml
-image: ghcr.io/librechat-ai/librechat:v0.8.8
+image: ghcr.io/librechat-ai/librechat:v0.8.9
 resources:
   minCpu: 250m
   maxCpu: 1000m
@@ -151,6 +151,16 @@ internalAccess:
   type: none # none | same-gvc | same-org | workload-list
   workloads: []
 ```
+
+## Upgrading from 2.2.0
+
+2.3.0 moves LibreChat from v0.8.8 to v0.8.9 and the bundled MongoDB to template version 1.6.1, which runs MongoDB 8.3.18 instead of 8.2.3. MongoDB 8.2 is end of life; 8.3.18 includes the fix for CVE-2026-13072 and later MongoDB security fixes, and LibreChat v0.8.9 ships Node.js security updates. The generated `librechat.yaml` now declares config version `1.3.19`. Keep the same values file and secrets.
+
+- **Take a MongoDB snapshot first** (`cpln volumeset snapshot create {release}-mongo-vs --snapshot-name before-2-3 --gvc {gvc}`).
+- **MongoDB 8.3 starts on the existing data** with its feature compatibility version (FCV) still `8.2`. While it stays `8.2`, going back to 2.2.0 returns the database to 8.2.3. Raise the FCV to `8.3` once LibreChat works on this version, as the mongodb template README describes under "Upgrading from 1.5.0"; a later MongoDB 9.0 requires it.
+- **If you merge your own `version` into `config`**, set it to `1.3.19`, and review the [v1.3.19 configuration changes](https://www.librechat.ai/changelog/config_v1.3.19).
+
+The upgrade restarts LibreChat and MongoDB; with one LibreChat replica the chat is briefly unavailable.
 
 ## Upgrading from 2.1.0
 

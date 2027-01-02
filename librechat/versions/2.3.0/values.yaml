@@ -1,5 +1,5 @@
 # ─── Image & Resources ────────────────────────────────────────────────────────
-image: ghcr.io/librechat-ai/librechat:v0.8.8
+image: ghcr.io/librechat-ai/librechat:v0.8.9
 
 resources:
   minCpu: 250m

@@ -102,7 +102,7 @@ Lists in .Values.config replace the generated ones, except endpoints.allowedAddr
 which is added to the generated exemptions.
 */}}
 {{- define "librechat.config" -}}
-{{- $base := dict "version" "1.3.17" "cache" true -}}
+{{- $base := dict "version" "1.3.19" "cache" true -}}
 {{- $custom := list -}}
 {{- $allowed := list -}}
 {{- range $i, $e := .Values.customEndpoints -}}

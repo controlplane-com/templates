@@ -11,7 +11,7 @@ gvc:
 
 imports:
   - template: mongodb
-    version: 1.5.0
+    version: 1.6.1
     title: MongoDB
     after: advanced
     steps:
@@ -728,7 +728,7 @@ steps:
             format: image
             label: Image
             required: true
-            description: The LibreChat image. The chart is built for v0.8.8.
+            description: The LibreChat image. The chart is built for v0.8.9.
           - path: resources
             type: resources
             label: Resources
